@@ -4,7 +4,7 @@ import { buildApp, RunningApp } from "./app";
 const BACKGROUND = 0x14141a;
 const ORANGE = 0xff5a36;
 
-// CI runs this file on macOS, Linux and Windows, against a real window on each.
+// Run this file on macOS, Linux and Windows: it opens a real window on whichever it runs on.
 beforeAll(buildApp, 120_000);
 
 test(`opens a window on ${process.platform}`, async () => {
