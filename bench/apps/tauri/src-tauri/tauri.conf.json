@@ -4,7 +4,7 @@
   "identifier": "dev.doomed.bench.tauri",
   "build": { "frontendDist": "../../web/dist" },
   "app": {
-    "windows": [{ "title": "Bench", "width": 900, "height": 700, "center": true, "backgroundColor": "#f7f7f5" }],
+    "windows": [{ "title": "Bench", "width": 900, "height": 732, "center": true, "backgroundColor": "#f7f7f5" }],
     "security": { "csp": null }
   },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }

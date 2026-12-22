@@ -6,6 +6,7 @@ const BODY: TextStyle = TextStyle::new(15.0, 400.0);
 // An input starts at the top, so its line is as high as the input.
 const FIELD: TextStyle = TextStyle::new(15.0, 400.0).lh(34.0);
 const ROW_HEIGHT: f32 = 44.0;
+const TITLE_BAR: f32 = 32.0;
 
 struct Row {
     key: String,
@@ -112,6 +113,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(rgb(0xf7f7f5))
+        // The window has no title bar of its own, so the content would be under its buttons.
+        .child(col().w_full().h(TITLE_BAR))
         .child(col().key("page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(page))
 }
 
@@ -119,6 +122,6 @@ fn main() {
     rune::prewarm_gpu();
     rune::run(AppSpec::<State> {
         scenes: &[("default", |_| {})],
-        ..AppSpec::new("Bench", (900.0, 700.0), State::default, view)
+        ..AppSpec::new("Bench", (900.0, 700.0 + TITLE_BAR), State::default, view)
     });
 }

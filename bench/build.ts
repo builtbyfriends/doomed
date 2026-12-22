@@ -13,6 +13,8 @@ export interface Framework {
   file: string;
   /** Nothing has the focus when it opens, so the first Tab goes to the first input. */
   tabFirst?: boolean;
+  /** The framework's own .dmg, when its users get something else than the app in `build/`. */
+  release?: string;
   build(): Promise<void>;
 }
 
@@ -130,6 +132,8 @@ export const FRAMEWORKS: Record<string, Framework> = {
   electrobun: {
     name: "Electrobun",
     file: "BenchElectrobun",
+    // Its users download an installer that has the app in a smaller form.
+    release: join(app("electrobun"), "artifacts", `macos-${process.arch}-BenchElectrobun.dmg`),
     async build() {
       const directory = app("electrobun");
       await rm(join(directory, "dist"), { recursive: true, force: true });
@@ -137,7 +141,15 @@ export const FRAMEWORKS: Record<string, Framework> = {
       await Bun.$`bun install --frozen-lockfile`.cwd(directory).quiet();
       await Bun.$`bunx electrobun prepare`.cwd(directory);
       await Bun.$`bunx electrobun build --env=stable`.cwd(directory);
-      await take(this.file, join(directory, "build", `stable-macos-${process.arch}`, "BenchElectrobun.app"));
+      // The release is an installer that unpacks the real app when it first opens. The real app is what people then use.
+      const packed = join(directory, "build", `stable-macos-${process.arch}`, "BenchElectrobun.app", "Contents", "Resources");
+      const [archive] = await Array.fromAsync(new Bun.Glob("*.tar.zst").scan(packed));
+      if (!archive) throw new Error("Electrobun's release has no packed app");
+      const staging = join(BUILD, "electrobun");
+      await rm(staging, { recursive: true, force: true });
+      await mkdir(staging, { recursive: true });
+      await Bun.$`tar -xf ${join(packed, archive)} -C ${staging}`;
+      await take(this.file, join(staging, "BenchElectrobun.app"));
     },
   },
   swiftui: {

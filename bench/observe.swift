@@ -45,6 +45,15 @@ struct Frame {
         return count
     }
 
+    /// Only this part, so that nothing else on the screen is ever saved.
+    func cropped(to area: CGRect) -> Frame {
+        let area = area.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !area.isEmpty else { return Frame(time: time, width: 1, height: 1, brightness: [0]) }
+        let columns = Int(area.minX)..<Int(area.maxX)
+        let part = (Int(area.minY)..<Int(area.maxY)).flatMap { brightness[($0 * width + columns.lowerBound)..<($0 * width + columns.upperBound)] }
+        return Frame(time: time, width: columns.count, height: Int(area.height), brightness: part)
+    }
+
     func save(to path: String) {
         let provider = CGDataProvider(data: Data(brightness) as CFData)!
         let image = CGImage(
@@ -106,19 +115,43 @@ struct Window {
     let bounds: CGRect
 }
 
-/// The app's window, and whether it is in front of all others.
+/// The app's window, and whether it is in front of those of all other apps.
 func findWindow() -> (window: Window, isInFront: Bool)? {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     // The order is from front to back.
     let normal = all.filter { $0[kCGWindowLayer as String] as? Int == 0 }
-    for (index, info) in normal.enumerated() {
+    for info in normal {
         guard let title = info[kCGWindowName as String] as? String, title.hasPrefix("Bench"),
             let id = info[kCGWindowNumber as String] as? CGWindowID, let pid = info[kCGWindowOwnerPID as String] as? pid_t,
             let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }), bounds.width >= 600
         else { continue }
-        return (Window(id: id, pid: pid, bounds: bounds), index == 0)
+        // macOS can put small windows of the app itself above it, such as one for the buttons in the title bar.
+        return (Window(id: id, pid: pid, bounds: bounds), normal.first?[kCGWindowOwnerPID as String] as? pid_t == pid)
     }
     return nil
+}
+
+func frontOwner() -> String? {
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return all.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerName as String] as? String
+}
+
+/// The app's window, if a run can go on with it.
+func windowInFront() throws -> Window {
+    if let (window, isInFront) = findWindow() {
+        guard isInFront else { throw Problem("A window of \(frontOwner() ?? "another app") is in front") }
+        return window
+    }
+    // Windows in other Spaces exist, but they aren't on the screen.
+    let all = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let isElsewhere = all.contains { $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowName as String] as? String)?.hasPrefix("Bench") == true }
+    throw Problem(isElsewhere ? "The display switched to another Space or to a full screen app" : "The window closed")
+}
+
+/// Keys, clicks and mouse moves that came from the hardware. The keys that this program sends to the app don't count.
+func inputByHand() -> UInt32 {
+    let types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .mouseMoved, .leftMouseDragged]
+    return types.reduce(0) { $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1) }
 }
 
 // MARK: What the app costs
@@ -127,21 +160,32 @@ typealias ResponsiblePid = @convention(c) (pid_t) -> pid_t
 /// macOS runs the web views of an app in processes that aren't its children. This is how Activity Monitor finds whose they are.
 let responsiblePid = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"), to: ResponsiblePid.self)
 
-func processes(of roots: Set<pid_t>) -> [pid_t] {
+func parentPid(_ pid: pid_t) -> pid_t {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? pid_t(info.pbi_ppid) : 0
+}
+
+/// macOS also counts some of its own services as the app's. Those aren't what the framework costs, but its web views are.
+func isOnlyAttributed(_ pid: pid_t) -> Bool {
+    var buffer = [CChar](repeating: 0, count: 4_096)
+    guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+    let path = String(cString: buffer)
+    return ["/System/", "/usr/"].contains { path.hasPrefix($0) } && !path.contains("com.apple.WebKit")
+}
+
+func processes(of opened: Set<pid_t>) -> [pid_t] {
+    // The window can belong to a child of the app's first process, and then the web views belong to that first one.
+    let roots = opened.union(opened.filter { parentPid($0) == responsiblePid($0) && parentPid($0) > 1 }.map(responsiblePid))
     var pids = [pid_t](repeating: 0, count: 8_192)
     let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-    func parent(_ pid: pid_t) -> pid_t {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? pid_t(info.pbi_ppid) : 0
-    }
     return pids.prefix(max(0, count)).filter { pid in
-        guard pid > 1 else { return false }
+        guard pid > 1, !isOnlyAttributed(pid) else { return false }
         if roots.contains(responsiblePid(pid)) { return true }
         var ancestor = pid
         while ancestor > 1 {
             if roots.contains(ancestor) { return true }
-            ancestor = parent(ancestor)
+            ancestor = parentPid(ancestor)
         }
         return false
     }
@@ -247,6 +291,7 @@ struct Result: Encodable {
 }
 
 let SETTLE = 1_500.0
+let REST = 6_000.0
 let SCROLL_SECONDS = 2.5
 let SCROLL_STEP: Int32 = 20
 let EVENTS_PER_SECOND = 120.0
@@ -261,16 +306,23 @@ struct Observe {
             encoder.outputFormatting = [.sortedKeys]
             print(String(data: try encoder.encode(result), encoding: .utf8)!)
         } catch {
+            // Only what this run opened.
+            if let opened { for pid in processes(of: [opened.processIdentifier]) { kill(pid, SIGKILL) } }
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             exit(1)
         }
     }
 
+    /// The app that is open now.
+    nonisolated(unsafe) static var opened: NSRunningApplication?
+
     static func open(_ app: URL) async throws -> NSRunningApplication {
         let settings = NSWorkspace.OpenConfiguration()
         settings.createsNewApplicationInstance = true
         settings.addsToRecentItems = false
-        return try await NSWorkspace.shared.openApplication(at: app, configuration: settings)
+        let running = try await NSWorkspace.shared.openApplication(at: app, configuration: settings)
+        opened = running
+        return running
     }
 
     static func close(_ app: NSRunningApplication, _ window: Window) async throws {
@@ -280,6 +332,7 @@ struct Observe {
         while now() < until, all.contains(where: { kill($0, 0) == 0 }) { await sleep(20) }
         // Only what this run opened.
         for pid in all where kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        opened = nil
         await sleep(300)
         if findWindow() != nil { throw Problem("The window is still there after quitting the app") }
     }
@@ -294,6 +347,10 @@ struct Observe {
         }
         if findWindow() != nil { throw Problem("Close the window named Bench first") }
         try checkCpuUnit()
+        let inputBefore = inputByHand()
+        func checkUndisturbed() throws {
+            if inputByHand() != inputBefore { throw Problem("Someone used the keyboard or the mouse, so the times aren't valid") }
+        }
 
         // Launches
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -316,8 +373,8 @@ struct Observe {
             guard found != nil else { throw Problem("No window opened within 20 seconds") }
             await sleep(SETTLE)
             // Some apps move or resize their window while they open it.
-            guard let (window, isInFront) = findWindow() else { throw Problem("The window closed again") }
-            guard isInFront else { throw Problem("Another window is in front") }
+            let window = try windowInFront()
+            try checkUndisturbed()
             opened = (running, window)
             let seen = wholeScreen.read { frames }
             guard let last = seen.last, let first = seen.first else { throw Problem("The screen capture gave no pictures") }
@@ -336,7 +393,7 @@ struct Observe {
                 window: rounded(appeared.time - start),
                 content: rounded(seen[min(lastDifferent + 1, seen.count - 1)].time - start),
                 cpu: rounded(Cost([running.processIdentifier, window.pid]).total)))
-            if index == 0 { last.save(to: "\(pictures)/launch.png") }
+            if index == 0 { last.cropped(to: window.bounds.applying(CGAffineTransform(scaleX: 0.5, y: 0.5))).save(to: "\(pictures)/launch.png") }
             if index < count - 1 { try await close(running, window) }
         }
         await wholeScreen.stop()
@@ -345,10 +402,13 @@ struct Observe {
         let (running, window) = opened!
         let roots: Set<pid_t> = [running.processIdentifier, window.pid]
         await sleep(2_000)
+        _ = try windowInFront()
         let beforeIdle = Cost(roots)
         await sleep(3_000)
         let afterIdle = Cost(roots)
         let names = processes(of: roots).map(name)
+        _ = try windowInFront()
+        try checkUndisturbed()
 
         // Typing. The pictures now only have the window, at one pixel for each point.
         guard let target = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).windows.first(where: { $0.windowID == window.id }) else {
@@ -360,16 +420,18 @@ struct Observe {
         let columns = 0..<Int(window.bounds.width)
         var changes: [(time: Double, heading: Int, list: Int)] = []
         var previous: Frame?
-        let ofWindow = try await Capture(SCContentFilter(desktopIndependentWindow: target), width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
+        let captureWindow = { try await Capture(SCContentFilter(desktopIndependentWindow: target), width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
             if let previous {
                 changes.append((frame.time, frame.changes(from: previous, rows: heading, columns: columns), frame.changes(from: previous, rows: list, columns: columns)))
             }
             previous = frame
-        }
+        } }
+        var ofWindow = try await captureWindow()
         await sleep(500)
 
         func delays(_ key: Key, every pause: Double, _ hasChanged: @escaping ((time: Double, heading: Int, list: Int)) -> Bool) async throws -> (found: [Double], missed: Int) {
-            guard findWindow()?.isInFront == true else { throw Problem("Another window came in front") }
+            _ = try windowInFront()
+            try checkUndisturbed()
             var pressed: [Double] = []
             for index in 0..<KEYS {
                 pressed.append(press(index % 2 == 0 ? key : .delete, window.pid))
@@ -404,7 +466,14 @@ struct Observe {
         let filtering = try await delays(.seven, every: 200) { $0.list > 300 }
 
         // Scrolling
-        guard findWindow()?.isInFront == true else { throw Problem("Another window came in front") }
+        // macOS shows fewer new frames after many seconds of changes, and recovers when nothing happens.
+        await ofWindow.stop()
+        await sleep(REST)
+        previous = nil
+        ofWindow = try await captureWindow()
+        await sleep(500)
+        _ = try windowInFront()
+        try checkUndisturbed()
         let mouse = CGEvent(source: nil)!.location
         let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY + 60)
         CGWarpMouseCursorPosition(middle)
@@ -433,6 +502,7 @@ struct Observe {
         ofWindow.read { previous }?.save(to: "\(pictures)/scrolled.png")
         // Without the start, when the app and the display get up to speed.
         let shown = ofWindow.read { changes }.filter { $0.heading + $0.list > 300 && $0.time > scrolling + 250 && $0.time <= scrolled }.map(\.time)
+        _ = try windowInFront()
         guard shown.count > 2 else { throw Problem("Scrolling changed nothing") }
         let intervals = zip(shown.dropFirst(), shown).map { rounded($0 - $1) }
         await ofWindow.stop()

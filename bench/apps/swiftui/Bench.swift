@@ -93,8 +93,13 @@ struct Bench: View {
         .background(Color(rgb: 0xf7f7f5))
         .environment(\.colorScheme, .light)
         .onChange(of: query) { shown = query.isEmpty ? allRows : allRows.filter { $0.name.contains(query) } }
-        .defaultFocus($focus, .echo)
-        .onAppear { focus = .echo }
+        // Setting it once is ignored when the window isn't ready yet.
+        .task {
+            while focus != .echo {
+                focus = .echo
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
     }
 }
 
@@ -102,6 +107,7 @@ struct Bench: View {
 struct BenchApp: App {
     var body: some Scene {
         Window("Bench", id: "bench") { Bench().frame(minWidth: 300, minHeight: 300) }
-            .defaultSize(width: 900, height: 700)
+            .defaultSize(width: 900, height: 732) // with the title bar
+            .restorationBehavior(.disabled)
     }
 }

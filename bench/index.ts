@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { buildObserver, bundle, FRAMEWORKS } from "./build";
+import { buildObserver, bundle, type Framework, FRAMEWORKS } from "./build";
 
 /** What observe.swift prints. Times are in ms, memory is in MB. */
 interface Observed {
@@ -62,10 +62,11 @@ const HERE = import.meta.dir;
 const BUILD = join(HERE, "build");
 const RESULTS = join(HERE, "results");
 
-async function sizes(app: string): Promise<{ app: number; download: number }> {
-  const image = `${app}.dmg`;
-  // All packed in the same way, because each framework has its own way.
-  await Bun.$`hdiutil create -srcfolder ${app} -format UDZO -ov ${image}`.quiet();
+async function sizes({ file, release }: Framework): Promise<{ app: number; download: number }> {
+  const app = bundle(file);
+  const image = release ?? `${app}.dmg`;
+  // All others are packed in the same way, because each framework has its own way.
+  if (!release) await Bun.$`hdiutil create -srcfolder ${app} -format UDZO -ov ${image}`.quiet();
   const kilobytes = Number((await Bun.$`du -sk ${app}`.text()).split("\t")[0]);
   return { app: (kilobytes * 1024) / 1e6, download: (await stat(image)).size / 1e6 };
 }
@@ -140,6 +141,7 @@ const observe = async (name: string, launches: number): Promise<Observed> => {
   return Bun.$`${observer} ${bundle(file)} ${launches} ${tabFirst ? "tab-first" : "focused"} ${pictures}`.json();
 };
 
+const started = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
 const observed: Report["observed"] = Object.fromEntries(names.map((name) => [name, []]));
 for (let round = 1; round <= Number(options.rounds); round++) {
   for (const name of names) {
@@ -149,11 +151,13 @@ for (let round = 1; round <= Number(options.rounds); round++) {
     if (round === 1) run.launches.shift();
     if (run.typingMissed + run.filteringMissed > 0) console.log(`  ${run.typingMissed} of the typing and ${run.filteringMissed} of the filtering keys had no visible result in time`);
     observed[name]!.push(run);
+    // So that a stop later on doesn't lose what is already measured.
+    await Bun.write(join(BUILD, "runs", `${started}-${round}-${name}.json`), JSON.stringify(run));
   }
 }
 
 const metrics: Report["metrics"] = {};
-for (const name of names) metrics[name] = summarize(observed[name]!, await sizes(bundle(FRAMEWORKS[name]!.file)));
+for (const name of names) metrics[name] = summarize(observed[name]!, await sizes(FRAMEWORKS[name]!));
 
 const [commit, model, system] = await Promise.all([
   Bun.$`git describe --always --dirty`.cwd(HERE).text(),
