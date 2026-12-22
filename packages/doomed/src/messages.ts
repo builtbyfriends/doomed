@@ -9,7 +9,7 @@ export const RUN_APP_CODE = "DOOMED_RUN_APP_CODE";
 /** What the app's code gets while it runs. */
 export type Input = { type: "event"; event: InputEvent } | { type: "reply"; id: number; reply: Reply };
 
-export type ToProgram = { type: "start"; state: AppContext["state"]; size: Size } | { type: "stop" } | Input;
+export type ToProgram = { type: "start"; state: AppContext["state"]; size: Size; onTrial: boolean } | { type: "stop" } | Input;
 
 export type FromProgram =
   | { type: "ready" }

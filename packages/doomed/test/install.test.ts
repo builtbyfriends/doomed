@@ -7,6 +7,7 @@ import { waitFor } from "./wait";
 
 const ORANGE = 0xff5a36;
 const GREEN = 0x2fbf71;
+const BLUE = 0x3a7bff;
 
 const square = (color: number) => `
   import type { AppContext } from "doomed";
@@ -15,8 +16,8 @@ const square = (color: number) => `
   }
 `;
 
-test.if(process.platform === "darwin")("an app installed from the .dmg updates while it runs, without changing the .app", async () => {
-  await using project = await TestProject.create(square(ORANGE), { command: "dmg" });
+test.if(process.platform === "darwin")("an app installed from the .dmg updates while it runs and when it opens again, without changing the .app", async () => {
+  await using project = await TestProject.create(square(ORANGE), { command: "dmg", ownFramework: true });
   await using computer = await Computer.create();
 
   // Installs as a user does, but into a temporary folder instead of /Applications.
@@ -30,12 +31,27 @@ test.if(process.platform === "darwin")("an app installed from the .dmg updates w
     await Bun.$`hdiutil detach ${volume}`.quiet();
   }
 
+  {
+    await using app = await openInstalled(installed, computer);
+    await app.waitForColor(ORANGE);
+    await project.changeFramework("runtime.ts", (code) =>
+      code.replace("window.draw(shapes)", `window.draw(shapes.map((shape) => ({ ...shape, color: ${BLUE} })))`),
+    );
+    await app.withoutRestart(async () => {
+      await project.publish(square(GREEN));
+      await app.waitForColor(GREEN);
+      // Until the app relies on the update.
+      await Bun.sleep(6_000);
+    });
+    await app.close();
+  }
+  // The window of the update draws everything in blue.
   await using app = await openInstalled(installed, computer);
-  await app.waitForColor(ORANGE);
-  await app.withoutRestart(async () => {
-    await project.publish(square(GREEN));
-    await app.waitForColor(GREEN);
-  });
+  await app.waitForColor(BLUE);
+  // It's an app with the same name and id, but it runs from the data folder.
+  const info = await Bun.$`lsappinfo info -only bundleid,name,bundlepath ${`pid=${app.pid}`}`.nothrow().text();
+  expect(info).toContain("dev.doomed.sample");
+  expect(info).toContain("Application Support");
   await Bun.$`codesign --verify --strict ${installed}`;
 }, 120_000);
 
@@ -45,7 +61,7 @@ async function openInstalled(path: string, computer: Computer): Promise<RunningA
   await Bun.$`open -n -g ${environment} ${path}`;
   return waitFor("the window to open", async () => {
     // The app may have more than one process. The one with the window is the app to the user.
-    const pids = await Bun.$`pgrep -f ${join(path, "Contents", "MacOS", APP_NAME)}`.nothrow().text();
+    const pids = await Bun.$`pgrep -f ${join(computer.home, `.*${APP_NAME}.app`, "Contents", "MacOS", APP_NAME)}`.nothrow().text();
     for (const pid of pids.trim().split("\n").map(Number)) {
       const window = pid ? desktop.findWindow(pid) : undefined;
       if (window) return new RunningApp(pid, window);

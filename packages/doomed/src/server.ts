@@ -16,6 +16,11 @@ export interface UpdateServerOptions {
   hostname?: string;
 }
 
+interface Stored {
+  signed: SignedRelease;
+  version: number;
+}
+
 interface Connection {
   stream: ReadableStreamDefaultController<Uint8Array>;
   target: string;
@@ -25,14 +30,18 @@ interface Connection {
 
 const encoder = new TextEncoder();
 const event = (name: string, data: unknown) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+const sizeOf = (steps: Stored[]) => steps.reduce((sum, { signed }) => sum + signed.content.length, 0);
 const heartbeat = encoder.encode(": still here\n\n");
 
-/** Each version is followed by at most one other, which makes the way to the newest one clear. */
-const keyOf = ({ target, from }: Pick<Release, "target" | "from">) => `${target}-from-${from}`;
+/**
+ * Each version is followed by at most one other, which makes the way to the newest one clear. Only the newest
+ * whole executable is kept, for apps that this way doesn't reach.
+ */
+const keyOf = ({ target, from }: Pick<Release, "target" | "from">) => (from === undefined ? `${target}-whole` : `${target}-from-${from}`);
 
 export async function startUpdateServer({ app, publicKey, directory, port, hostname = "localhost" }: UpdateServerOptions) {
   const connections = new Set<Connection>();
-  const releases = new Map<string, { signed: SignedRelease; version: number }>();
+  const releases = new Map<string, Stored>();
 
   await mkdir(directory, { recursive: true });
   for (const name of await readdir(directory)) {
@@ -46,12 +55,24 @@ export async function startUpdateServer({ app, publicKey, directory, port, hostn
     }
   }
 
+  function stepsFrom(target: string, version: number): Stored[] {
+    const next = releases.get(keyOf({ target, from: version }));
+    return next ? [next, ...stepsFrom(target, next.version)] : [];
+  }
+
   /** Sends the updates that lead from the app's version to the newest one, in order. */
   function catchUp(connection: Connection): void {
-    let next;
-    while ((next = releases.get(keyOf({ target: connection.target, from: connection.version })))) {
-      connection.stream.enqueue(event("release", next.signed));
-      connection.version = next.version;
+    const { target, version } = connection;
+    const whole = releases.get(keyOf({ target }));
+    let steps = stepsFrom(target, version);
+    if (whole && whole.version > version) {
+      const viaWhole = [whole, ...stepsFrom(target, whole.version)];
+      const isBehind = (steps.at(-1)?.version ?? version) < viaWhole.at(-1)!.version;
+      if (isBehind || sizeOf(viaWhole) < sizeOf(steps)) steps = viaWhole;
+    }
+    for (const { signed, version } of steps) {
+      connection.stream.enqueue(event("release", signed));
+      connection.version = version;
     }
     connection.stream.enqueue(event("newest", connection.version));
   }
@@ -66,7 +87,7 @@ export async function startUpdateServer({ app, publicKey, directory, port, hostn
     } catch (error) {
       return new Response(`${error}`, { status: 403 });
     }
-    if (added.some(({ key }) => releases.has(key))) {
+    if (added.some(({ key, version }) => releases.has(key) && !(key.endsWith("-whole") && version > releases.get(key)!.version))) {
       return new Response("Another update was already made from the same version", { status: 409 });
     }
     for (const { key, signed } of added) {

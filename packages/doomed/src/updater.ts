@@ -1,11 +1,10 @@
-import { createPublicKey, type KeyObject } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { AppContext } from ".";
 import { AppProcess, type AppProcessEvents } from "./app-process";
+import { usable, type Launch } from "./launch";
 import type { Input } from "./messages";
 import { rebuild } from "./rebuild";
-import { sha256, TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
-import { UpdateStore } from "./update-store";
+import { TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
+import type { UpdateStore } from "./update-store";
 import { listenForReleases } from "./update-stream";
 import type { Size } from "./window";
 
@@ -33,7 +32,6 @@ const TRIAL_MS = 5_000;
 /** Runs the newest version of the app that works, and replaces it when the server sends another. */
 export class Updater {
   private readonly store: UpdateStore;
-  private readonly publicKey: KeyObject | undefined;
   private readonly closing = new AbortController();
   private process: AppProcess | undefined;
   private running = 0;
@@ -41,6 +39,8 @@ export class Updater {
   private newest: { version: number; release?: SignedRelease };
   /** What to go back to if the version that is running fails. */
   private trial: { fallback: number; state: AppContext["state"]; timer: Timer; refused: number } | undefined;
+  /** Until this version proves itself as the whole app. */
+  private opening: { passed: PromiseWithResolvers<void>; timer: Timer } | undefined;
   /** What happens while one version replaces another, for the new one. */
   private waiting: Input[] | undefined;
   // One at a time, so that nothing else happens halfway through replacing a version.
@@ -48,22 +48,26 @@ export class Updater {
 
   constructor(
     private readonly app: string,
-    /** The version that the installed app has. */
-    private readonly installed: number,
+    /** The version of the executable that has the window. */
+    private readonly own: number,
+    /** See `RuntimeOptions`. */
+    private readonly contract: string,
     private readonly options: UpdateOptions | undefined,
+    private readonly launch: Launch,
     private readonly events: UpdaterEvents,
   ) {
-    this.store = new UpdateStore(app);
-    this.publicKey = options && createPublicKey(options.publicKey);
-    this.newest = { version: installed };
+    this.store = launch.store;
+    this.newest = { version: own };
   }
 
   async start(): Promise<void> {
-    this.newest = { version: this.savedVersion() ?? this.installed };
-    this.store.keepExecutables([this.newest.version]);
+    this.newest = { version: this.savedVersion() ?? this.own };
+    this.store.keepOnly([this.own]);
+    if (this.launch.onTrial) this.opening = { passed: Promise.withResolvers(), timer: setTimeout(() => this.passOpening(), TRIAL_MS) };
     try {
       await this.run(this.newest.version, {});
     } catch (error) {
+      if (this.opening) this.failOpening(error);
       // The app stays open, because an update may fix this.
       console.error("The app could not start.", error);
     }
@@ -86,6 +90,8 @@ export class Updater {
     this.closing.abort();
     // Closing the app during a trial doesn't mean that the update failed.
     if (this.trial) this.endTrial(this.trial.refused);
+    if (this.opening) this.store.save({ opening: undefined });
+    clearTimeout(this.opening?.timer);
     await this.process?.stop();
   }
 
@@ -99,38 +105,41 @@ export class Updater {
     this.queue = this.queue.then(task).catch((error) => console.error("An update failed.", error));
   }
 
-  /** The version from an earlier update, if it is newer than the installed one and its executable is intact. */
+  /** The app code of an earlier update, if it is newer than the window and works with it. */
   private savedVersion(): number | undefined {
-    const { release: signed } = this.store.get();
-    if (!signed || !this.publicKey) return undefined;
-    try {
-      const release = verifyRelease(signed, this.app, this.publicKey);
-      if (release.version <= this.installed) return undefined;
-      if (sha256(readFileSync(this.executable(release.version))) !== release.sha256) throw new Error("Its executable was changed");
-      return release.version;
-    } catch (error) {
-      console.error("Ignored the saved update.", error);
-      return undefined;
-    }
+    const release = usable(this.store, this.store.get().release, this.app, this.launch.publicKey, this.own);
+    return release?.contract === this.contract ? release.version : undefined;
   }
 
-  /** The installed app is itself the executable of its version. */
+  private passOpening(): void {
+    this.launch.pass();
+    this.opening?.passed.resolve();
+    this.opening = undefined;
+    this.store.keepOnly([this.own, this.running, this.newest.version]);
+  }
+
+  private failOpening(error: unknown): never {
+    console.error(`Version ${this.own} failed, so the version before it opens.`, error);
+    this.process?.kill();
+    this.launch.goBack();
+  }
+
   private executable(version: number): string {
-    return version === this.installed ? process.execPath : this.store.executable(version);
+    return version === this.own ? process.execPath : this.store.executable(version);
   }
 
-  /** Turns the newest executable into the next one, without running it. Throws if anything is wrong with it. */
+  /** Makes the executable of the next version, without running it. Throws if anything is wrong with it. */
   private async rebuild(signed: SignedRelease): Promise<void> {
-    const release: Release = verifyRelease(signed, this.app, this.publicKey!);
+    const release: Release = verifyRelease(signed, this.app, this.launch.publicKey!);
     if (release.target !== TARGET) throw new Error(`The update is for ${release.target}, not ${TARGET}`);
     // Otherwise whoever controls the server could bring back an old version.
-    if (release.from !== this.newest.version || release.version <= release.from) {
-      throw new Error(`The update leads from ${release.from} to ${release.version}, but the app has ${this.newest.version}`);
+    if ((release.from ?? this.newest.version) !== this.newest.version || release.version <= this.newest.version) {
+      throw new Error(`The update leads from ${release.from ?? "any version"} to ${release.version}, but the app has ${this.newest.version}`);
     }
     await rebuild({
       release,
-      delta: signed.delta,
-      from: this.executable(release.from),
+      content: signed.content,
+      from: release.from === undefined ? undefined : this.executable(release.from),
       to: this.store.executable(release.version),
     });
     this.newest = { version: release.version, release: signed };
@@ -141,6 +150,13 @@ export class Updater {
     const { version, release } = this.newest;
     const { refused = 0 } = this.store.get();
     if (!release || version <= Math.max(this.running, refused)) return;
+    // Otherwise there would be two versions that can fail at the same time.
+    await this.opening?.passed.promise;
+    const { payload, signature } = release;
+    if ((JSON.parse(payload) as Release).contract !== this.contract) {
+      this.store.save({ next: { payload, signature } });
+      return this.store.keepOnly([this.own, this.running, version]);
+    }
     await this.events.onStep("installing");
 
     const previouslyRefused = this.trial?.refused ?? refused;
@@ -183,10 +199,12 @@ export class Updater {
       onCopy: this.events.onCopy,
       onRequest: this.events.onRequest,
       onError: (error) => {
+        if (this.process === next && this.opening) this.failOpening(error);
         if (this.process === next && this.trial) this.enqueue(() => this.fallBack(error, next));
         else console.error("The app had an error.", error);
       },
       onExit: (code) => {
+        if (this.process === next && this.opening) this.failOpening(`It exited with code ${code}`);
         if (this.process === next && this.trial) this.enqueue(() => this.fallBack(`It exited with code ${code}`, next));
         else this.events.onExit(code);
       },
@@ -196,7 +214,7 @@ export class Updater {
     const startState = typeof state === "function" ? await state() : state;
     this.process = next;
     this.running = version;
-    const started = next.start(startState, this.events.size());
+    const started = next.start(startState, this.events.size(), this.opening !== undefined);
     const waiting = this.waiting;
     this.waiting = undefined;
     for (const input of waiting) next.input(input);
@@ -217,9 +235,9 @@ export class Updater {
 
   /** The version that is running works, so the next launch can start with it. */
   private passTrial({ payload, signature }: SignedRelease): void {
-    this.store.save({ release: { payload, signature } });
+    this.store.save({ release: { payload, signature }, next: undefined });
     this.endTrial(this.trial!.refused);
-    this.store.keepExecutables([this.running, this.newest.version]);
+    this.store.keepOnly([this.own, this.running, this.newest.version]);
   }
 
   private endTrial(refused: number): void {

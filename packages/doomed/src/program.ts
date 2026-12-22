@@ -10,7 +10,7 @@ const sendError = (error: unknown) =>
 
 /** The CLI generates the program that calls this. */
 export function runProgram(entry: AppVersion | { default: App }, options: AppOptions): void {
-  const start = "default" in entry ? (context: AppContext) => startApp(entry.default, options, context) : entry.start;
+  const start = "default" in entry ? (context: AppContext, onTrial: boolean) => startApp(entry.default, options, context, onTrial) : entry.start;
   // Otherwise programs that the app starts would inherit it. See `AppProcess`.
   delete process.env[RUN_APP_CODE];
 
@@ -48,7 +48,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
             onReply: (handler) => void (onReply = handler),
           },
           state,
-        });
+        }, message.onTrial);
         send({ type: "started" });
       } catch (error) {
         sendError(error);

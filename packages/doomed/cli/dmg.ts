@@ -1,29 +1,11 @@
 import { cp, mkdir, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { DoomedConfig } from "../src";
 import { compile } from "./compile";
+import { infoPlist } from "./info-plist";
 import { outputPath, type Project } from "./project";
 import { addLatest } from "./releases";
 import { recordState } from "./saved-shape";
 import { signExecutable, signingIdentity } from "./sign";
-
-const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-
-/** `hidden` is for tests: it keeps the app out of the Dock and out of the front from the moment it opens. */
-const infoPlist = (config: DoomedConfig, hidden: boolean) => `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>${text(config.name)}</string>
-  <key>CFBundleIdentifier</key><string>${text(config.id)}</string>
-  <key>CFBundleName</key><string>${text(config.name)}</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${text(config.version)}</string>
-  <key>CFBundleVersion</key><string>${text(config.version)}</string>
-  <key>NSHighResolutionCapable</key><true/>${hidden ? "\n  <key>LSBackgroundOnly</key><true/>" : ""}
-</dict>
-</plist>
-`;
 
 /** Packages the app as a .app inside a disk image. */
 export async function buildDmg(project: Project): Promise<void> {
@@ -45,7 +27,7 @@ export async function buildDmg(project: Project): Promise<void> {
   await mkdir(join(contents, "MacOS"), { recursive: true });
   const executable = join(contents, "MacOS", config.name);
   await cp(compiled, executable);
-  await Bun.write(join(contents, "Info.plist"), infoPlist(config, process.env.DOOMED_HIDDEN === "1"));
+  await Bun.write(join(contents, "Info.plist"), infoPlist(config));
 
   const app = join(staging, `${config.name}.app`);
   await signExecutable(project, app);

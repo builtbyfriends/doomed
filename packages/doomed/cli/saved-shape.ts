@@ -13,7 +13,10 @@ export const savedShape = (app: App): SavedShape =>
 
 /** The app of a project. An entry module without features looks after its own state. */
 export async function projectApp({ directory, config }: Project): Promise<App | undefined> {
-  const { default: app } = await import(resolve(directory, config.entry));
+  const entry = resolve(directory, config.entry);
+  // Loading it would run it, outside its window.
+  if (!new Bun.Transpiler({ loader: "tsx" }).scan(await Bun.file(entry).text()).exports.includes("default")) return undefined;
+  const { default: app } = await import(entry);
   return app?.features && app;
 }
 

@@ -16,7 +16,7 @@ const releasesDirectory = ({ directory }: Project) => join(directory, "releases"
 
 /**
  * The versions that installed apps can have and that no update was made for yet. An update is
- * the difference from one of these, so without them installed apps can't be updated.
+ * the difference from one of these. Without them, installed apps download the whole executable.
  */
 export async function latestVersions(project: Project): Promise<number[]> {
   const names = await readdir(releasesDirectory(project)).catch(() => []);
@@ -29,9 +29,12 @@ export async function readLatest(project: Project, version: number): Promise<Com
   return { version, executable: await Bun.zstdDecompress(await Bun.file(releaseFile(project, version)).bytes()) };
 }
 
-export async function addLatest(project: Project, { version, executable }: CompiledVersion): Promise<void> {
+/** Returns the compressed executable. */
+export async function addLatest(project: Project, { version, executable }: CompiledVersion): Promise<Uint8Array> {
   await mkdir(releasesDirectory(project), { recursive: true });
-  await Bun.write(releaseFile(project, version), await Bun.zstdCompress(executable));
+  const compressed = await Bun.zstdCompress(executable);
+  await Bun.write(releaseFile(project, version), compressed);
+  return compressed;
 }
 
 export async function removeLatest(project: Project, versions: number[]): Promise<void> {

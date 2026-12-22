@@ -74,9 +74,9 @@ export class AppProcess {
   }
 
   /** Runs the app's `start`, and throws if it fails or takes too long. */
-  async start(state: AppContext["state"], size: Size): Promise<void> {
+  async start(state: AppContext["state"], size: Size, onTrial: boolean): Promise<void> {
     this.phase = "running";
-    this.send({ type: "start", state, size });
+    this.send({ type: "start", state, size, onTrial });
     await within(START_TIMEOUT_MS, this.started.promise, "The app's start function took too long");
   }
 

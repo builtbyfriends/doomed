@@ -2,9 +2,9 @@ import type { Release } from "./release";
 
 export interface RebuildTask {
   release: Release;
-  delta: string;
-  /** The executable of the version that the release starts from. */
-  from: string;
+  content: string;
+  /** The executable of the version that the release starts from, if it starts from one. */
+  from?: string;
   /** Where the new one goes. */
   to: string;
 }

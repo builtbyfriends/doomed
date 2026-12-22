@@ -18,7 +18,7 @@ export interface AppOptions {
 // Loaded before the version before it stops, so that this doesn't add to the time between them.
 const metrics = await loadTextMetrics();
 
-export function startApp(app: App, options: AppOptions, context: AppContext): () => void {
+export function startApp(app: App, options: AppOptions, context: AppContext, onTrial: boolean): () => void {
   // From the version before this one, which ran until now.
   const from = context.state.engine as Snapshot | undefined;
   if (from) return run(app, options, context, from);
@@ -27,6 +27,8 @@ export function startApp(app: App, options: AppOptions, context: AppContext): ()
   try {
     return run(app, options, context, saved);
   } catch (error) {
+    // The version before this one can still open with it.
+    if (onTrial) throw error;
     // Otherwise the app would never open again.
     console.error("The app can't open with its saved state, so it opens without.", error);
     SavedState.setAside(options.id, options.version);

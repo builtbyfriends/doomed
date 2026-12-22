@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { RUN_APP_CODE } from "../src/messages";
 import type { RuntimeOptions } from "../src/runtime";
@@ -18,11 +19,19 @@ const FLAGS = [
   "--no-compile-autoload-bunfig",
 ];
 
+/** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
+export async function windowContract(): Promise<string> {
+  const hash = createHash("sha256").update(Bun.revision);
+  for (const file of ["messages.ts", "requests.ts", "window/index.ts"]) hash.update(await Bun.file(join(SOURCE, file)).text());
+  return hash.digest("hex").slice(0, 16);
+}
+
 /** Compiles the framework and the app's code into one executable, and returns its path. */
 export async function compile(project: Project, version: number): Promise<string> {
   const { config, directory } = project;
   const options: RuntimeOptions = {
     version,
+    contract: await windowContract(),
     app: config.id,
     window: { title: config.name, ...config.window },
     updates: config.updates && {

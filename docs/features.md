@@ -17,6 +17,10 @@
 - Damaged updates download again
 - Broken updates undo themselves
 - Next update still applies
+- Updates replace window and framework
+- Updates can bring newer Bun
+- Whole download when updates missing
+- Failed windows undo at launch
 - Installed app never changes
 - Updated version survives a relaunch
 - Lost connections reconnect automatically

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UpdateProxy } from "./proxy";
 
-const CLI = join(import.meta.dir, "..", "cli", "index.ts");
+const FRAMEWORK = join(import.meta.dir, "..");
 
 export const APP_NAME = "Sample";
 
@@ -24,6 +24,8 @@ export interface TestProjectOptions {
   entry?: string;
   /** Where the app's requests go. */
   server?: string;
+  /** Builds with a copy of the framework, which `changeFramework` can then change. */
+  ownFramework?: boolean;
 }
 
 export class TestProject {
@@ -35,12 +37,19 @@ export class TestProject {
     /** What the app is built to connect to. It passes everything on to the real server. */
     readonly network: UpdateProxy,
     private readonly entry = "src/app.ts",
+    private readonly framework = FRAMEWORK,
   ) {}
 
   /** Makes the app, starts its update server, and builds it with this code as its first version. */
-  static async create(code: string, { command = "build", entry = "src/app.ts", server }: TestProjectOptions = {}): Promise<TestProject> {
+  static async create(code: string, { command = "build", entry = "src/app.ts", server, ownFramework = false }: TestProjectOptions = {}): Promise<TestProject> {
     const directory = await mkdtemp(join(tmpdir(), "doomed-"));
-    const project = new TestProject(directory, new UpdateProxy(await freePort()), entry);
+    const framework = ownFramework ? await mkdtemp(join(tmpdir(), "doomed-framework-")) : FRAMEWORK;
+    const project = new TestProject(directory, new UpdateProxy(await freePort()), entry, framework);
+    if (ownFramework) {
+      project.copies.push(framework);
+      for (const name of ["cli", "src", "package.json", "tsconfig.json"]) await cp(join(FRAMEWORK, name), join(framework, name), { recursive: true });
+      await symlink(join(FRAMEWORK, "node_modules"), join(framework, "node_modules"), "junction");
+    }
     await Bun.write(
       join(directory, "doomed.config.ts"),
       `export default ${JSON.stringify({
@@ -56,7 +65,7 @@ export class TestProject {
     await Bun.write(join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "doomed" } }));
     // What "bun install" does for an app that depends on the framework.
     await mkdir(join(directory, "node_modules"));
-    await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "doomed"), "junction");
+    await symlink(framework, join(directory, "node_modules", "doomed"), "junction");
     await project.write(code);
     await project.run(command);
     await project.startServer();
@@ -68,7 +77,7 @@ export class TestProject {
   }
 
   private async run(...command: string[]): Promise<void> {
-    const child = Bun.spawn([process.execPath, CLI, ...command], {
+    const child = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), ...command], {
       cwd: this.directory,
       env: process.env,
       stdout: "pipe",
@@ -80,7 +89,7 @@ export class TestProject {
 
   async startServer(): Promise<void> {
     await this.stopServer();
-    this.server = Bun.spawn([process.execPath, CLI, "server", "--port", `${this.network.serverPort}`], {
+    this.server = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), "server", "--port", `${this.network.serverPort}`], {
       cwd: this.directory,
       stdout: "ignore",
       stderr: "inherit",
@@ -99,6 +108,16 @@ export class TestProject {
     await this.run("publish");
   }
 
+  /** Changes a file of the framework, for the versions after this. */
+  async changeFramework(file: string, change: (code: string) => string): Promise<void> {
+    if (this.framework === FRAMEWORK) throw new Error("This project needs `ownFramework`");
+    const path = join(this.framework, "src", file);
+    const code = await Bun.file(path).text();
+    const changed = change(code);
+    if (changed === code) throw new Error(`Nothing changed in ${file}`);
+    await Bun.write(path, changed);
+  }
+
   /** Someone who has everything that belongs to this project and its server, except for its private key. */
   async createAttacker(): Promise<TestProject> {
     const directory = await mkdtemp(join(tmpdir(), "doomed-attacker-"));
@@ -107,7 +126,7 @@ export class TestProject {
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     await Bun.write(join(directory, "keys", "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
     await Bun.write(join(directory, "keys", "update-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
-    return new TestProject(directory, this.network, this.entry);
+    return new TestProject(directory, this.network, this.entry, this.framework);
   }
 
   built(file: string): string {

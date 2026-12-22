@@ -1,4 +1,5 @@
 // The process with the window. It stays open while updates replace the app's code.
+import { launch, type Launch } from "./launch";
 import { Requests } from "./requests";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type InputEvent, type WindowOptions } from "./window";
@@ -6,6 +7,11 @@ import { openWindow, type InputEvent, type WindowOptions } from "./window";
 export interface RuntimeOptions {
   /** The version of the app's code that this executable has. */
   version: number;
+  /**
+   * Stands for everything that the window and the app's code have to agree on. If it is different in an update, that
+   * waits for the next launch, when it opens its own window.
+   */
+  contract: string;
   app: string;
   window: WindowOptions;
   updates?: UpdateOptions;
@@ -23,12 +29,23 @@ const STEP_TITLES: Record<UpdateStep, string> = {
 
 /** Opens the window and runs the app until the window closes. The CLI generates the program that calls this. */
 export async function runApp(options: RuntimeOptions): Promise<never> {
+  const launched = launch(options.app, options.version, options.updates);
+  try {
+    return await openApp(options, launched);
+  } catch (error) {
+    if (!launched.onTrial) throw error;
+    console.error("The window of an update failed.", error);
+    return launched.goBack();
+  }
+}
+
+async function openApp(options: RuntimeOptions, launched: Launch): Promise<never> {
   const window = await openWindow(options.window, (event) => updater.input({ type: "event", event }));
   const requests = new Requests((id, reply) => updater.input({ type: "reply", id, reply }));
   let title = options.window.title;
   let resetTitle: Timer | undefined;
 
-  const updater: Updater = new Updater(options.app, options.version, options.updates, {
+  const updater: Updater = new Updater(options.app, options.version, options.contract, options.updates, launched, {
     size: () => window.size(),
     onDraw: (shapes) => window.draw(shapes),
     onCopy: (text) => window.copy(text),

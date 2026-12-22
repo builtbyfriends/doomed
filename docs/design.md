@@ -13,8 +13,8 @@ Doomed has two main parts:
 
 An open app has two processes:
 
-- **The window process** shows the window and sends the app's requests. Updates don't replace it.
-- **The app process** runs the app code and tells the window process what to draw. Updates replace it.
+- **The window process** shows the window and sends the app's requests. Updates replace it at the next launch.
+- **The app process** runs the app code and tells the window process what to draw. Updates replace it while the app is open.
 
 An update has these steps:
 
@@ -29,17 +29,20 @@ An update has these steps:
 4. The new executable starts as a second app process.
 5. The old app process stops and gives its `state` to the new one. The window stays open.
 
+At the next launch, the installed app continues as the newest executable. Then the window process is also new.
+
 These rules apply:
 
-- Each update applies only to the version before it. If an app is some versions behind, it downloads each update in order, then runs only the last one.
+- Each update applies only to the version before it. If an app is some versions behind, it downloads each update in order, then runs only the last one. If no updates lead from its version, it downloads the whole executable.
 - The new version keeps the state, the fetched data, the requests that have no reply yet, and the position of the caret.
 - A new field gets its first value. A field with another name or type keeps its value if the app says how. `doomed publish` stops if a change would lose state.
 - An app doesn't run an update unless the update was made with the app's private key.
 - The app goes back to the last version that worked if an update:
   - doesn't load
   - takes more than 3 seconds to start
-  - has an uncaught error or stops in its first 5 seconds.
-- An update can't change the framework code in the window process or the settings in `doomed.config.ts`. Those changes need a new installation.
+  - has an uncaught error or stops in its first 5 seconds, also when it opens the window.
+- An update can change the app code, the framework, the settings in `doomed.config.ts` and Bun.
+- An update waits until the next launch if it changes Bun or the messages between the two processes.
 
 The [README](../README.md) gives the commands.
 
