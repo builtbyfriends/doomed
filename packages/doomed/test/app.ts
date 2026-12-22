@@ -96,22 +96,27 @@ export class RunningApp {
 
   /** Waits for a pixel in the middle of the window, or elsewhere, to have this color. */
   async waitForColor(expected: number, x = 320, y = 240): Promise<void> {
-    let seen = "nothing yet";
+    const start = performance.now();
+    const seen: string[] = [];
+    let last = "";
+    const see = (what: string) => {
+      if (what !== last) seen.push(`${(last = what)} after ${Math.round(performance.now() - start)} ms`);
+    };
     try {
       await waitFor("", async () => {
         try {
           // A version that fails when it opens is replaced by one with another window.
           this.window = desktop.findWindow(this.pid) ?? this.window;
           const color = (await desktop.capture(this.window, CONTENT_HEIGHT)).colorAt(x, y);
-          seen = hex(color);
+          see(hex(color));
           return sameColor(color, expected) || undefined;
         } catch (error) {
           // macOS sometimes can't capture a window for a moment, so try again until the time is up.
-          seen = `${error}`;
+          see(`${error}`);
         }
       });
     } catch {
-      throw new Error(`Expected ${hex(expected)} at ${x},${y} but saw ${seen}`);
+      throw new Error(`Expected ${hex(expected)} at ${x},${y} but saw ${seen.join(", ") || "nothing"}`);
     }
   }
 

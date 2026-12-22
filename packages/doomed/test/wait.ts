@@ -1,4 +1,5 @@
-const TIMEOUT_MS = 5_000;
+/** An update that comes right after a launch only applies when that launch passed its trial of 5 seconds. */
+const TIMEOUT_MS = 10_000;
 
 export async function waitFor<T>(what: string, check: () => T | undefined | Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + TIMEOUT_MS;
