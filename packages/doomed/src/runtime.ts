@@ -20,6 +20,8 @@ export interface RuntimeOptions {
 
 const STEP_MS = 1_000;
 const RESULT_MS = 3_000;
+/** Enough for the app to draw again after the window opened with another size than it asked for. */
+const RESIZE_MS = 50;
 const STEP_TITLES: Record<UpdateStep, string> = {
   downloading: "Downloading update…",
   installing: "Installing update…",
@@ -41,15 +43,16 @@ export async function runApp(options: RuntimeOptions): Promise<never> {
 
 async function openApp(options: RuntimeOptions, launched: Launch): Promise<never> {
   let window: AppWindow | undefined;
-  /** What the app's code drew before there was a window. */
+  /** What the app's code drew last while the window couldn't show it yet. */
   let early: Shape[] | undefined;
+  let showing = false;
   const requests = new Requests((id, reply) => updater.input({ type: "reply", id, reply }));
   let title = options.window.title;
   let resetTitle: Timer | undefined;
 
   const updater: Updater = new Updater(options.app, options.version, options.contract, options.updates, launched, {
     size: () => window?.size() ?? { width: options.window.width, height: options.window.height },
-    onDraw: (shapes) => (window ? window.draw(shapes) : void (early = shapes)),
+    onDraw: (shapes) => (window && showing ? window.draw(shapes) : void (early = shapes)),
     onCopy: (text) => window?.copy(text),
     onRequest: (id, request) => requests.send(id, request),
     onTitle: (changed) => {
@@ -71,9 +74,16 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   const started = updater.start();
   window = await openWindow(options.window, (event) => updater.input({ type: "event", event }));
   window.setTitle(title);
-  if (early) window.draw(early);
   const { width, height } = window.size();
-  if (width !== options.window.width || height !== options.window.height) updater.input({ type: "event", event: { type: "resize", width, height } });
+  if (width !== options.window.width || height !== options.window.height) {
+    // The screen is smaller than the window should be, so what the app's code drew first has the wrong size.
+    updater.input({ type: "event", event: { type: "resize", width, height } });
+    await started;
+    // Not until the next drawing, because there is none if the size changes nothing.
+    await Bun.sleep(RESIZE_MS);
+  }
+  showing = true;
+  if (early) window.draw(early);
   await started;
   if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
   await window.run();
