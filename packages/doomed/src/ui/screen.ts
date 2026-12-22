@@ -15,6 +15,18 @@ export const optionsOf = ({ props }: Element): Option[] =>
 export const controls = (elements: Element[]): Element[] =>
   elements.flatMap((element) => (CONTROLS.includes(element.type) ? [element] : controls(element.props.children ?? [])));
 
+/** The first control that fits. Unlike `controls`, it stops there and makes no lists. */
+export function findControl(elements: Element[], fits: (element: Element) => boolean): Element | undefined {
+  for (const element of elements) {
+    if (CONTROLS.includes(element.type)) {
+      if (fits(element)) return element;
+      continue;
+    }
+    const found = element.props.children && findControl(element.props.children, fits);
+    if (found) return found;
+  }
+}
+
 export const textOf = ({ type, props }: Element): string => (type === "text" ? props.value : props.children.map(textOf).join(""));
 
 export function toText(elements: Element[], depth = 0): string {

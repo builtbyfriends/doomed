@@ -95,7 +95,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (!open) return;
       // A size of 0 clears the whole window.
       x11.XClearArea(display, window, 0, 0, 0, 0, false);
-      current = shapes.filter((shape) => "width" in shape);
+      current = shapes.filter((shape): shape is Box => !("text" in shape));
       paint();
       x11.XFlush(display);
     },

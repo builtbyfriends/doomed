@@ -56,12 +56,14 @@ export function startApp(app: App, { id, server }: AppOptions, { window, state, 
     }
   }
 
+  /** Always the same function, so that what a view returned can be used again. */
+  const act = (name: string, input: any) => apply({ type: "action", name, input, by: "person" });
   const surface = new Surface({
     metrics,
     width: window.width,
     height: window.height,
     state: state.surface as SurfaceState | undefined,
-    render: () => engine.render((name, input) => apply({ type: "action", name, input, by: "person" })),
+    render: () => engine.render(act),
     draw: window.draw,
     copy: window.copy,
   });

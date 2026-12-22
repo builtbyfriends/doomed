@@ -11,7 +11,7 @@ export interface Size {
   height: number;
 }
 
-interface Area extends Size {
+export interface Area extends Size {
   x: number;
   y: number;
 }
@@ -33,6 +33,9 @@ export interface TextLine {
   size: number;
   bold: boolean;
   color: number;
+  /** The room that it takes. With this, a change to it only draws that part of the window again. */
+  width?: number;
+  height?: number;
   /** Only the part in this area shows. */
   clip?: Area;
 }

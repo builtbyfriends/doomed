@@ -123,7 +123,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
   return {
     draw(shapes) {
-      current = shapes.filter((shape) => "width" in shape);
+      current = shapes.filter((shape): shape is Box => !("text" in shape));
       user32.InvalidateRect(window, null, 1);
     },
 

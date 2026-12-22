@@ -1,7 +1,8 @@
-import { CString, type Pointer } from "bun:ffi";
+import { CString, toArrayBuffer, type Pointer } from "bun:ffi";
+import { changedAreas } from "./changes";
 import { drawShapes, nsColor, nsString } from "./macos-draw";
 import { defineClass, getClass, message, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
+import type { Area, AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
@@ -22,9 +23,12 @@ const keyEvent = message({
 const postEvent = message({ args: ["ptr", "ptr", "ptr", "bool"], returns: "void" });
 const setString = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "bool" });
 const run = message({ args: ["ptr", "ptr"], returns: "void" });
+const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "void" });
 const setObject = message({ args: ["ptr", "ptr", "ptr"], returns: "void" });
 const setBool = message({ args: ["ptr", "ptr", "bool"], returns: "void" });
 const setInteger = message({ args: ["ptr", "ptr", "i64"], returns: "void" });
+/** An NSRect goes in the same registers as four numbers, but only on Apple silicon. */
+const setRect = message({ args: ["ptr", "ptr", "f64", "f64", "f64", "f64"], returns: "void" });
 const setPair = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "void" });
 
 // Values from the AppKit headers.
@@ -80,6 +84,19 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
   return [...numbers];
 }
 
+/** What macOS wants drawn: what changed, and what it lost itself. It ignores whatever is drawn outside this. */
+function areasBeingDrawn(view: ObjectPointer): Area[] {
+  const list = new BigUint64Array(1);
+  const count = new BigInt64Array(1);
+  getPair(view, selector("getRectsBeingDrawn:count:"), list, count);
+  if (count[0] === 0n) return [];
+  const numbers = new Float64Array(toArrayBuffer(Number(list[0]) as Pointer, 0, Number(count[0]) * 32));
+  return Array.from({ length: Number(count[0]) }, (_, index) => {
+    const [x, y, width, height] = numbers.subarray(index * 4) as unknown as [number, number, number, number];
+    return { x, y, width, height };
+  });
+}
+
 /** Adds the application menu, which is what makes Cmd-Q work. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const quit = initMenuItem(
@@ -127,7 +144,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   // AppKit measures from the bottom left unless a view says it is flipped.
   const contentViewClass = defineClass("DoomedContentView", "NSView", {
     isFlipped: { returns: "bool", call: () => true },
-    "drawRect:": { returns: "void", call: () => drawShapes(shapes) },
+    "drawRect:": { returns: "void", call: () => shapes.length > 0 && drawShapes(shapes, areasBeingDrawn(contentView)) },
   });
 
   const { app, window, contentView } = withAutoreleasePool(() => {
@@ -215,9 +232,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
   return {
     draw(changed) {
+      const areas = changedAreas(shapes, changed, size());
       shapes = changed;
+      if (areas.length === 0) return;
       withAutoreleasePool(() => {
-        setBool(contentView, selector("setNeedsDisplay:"), true);
+        if (process.arch === "arm64") {
+          for (const { x, y, width, height } of areas) setRect(contentView, selector("setNeedsDisplayInRect:"), x, y, width, height);
+        } else setBool(contentView, selector("setNeedsDisplay:"), true);
         run(contentView, selector("displayIfNeeded"));
       });
     },

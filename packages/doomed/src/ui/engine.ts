@@ -2,6 +2,7 @@
 import type { App, Element, Feature, GetRequest, Node, WriteRequest } from "./feature";
 import { carryShape, firstValues, normalize, problem, shapeProblem } from "./fields";
 import { readOnly, Recorder, unwrap } from "./recorder";
+import { reuse } from "./reuse";
 
 export type Entry = (
   | { type: "action"; name: string; input?: any; by: string }
@@ -44,6 +45,13 @@ export interface Snapshot {
 }
 
 type Call = (name: string, input: any) => void;
+
+/** What the view of a feature returned, and what it was made from. */
+interface View {
+  from: any[];
+  /** A feature inside it is still an element of its own, because it can change without this one. */
+  elements: Element[];
+}
 
 const IDLE = { status: "idle", ready: false, value: undefined, error: undefined, refreshing: false };
 const LOADING = { ...IDLE, status: "loading" };
@@ -90,6 +98,11 @@ export class Engine {
   private readonly shown = new Map<string, any>();
   private readonly oldestThatCounts = new Map<string, number>();
   private nextId = 1;
+  /** How many times the state of each feature changed. */
+  private readonly stateChanges = new Map<string, number>();
+  private readonly views = new Map<string, View>();
+  private screen: Element[] = [];
+  private lastCall: Call | undefined;
 
   constructor(
     readonly app: App,
@@ -170,7 +183,9 @@ export class Engine {
     );
   }
 
-  private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State");
+  /** Kept, because a view with a long list otherwise makes thousands of them each time. */
+  private readonly readable = new WeakMap<object, any>();
+  private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State", this.readable);
   private readableData = (feature: Feature) => readOnly(this.data(feature), "Fetched data");
 
   private calls({ feature, definition }: Feature, call: Call): Record<string, (input?: any) => void> {
@@ -334,6 +349,7 @@ export class Engine {
       attempt(() => mustNotWait(changed(stateOf(feature), readOnly(value, "Fetched data"), context(feature)), `${name} changed`), `${name} changed: `),
     );
 
+    for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
     outcome.changes.push(...changes.describe(short));
     outcome.failedChecks = this.failedChecks();
     this.log.push(outcome);
@@ -428,25 +444,71 @@ export class Engine {
     );
   }
 
-  /** The screen, made only of foundations and plain text. `call` runs when someone uses it. */
+  /** Everything that a view of this feature can show. The values are other objects after each change. */
+  private shownBy({ feature, definition }: Feature): any[] {
+    const reads = Object.keys(definition.reads ?? {}).flatMap((read) => {
+      const name = `${feature}.${read}`;
+      const request = this.needed.get(name);
+      return [request, request && this.replies.get(`${name} ${request}`), this.shown.get(name)];
+    });
+    return [this.stateChanges.get(feature), ...reads];
+  }
+
+  private view(feature: Feature, call: Call): Element[] {
+    if (this.features.get(feature.feature) !== feature) throw new Error(`Add ${feature.feature} to the app's features list`);
+    const { definition } = feature;
+    const from = [feature, ...Object.values<Feature>(definition.uses ?? {})].flatMap((used) => this.shownBy(used));
+    const known = this.views.get(feature.feature);
+    if (known && known.from.every((value, index) => value === from[index])) return known.elements;
+    const elements = reuse(known?.elements ?? [], this.expand(definition.view(this.readableState(feature), this.calls(feature, call), this.readableData(feature), this.uses(feature, call))));
+    this.views.set(feature.feature, { from, elements });
+    return elements;
+  }
+
+  /** Runs components, and leaves foundations, plain text and features. */
+  private expand(node: Node): Element[] {
+    if (node === null || node === undefined || typeof node === "boolean" || node === "") return [];
+    if (Array.isArray(node)) return node.flatMap((item) => this.expand(item));
+    if (typeof node !== "object") return [{ type: "text", props: { value: String(node) } }];
+    const { type, props } = node;
+    if (type === "fragment") return this.expand(props.children);
+    if (type.feature) return [{ type, props: {} }];
+    if (type.foundation) return [{ type: type.foundation, props: { ...props, children: this.expand(props.children) } }];
+    if (typeof type === "function") return this.expand(type(props));
+    throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
+  }
+
+  /**
+   * The screen, made only of foundations and plain text. `call` runs when someone uses it. Only the views that show
+   * something that changed run again, and an element that is the same as last time is the same object.
+   */
   render(call: Call): Element[] {
-    const expand = (node: Node): Element[] => {
-      if (node === null || node === undefined || typeof node === "boolean" || node === "") return [];
-      if (Array.isArray(node)) return node.flatMap(expand);
-      if (typeof node !== "object") return [{ type: "text", props: { value: String(node) } }];
-      const { type, props } = node;
-      if (type === "fragment") return expand(props.children);
-      if (type.feature) {
-        if (this.features.get(type.feature) !== type) throw new Error(`Add ${type.feature} to the app's features list`);
-        return expand(type.definition.view(this.readableState(type), this.calls(type, call), this.readableData(type), this.uses(type, call)));
-      }
-      if (type.foundation) return [{ type: type.foundation, props: { ...props, children: expand(props.children) } }];
-      if (typeof type === "function") return expand(type(props));
-      throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
+    if (call !== this.lastCall) this.views.clear();
+    this.lastCall = call;
+    const placed = new Set<Feature>();
+    const fill = (elements: Element[]): Element[] => {
+      const filled = elements.flatMap((element) => {
+        const feature: Feature = element.type;
+        if (feature.feature) {
+          const view = this.view(feature, call);
+          // Each place needs its own elements, because the focus is on one of them.
+          const inside = fill(placed.has(feature) ? copy(view) : view);
+          placed.add(feature);
+          return inside;
+        }
+        const { children } = element.props;
+        if (!children) return element;
+        const inside = fill(children);
+        return inside === children ? element : { ...element, props: { ...element.props, children: inside } };
+      });
+      return filled.length === elements.length && filled.every((element, index) => element === elements[index]) ? elements : filled;
     };
-    return expand(this.app.view());
+    return (this.screen = reuse(this.screen, fill(this.expand(this.app.view()))));
   }
 }
+
+const copy = (elements: Element[]): Element[] =>
+  elements.map(({ type, props }) => ({ type, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
 
 /** Always gives the same numbers for the same seed, so that a replay does what the app did. */
 function randomFrom(seed: number): () => number {

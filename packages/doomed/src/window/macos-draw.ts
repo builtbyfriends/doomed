@@ -1,7 +1,8 @@
 // Draws and measures text and boxes with AppKit. Measuring works without a window.
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
+import { reaches } from "./changes";
 import { cstring, getClass, loadFramework, message, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Box, Shape, Size, TextLine } from ".";
+import type { Area, Box, Shape, Size, TextLine } from ".";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -115,11 +116,12 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip 
   graphics.CGContextRestoreGState(context);
 }
 
-/** Draws where AppKit is drawing now. That must measure from the top left. */
-export function drawShapes(shapes: Shape[]): void {
+/** Draws where AppKit is drawing now, or only what reaches into some areas. That must measure from the top left. */
+export function drawShapes(shapes: Shape[], areas?: Area[]): void {
   const context = get(get(getClass("NSGraphicsContext"), selector("currentContext")), selector("CGContext"));
   if (!context) return;
   for (const shape of shapes) {
+    if (areas && !areas.some((area) => reaches(shape, area))) continue;
     if ("text" in shape) drawText(context, shape);
     else drawBox(context, shape);
   }

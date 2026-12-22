@@ -1,0 +1,236 @@
+// A change must cost as little as what it changes: views, layout and pixels.
+import { expect, test } from "bun:test";
+import { app, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
+import { estimatedMetrics } from "../src/text";
+import { Engine } from "../src/ui/engine";
+import { controls } from "../src/ui/screen";
+import { Surface, type SurfaceState } from "../src/ui/surface";
+import type { InputEvent, Shape } from "../src/window";
+import { changedAreas } from "../src/window/changes";
+
+const WIDTH = 500;
+const HEIGHT = 400;
+
+let views: string[] = [];
+
+const Search = feature("search", {
+  state: { query: text() },
+  actions: { type: { input: { query: text() }, run: (s, { query }) => { s.query = query; } } },
+  view: (s, a) => {
+    views.push("search");
+    return <Input label="Search" value={s.query} onChange={(query) => a.type({ query })} />;
+  },
+});
+
+const Rows = feature("rows", {
+  state: { rows: list(record({ id: number(), name: text(), count: number() })), next: number(), size: choice(["s", "m"]), wide: flag() },
+  actions: {
+    fill: { input: { count: number() }, run: (s, { count }) => { for (let i = 0; i < count; i++) s.rows.push({ id: s.next++, name: `Row ${s.next}`, count: 0 }); } },
+    first: { run: (s) => { s.rows.unshift({ id: s.next++, name: `Row ${s.next}`, count: 0 }); } },
+    remove: { input: { id: number() }, run: (s, { id }) => { s.rows = s.rows.filter((row) => row.id !== id); } },
+    add: { input: { id: number() }, run: (s, { id }) => { s.rows.find((row) => row.id === id)!.count++; } },
+    size: { input: { size: text() }, run: (s, { size }) => { s.size = size as typeof s.size; } },
+    widen: { run: (s) => { s.wide = !s.wide; } },
+  },
+  view: (s, a) => {
+    views.push("rows");
+    return (
+      <Stack gap={s.wide ? "lg" : "sm"}>
+        <Choice label="Size" value={s.size} options={["s", "m"]} onChange={(size) => a.size({ size })} />
+        <Stack direction="row"><Press label="First" onPress={() => a.first()} /><Press label="Widen" selected={s.wide} onPress={() => a.widen()} /></Stack>
+        {s.rows.map((row) => (
+          <Stack direction="row">
+            <Text>{row.name}</Text>
+            <Press label={`Add ${row.count}`} onPress={() => a.add({ id: row.id })} />
+            <Press label="Remove" disabled={row.count > 2} onPress={() => a.remove({ id: row.id })} />
+          </Stack>
+        ))}
+      </Stack>
+    );
+  },
+});
+
+/** Shows another feature inside its own view. */
+const Around = feature("around", {
+  state: { presses: number() },
+  actions: { press: { run: (s) => { s.presses++; } } },
+  view: (s, a) => {
+    views.push("around");
+    return <Box><Press label={`Around ${s.presses}`} onPress={() => a.press()} /><Search /></Box>;
+  },
+});
+
+const definition = app({ title: "Rows", features: [Search, Rows, Around], view: () => <Stack><Around /><Rows /></Stack> });
+
+function open(rows: number) {
+  const engine = new Engine(definition);
+  let asked: unknown[] | undefined;
+  const act = (name: string, input: any) => void (asked ? asked.push([name, input]) : engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 }));
+  act("rows.fill", { count: rows });
+  let measured = 0;
+  let shapes: Shape[] = [];
+  let draws = 0;
+  const surface = new Surface({
+    metrics: { width: (...args) => (measured++, estimatedMetrics.width(...args)), height: estimatedMetrics.height },
+    width: WIDTH,
+    height: HEIGHT,
+    render: () => engine.render(act),
+    draw: (drawn) => {
+      shapes = drawn;
+      draws++;
+    },
+    copy() {},
+  });
+  surface.draw();
+  return {
+    engine,
+    surface,
+    act,
+    get shapes() {
+      return shapes;
+    },
+    /** Which action each button asks for, without running it. */
+    get asks() {
+      asked = [];
+      try {
+        for (const { props } of controls(engine.render(act))) props.onPress?.();
+        return asked;
+      } finally {
+        asked = undefined;
+      }
+    },
+    /** What one thing that happens costs. */
+    cost(body: () => void) {
+      const before = shapes;
+      views = [];
+      measured = draws = 0;
+      body();
+      surface.draw();
+      return { views, measured, draws, areas: changedAreas(before, shapes, { width: WIDTH, height: HEIGHT }) };
+    },
+  };
+}
+const key = (name: string): InputEvent => ({ type: "key", key: name, text: name.length === 1 ? name : "", shift: false, option: false, command: false });
+
+test("only the view of the feature that changed runs again", () => {
+  const screen = open(5);
+  expect(screen.cost(() => screen.act("search.type", { query: "a" })).views).toEqual(["search"]);
+  expect(screen.cost(() => screen.act("around.press", {})).views).toEqual(["around"]);
+  expect(screen.cost(() => screen.act("rows.first", {})).views).toEqual(["rows"]);
+});
+
+test("scrolling and moving the focus run no view and measure almost no text", () => {
+  const screen = open(200);
+  for (const event of [{ type: "scroll", by: 300 }, key("Tab"), key("Tab")] as InputEvent[]) {
+    const { views, measured } = screen.cost(() => screen.surface.handle(event));
+    expect(views).toEqual([]);
+    expect(measured).toBeLessThan(10);
+  }
+});
+
+test("a change to one row of many only lays out that row again", () => {
+  const screen = open(1_000);
+  expect(screen.cost(() => screen.act("rows.add", { id: 500 })).measured).toBeLessThan(20);
+  expect(screen.cost(() => screen.act("rows.first", {})).measured).toBeLessThan(20);
+  expect(screen.cost(() => screen.act("rows.remove", { id: 500 })).measured).toBeLessThan(20);
+});
+
+test("a key only redraws the input that it changes", () => {
+  const screen = open(20);
+  screen.cost(() => screen.surface.handle(key("Tab")));
+  screen.cost(() => screen.surface.handle(key("Tab")));
+  const { areas } = screen.cost(() => screen.surface.handle(key("a")));
+  expect(screen.engine.state.search.query).toBe("a");
+  expect(areas).toHaveLength(1);
+  expect(areas[0]!.width * areas[0]!.height).toBeLessThan(250 * 45);
+});
+
+test("a change that doesn't show isn't drawn", () => {
+  const screen = open(200);
+  expect(screen.cost(() => screen.act("rows.add", { id: 199 })).draws).toBe(0);
+});
+
+/** Always the same numbers. */
+function numbers(seed: number) {
+  return (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+}
+
+test("after any changes, the screen and what each control does are the same as when made from nothing", () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const random = numbers(seed * 7919);
+    const screen = open(random(15));
+    for (let step = 0; step < 40; step++) {
+      const rows: { id: number }[] = screen.engine.state.rows.rows;
+      const events: InputEvent[] = [];
+      const at = { x: random(WIDTH), y: random(HEIGHT) };
+      switch (random(5)) {
+        case 0:
+          events.push({ type: "scroll", by: random(400) - 200 });
+          break;
+        case 1:
+          events.push(key(["Tab", "a", "Enter", "ArrowRight", "Backspace"][random(5)]!));
+          break;
+        case 2:
+          events.push({ type: "resize", width: 300 + random(3) * 100, height: 200 + random(3) * 100 });
+          break;
+        case 3:
+          // Several at once, so that other rows end up where these were.
+          for (const { id } of rows.filter(() => random(3) === 0)) screen.act("rows.remove", { id });
+          if (random(2) === 0) screen.act("rows.fill", { count: random(6) });
+          break;
+        default:
+          events.push({ type: "down", ...at, clicks: 1, shift: false }, { type: "up", ...at });
+      }
+      for (const event of events) screen.surface.handle(event);
+      screen.surface.draw();
+
+      const engine = new Engine(definition, screen.engine.snapshot());
+      let shapes: Shape[] = [];
+      const state = structuredClone(screen.surface.state) as SurfaceState;
+      const { width, height } = screen.surface.size;
+      new Surface({ metrics: estimatedMetrics, width, height, state, render: () => engine.render(() => {}), draw: (drawn) => void (shapes = drawn), copy() {} }).draw();
+      expect(screen.shapes).toEqual(shapes);
+      const asks: unknown[] = [];
+      for (const { props } of controls(new Engine(definition, screen.engine.snapshot()).render((name, input) => asks.push([name, input])))) props.onPress?.();
+      expect(screen.asks).toEqual(asks);
+    }
+  }
+});
+
+test("painting only the changed areas gives the same picture as painting everything", () => {
+  const size = { width: 60, height: 40 };
+  const paint = (pixels: number[], shapes: Shape[], inside: (x: number, y: number) => boolean) => {
+    for (let y = 0; y < size.height; y++) {
+      for (let x = 0; x < size.width; x++) {
+        if (!inside(x, y)) continue;
+        const top = shapes.findLast((shape) => x >= shape.x && y >= shape.y && x < shape.x + shape.width! && y < shape.y + shape.height!);
+        pixels[y * size.width + x] = top?.color ?? 0;
+      }
+    }
+    return pixels;
+  };
+  const random = numbers(42);
+  const shape = (): Shape => ({ x: random(60) - 5, y: random(40) - 5, width: 1 + random(25), height: 1 + random(15), color: 1 + random(9) });
+  let before = Array.from({ length: 8 }, shape);
+  let small = 0;
+  for (let round = 0; round < 500; round++) {
+    const after = [...before];
+    for (let change = random(3); change >= 0; change--) {
+      if (after.length < 4) after.push(shape());
+      const at = random(after.length);
+      if (random(3) === 0) after.splice(at, 1);
+      else if (random(2) === 0) after.splice(at, 0, shape());
+      else if (random(4) === 0) after.push(after.shift()!);
+      else after[at] = shape();
+    }
+    const areas = changedAreas(before, after, size);
+    const pixels = paint(paint([], before, () => true), after, (x, y) => areas.some((area) => x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height));
+    expect(pixels).toEqual(paint([], after, () => true));
+    if (areas.reduce((sum, { width, height }) => sum + width * height, 0) < (60 * 40) / 2) small++;
+    before = after.slice(0, 12);
+  }
+  expect(small).toBeGreaterThan(200);
+});

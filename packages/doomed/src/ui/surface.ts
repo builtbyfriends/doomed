@@ -1,14 +1,21 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { TextMetrics } from "../text";
-import type { InputEvent, Shape } from "../window";
+import type { InputEvent, Shape, Size } from "../window";
 import type { Element } from "./feature";
-import { Layout, type Attention, type Target } from "./layout";
-import { controls, optionsOf } from "./screen";
+import { Layout, type Attention, type Block, type Target } from "./layout";
+import { findControl, optionsOf } from "./screen";
 import { page, textSize } from "./tokens";
+
+/** Finds a control again after a change or an update: the `nth` one of its type with its label. */
+interface Name {
+  type: string;
+  label: string;
+  nth: number;
+}
 
 /** What an update keeps, so that someone can go on typing. */
 export interface SurfaceState {
-  attention: Attention;
+  attention: Pick<Attention, "ring" | "anchor" | "caret"> & { focused?: Name };
   scroll: number;
 }
 
@@ -39,14 +46,21 @@ export class Surface {
   private height: number;
   /** The height of the whole screen, also the part that doesn't fit in the window. */
   contentHeight = 0;
-  private targets: Target[] = [];
+  private elements: Element[] = [];
+  private block: Block | undefined;
+  /** The elements that `block` is made of. */
+  private laidOut: Element[] | undefined;
+  private shown: Shape[] | undefined;
+  private names: { focused?: Name; pressed?: Name };
   private stale = true;
   private drawing = false;
-  /** The input whose text the mouse is selecting. */
-  private selecting: string | undefined;
+  /** The mouse is selecting text in the input that has the focus. */
+  private selecting = false;
 
   constructor(private readonly options: SurfaceOptions) {
-    this.attention = { anchor: 0, caret: 0, ...options.state?.attention, pressed: undefined };
+    const { focused, ...attention } = options.state?.attention ?? { anchor: 0, caret: 0 };
+    this.attention = attention;
+    this.names = { focused };
     this.scroll = options.state?.scroll ?? 0;
     this.width = options.width;
     this.height = options.height;
@@ -54,7 +68,12 @@ export class Surface {
   }
 
   get state(): SurfaceState {
-    return { attention: { ...this.attention }, scroll: this.scroll };
+    const { ring, anchor, caret } = this.attention;
+    return { attention: { ring, anchor, caret, focused: this.names.focused }, scroll: this.scroll };
+  }
+
+  get size(): Size {
+    return { width: this.width, height: this.height };
   }
 
   /** Draws soon. Several changes in a row are drawn once. */
@@ -70,40 +89,47 @@ export class Surface {
 
   draw(): void {
     const elements = this.options.render();
-    this.keepAttention(elements);
+    if (elements !== this.elements) {
+      this.elements = elements;
+      this.keepAttention();
+    }
     const width = this.width - 2 * page;
-    const { shapes, targets, height } = this.layout.screen(elements, width);
-    this.contentHeight = height + 2 * page;
+    if (this.block?.width !== width || this.laidOut !== elements) this.block = this.layout.screen(elements, width);
+    this.laidOut = elements;
+    this.contentHeight = this.block.height + 2 * page;
     this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.height));
-    const [x, y] = [page, page - this.scroll];
-    const shift = <T extends { x: number; y: number }>(item: T): T => ({ ...item, x: item.x + x, y: item.y + y });
-    this.targets = targets.map((target) => ({ ...shift(target), textX: target.textX === undefined ? undefined : target.textX + x }));
     this.stale = false;
-    this.options.draw(
-      shapes
-        .map((shape) => ("text" in shape && shape.clip ? { ...shift(shape), clip: shift(shape.clip) } : shift(shape)))
-        // What is outside the window doesn't have to go to the other process.
-        .filter((shape) => shape.y < this.height && shape.y + ("text" in shape ? shape.size * 2 : shape.height) > 0),
-    );
+    // What is outside the window doesn't have to go to the other process, and neither does the same picture again.
+    const shapes = this.layout.draw(this.block, page, page - this.scroll, this.height);
+    if (this.shown && Bun.deepEquals(shapes, this.shown)) return;
+    this.shown = shapes;
+    this.options.draw(shapes);
   }
 
   /** The app can change or remove what someone was using. */
-  private keepAttention(elements: Element[]): void {
-    const { focused } = this.attention;
-    if (focused === undefined) return;
-    const counts = new Map<string, number>();
-    const element = controls(elements).find(({ type, props }) => {
-      const name = `${type} ${props.label}`;
-      const count = counts.get(name) ?? 0;
-      counts.set(name, count + 1);
-      return `${name} ${count}` === focused;
-    });
-    if (!element) this.attention.focused = undefined;
+  private keepAttention(): void {
+    const { focused, pressed } = this.names;
+    this.attention.pressed = this.find(pressed);
+    const element = (this.attention.focused = this.find(focused));
+    if (!element) this.names.focused = undefined;
     else if (element.type === "Input") {
       const { length } = element.props.value;
       this.attention.caret = Math.min(this.attention.caret, length);
       this.attention.anchor = Math.min(this.attention.anchor, length);
     }
+  }
+
+  private find(name: Name | undefined): Element | undefined {
+    if (!name) return undefined;
+    let nth = 0;
+    return findControl(this.elements, ({ type, props }) => type === name.type && props.label === name.label && nth++ === name.nth);
+  }
+
+  private nameOf(element: Element): Name {
+    const { type, props } = element;
+    let nth = 0;
+    findControl(this.elements, (other) => other === element || (other.type === type && other.props.label === props.label && nth++ < 0));
+    return { type, label: props.label, nth };
   }
 
   handle(event: InputEvent): void {
@@ -137,17 +163,27 @@ export class Surface {
   }
 
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
-    return this.targets.find((target) => x >= target.x && x < target.x + target.width && y >= target.y && y < target.y + target.height);
+    const near = (top: number, height: number) => y >= top && y < top + height;
+    return this.layout
+      .targets(this.block!, page, page - this.scroll, near)
+      .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
-  private get focusedTarget(): Target | undefined {
-    const target = this.targets.find(({ id }) => id === this.attention.focused);
-    return target?.element.props.disabled ? undefined : target;
+  /** The control with the focus, unless it can't be used. */
+  private get focused(): Element | undefined {
+    const { focused } = this.attention;
+    return focused?.props.disabled ? undefined : focused;
   }
 
-  private focus(target: Target | undefined, ring: boolean): void {
-    this.attention.focused = target?.id;
+  private focus(element: Element | undefined, ring: boolean): void {
+    this.attention.focused = element;
+    this.names.focused = element && this.nameOf(element);
     this.attention.ring = ring;
+  }
+
+  private press(element: Element | undefined): void {
+    this.attention.pressed = element;
+    this.names.pressed = element && this.nameOf(element);
   }
 
   private down(event: Extract<InputEvent, { type: "down" }>): void {
@@ -156,35 +192,42 @@ export class Surface {
       this.focus(undefined, false);
       return;
     }
-    const wasFocused = this.attention.focused === target.id;
-    this.focus(target, false);
-    if (target.element.type !== "Input") {
-      this.attention.pressed = target.id;
+    const { element } = target;
+    // Before the focus changes, because the text can move when it does.
+    const index = element.type === "Input" ? this.indexAt(target, event.x) : 0;
+    const wasFocused = this.attention.focused === element;
+    this.focus(element, false);
+    if (element.type !== "Input") {
+      this.press(element);
       return;
     }
-    const text: string = target.element.props.value;
-    const index = this.indexAt(target, event.x);
-    this.selecting = target.id;
+    const text: string = element.props.value;
+    this.selecting = true;
     if (event.clicks === 2) this.select(wordBefore(text, after(text, index)), wordAfter(text, index));
     else if (event.clicks > 2) this.select(0, text.length);
     else this.select(event.shift && wasFocused ? this.attention.anchor : index, index);
   }
 
   private dragTo(x: number): void {
-    const target = this.selecting === undefined ? undefined : this.focusedTarget;
-    if (target?.id === this.selecting && target) this.attention.caret = this.indexAt(target, x);
+    if (!this.selecting || this.focused?.type !== "Input") return;
+    const target = this.allTargets().find(({ element }) => element === this.focused);
+    if (target) this.attention.caret = this.indexAt(target, x);
   }
 
   private up(event: Extract<InputEvent, { type: "up" }>): void {
     const { pressed } = this.attention;
-    this.attention.pressed = undefined;
-    this.selecting = undefined;
+    this.press(undefined);
+    this.selecting = false;
     const target = this.targetAt(event);
     // Moving away before letting go is how a person changes their mind.
-    if (target && target.id === pressed) this.use(target);
+    if (target && target.element === pressed) this.use(target);
   }
 
-  private use({ element: { type, props }, option }: Target): void {
+  private allTargets(): Target[] {
+    return this.layout.targets(this.block!, page, page - this.scroll);
+  }
+
+  private use({ element: { type, props }, option }: Pick<Target, "element" | "option">): void {
     if (props.disabled) return;
     if (type === "Press") props.onPress();
     if (type === "Choice" && option !== props.value) props.onChange(option);
@@ -204,13 +247,13 @@ export class Surface {
 
   private key(event: Extract<InputEvent, { type: "key" }>): void {
     if (event.key === "Tab") return this.focusNext(event.shift ? -1 : 1);
-    const target = this.focusedTarget;
-    if (!target) return;
-    const { type, props } = target.element;
+    const element = this.focused;
+    if (!element) return;
+    const { type, props } = element;
     if (type === "Input") return this.edit(event, props);
-    if (type === "Press" && (event.key === "Enter" || event.key === " ")) return this.use(target);
+    if (type === "Press" && (event.key === "Enter" || event.key === " ")) return this.use({ element });
     if (type === "Choice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-      const values = optionsOf(target.element).map(({ value }) => value);
+      const values = optionsOf(element).map(({ value }) => value);
       const next = values[values.indexOf(props.value) + (event.key === "ArrowLeft" ? -1 : 1)];
       if (next !== undefined) props.onChange(next);
     }
@@ -218,11 +261,11 @@ export class Surface {
 
   private focusNext(step: 1 | -1): void {
     // A `Choice` has several targets, but is one stop.
-    const stops = this.targets.filter(({ id, element }, index) => !element.props.disabled && this.targets.findIndex((other) => other.id === id) === index);
-    const current = stops.findIndex(({ id }) => id === this.attention.focused);
+    const stops = this.allTargets().filter(({ element }, index, all) => !element.props.disabled && all[index - 1]?.element !== element);
+    const current = stops.findIndex(({ element }) => element === this.attention.focused);
     const next = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
     if (!next) return;
-    this.focus(next, true);
+    this.focus(next.element, true);
     if (next.element.type === "Input") this.select(0, next.element.props.value.length);
     if (next.y < 0) this.scroll += next.y - page;
     if (next.y + next.height > this.height) this.scroll += next.y + next.height - this.height + page;
@@ -271,9 +314,8 @@ export class Surface {
 
   /** Replaces the selected text. The app decides what the input then has. */
   private insert(added: string): void {
-    const target = this.focusedTarget;
-    if (target?.element.type !== "Input") return;
-    const { value, onChange } = target.element.props;
+    if (this.focused?.type !== "Input") return;
+    const { value, onChange } = this.focused.props;
     const from = Math.min(this.attention.anchor, this.attention.caret);
     const to = Math.max(this.attention.anchor, this.attention.caret);
     if (from === to && !added) return;
