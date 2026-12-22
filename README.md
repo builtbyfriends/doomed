@@ -2,7 +2,7 @@
 
 A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
 
-It needs Bun 1.5 or later (`bun upgrade`), and is tested on macOS and on Linux with X11. The window code also supports Windows, but updates haven't been tried there.
+It needs Bun 1.5 or later (`bun upgrade`). Updates are tested on Linux with X11. They are written for macOS and Windows too, but haven't been tried there yet.
 
 ## Making an app
 
