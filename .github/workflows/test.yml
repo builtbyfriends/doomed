@@ -1,0 +1,29 @@
+name: Test
+
+on: pull_request
+
+concurrency:
+  group: test-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      # Linux runners have no display, so the window opens on a virtual one.
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum bun test
+      - if: runner.os != 'Linux'
+        run: bun test

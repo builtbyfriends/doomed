@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "bun src/main.ts",
     "build": "bun compile src/main.ts --outfile dist/square",
-    "start": "bun run build && ./dist/square"
+    "start": "bun run build && ./dist/square",
+    "test": "bun test"
   },
   "engines": { "bun": ">=1.5.0" }
 }
