@@ -2,6 +2,9 @@
 // can be called without native code of our own.
 import { dlopen, JSCallback, type FFIFunction, type Pointer } from "bun:ffi";
 
+/** Short strings and some numbers are stored in the pointer itself, which makes it too large for a number. */
+export type ObjectPointer = Pointer | bigint;
+
 const LIBOBJC = "/usr/lib/libobjc.A.dylib";
 
 const { symbols: runtime } = dlopen(LIBOBJC, {
@@ -23,15 +26,15 @@ export function loadFramework(name: string, anyFunction: string): void {
   });
 }
 
-export function getClass(name: string): Pointer {
+export function getClass(name: string): ObjectPointer {
   const found = runtime.objc_getClass(cstring(name));
   if (!found) throw new Error(`Objective-C class not found: ${name}`);
   return found;
 }
 
-const selectors = new Map<string, Pointer>();
+const selectors = new Map<string, ObjectPointer>();
 
-export function selector(name: string): Pointer {
+export function selector(name: string): ObjectPointer {
   let found = selectors.get(name);
   if (!found) {
     found = runtime.sel_registerName(cstring(name))!;
@@ -73,7 +76,7 @@ const TYPE_CODES = { void: "v", bool: "B", u64: "Q" };
 const callbacks: JSCallback[] = [];
 
 /** Defines a class whose methods are JavaScript functions. Arguments are not passed on. */
-export function defineClass(name: string, superclass: string, methods: Record<string, Method>): Pointer {
+export function defineClass(name: string, superclass: string, methods: Record<string, Method>): ObjectPointer {
   const defined = runtime.objc_allocateClassPair(getClass(superclass), cstring(name), 0);
   if (!defined) throw new Error(`Objective-C class already exists: ${name}`);
   for (const [methodName, { returns, call }] of Object.entries(methods)) {

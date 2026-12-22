@@ -1,15 +1,32 @@
+/// <reference types="bun" />
 // What an app imports from the framework.
-import type { AppWindow } from "./window";
+import type { HttpRequest, Reply } from "./requests";
+import type { AppWindow, InputEvent } from "./window";
 
-export type { Rectangle } from "./window";
+export { choice, flag, list, map, number, optional, record, text } from "./ui/fields";
+export { app, Choice, feature, Input, Press, Stack, Surface, Text } from "./ui/feature";
+export type { App, Data, Element, Feature, Node } from "./ui/feature";
+export type { Field, Infer } from "./ui/fields";
+export type { InputEvent, Shape } from "./window";
 
+/** What an entry module without features works with. */
 export interface AppContext {
-  window: Pick<AppWindow, "draw" | "setTitle">;
+  window: Pick<AppWindow, "draw" | "setTitle" | "copy"> & {
+    /** The size when this version starts. After that, `resize` events have it. */
+    width: number;
+    height: number;
+    onEvent(handler: (event: InputEvent) => void): void;
+  };
+  requests: {
+    /** The process with the window sends it, so an update doesn't lose the reply. */
+    send(id: number, request: HttpRequest): void;
+    onReply(handler: (id: number, reply: Reply) => void): void;
+  };
   /** Carried from each version to the next. It can hold anything that `structuredClone` can copy. */
   state: Record<string, unknown>;
 }
 
-/** What the app's entry module exports. */
+/** What the app's entry module exports, if its default export isn't an `app`. */
 export interface AppVersion {
   /** Starts this version. The function it returns runs before an update takes over. */
   start(context: AppContext): (() => void) | void;
@@ -22,8 +39,10 @@ export interface DoomedConfig {
   name: string;
   /** The version that the operating system shows. Updates have their own. */
   version: string;
-  /** The module that updates replace. It exports a `start` function, described by `AppVersion`. */
+  /** The module that updates replace. Its default export is an `app`. */
   entry: string;
+  /** Where the app's reads and writes go, such as "https://api.example.com". */
+  server?: string;
   window: {
     width: number;
     height: number;

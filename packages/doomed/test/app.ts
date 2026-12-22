@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktop, type DesktopWindow } from "./desktop";
+import type { InputEvent } from "../src";
+import type { Recording } from "../src/ui/recording";
 import type { TestProject } from "./project";
 import { waitFor } from "./wait";
 
@@ -41,10 +43,17 @@ export class Computer {
     return waitFor(`the app's code to report "${name}"`, async () => ((await file.exists()) && (await file.text())) || undefined);
   }
 
+  /** What the app that runs now wrote down. */
+  async recording(app: string): Promise<Recording> {
+    const directory = process.platform === "darwin" ? join(this.home, "Library", "Application Support") : this.home;
+    const [first, ...entries] = (await Bun.file(join(directory, app, "recording.jsonl")).text()).trimEnd().split("\n").map((line) => JSON.parse(line));
+    return { from: first.from, entries };
+  }
+
   async launch(project: TestProject): Promise<RunningApp> {
     const child = Bun.spawn([project.executable], {
       env: { ...process.env, ...this.environment },
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["pipe", "ignore", "pipe"],
     });
     try {
       const window = await waitFor("the window to open", async () => {
@@ -68,8 +77,22 @@ export class RunningApp {
   constructor(
     readonly pid: number,
     readonly window: DesktopWindow,
-    private readonly process?: Bun.Subprocess,
+    private readonly process?: Bun.Subprocess<"pipe", "ignore", "pipe">,
   ) {}
+
+  /** Puts clicks and keys in the window's own queue, because a hidden window can't get them from the mouse and keyboard. */
+  async post(...events: InputEvent[]): Promise<void> {
+    for (const event of events) this.process!.stdin.write(`${JSON.stringify(event)}\n`);
+    await this.process!.stdin.flush();
+  }
+
+  async click(x: number, y: number): Promise<void> {
+    await this.post({ type: "down", x, y, clicks: 1, shift: false }, { type: "up", x, y });
+  }
+
+  async type(text: string): Promise<void> {
+    await this.post(...[...text].map((key): InputEvent => ({ type: "key", key, text: key, shift: false, option: false, command: false })));
+  }
 
   /** Waits for a pixel in the middle of the window, or elsewhere, to have this color. */
   async waitForColor(expected: number, x = 320, y = 240): Promise<void> {

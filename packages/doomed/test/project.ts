@@ -19,6 +19,13 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+export interface TestProjectOptions {
+  command?: "build" | "dmg";
+  entry?: string;
+  /** Where the app's requests go. */
+  server?: string;
+}
+
 export class TestProject {
   private server: Bun.Subprocess | undefined;
   private readonly copies: string[] = [];
@@ -27,23 +34,26 @@ export class TestProject {
     readonly directory: string,
     /** What the app is built to connect to. It passes everything on to the real server. */
     readonly network: UpdateProxy,
+    private readonly entry = "src/app.ts",
   ) {}
 
   /** Makes the app, starts its update server, and builds it with this code as its first version. */
-  static async create(code: string, command: "build" | "dmg" = "build"): Promise<TestProject> {
+  static async create(code: string, { command = "build", entry = "src/app.ts", server }: TestProjectOptions = {}): Promise<TestProject> {
     const directory = await mkdtemp(join(tmpdir(), "doomed-"));
-    const project = new TestProject(directory, new UpdateProxy(await freePort()));
+    const project = new TestProject(directory, new UpdateProxy(await freePort()), entry);
     await Bun.write(
       join(directory, "doomed.config.ts"),
       `export default ${JSON.stringify({
         id: "dev.doomed.sample",
         name: APP_NAME,
         version: "1.0.0",
-        entry: "src/app.ts",
+        entry,
+        server,
         window: { width: 640, height: 480, background: 0x14141a },
         updates: { server: project.network.url },
       })};`,
     );
+    await Bun.write(join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "doomed" } }));
     // What "bun install" does for an app that depends on the framework.
     await mkdir(join(directory, "node_modules"));
     await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "doomed"), "junction");
@@ -54,7 +64,7 @@ export class TestProject {
   }
 
   private write(code: string): Promise<number> {
-    return Bun.write(join(this.directory, "src", "app.ts"), code);
+    return Bun.write(join(this.directory, this.entry), code);
   }
 
   private async run(...command: string[]): Promise<void> {
@@ -97,7 +107,7 @@ export class TestProject {
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     await Bun.write(join(directory, "keys", "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
     await Bun.write(join(directory, "keys", "update-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
-    return new TestProject(directory, this.network);
+    return new TestProject(directory, this.network, this.entry);
   }
 
   built(file: string): string {

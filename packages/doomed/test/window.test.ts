@@ -1,0 +1,139 @@
+// An app made of features, in its real window: clicks, typing, requests, and an update in the middle of them.
+import { expect, test } from "bun:test";
+import { Computer } from "./app";
+import { TestProject } from "./project";
+import { waitFor } from "./wait";
+
+const TIMEOUT_MS = 60_000;
+const APP = "dev.doomed.sample";
+
+const SURFACE = 0xffffff;
+const ACCENT_SURFACE = 0xe9effd;
+const TEXT_SELECTED = 0x2f5fd0;
+
+// Where things are, from the sizes in `tokens.ts`.
+const BUTTON = [100, 40] as const;
+const INPUT = [100, 85] as const;
+/** The right end of the button and of the box below the input, where there is no text. */
+const BUTTON_END = [600, 42] as const;
+const BOX_END = [600, 139] as const;
+
+/** `Save` sends the name. The box has another color once the reply is there. */
+const form = ({ label = "Save", selected = false } = {}) => `
+  import { app, feature, flag, Input, Press, Stack, Surface, Text, text } from "doomed";
+  const Form = feature("form", {
+    state: { name: text(), saved: flag() },
+    writes: {
+      save: { input: { name: text() }, request: ({ name }) => ({ post: "/save", body: { name } }), done: (s) => { s.saved = true; } },
+    },
+    actions: {
+      name: { input: { name: text() }, run: (s, { name }) => { s.name = name; } },
+      save: { run: (s, _, { writes }) => writes.save({ name: s.name }) },
+    },
+    view: (s, a) => (
+      <Stack>
+        <Press label="${label}" selected={${selected}} onPress={() => a.save()} />
+        <Input label="Name" value={s.name} onChange={(name) => a.name({ name })} />
+        <Surface color={s.saved ? "accent" : "surface"}><Text>{s.name || "Nobody"}</Text></Surface>
+      </Stack>
+    ),
+  });
+  export default app({ title: "Form", features: [Form], view: () => <Form /> });
+`;
+
+/** A server that replies when the test says so. */
+function slowServer() {
+  const requests: { path: string; body: any }[] = [];
+  const gate = Promise.withResolvers<void>();
+  const server = Bun.serve({
+    port: 0,
+    hostname: "localhost",
+    async fetch(request) {
+      requests.push({ path: new URL(request.url).pathname, body: await request.json() });
+      await gate.promise;
+      return Response.json(null);
+    },
+  });
+  return { requests, reply: gate.resolve, url: server.url.origin, [Symbol.asyncDispose]: () => server.stop(true) };
+}
+
+test("typing, clicks and requests continue through an update", async () => {
+  await using server = slowServer();
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: server.url });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  const typed = async () => (await computer.recording(APP)).entries.findLast((entry) => entry.type === "action" && entry.name === "form.name");
+  const waitForName = (name: string) =>
+    waitFor(`the name to be ${name}`, async () => {
+      const entry = await typed();
+      return (entry?.type === "action" && entry.input.name === name) || undefined;
+    });
+
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await app.withoutRestart(async () => {
+    await app.click(...INPUT);
+    await app.type("Ann");
+    await waitForName("Ann");
+    await app.click(...BUTTON);
+    await waitFor("the request", () => server.requests[0]);
+    await app.click(...INPUT);
+
+    await project.publish(form({ label: "Save now", selected: true }));
+    await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
+    await app.waitForColor(SURFACE, ...BOX_END);
+    // Without another click, because the update kept the caret where it was.
+    await app.type("a");
+    await waitForName("Anna");
+
+    server.reply();
+    await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
+  });
+  expect(server.requests).toEqual([{ path: "/save", body: { name: "Ann" } }]);
+  const { from, entries } = await computer.recording(APP);
+  expect(from?.state.form).toEqual({ name: "Ann", saved: false });
+  expect(entries.map(({ type }) => type)).toEqual(["action", "reply"]);
+}, TIMEOUT_MS);
+
+test("keys that are typed while an update takes over aren't lost", async () => {
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: "http://localhost:1" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await app.click(...INPUT);
+  let expected = "";
+  let updated = false;
+  const publishing = project.publish(form({ selected: true })).then(() => app.waitForColor(TEXT_SELECTED, ...BUTTON_END)).then(() => (updated = true));
+  while (!updated) {
+    const key = "abcdefgh"[expected.length % 8]!;
+    expected += key;
+    await app.type(key);
+    await Bun.sleep(4);
+  }
+  await publishing;
+  await waitFor("all of the keys", async () => {
+    const last = (await computer.recording(APP)).entries.at(-1);
+    return (last?.type === "action" && last.input.name === expected) || undefined;
+  });
+}, TIMEOUT_MS);
+
+test("an update whose view fails is undone, and nothing is lost", async () => {
+  await using server = slowServer();
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: server.url });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await app.click(...INPUT);
+  await app.type("Ann");
+  await app.click(...BUTTON);
+  await waitFor("the request", () => server.requests[0]);
+  await project.publish(form({ selected: true }).replace('s.name || "Nobody"', "(s as any).missing.length"));
+  // Only the broken version could take over, so a second recording that starts from the same state is the old version again.
+  await waitFor("the version before it", async () => {
+    const { from } = await computer.recording(APP);
+    return from?.state.form.name === "Ann" || undefined;
+  });
+  await app.waitForColor(SURFACE, ...BUTTON_END);
+  server.reply();
+  await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
+  expect(server.requests).toHaveLength(1);
+}, TIMEOUT_MS);

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { startUpdateServer } from "../src/server";
+import { AGENT_USAGE, agentCommands, runAgentCommand } from "./agent";
 import { build, start } from "./build";
 import { buildDmg } from "./dmg";
 import { readPublicKey } from "./keys";
@@ -14,12 +15,26 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
   dmg       Package the app for macOS as a disk image
   publish   Push what changed in the app's code to every installed app
   server    Run the update server
-              --port 4000  --host localhost  --directory dist/server`;
+              --port 4000  --host localhost  --directory dist/server
+
+For agents, without a window or a real server:
+
+${AGENT_USAGE}`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { port: { type: "string" }, host: { type: "string" }, directory: { type: "string" } },
+  options: {
+    port: { type: "string" },
+    host: { type: "string" },
+    directory: { type: "string" },
+    at: { type: "string" },
+    nth: { type: "string" },
+    last: { type: "string" },
+    runs: { type: "string" },
+  },
 });
+const [name = "", ...args] = positionals;
+const numberOf = (text: string | undefined) => (text === undefined ? undefined : Number(text));
 
 async function serve(project: Project): Promise<void> {
   const { url } = await startUpdateServer({
@@ -40,13 +55,19 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
   server: serve,
 };
 
-const command = commands[positionals[0] ?? ""];
-if (!command) {
+const isAgentCommand = Object.hasOwn(agentCommands, name);
+if (!isAgentCommand && !Object.hasOwn(commands, name)) {
   console.error(USAGE);
   process.exit(1);
 }
 try {
-  await command(await loadProject("."));
+  const project = await loadProject(".");
+  if (isAgentCommand) {
+    const { at, nth, last, runs } = values;
+    const options = { at: numberOf(at), nth: numberOf(nth), last: numberOf(last), runs: numberOf(runs) };
+    process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
+  }
+  await commands[name]!(project);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);

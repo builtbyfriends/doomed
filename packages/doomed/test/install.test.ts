@@ -16,7 +16,7 @@ const square = (color: number) => `
 `;
 
 test.if(process.platform === "darwin")("an app installed from the .dmg updates while it runs, without changing the .app", async () => {
-  await using project = await TestProject.create(square(ORANGE), "dmg");
+  await using project = await TestProject.create(square(ORANGE), { command: "dmg" });
   await using computer = await Computer.create();
 
   // Installs as a user does, but into a temporary folder instead of /Applications.

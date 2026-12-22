@@ -1,0 +1,457 @@
+// Runs an app's features. Everything that happens is an entry, and the same entries always give the same state.
+import type { App, Element, Feature, GetRequest, Node, WriteRequest } from "./feature";
+import { carryShape, firstValues, normalize, problem, shapeProblem } from "./fields";
+import { readOnly, Recorder, unwrap } from "./recorder";
+
+export type Entry = (
+  | { type: "action"; name: string; input?: any; by: string }
+  | { type: "timer"; name: string }
+  | { type: "reply"; id: number; ok: true; value: any }
+  | { type: "reply"; id: number; ok: false; error: string }
+  | { type: "set"; name: string; value: any }
+) & { at: number; seed: number };
+
+export interface Pending {
+  id: number;
+  kind: "read" | "write";
+  name: string;
+  request: GetRequest | WriteRequest;
+  input?: any;
+}
+
+/** What an entry did. */
+export interface Outcome {
+  number: number;
+  entry: Entry;
+  label: string;
+  changes: string[];
+  started: Pending[];
+  failedChecks: string[];
+  error?: string;
+  /** Why the entry had no effect. */
+  ignored?: string;
+}
+
+/** Everything that the engine knows, as plain data. An update continues from it. */
+export interface Snapshot {
+  state: Record<string, any>;
+  replies: [slot: string, data: any][];
+  newest: [slot: string, id: number][];
+  shown: [read: string, value: any][];
+  oldestThatCounts: [write: string, id: number][];
+  pending: Pending[];
+  nextId: number;
+}
+
+type Call = (name: string, input: any) => void;
+
+const IDLE = { status: "idle", ready: false, value: undefined, error: undefined, refreshing: false };
+const LOADING = { ...IDLE, status: "loading" };
+/** `changed` can lead to other requests and values, but not forever. */
+const MAX_ROUNDS = 10;
+
+export function short(value: any, max = 60): string {
+  if (value === undefined) return "nothing";
+  const json = JSON.stringify(value);
+  if (Array.isArray(value) && json.length > max) return `[${value.length} items]`;
+  return json.length > max ? `${json.slice(0, max - 1)}…` : json;
+}
+
+export function requestText(request: GetRequest | WriteRequest): string {
+  if ("post" in request) return `POST ${request.post}${request.body === undefined ? "" : ` ${short(request.body, 100)}`}`;
+  return `GET ${request.get}${queryText(request)}`;
+}
+
+export function queryText({ query }: GetRequest): string {
+  if (!query) return "";
+  return `?${new URLSearchParams(Object.entries(query).map(([key, value]): [string, string] => [key, String(value)]))}`;
+}
+
+const noActions = (what: string) => () => {
+  throw new Error(`${what} can't run actions`);
+};
+
+function mustNotWait(result: any, name: string): void {
+  if (typeof result?.then === "function") throw new Error(`${name} is async. App code can't wait. Use a read or a write for requests`);
+}
+
+export class Engine {
+  readonly state: Record<string, any> = {};
+  readonly log: Outcome[] = [];
+  /** Requests that have no reply yet. */
+  pending: Pending[] = [];
+  private readonly features = new Map<string, Feature>();
+  /** The replies to reads. A slot is the read's name and the request. */
+  private readonly replies = new Map<string, any>();
+  private readonly newest = new Map<string, number>();
+  /** The request that each read needs now. */
+  private readonly needed = new Map<string, string | null>();
+  /** The value of each read that `changed` last ran for. */
+  private readonly shown = new Map<string, any>();
+  private readonly oldestThatCounts = new Map<string, number>();
+  private nextId = 1;
+
+  constructor(
+    readonly app: App,
+    from?: Snapshot,
+  ) {
+    for (const feature of app.features) {
+      if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);
+      this.features.set(feature.feature, feature);
+      this.state[feature.feature] = firstValues(feature.definition.state);
+    }
+    for (const { feature, definition } of app.features) {
+      for (const [as, used] of Object.entries<Feature>(definition.uses ?? {})) {
+        if (!this.features.has(used.feature)) throw new Error(`${feature} uses ${as}, but ${as} isn't in the app's features list`);
+      }
+    }
+    if (from) this.continueFrom(structuredClone(from));
+    this.sendNeeded(new Set());
+  }
+
+  snapshot(): Snapshot {
+    return structuredClone({
+      state: this.state,
+      replies: [...this.replies],
+      newest: [...this.newest],
+      shown: [...this.shown],
+      oldestThatCounts: [...this.oldestThatCounts],
+      pending: this.pending,
+      nextId: this.nextId,
+    });
+  }
+
+  /** The snapshot can be from another version of the app, so keep only what fits this one. */
+  private continueFrom(from: Snapshot): void {
+    for (const { feature, definition } of this.app.features) this.state[feature] = carryShape(definition.state, from.state[feature]);
+    this.nextId = from.nextId;
+    this.pending = from.pending.filter(({ kind, name }) => this.definitionOf(kind, name));
+    for (const [write, id] of from.oldestThatCounts) this.oldestThatCounts.set(write, id);
+
+    const waiting = new Set(this.pending.map(({ id }) => id));
+    const newest = new Map(from.newest);
+    for (const [slot, data] of from.replies) {
+      const read = this.definitionOf("read", slot.slice(0, slot.indexOf(" ")));
+      if (!read) continue;
+      if (!data.ready && !waiting.has(newest.get(slot)!)) continue;
+      const value = data.ready ? normalize(read.value, data.value) : undefined;
+      if (data.ready && problem(read.value, value, "")) continue;
+      this.replies.set(slot, { ...data, value, refreshing: data.refreshing && waiting.has(newest.get(slot)!) });
+      this.newest.set(slot, newest.get(slot)!);
+    }
+    for (const [name, last] of from.shown) {
+      const read = this.definitionOf("read", name);
+      const value = read && normalize(read.value, last);
+      if (read && !problem(read.value, value, "")) this.shown.set(name, value);
+    }
+  }
+
+  private definitionOf(kind: "read" | "write", name: string): any {
+    const [feature, part] = name.split(".") as [string, string];
+    return this.features.get(feature)?.definition[kind === "read" ? "reads" : "writes"]?.[part];
+  }
+
+  private find(name: string): [feature: Feature, part: string] {
+    const [first, part = ""] = name.split(".") as [string, string?];
+    const feature = this.features.get(first);
+    if (!feature) throw new Error(`There is no feature "${first}". Features: ${[...this.features.keys()].join(", ")}`);
+    return [feature, part];
+  }
+
+  /** The reads of a feature. */
+  data({ feature, definition }: Feature): Record<string, any> {
+    return Object.fromEntries(
+      Object.keys(definition.reads ?? {}).map((read) => {
+        const name = `${feature}.${read}`;
+        const request = this.needed.get(name);
+        const data = request ? (this.replies.get(`${name} ${request}`) ?? LOADING) : IDLE;
+        return [read, { ...data, last: data.ready ? data.value : this.shown.get(name) }];
+      }),
+    );
+  }
+
+  private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State");
+  private readableData = (feature: Feature) => readOnly(this.data(feature), "Fetched data");
+
+  private calls({ feature, definition }: Feature, call: Call): Record<string, (input?: any) => void> {
+    return Object.fromEntries(Object.keys(definition.actions).map((action) => [action, (input) => call(`${feature}.${action}`, input ?? {})]));
+  }
+
+  private uses(feature: Feature, call: Call, refresh?: (feature: Feature, read: string) => void): any {
+    return Object.fromEntries(
+      Object.entries<Feature>(feature.definition.uses ?? {}).map(([as, used]) => [
+        as,
+        {
+          state: this.readableState(used),
+          data: this.readableData(used),
+          actions: this.calls(used, call),
+          refresh: (read: string) => {
+            if (!refresh) throw new Error(`Only an action can refresh ${as}'s data`);
+            refresh(used, read);
+          },
+        },
+      ]),
+    );
+  }
+
+  /** Finds which requests the state needs now, and starts those that are missing. */
+  private sendNeeded(refresh: Set<string>): Pending[] {
+    const started: Pending[] = [];
+    for (const feature of this.features.values()) {
+      for (const [read, definition] of Object.entries<any>(feature.definition.reads ?? {})) {
+        const name = `${feature.feature}.${read}`;
+        const request = unwrap(definition.request(this.readableState(feature), this.uses(feature, noActions(`The request of ${name}`))));
+        const key = request ? JSON.stringify(request) : null;
+        this.needed.set(name, key);
+        if (key === null) continue;
+        const slot = `${name} ${key}`;
+        if (refresh.has(name)) this.forgetOthers(name, slot);
+        const kept = this.replies.get(slot);
+        if (kept && !refresh.has(name)) continue;
+        const pending: Pending = { id: this.nextId++, kind: "read", name, request };
+        this.replies.set(slot, kept?.ready ? { ...kept, refreshing: true } : LOADING);
+        this.newest.set(slot, pending.id);
+        started.push(pending);
+      }
+    }
+    this.pending.push(...started);
+    return started;
+  }
+
+  private forgetOthers(read: string, slot: string): void {
+    for (const other of [...this.replies.keys()]) {
+      if (other === slot || !other.startsWith(`${read} `)) continue;
+      this.replies.delete(other);
+      this.newest.delete(other);
+    }
+  }
+
+  apply(entry: Entry): Outcome {
+    const outcome: Outcome = { number: this.log.length + 1, entry, label: "", changes: [], started: [], failedChecks: [] };
+    const changes = new Recorder();
+    const refresh = new Set<string>();
+    const ignore = new Set<string>();
+    let writes: Omit<Pending, "id">[] = [];
+    const random = randomFrom(entry.seed);
+
+    const refreshRead = ({ feature, definition }: Feature, read: string) => {
+      if (!definition.reads?.[read]) throw new Error(`${feature} has no read "${read}"`);
+      refresh.add(`${feature}.${read}`);
+    };
+    const ignoreEarlier = (write: string) => {
+      writes = writes.filter(({ name }) => name !== write);
+      ignore.add(write);
+    };
+    const startWrite = (feature: Feature, write: string, definition: any, given: any) => {
+      const input = unwrap(given);
+      const wrong = shapeProblem(definition.input ?? {}, input, `writes.${write} input`);
+      if (wrong) throw new Error(wrong);
+      const name = `${feature.feature}.${write}`;
+      if (definition.latest) ignoreEarlier(name);
+      writes.push({ kind: "write", name, input, request: unwrap(definition.request(input)) });
+    };
+    const context = (feature: Feature) => ({
+      now: entry.at,
+      random,
+      data: this.readableData(feature),
+      uses: this.uses(feature, run, refreshRead),
+      refresh: (read: string) => refreshRead(feature, read),
+      ignore: (write: string) => {
+        const name = `${feature.feature}.${write}`;
+        if (!this.definitionOf("write", name)) throw new Error(`${feature.feature} has no write "${write}"`);
+        ignoreEarlier(name);
+      },
+      writes: Object.fromEntries(
+        Object.entries<any>(feature.definition.writes ?? {}).map(([write, definition]) => [
+          write,
+          (input: any = {}) => startWrite(feature, write, definition, input),
+        ]),
+      ),
+    });
+    const stateOf = (feature: Feature) => changes.record(this.state[feature.feature], feature.feature);
+    const run: Call = (name, given) => {
+      const [feature, action] = this.find(name);
+      const definition = feature.definition.actions[action];
+      if (!definition) {
+        throw new Error(`${feature.feature} has no action "${action}". Actions: ${Object.keys(feature.definition.actions).join(", ")}`);
+      }
+      const input = unwrap(given);
+      const wrong = shapeProblem((definition.input as any) ?? {}, input, `${name} input`);
+      if (wrong) throw new Error(wrong);
+      mustNotWait(definition.run(stateOf(feature), input, context(feature)), name);
+    };
+    /** Runs app code. If it fails, or leaves a value that doesn't fit, nothing of it stays. */
+    const attempt = (body: () => void, what = "") => {
+      const before = changes.mark();
+      refresh.clear();
+      ignore.clear();
+      writes = [];
+      try {
+        body();
+        for (const name of changes.changedSince(before)) {
+          const wrong = shapeProblem(this.features.get(name)!.definition.state, this.state[name], name);
+          if (wrong) throw new Error(wrong);
+        }
+      } catch (error) {
+        changes.undoTo(before);
+        refresh.clear();
+        ignore.clear();
+        writes = [];
+        outcome.error = `${what}${error instanceof Error ? error.message : error} (state unchanged)`;
+      }
+      // The writes that start now have this id or a later one, so they do count.
+      for (const name of ignore) this.oldestThatCounts.set(name, this.nextId);
+      const started = writes.map((write): Pending => ({ id: this.nextId++, ...write }));
+      this.pending.push(...started);
+      outcome.started.push(...started, ...this.sendNeeded(refresh));
+    };
+
+    switch (entry.type) {
+      case "action": {
+        const input = entry.input ?? {};
+        outcome.label = [entry.name, Object.keys(input).length > 0 && short(input, 100), entry.by !== "person" && `(${entry.by})`].filter(Boolean).join(" ");
+        attempt(() => run(entry.name, input));
+        break;
+      }
+      case "timer": {
+        outcome.label = `timer ${entry.name}`;
+        const [name, part] = entry.name.split(".") as [string, string];
+        const feature = this.features.get(name);
+        const timer = feature?.definition.timers?.[part];
+        if (feature && timer) attempt(() => mustNotWait(timer.run(stateOf(feature), context(feature)), entry.name));
+        else outcome.ignored = "this version has no such timer";
+        break;
+      }
+      case "set":
+        outcome.label = `set ${entry.name}`;
+        attempt(() => Object.assign(stateOf(this.find(entry.name)[0]), entry.value));
+        break;
+      case "reply":
+        this.receive(entry, outcome, (feature, reply) => attempt(() => reply(stateOf(feature), context(feature), (read) => refreshRead(feature, read))));
+        break;
+    }
+    this.runChanged((feature, name, changed, value) =>
+      attempt(() => mustNotWait(changed(stateOf(feature), readOnly(value, "Fetched data"), context(feature)), `${name} changed`), `${name} changed: `),
+    );
+
+    outcome.changes.push(...changes.describe(short));
+    outcome.failedChecks = this.failedChecks();
+    this.log.push(outcome);
+    return outcome;
+  }
+
+  private receive(
+    entry: Extract<Entry, { type: "reply" }>,
+    outcome: Outcome,
+    attempt: (feature: Feature, reply: (state: any, context: any, refresh: (read: string) => void) => void) => void,
+  ): void {
+    const pending = this.pending.find(({ id }) => id === entry.id);
+    if (!pending) {
+      outcome.label = `reply to request ${entry.id}`;
+      outcome.ignored = "this version didn't send that request";
+      return;
+    }
+    outcome.label = `reply to ${pending.name}: ${entry.ok ? short(entry.value) : `failed, ${entry.error}`}`;
+    this.pending = this.pending.filter((other) => other !== pending);
+    const definition = this.definitionOf(pending.kind, pending.name);
+    const field = pending.kind === "read" ? definition.value : definition.result;
+    const value = entry.ok && field ? normalize(field, entry.value) : undefined;
+    const wrong = entry.ok && field ? problem(field, value, `${pending.name} reply`) : undefined;
+    if (wrong) outcome.error = wrong;
+    const error = entry.ok ? wrong : entry.error;
+
+    if (pending.kind === "write") {
+      const counts = pending.id >= (this.oldestThatCounts.get(pending.name) ?? 0);
+      if (!counts) outcome.ignored = "the app no longer waits for this reply";
+      attempt(this.find(pending.name)[0], (state, context, refresh) => {
+        const { input } = pending;
+        if (counts && error === undefined) mustNotWait(definition.done?.(state, { input, result: value }, context), `${pending.name} done`);
+        if (counts && error !== undefined) mustNotWait(definition.failed?.(state, { input, error }, context), `${pending.name} failed`);
+        // The server changed, whether or not the app still waits for it.
+        if (error === undefined) (definition.refresh ?? []).forEach(refresh);
+      });
+      return;
+    }
+    const request = JSON.stringify(pending.request);
+    const slot = `${pending.name} ${request}`;
+    if (this.newest.get(slot) !== pending.id) {
+      outcome.ignored = "a newer request replaced it";
+      return;
+    }
+    this.replies.set(slot, error === undefined ? { ...IDLE, status: "ready", ready: true, value } : { ...IDLE, status: "failed", error });
+    if (this.needed.get(pending.name) !== request) outcome.ignored = "kept, but the app now needs a different request";
+    else outcome.changes.push(`${pending.name} is ${error === undefined ? "ready" : "failed"}`);
+    // The request of another read can depend on this one.
+    outcome.started.push(...this.sendNeeded(new Set()));
+  }
+
+  /** Runs `changed` for each read that has a different value than before. */
+  private runChanged(run: (feature: Feature, name: string, changed: any, value: any) => void): void {
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      let again = false;
+      for (const feature of this.features.values()) {
+        for (const [read, definition] of Object.entries<any>(feature.definition.reads ?? {})) {
+          const name = `${feature.feature}.${read}`;
+          const data = this.data(feature)[read];
+          const last = this.shown.get(name);
+          if (!data.ready || last === data.value) continue;
+          this.shown.set(name, data.value);
+          if (!definition.changed || Bun.deepEquals(last, data.value)) continue;
+          run(feature, name, definition.changed, data.value);
+          again = true;
+        }
+      }
+      if (!again) return;
+    }
+  }
+
+  private failedChecks(): string[] {
+    return [...this.features.values()].flatMap((feature) =>
+      Object.entries<any>(feature.definition.checks ?? {}).flatMap(([name, check]) => {
+        try {
+          if (check(this.readableState(feature), this.readableData(feature), this.uses(feature, noActions("A check")))) return [];
+          return [`${feature.feature}: ${name}`];
+        } catch (error) {
+          return [`${feature.feature}: ${name}: ${error instanceof Error ? error.message : error}`];
+        }
+      }),
+    );
+  }
+
+  /** The timers that run now. */
+  timers(): { name: string; every: number }[] {
+    return [...this.features.values()].flatMap((feature) =>
+      Object.entries<any>(feature.definition.timers ?? {}).flatMap(([timer, definition]) => {
+        const every = definition.every(this.readableState(feature));
+        return every === null || every === undefined ? [] : [{ name: `${feature.feature}.${timer}`, every }];
+      }),
+    );
+  }
+
+  /** The screen, made only of foundations and plain text. `call` runs when someone uses it. */
+  render(call: Call): Element[] {
+    const expand = (node: Node): Element[] => {
+      if (node === null || node === undefined || typeof node === "boolean" || node === "") return [];
+      if (Array.isArray(node)) return node.flatMap(expand);
+      if (typeof node !== "object") return [{ type: "text", props: { value: String(node) } }];
+      const { type, props } = node;
+      if (type === "fragment") return expand(props.children);
+      if (type.feature) {
+        if (this.features.get(type.feature) !== type) throw new Error(`Add ${type.feature} to the app's features list`);
+        return expand(type.definition.view(this.readableState(type), this.calls(type, call), this.readableData(type), this.uses(type, call)));
+      }
+      if (type.foundation) return [{ type: type.foundation, props: { ...props, children: expand(props.children) } }];
+      if (typeof type === "function") return expand(type(props));
+      throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
+    };
+    return expand(this.app.view());
+  }
+}
+
+/** Always gives the same numbers for the same seed, so that a replay does what the app did. */
+function randomFrom(seed: number): () => number {
+  let current = (seed % 2147483646) + 1;
+  const next = () => ((current = (current * 48271) % 2147483647) - 1) / 2147483646;
+  next();
+  return next;
+}

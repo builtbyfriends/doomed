@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { RUN_APP_CODE } from "../src/messages";
 import type { RuntimeOptions } from "../src/runtime";
+import type { AppOptions } from "../src/ui/start";
 import { exportPublicKey, readOrCreatePrivateKey } from "./keys";
 import { outputPath, type Project } from "./project";
 import { signExecutable } from "./sign";
@@ -30,6 +31,7 @@ export async function compile(project: Project, version: number): Promise<string
     },
     showUpdateSteps: config.updates?.showSteps,
   };
+  const appOptions: AppOptions = { id: config.id, server: config.server };
   const entry = outputPath(project, "main.ts");
   await Bun.write(
     entry,
@@ -37,7 +39,7 @@ export async function compile(project: Project, version: number): Promise<string
 // Imported only where they run, so that the app's code never runs in the process with the window.
 if (process.env.${RUN_APP_CODE}) {
   const { runProgram } = await import(${JSON.stringify(join(SOURCE, "program.ts"))});
-  runProgram(await import(${JSON.stringify(resolve(directory, config.entry))}));
+  runProgram(await import(${JSON.stringify(resolve(directory, config.entry))}), ${JSON.stringify(appOptions)});
 } else {
   const { runApp } = await import(${JSON.stringify(join(SOURCE, "runtime.ts"))});
   await runApp(${JSON.stringify(options, null, 2)});

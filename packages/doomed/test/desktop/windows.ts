@@ -33,13 +33,13 @@ function textOf(read: (buffer: Uint16Array, length: number) => number): string {
 
 export function findWindow(pid: number): DesktopWindow | undefined {
   const owner = new Uint32Array(1);
-  let id: Pointer | null = null;
+  let id: Pointer | bigint | null = null;
   while ((id = user32.FindWindowExW(null, id, null, null))) {
     user32.GetWindowThreadProcessId(id, owner);
     if (owner[0] !== pid || !user32.IsWindowVisible(id)) continue;
     const className = textOf((buffer, length) => user32.GetClassNameW(id, buffer, length));
     if (className === "ConsoleWindowClass") continue;
-    return { id, title: textOf((buffer, length) => user32.GetWindowTextW(id, buffer, length)) };
+    return { id: Number(id), title: textOf((buffer, length) => user32.GetWindowTextW(id, buffer, length)) };
   }
 }
 

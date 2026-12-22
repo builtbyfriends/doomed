@@ -1,5 +1,5 @@
 import { dlopen, JSCallback, ptr, type Pointer } from "bun:ffi";
-import type { AppWindow, Rectangle, WindowOptions } from ".";
+import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
   GetModuleHandleW: { args: ["ptr"], returns: "ptr" },
@@ -46,12 +46,12 @@ const FRAME_MS = 1000 / 60;
 const wideString = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 
 /** Windows stores colors as 0xBBGGRR. */
-const createBrush = (rgb: number): Pointer =>
+const createBrush = (rgb: number): Pointer | bigint =>
   gdi32.CreateSolidBrush(((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16))!;
 
-export function openWindow(options: WindowOptions): AppWindow {
+export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
-  let current: Rectangle[] = [];
+  let current: Box[] = [];
 
   function paint(window: Pointer): void {
     const paintInfo = Buffer.alloc(PAINTSTRUCT_BYTES);
@@ -83,7 +83,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   const className = wideString("DoomedWindow");
   const classPointer = ptr(className);
   const windowClass = Buffer.alloc(WNDCLASSEXW_BYTES);
-  const writePointer = (value: Pointer | null, offset: number) =>
+  const writePointer = (value: Pointer | bigint | null, offset: number) =>
     windowClass.writeBigUInt64LE(BigInt(value ?? 0), offset);
   windowClass.writeUInt32LE(WNDCLASSEXW_BYTES, 0);
   writePointer(windowProcedure.ptr, 8);
@@ -122,14 +122,18 @@ export function openWindow(options: WindowOptions): AppWindow {
   }
 
   return {
-    draw(rectangles) {
-      current = rectangles;
+    draw(shapes) {
+      current = shapes.filter((shape) => "width" in shape);
       user32.InvalidateRect(window, null, 1);
     },
 
     setTitle(title) {
       user32.SetWindowTextW(window, wideString(title));
     },
+
+    size: () => ({ width: options.width, height: options.height }),
+    copy() {},
+    post: onEvent,
 
     async run() {
       while (open) {

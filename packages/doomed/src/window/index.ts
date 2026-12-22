@@ -6,23 +6,74 @@ export interface WindowOptions {
   background: number;
 }
 
-export interface Rectangle {
-  x: number;
-  y: number;
+export interface Size {
   width: number;
   height: number;
-  color: number;
 }
 
+interface Area extends Size {
+  x: number;
+  y: number;
+}
+
+export interface Box extends Area {
+  color: number;
+  /** Rounds the corners. */
+  radius?: number;
+  /** The color of a line along the inside of the edge. */
+  border?: number;
+  borderWidth?: number;
+}
+
+/** One line of text. `x` and `y` are its top left. */
+export interface TextLine {
+  x: number;
+  y: number;
+  text: string;
+  size: number;
+  bold: boolean;
+  color: number;
+  /** Only the part in this area shows. */
+  clip?: Area;
+}
+
+export type Shape = Box | TextLine;
+
+export type InputEvent =
+  /** `clicks` is 2 for the second press of a double click. */
+  | { type: "down"; x: number; y: number; clicks: number; shift: boolean }
+  /** Only while the mouse button is down. */
+  | { type: "move"; x: number; y: number }
+  | { type: "up"; x: number; y: number }
+  /** `by` is how far the content moves up. */
+  | { type: "scroll"; by: number }
+  | {
+      type: "key";
+      /** The character, or a name such as "Enter" or "ArrowLeft". The names are those of the web. */
+      key: string;
+      /** What the key types, if it types something. */
+      text: string;
+      shift: boolean;
+      option: boolean;
+      command: boolean;
+    }
+  | { type: "paste"; text: string }
+  | ({ type: "resize" } & Size);
+
 export interface AppWindow {
-  /** Replaces everything in the window with these rectangles. Later ones cover earlier ones. */
-  draw(rectangles: Rectangle[]): void;
+  /** Replaces everything in the window with these shapes. Later ones cover earlier ones. */
+  draw(shapes: Shape[]): void;
   setTitle(title: string): void;
+  size(): Size;
+  /** Puts text on the clipboard. */
+  copy(text: string): void;
+  /** Acts as if a person did this. */
+  post(event: InputEvent): void;
   /** Handles window events until the window closes. JavaScript timers and I/O keep running. */
   run(): Promise<void>;
 }
 
-async function loadPlatform(): Promise<{ openWindow(options: WindowOptions): AppWindow }> {
+async function loadPlatform(): Promise<{ openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow }> {
   switch (process.platform) {
     case "darwin":
       return import("./macos");
@@ -36,7 +87,7 @@ async function loadPlatform(): Promise<{ openWindow(options: WindowOptions): App
 }
 
 /** Opens the window. */
-export async function openWindow(options: WindowOptions): Promise<AppWindow> {
+export async function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): Promise<AppWindow> {
   const platform = await loadPlatform();
-  return platform.openWindow(options);
+  return platform.openWindow(options, onEvent);
 }

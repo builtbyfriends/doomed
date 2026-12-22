@@ -1,6 +1,7 @@
 // Runs one version of the app's code, in a process of its own that an update replaces.
-import type { AppVersion } from ".";
+import type { App, AppContext, AppVersion } from ".";
 import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
+import { startApp, type AppOptions } from "./ui/start";
 
 const send = (message: FromProgram) => process.send!(message);
 
@@ -8,25 +9,37 @@ const sendError = (error: unknown) =>
   send({ type: "error", error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
 
 /** The CLI generates the program that calls this. */
-export function runProgram(app: AppVersion): void {
+export function runProgram(entry: AppVersion | { default: App }, options: AppOptions): void {
+  const start = "default" in entry ? (context: AppContext) => startApp(entry.default, options, context) : entry.start;
   // Otherwise programs that the app starts would inherit it. See `AppProcess`.
   delete process.env[RUN_APP_CODE];
 
   let state = {};
   let stop: (() => void) | void;
+  let onEvent: Parameters<AppContext["window"]["onEvent"]>[0] = () => {};
+  let onReply: Parameters<AppContext["requests"]["onReply"]>[0] = () => {};
 
   process.on("uncaughtException", sendError);
   process.on("unhandledRejection", sendError);
   // The window is gone, even if the app has timers left.
   process.on("disconnect", () => process.exit());
   process.on("message", (message: ToProgram) => {
+    if (message.type === "event") return onEvent(message.event);
+    if (message.type === "reply") return onReply(message.id, message.reply);
     if (message.type === "start") {
       state = message.state;
       try {
-        stop = app.start({
+        stop = start({
           window: {
-            draw: (rectangles) => send({ type: "draw", rectangles }),
+            ...message.size,
+            draw: (shapes) => send({ type: "draw", shapes }),
             setTitle: (title) => send({ type: "title", title }),
+            copy: (text) => send({ type: "copy", text }),
+            onEvent: (handler) => void (onEvent = handler),
+          },
+          requests: {
+            send: (id, request) => send({ type: "request", id, request }),
+            onReply: (handler) => void (onReply = handler),
           },
           state,
         });

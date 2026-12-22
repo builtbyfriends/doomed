@@ -1,0 +1,13 @@
+{
+  "name": "shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "doomed start",
+    "check": "doomed check",
+    "api": "bun api-server.ts",
+    "server": "doomed server",
+    "publish-update": "doomed publish"
+  },
+  "dependencies": { "doomed": "workspace:*" }
+}

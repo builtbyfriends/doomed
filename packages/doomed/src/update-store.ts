@@ -1,7 +1,7 @@
 // The files that the app keeps between launches: the executables that updates made, and which one to run.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { dataDirectory } from "./data-directory";
 import { TARGET, type SignedRelease } from "./release";
 
 export interface Saved {
@@ -13,17 +13,6 @@ export interface Saved {
 
 /** Windows only runs files that end in this. */
 const EXTENSION = process.platform === "win32" ? ".exe" : ".program";
-
-function dataDirectory(app: string): string {
-  switch (process.platform) {
-    case "darwin":
-      return join(homedir(), "Library", "Application Support", app);
-    case "win32":
-      return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), app);
-    default:
-      return join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), app);
-  }
-}
 
 export class UpdateStore {
   private readonly directory: string;

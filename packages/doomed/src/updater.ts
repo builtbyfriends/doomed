@@ -1,11 +1,13 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { AppContext } from ".";
-import { AppProcess } from "./app-process";
+import { AppProcess, type AppProcessEvents } from "./app-process";
+import type { Input } from "./messages";
 import { rebuild } from "./rebuild";
 import { sha256, TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
 import { UpdateStore } from "./update-store";
 import { listenForReleases } from "./update-stream";
+import type { Size } from "./window";
 
 /** Fixed when the app is built. */
 export interface UpdateOptions {
@@ -16,9 +18,9 @@ export interface UpdateOptions {
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
-export interface UpdaterEvents {
-  onDraw: AppContext["window"]["draw"];
-  onTitle: AppContext["window"]["setTitle"];
+export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onTitle" | "onCopy" | "onRequest"> {
+  /** The size of the window now. */
+  size(): Size;
   /** The app's code ended by itself. */
   onExit(code: number): void;
   /** Called at each step of an update. The next step waits for what it returns. */
@@ -39,6 +41,8 @@ export class Updater {
   private newest: { version: number; release?: SignedRelease };
   /** What to go back to if the version that is running fails. */
   private trial: { fallback: number; state: AppContext["state"]; timer: Timer; refused: number } | undefined;
+  /** What happens while one version replaces another, for the new one. */
+  private waiting: Input[] | undefined;
   // One at a time, so that nothing else happens halfway through replacing a version.
   private queue = Promise.resolve();
 
@@ -82,6 +86,12 @@ export class Updater {
     // Closing the app during a trial doesn't mean that the update failed.
     if (this.trial) this.endTrial(this.trial.refused);
     this.process?.kill();
+  }
+
+  /** Gives the version that is running something that happened, such as a click. */
+  input(input: Input): void {
+    if (this.waiting) this.waiting.push(input);
+    else this.process?.input(input);
   }
 
   private enqueue(task: () => Promise<void> | void): void {
@@ -169,6 +179,8 @@ export class Updater {
     const next = new AppProcess(this.executable(version), {
       onDraw: this.events.onDraw,
       onTitle: this.events.onTitle,
+      onCopy: this.events.onCopy,
+      onRequest: this.events.onRequest,
       onError: (error) => {
         if (this.process === next && this.trial) this.enqueue(() => this.fallBack(error, next));
         else console.error("The app had an error.", error);
@@ -179,10 +191,15 @@ export class Updater {
       },
     });
     await next.load();
+    this.waiting = [];
     const startState = typeof state === "function" ? await state() : state;
     this.process = next;
     this.running = version;
-    await next.start(startState);
+    const started = next.start(startState, this.events.size());
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    for (const input of waiting) next.input(input);
+    await started;
   }
 
   /** Goes back to the last version that worked. */

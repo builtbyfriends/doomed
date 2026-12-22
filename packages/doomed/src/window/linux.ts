@@ -1,6 +1,6 @@
 // Uses X11, which Wayland desktops also support, through XWayland.
 import { dlopen, FFIType } from "bun:ffi";
-import type { AppWindow, Rectangle, WindowOptions } from ".";
+import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -41,7 +41,7 @@ const FRAME_MS = 1000 / 60;
 
 const cstring = (text: string) => Buffer.from(`${text}\0`);
 
-export function openWindow(options: WindowOptions): AppWindow {
+export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   const display = x11.XOpenDisplay(null);
   if (!display) throw new Error("Could not connect to a display. Is DISPLAY set?");
 
@@ -70,7 +70,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   x11.XFlush(display);
 
   let open = true;
-  let current: Rectangle[] = [];
+  let current: Box[] = [];
 
   function paint(): void {
     for (const { x, y, width, height, color } of current) {
@@ -91,11 +91,11 @@ export function openWindow(options: WindowOptions): AppWindow {
   }
 
   return {
-    draw(rectangles) {
+    draw(shapes) {
       if (!open) return;
       // A size of 0 clears the whole window.
       x11.XClearArea(display, window, 0, 0, 0, 0, false);
-      current = rectangles;
+      current = shapes.filter((shape) => "width" in shape);
       paint();
       x11.XFlush(display);
     },
@@ -105,6 +105,10 @@ export function openWindow(options: WindowOptions): AppWindow {
       setTitle(title);
       x11.XFlush(display);
     },
+
+    size: () => ({ width: options.width, height: options.height }),
+    copy() {},
+    post: onEvent,
 
     async run() {
       while (open) {

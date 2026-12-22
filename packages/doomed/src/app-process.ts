@@ -1,5 +1,7 @@
 import type { AppContext } from ".";
-import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
+import { RUN_APP_CODE, type FromProgram, type Input, type ToProgram } from "./messages";
+import type { HttpRequest } from "./requests";
+import type { Size } from "./window";
 
 const START_TIMEOUT_MS = 3_000;
 const STOP_TIMEOUT_MS = 1_000;
@@ -7,6 +9,8 @@ const STOP_TIMEOUT_MS = 1_000;
 export interface AppProcessEvents {
   onDraw: AppContext["window"]["draw"];
   onTitle: AppContext["window"]["setTitle"];
+  onCopy: AppContext["window"]["copy"];
+  onRequest(id: number, request: HttpRequest): void;
   /** The app's code had an error that it didn't catch. It is still running. */
   onError(error: string): void;
   onExit(code: number): void;
@@ -46,7 +50,9 @@ export class AppProcess {
     // Whatever a version still does while it is being replaced no longer counts.
     if (this.phase !== "running") return;
     if (message.type === "started") this.started.resolve();
-    if (message.type === "draw") this.events.onDraw(message.rectangles);
+    if (message.type === "draw") this.events.onDraw(message.shapes);
+    if (message.type === "copy") this.events.onCopy(message.text);
+    if (message.type === "request") this.events.onRequest(message.id, message.request);
     if (message.type === "title") this.events.onTitle(message.title);
     if (message.type === "error") {
       this.started.reject(new Error(message.error));
@@ -68,10 +74,15 @@ export class AppProcess {
   }
 
   /** Runs the app's `start`, and throws if it fails or takes too long. */
-  async start(state: AppContext["state"]): Promise<void> {
+  async start(state: AppContext["state"], size: Size): Promise<void> {
     this.phase = "running";
-    this.send({ type: "start", state });
+    this.send({ type: "start", state, size });
     await within(START_TIMEOUT_MS, this.started.promise, "The app's start function took too long");
+  }
+
+  /** Gives the code something that happened after it started. */
+  input(input: Input): void {
+    if (this.phase === "running") this.send(input);
   }
 
   /** Stops the app's code, and returns its state if it can still give it. */

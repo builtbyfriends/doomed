@@ -1,0 +1,114 @@
+// Field types. A field gives a value's type, its first value, and what an agent can see and try.
+
+export interface Field<T> {
+  kind: "text" | "number" | "flag" | "choice" | "optional" | "list" | "map" | "record";
+  first: T;
+  /** The fields of a record, or the field of each value in a list, map or optional. */
+  of?: any;
+  options?: readonly string[];
+}
+
+export type Shape = Record<string, Field<any>>;
+export type Infer<S> = S extends Shape ? { [K in keyof S]: S[K] extends Field<infer T> ? T : never } : {};
+
+export const text = (first = ""): Field<string> => ({ kind: "text", first });
+export const number = (first = 0): Field<number> => ({ kind: "number", first });
+export const flag = (first = false): Field<boolean> => ({ kind: "flag", first });
+export const choice = <const O extends readonly string[]>(options: O, first?: O[number]): Field<O[number]> => ({
+  kind: "choice",
+  options,
+  first: first ?? options[0]!,
+});
+/** A value or null. A field that is missing from a reply is null too. */
+export const optional = <T>(of: Field<T>): Field<T | null> => ({ kind: "optional", of, first: null });
+export const list = <T>(of: Field<T>): Field<T[]> => ({ kind: "list", of, first: [] });
+/** Values by text keys. */
+export const map = <T>(of: Field<T>): Field<Record<string, T>> => ({ kind: "map", of, first: {} });
+export const record = <S extends Shape>(of: S): Field<Infer<S>> => ({ kind: "record", of, first: firstValues(of) as Infer<S> });
+
+const mapValues = (object: object, change: (value: any, key: string) => unknown): Record<string, any> =>
+  Object.fromEntries(Object.entries(object).map(([key, value]) => [key, change(value, key)]));
+const isObject = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const firstValues = (shape: Shape): Record<string, any> => mapValues(shape, (field) => structuredClone(field.first));
+
+export function describe(field: Field<any>): string {
+  switch (field.kind) {
+    case "choice":
+      return field.options!.map((option) => JSON.stringify(option)).join(" | ");
+    case "optional":
+      return `${describe(field.of)} | null`;
+    case "list":
+    case "map":
+      return `${field.kind} of ${describe(field.of)}`;
+    case "record":
+      return `{ ${describeShape(field.of)} }`;
+    default:
+      return field.kind;
+  }
+}
+
+export const describeShape = (shape: Shape = {}): string =>
+  Object.entries(shape)
+    .map(([name, field]) => `${name}: ${describe(field)}`)
+    .join(", ");
+
+/** Returns what is wrong with a value, or undefined. */
+export function problem(field: Field<any>, value: any, path: string): string | undefined {
+  const unless = (ok: boolean) => (ok ? undefined : `${path} must be ${describe(field)}, but it is ${JSON.stringify(value)}`);
+  switch (field.kind) {
+    case "text":
+      return unless(typeof value === "string");
+    case "number":
+      return unless(Number.isFinite(value));
+    case "flag":
+      return unless(typeof value === "boolean");
+    case "choice":
+      return unless(field.options!.includes(value));
+    case "optional":
+      return value === null ? undefined : problem(field.of, value, path);
+    case "list":
+      if (!Array.isArray(value)) return unless(false);
+      return firstOf(value.keys(), (index) => problem(field.of, value[index], `${path}[${index}]`));
+    case "map":
+      if (!isObject(value)) return unless(false);
+      return firstOf(Object.keys(value), (key) => problem(field.of, value[key], `${path}.${key}`));
+    case "record":
+      return shapeProblem(field.of, value, path);
+  }
+}
+
+export function shapeProblem(shape: Shape, value: any, path: string): string | undefined {
+  if (!isObject(value)) return `${path} must be an object`;
+  const extra = Object.keys(value).find((key) => !(key in shape));
+  if (extra !== undefined) return `${path}.${extra} isn't declared. Declared: ${Object.keys(shape).join(", ") || "nothing"}`;
+  return firstOf(Object.keys(shape), (key) => problem(shape[key]!, value[key], `${path}.${key}`));
+}
+
+function firstOf<T>(items: Iterable<T>, find: (item: T) => string | undefined): string | undefined {
+  for (const item of items) {
+    const found = find(item);
+    if (found) return found;
+  }
+}
+
+/** A reply as the app declared it: without other fields, and with null for optional ones that are missing. */
+export function normalize(field: Field<any>, value: any): any {
+  if (field.kind === "optional") return value === undefined || value === null ? null : normalize(field.of, value);
+  if (field.kind === "list" && Array.isArray(value)) return value.map((item) => normalize(field.of, item));
+  if (field.kind === "map" && isObject(value)) return mapValues(value, (item) => normalize(field.of, item));
+  if (field.kind === "record" && isObject(value)) return mapValues(field.of, (of, key) => normalize(of, value[key]));
+  return value;
+}
+
+/** Moves a value from another version of the app to this one. What doesn't fit gets its first value. */
+export function carry(field: Field<any>, value: any): any {
+  if (field.kind === "record" && isObject(value)) return carryShape(field.of, value);
+  if (field.kind === "map" && isObject(value)) return mapValues(value, (item) => carry(field.of, item));
+  if (field.kind === "list" && Array.isArray(value)) return value.map((item) => carry(field.of, item));
+  if (field.kind === "optional" && value !== null && value !== undefined) return carry(field.of, value);
+  return problem(field, value, "") ? structuredClone(field.first) : value;
+}
+
+export const carryShape = (shape: Shape, value: any): Record<string, any> =>
+  mapValues(shape, (field, key) => (isObject(value) && key in value ? carry(field, value[key]) : structuredClone(field.first)));
