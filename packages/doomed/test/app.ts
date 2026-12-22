@@ -76,7 +76,7 @@ export class Computer {
 export class RunningApp {
   constructor(
     readonly pid: number,
-    readonly window: DesktopWindow,
+    private window: DesktopWindow,
     private readonly process?: Bun.Subprocess<"pipe", "ignore", "pipe">,
   ) {}
 
@@ -100,6 +100,8 @@ export class RunningApp {
     try {
       await waitFor("", async () => {
         try {
+          // A version that fails when it opens is replaced by one with another window.
+          this.window = desktop.findWindow(this.pid) ?? this.window;
           const color = (await desktop.capture(this.window, CONTENT_HEIGHT)).colorAt(x, y);
           seen = hex(color);
           return sameColor(color, expected) || undefined;
@@ -116,9 +118,10 @@ export class RunningApp {
   /** Runs `body` while checking that the same process keeps the same window on screen. */
   async withoutRestart(body: () => Promise<void>): Promise<void> {
     let watching = true;
+    const { id } = this.window;
     const watcher = (async () => {
       while (watching) {
-        this.expectSameWindow();
+        this.expectSameWindow(id);
         await Bun.sleep(5);
       }
     })();
@@ -128,14 +131,14 @@ export class RunningApp {
       watching = false;
     }
     await watcher;
-    this.expectSameWindow();
+    this.expectSameWindow(id);
   }
 
-  private expectSameWindow(): void {
+  private expectSameWindow(id: DesktopWindow["id"]): void {
     if (!this.isRunning()) throw new Error("The app exited");
-    const current = desktop.findWindow(this.pid, this.window.id);
-    if (current?.id !== this.window.id) {
-      throw new Error(`The window was ${this.window.id} but is now ${current?.id ?? "gone"}`);
+    const current = desktop.findWindow(this.pid, id);
+    if (current?.id !== id) {
+      throw new Error(`The window was ${id} but is now ${current?.id ?? "gone"}`);
     }
   }
 
