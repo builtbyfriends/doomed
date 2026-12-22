@@ -1,0 +1,27 @@
+# Measuring performance
+
+`bun bench` opens the same app made with Doomed and with other frameworks, uses each one with real keys and scrolling, and times what the display shows. It only runs on a Mac.
+
+```sh
+bun bench                   # all frameworks
+bun bench doomed control    # only these
+bun bench --keep-builds     # don't build again what is already built
+bun bench --rounds 4        # more measurements
+```
+
+The apps open in front and the mouse moves, so leave the Mac alone while it runs. The program that you start it from needs the Screen Recording and Accessibility permissions.
+
+The app has two inputs and a list of 5,000 rows. One input changes the heading. The other filters the list.
+
+| Measurement | |
+| --- | --- |
+| Launch | From opening the app until its content is on the display |
+| Key press to screen | From a key press until the display shows the new heading |
+| Filter 5,000 rows | From a key press until the display shows the new list |
+| Scrolling | New frames in each second, and the share of frames that came late |
+| Memory, CPU | All processes of the app together, with its web views and GPU helpers |
+| Download | The app in a `.dmg`, packed in the same way for each framework |
+
+- `control` is a bare AppKit app that does almost nothing. It shows the best result that this Mac and this method can give.
+- Electron, Tauri and Electrobun show the same React page, which only renders the rows in view.
+- Each run is saved in `results/`. The end of the output compares Doomed with the run before, and leaves out differences that are smaller than the usual noise.
