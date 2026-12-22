@@ -6,16 +6,17 @@ export interface WindowOptions {
   background: number;
 }
 
-export interface Square {
+export interface Rectangle {
   x: number;
   y: number;
-  size: number;
+  width: number;
+  height: number;
   color: number;
 }
 
 export interface AppWindow {
-  /** Draws the square, or moves and recolors it if it is already there. */
-  drawSquare(square: Square): void;
+  /** Replaces everything in the window with these rectangles. Later ones cover earlier ones. */
+  draw(rectangles: Rectangle[]): void;
   /** Handles window events until the window closes. JavaScript timers and I/O keep running. */
   run(): Promise<void>;
 }
@@ -33,7 +34,7 @@ async function loadPlatform(): Promise<{ openWindow(options: WindowOptions): App
   }
 }
 
-/** Opens the window. The proof of concept supports one window per program. */
+/** Opens the window. The framework supports one window per app so far. */
 export async function openWindow(options: WindowOptions): Promise<AppWindow> {
   const platform = await loadPlatform();
   return platform.openWindow(options);

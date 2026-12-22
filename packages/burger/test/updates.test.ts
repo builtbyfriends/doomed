@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { beforeAll, expect, test } from "bun:test";
-import { buildApp, RunningApp, TestServer, TRIAL_MS } from "./app";
+import { burger, RunningApp, TestServer, TRIAL_MS } from "./app";
 
 const BACKGROUND = 0x14141a;
 const ORANGE = 0xff5a36;
@@ -8,12 +8,12 @@ const GREEN = 0x2fbf71;
 const BLUE = 0x3a7bff;
 
 // These run against the compiled app, because updates have to work in production.
-beforeAll(buildApp, 120_000);
+beforeAll(() => burger("build"), 120_000);
 
 /** A version of the app that draws one square and does nothing else. */
 const drawing = (color: number, { x = 220, y = 140 } = {}) => `
   export function start({ window }) {
-    window.drawSquare({ x: ${x}, y: ${y}, size: 200, color: ${color} });
+    window.draw([{ x: ${x}, y: ${y}, width: 200, height: 200, color: ${color} }]);
   }
 `;
 
@@ -47,13 +47,13 @@ test("state survives an update", async () => {
     await server.publish(`
       export function start({ window, state }) {
         state.color = ${BLUE};
-        window.drawSquare({ x: 220, y: 140, size: 200, color: ${GREEN} });
+        window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${GREEN} }]);
       }
     `);
     await app.waitForColor(320, 240, GREEN);
     await server.publish(`
       export function start({ window, state }) {
-        window.drawSquare({ x: 220, y: 140, size: 200, color: state.color });
+        window.draw([{ x: 220, y: 140, width: 200, height: 200, color: state.color }]);
       }
     `);
     await app.waitForColor(320, 240, BLUE);
@@ -66,7 +66,7 @@ test("an update stops the version that it replaces", async () => {
   await app.withoutRestart(async () => {
     await server.publish(`
       export function start({ window }) {
-        const draw = () => window.drawSquare({ x: 220, y: 140, size: 200, color: ${BLUE} });
+        const draw = () => window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${BLUE} }]);
         const timer = setInterval(draw, 10);
         return () => clearInterval(timer);
       }
@@ -86,7 +86,7 @@ test("an update that isn't valid code leaves the app running, and the next updat
   await app.withoutRestart(async () => {
     await server.publish(drawing(GREEN));
     await app.waitForColor(320, 240, GREEN);
-    await server.publishCode("export function start( {");
+    await server.publish("export function start( {");
     await Bun.sleep(300);
     await app.waitForColor(320, 240, GREEN);
     await server.publish(drawing(BLUE));
@@ -102,7 +102,7 @@ test("an update that throws is replaced by the version before it", async () => {
     await app.waitForColor(320, 240, GREEN);
     await server.publish(`
       export function start({ window, state }) {
-        window.drawSquare({ x: 20, y: 20, size: 200, color: ${BLUE} });
+        window.draw([{ x: 20, y: 20, width: 200, height: 200, color: ${BLUE} }]);
         state.failed = true;
         throw new Error("This version is broken");
       }
@@ -112,7 +112,7 @@ test("an update that throws is replaced by the version before it", async () => {
     // Only passes if the broken version did run.
     await server.publish(`
       export function start({ window, state }) {
-        window.drawSquare({ x: 220, y: 140, size: 200, color: state.failed ? ${BLUE} : ${ORANGE} });
+        window.draw([{ x: 220, y: 140, width: 200, height: 200, color: state.failed ? ${BLUE} : ${ORANGE} }]);
       }
     `);
     await app.waitForColor(320, 240, BLUE);
@@ -125,7 +125,7 @@ test("an update that fails after it started is replaced by the version before it
   await app.withoutRestart(async () => {
     await server.publish(`
       export function start({ window }) {
-        window.drawSquare({ x: 220, y: 140, size: 200, color: ${BLUE} });
+        window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${BLUE} }]);
         setTimeout(() => { throw new Error("This version is broken"); }, 300);
       }
     `);

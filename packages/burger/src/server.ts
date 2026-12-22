@@ -1,11 +1,9 @@
 // Holds the latest release and pushes it to every app that is connected.
-import { createPublicKey, type KeyObject } from "node:crypto";
+import type { KeyObject } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { dirname } from "node:path";
-import config from "../burger.config";
-import { PUBLIC_KEY_FILE } from "../scripts/keys";
-import { verifyRelease, type SignedRelease } from "../src/release";
+import { verifyRelease, type SignedRelease } from "./release";
 
 const HEARTBEAT_MS = 15_000;
 
@@ -67,7 +65,7 @@ export async function startUpdateServer({ app, publicKey, file, port, hostname =
           let signed: SignedRelease;
           let version: number;
           try {
-            const { payload, signature } = await request.json();
+            const { payload, signature } = (await request.json()) as SignedRelease;
             signed = { payload, signature };
             ({ version } = verifyRelease(signed, app, publicKey));
           } catch (error) {
@@ -94,15 +92,4 @@ export async function startUpdateServer({ app, publicKey, file, port, hostname =
       await server.stop(true);
     },
   };
-}
-
-if (import.meta.main) {
-  const server = await startUpdateServer({
-    app: config.id,
-    publicKey: createPublicKey(await Bun.file(PUBLIC_KEY_FILE).text()),
-    file: process.env.RELEASE_FILE ?? "dist/server/release.json",
-    port: Number(process.env.PORT ?? 4000),
-    hostname: process.env.HOST,
-  });
-  console.log(`Pushing updates from ${server.url}`);
 }

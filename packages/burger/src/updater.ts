@@ -4,11 +4,13 @@ import { verifyRelease, type Release, type SignedRelease } from "./release";
 import { UpdateStore, type Trials } from "./update-store";
 import { listenForReleases } from "./update-stream";
 
-/** What the build script puts into the program. */
-export interface BuildInfo {
+/** Fixed when the app is built. */
+export interface UpdateOptions {
+  /** The id of the app. */
   app: string;
+  /** The version that is part of the program. */
   version: number;
-  updateServer: string;
+  server: string;
   /** Checks that updates come from whoever built this program. */
   publicKey: string;
 }
@@ -38,12 +40,12 @@ export class Updater {
 
   constructor(
     private readonly live: LiveApp,
-    private readonly build: BuildInfo,
+    private readonly options: UpdateOptions,
     builtIn: AppVersion,
   ) {
-    this.publicKey = createPublicKey(build.publicKey);
-    this.store = new UpdateStore(build.app);
-    this.versions = [{ version: build.version, module: builtIn }];
+    this.publicKey = createPublicKey(options.publicKey);
+    this.store = new UpdateStore(options.app);
+    this.versions = [{ version: options.version, module: builtIn }];
   }
 
   async start(): Promise<void> {
@@ -60,7 +62,7 @@ export class Updater {
     if (!this.live.running) this.live.run(this.current.module);
 
     void listenForReleases(
-      this.build.updateServer,
+      this.options.server,
       (release) => (this.queue = this.queue.then(() => this.receive(release))),
       this.closing.signal,
     );
@@ -85,7 +87,7 @@ export class Updater {
   private async receive(signed: SignedRelease): Promise<void> {
     let release: Release;
     try {
-      release = verifyRelease(signed, this.build.app, this.publicKey);
+      release = verifyRelease(signed, this.options.app, this.publicKey);
     } catch (error) {
       console.error("Ignored an update.", error);
       return;

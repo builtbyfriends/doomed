@@ -58,12 +58,13 @@ function addQuitMenu(app: Pointer, title: string): void {
   setObject(app, selector("setMainMenu:"), menuBar);
 }
 
-/** Opens the window. The proof of concept supports one window per program. */
+/** Opens the window. The framework supports one window per app so far. */
 export function openWindow(options: WindowOptions): AppWindow {
   let open = true;
-  let squareView: Pointer | undefined;
+  /** One for each rectangle, in the same order. */
+  const views: Pointer[] = [];
 
-  const delegateClass = defineClass("SquareDelegate", "NSObject", {
+  const delegateClass = defineClass("BurgerDelegate", "NSObject", {
     "windowWillClose:": {
       returns: "void",
       call: () => {
@@ -81,7 +82,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   });
 
   // AppKit measures from the bottom left unless a view says it is flipped.
-  const contentViewClass = defineClass("SquareContentView", "NSView", {
+  const contentViewClass = defineClass("BurgerContentView", "NSView", {
     isFlipped: { returns: "bool", call: () => true },
   });
 
@@ -109,6 +110,13 @@ export function openWindow(options: WindowOptions): AppWindow {
     return { app, contentView };
   });
 
+  function addView(): Pointer {
+    const view = create(getClass("NSView"));
+    setBool(view, selector("setWantsLayer:"), true);
+    setObject(contentView, selector("addSubview:"), view);
+    return view;
+  }
+
   function handlePendingEvents(): void {
     withAutoreleasePool(() => {
       const mode = nsString("kCFRunLoopDefaultMode");
@@ -122,17 +130,18 @@ export function openWindow(options: WindowOptions): AppWindow {
   }
 
   return {
-    drawSquare(square) {
+    draw(rectangles) {
       withAutoreleasePool(() => {
-        if (!squareView) {
-          squareView = create(getClass("NSView"));
-          setBool(squareView, selector("setWantsLayer:"), true);
-          setObject(contentView, selector("addSubview:"), squareView);
+        rectangles.forEach(({ x, y, width, height, color }, index) => {
+          const view = (views[index] ??= addView());
+          setPair(view, selector("setFrameOrigin:"), x, y);
+          setPair(view, selector("setFrameSize:"), width, height);
+          setObject(get(view, selector("layer"))!, selector("setBackgroundColor:"), get(nsColor(color), selector("CGColor")));
+        });
+        for (const view of views.splice(rectangles.length)) {
+          run(view, selector("removeFromSuperview"));
+          run(view, selector("release"));
         }
-        setPair(squareView, selector("setFrameOrigin:"), square.x, square.y);
-        setPair(squareView, selector("setFrameSize:"), square.size, square.size);
-        const color = get(nsColor(square.color), selector("CGColor"));
-        setObject(get(squareView, selector("layer")), selector("setBackgroundColor:"), color);
       });
     },
 

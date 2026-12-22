@@ -1,5 +1,5 @@
 import { dlopen, JSCallback, ptr, type Pointer } from "bun:ffi";
-import type { AppWindow, Square, WindowOptions } from ".";
+import type { AppWindow, Rectangle, WindowOptions } from ".";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
   GetModuleHandleW: { args: ["ptr"], returns: "ptr" },
@@ -50,15 +50,14 @@ const createBrush = (rgb: number): Pointer =>
 
 export function openWindow(options: WindowOptions): AppWindow {
   let open = true;
-  let current: Square | undefined;
+  let current: Rectangle[] = [];
 
   function paint(window: Pointer): void {
     const paintInfo = Buffer.alloc(PAINTSTRUCT_BYTES);
     const context = user32.BeginPaint(window, paintInfo);
-    if (current) {
-      const { x, y, size, color } = current;
+    for (const { x, y, width, height, color } of current) {
       const brush = createBrush(color);
-      user32.FillRect(context, new Int32Array([x, y, x + size, y + size]), brush);
+      user32.FillRect(context, new Int32Array([x, y, x + width, y + height]), brush);
       gdi32.DeleteObject(brush);
     }
     user32.EndPaint(window, paintInfo);
@@ -80,7 +79,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   );
 
   const instance = kernel32.GetModuleHandleW(null);
-  const className = wideString("SquareWindow");
+  const className = wideString("BurgerWindow");
   const classPointer = ptr(className);
   const windowClass = Buffer.alloc(WNDCLASSEXW_BYTES);
   const writePointer = (value: Pointer | null, offset: number) =>
@@ -122,8 +121,8 @@ export function openWindow(options: WindowOptions): AppWindow {
   }
 
   return {
-    drawSquare(square) {
-      current = square;
+    draw(rectangles) {
+      current = rectangles;
       user32.InvalidateRect(window, null, 1);
     },
 

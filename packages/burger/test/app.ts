@@ -1,44 +1,52 @@
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import config from "../burger.config";
-import { publishUpdate, sendRelease } from "../scripts/publish-update";
-import { startUpdateServer } from "../server";
+import { loadProject } from "../cli/project";
+import { publishCode } from "../cli/publish";
+import { startUpdateServer } from "../src/server";
 import { desktop, type DesktopWindow } from "./desktop";
 
-const ROOT = join(import.meta.dir, "..");
+const SAMPLE = join(import.meta.dir, "..", "..", "..", "examples", "square");
+const CLI = join(import.meta.dir, "..", "cli", "index.ts");
 const CONTENT_HEIGHT = 480;
 const TIMEOUT_MS = 5_000;
 
 /** How long an update has to run before the app keeps it for the next launch, with some room. */
 export const TRIAL_MS = 6_000;
 
-const executable = join(ROOT, "dist", process.platform === "win32" ? "square.exe" : "square");
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 
 // The address is part of the build, so every test uses the same one.
-const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const probe = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
 const port = probe.port!;
 await probe.stop(true);
-const serverUrl = `http://localhost:${port}`;
 
-/** Runs a build script the way a release does, but for the test server and with a key of its own. */
-export async function buildApp(script = "build"): Promise<void> {
-  const keys = await mkdtemp(join(tmpdir(), "square-keys-"));
-  try {
-    await Bun.write(join(keys, "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
-    const build = Bun.spawn([process.execPath, "run", script], {
-      cwd: ROOT,
-      env: { ...process.env, BURGER_KEYS: keys, BURGER_UPDATE_SERVER: serverUrl },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([build.exited, build.stdout.text(), build.stderr.text()]);
-    if (exitCode !== 0) throw new Error(`The build failed:\n${stdout}${stderr}`);
-  } finally {
-    await rm(keys, { recursive: true, force: true });
-  }
+// A copy of the sample app that has its own key and looks for updates on the test server.
+const directory = await mkdtemp(join(tmpdir(), "burger-project-"));
+process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
+await Bun.write(
+  join(directory, "burger.config.ts"),
+  `import sample from ${JSON.stringify(join(SAMPLE, "burger.config.ts"))};
+export default { ...sample, updates: { server: "http://localhost:${port}" } };`,
+);
+await Bun.write(join(directory, "src", "app.ts"), Bun.file(join(SAMPLE, "src", "app.ts")));
+await Bun.write(join(directory, "keys", "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
+
+// What "bun install" does for an app that depends on the framework.
+await mkdir(join(directory, "node_modules"));
+await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "burger"), "junction");
+
+const project = await loadProject(directory);
+export const appName = project.config.name;
+export const built = (file: string) => join(directory, "dist", file);
+
+/** Builds the project with the command that a developer would use. */
+export async function burger(command: "build" | "dmg"): Promise<void> {
+  const build = Bun.spawn([process.execPath, CLI, command], { cwd: directory, stdout: "pipe", stderr: "pipe" });
+  const [exitCode, stdout, stderr] = await Promise.all([build.exited, build.stdout.text(), build.stderr.text()]);
+  if (exitCode !== 0) throw new Error(`burger ${command} failed:\n${stdout}${stderr}`);
 }
 
 /** An update server, with a folder for its files and for what the app saves. */
@@ -62,19 +70,12 @@ export class TestServer {
 
   async restart(key: KeyObject = publicKey): Promise<void> {
     await this.stop();
-    this.server = await startUpdateServer({ app: config.id, publicKey: key, file: join(this.directory, "release.json"), port });
+    this.server = await startUpdateServer({ app: project.config.id, publicKey: key, file: join(this.directory, "release.json"), port });
   }
 
-  /** Publishes a new version of the app, given as the source of its `src/app.ts`. */
-  async publish(source: string, key: KeyObject = privateKey): Promise<void> {
-    const entry = join(this.directory, "app.ts");
-    await Bun.write(entry, source);
-    await publishUpdate(entry, serverUrl, key);
-  }
-
-  /** Publishes code as it is, without building it. */
-  async publishCode(code: string): Promise<void> {
-    await sendRelease(code, serverUrl, privateKey);
+  /** Publishes a new version of the app, given as JavaScript. */
+  async publish(code: string, key: KeyObject = privateKey): Promise<void> {
+    await publishCode(project, code, key);
   }
 
   /** Where the app keeps its files, instead of in the home folder of whoever runs the tests. */
@@ -114,7 +115,7 @@ export class RunningApp {
   ) {}
 
   static async launch(server: TestServer): Promise<RunningApp> {
-    const child = Bun.spawn([executable], {
+    const child = Bun.spawn([built(process.platform === "win32" ? `${appName}.exe` : appName)], {
       env: { ...process.env, ...server.appEnvironment },
       stdin: "ignore",
       stdout: "ignore",

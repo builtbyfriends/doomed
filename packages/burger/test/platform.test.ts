@@ -1,11 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
-import { buildApp, RunningApp, TestServer } from "./app";
+import { burger, RunningApp, TestServer } from "./app";
 
 const BACKGROUND = 0x14141a;
 const ORANGE = 0xff5a36;
 
 // Run this file on macOS, Linux and Windows: it opens a real window on whichever it runs on.
-beforeAll(buildApp, 120_000);
+beforeAll(() => burger("build"), 120_000);
 
 test(`opens a window on ${process.platform}`, async () => {
   await using server = await TestServer.start();

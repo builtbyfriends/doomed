@@ -1,15 +1,8 @@
 {
-  "name": "square-poc",
-  "version": "0.1.0",
+  "name": "burger-workspace",
   "private": true,
-  "type": "module",
+  "workspaces": ["packages/*", "examples/*"],
   "scripts": {
-    "dev": "bun src/main.ts",
-    "build": "bun scripts/build.ts",
-    "start": "bun run build && ./dist/square",
-    "dmg": "bun scripts/dmg.ts",
-    "server": "bun server/index.ts",
-    "update": "bun scripts/publish-update.ts",
     "test": "bun test"
   },
   "engines": { "bun": ">=1.5.0" }

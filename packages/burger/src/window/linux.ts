@@ -1,6 +1,6 @@
 // Uses X11, which Wayland desktops also support, through XWayland.
 import { dlopen, FFIType } from "bun:ffi";
-import type { AppWindow, Square, WindowOptions } from ".";
+import type { AppWindow, Rectangle, WindowOptions } from ".";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -67,13 +67,13 @@ export function openWindow(options: WindowOptions): AppWindow {
   x11.XFlush(display);
 
   let open = true;
-  let current: Square | undefined;
+  let current: Rectangle[] = [];
 
   function paint(): void {
-    if (!current) return;
-    const { x, y, size, color } = current;
-    x11.XSetForeground(display, graphics, color);
-    x11.XFillRectangle(display, window, graphics, x, y, size, size);
+    for (const { x, y, width, height, color } of current) {
+      x11.XSetForeground(display, graphics, color);
+      x11.XFillRectangle(display, window, graphics, x, y, width, height);
+    }
   }
 
   function handlePendingEvents(): void {
@@ -88,10 +88,11 @@ export function openWindow(options: WindowOptions): AppWindow {
   }
 
   return {
-    drawSquare(square) {
+    draw(rectangles) {
       if (!open) return;
-      if (current) x11.XClearArea(display, window, current.x, current.y, current.size, current.size, false);
-      current = square;
+      // A size of 0 clears the whole window.
+      x11.XClearArea(display, window, 0, 0, 0, 0, false);
+      current = rectangles;
       paint();
       x11.XFlush(display);
     },
