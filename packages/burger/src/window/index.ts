@@ -17,6 +17,7 @@ export interface Rectangle {
 export interface AppWindow {
   /** Replaces everything in the window with these rectangles. Later ones cover earlier ones. */
   draw(rectangles: Rectangle[]): void;
+  setTitle(title: string): void;
   /** Handles window events until the window closes. JavaScript timers and I/O keep running. */
   run(): Promise<void>;
 }

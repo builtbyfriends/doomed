@@ -30,7 +30,7 @@ export async function startUpdateServer({ app, publicKey, file, port, hostname =
     }
   }
 
-  const event = (release: SignedRelease) => encoder.encode(`data: ${JSON.stringify(release)}\n\n`);
+  const event = (release: SignedRelease) => encoder.encode(`event: release\ndata: ${JSON.stringify(release)}\n\n`);
   const heartbeat = encoder.encode(": still here\n\n");
   const send = (message: Uint8Array) => connections.forEach((connection) => connection.enqueue(message));
 
@@ -43,13 +43,14 @@ export async function startUpdateServer({ app, publicKey, file, port, hostname =
     idleTimeout: 0,
     routes: {
       "/updates": {
-        GET: () => {
+        GET: (request) => {
+          const after = Number(new URL(request.url).searchParams.get("after"));
           let connection: ReadableStreamDefaultController<Uint8Array>;
           const body = new ReadableStream<Uint8Array>({
             start(controller) {
               connection = controller;
               connections.add(controller);
-              controller.enqueue(latest ? event(latest.signed) : heartbeat);
+              controller.enqueue(latest && latest.version > after ? event(latest.signed) : heartbeat);
             },
             cancel() {
               connections.delete(connection);

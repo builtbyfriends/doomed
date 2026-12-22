@@ -21,6 +21,11 @@ export interface BurgerConfig {
   updates?: {
     /** Where installed apps listen for updates. It becomes part of the app when it is built. */
     server: string;
+    /**
+     * Shows each step of an update in the title bar, and slows it down enough to read.
+     * Without this, updates apply as soon as they arrive and nothing announces them.
+     */
+    showSteps?: boolean;
   };
 }
 

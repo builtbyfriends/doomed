@@ -15,6 +15,8 @@ export interface UpdateOptions {
   publicKey: string;
 }
 
+export type UpdateStep = "downloading" | "installing" | "done" | "failed";
+
 interface RunnableVersion {
   version: number;
   module: AppVersion;
@@ -42,6 +44,8 @@ export class Updater {
     private readonly live: LiveApp,
     private readonly options: UpdateOptions,
     builtIn: AppVersion,
+    /** Called at each step of an update. The next step waits for what it returns. */
+    private readonly onStep: (step: UpdateStep) => Promise<void> | void = () => {},
   ) {
     this.publicKey = createPublicKey(options.publicKey);
     this.store = new UpdateStore(options.app);
@@ -57,15 +61,28 @@ export class Updater {
     this.trials = { refused: Math.max(trying, refused) };
 
     const saved = this.store.readRelease();
-    if (saved) await this.receive(saved);
+    if (saved) await this.install(saved);
     // There may be no saved update, or it may not have loaded.
     if (!this.live.running) this.live.run(this.current.module);
 
     void listenForReleases(
       this.options.server,
-      (release) => (this.queue = this.queue.then(() => this.receive(release))),
+      {
+        currentVersion: () => this.newestSeen,
+        onDownloadStart: () => this.enqueue(() => this.onStep("downloading")),
+        onDownloadEnd: (release) =>
+          this.enqueue(async () => {
+            await this.onStep("installing");
+            await this.onStep((await this.install(release)) ? "done" : "failed");
+          }),
+        onDownloadLost: () => this.enqueue(() => this.onStep("failed")),
+      },
       this.closing.signal,
     );
+  }
+
+  private enqueue(task: () => Promise<void> | void): void {
+    this.queue = this.queue.then(task);
   }
 
   /** Call this when the app closes, so that closing it during a trial doesn't count as a crash. */
@@ -79,23 +96,28 @@ export class Updater {
     return this.versions.at(-1)!;
   }
 
+  /** Nothing up to this version is worth downloading. */
+  private get newestSeen(): number {
+    return Math.max(this.current.version, this.trials.refused ?? 0);
+  }
+
   private setTrials(trials: Trials): void {
     this.trials = trials;
     this.store.writeTrials(trials);
   }
 
-  private async receive(signed: SignedRelease): Promise<void> {
+  /** Returns whether the release is running now. */
+  private async install(signed: SignedRelease): Promise<boolean> {
     let release: Release;
     try {
       release = verifyRelease(signed, this.options.app, this.publicKey);
     } catch (error) {
       console.error("Ignored an update.", error);
-      return;
+      return false;
     }
-    // The server sends its latest release on every connection. Refusing older ones also
-    // means that nobody can bring back an old version by sending it again.
+    // Otherwise anyone who controls the server could bring back an old version by sending it again.
     const { version, code } = release;
-    if (version <= Math.max(this.current.version, this.trials.refused ?? 0)) return;
+    if (version <= this.newestSeen) return false;
 
     this.setTrials({ ...this.trials, trying: version });
     let module: AppVersion;
@@ -104,10 +126,11 @@ export class Updater {
     } catch (error) {
       console.error(`Update ${version} could not be loaded.`, error);
       this.setTrials({ refused: version });
-      return;
+      return false;
     }
     this.versions.push({ version, module, release: signed });
     this.runCurrent();
+    return this.current.version === version;
   }
 
   private runCurrent(): void {

@@ -86,7 +86,7 @@ export function openWindow(options: WindowOptions): AppWindow {
     isFlipped: { returns: "bool", call: () => true },
   });
 
-  const { app, contentView } = withAutoreleasePool(() => {
+  const { app, window, contentView } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
     setInteger(app, selector("setActivationPolicy:"), ACTIVATION_POLICY_REGULAR);
@@ -107,7 +107,7 @@ export function openWindow(options: WindowOptions): AppWindow {
     setObject(window, selector("makeKeyAndOrderFront:"), null);
     setBool(app, selector("activateIgnoringOtherApps:"), true);
 
-    return { app, contentView };
+    return { app, window, contentView };
   });
 
   function addView(): Pointer {
@@ -143,6 +143,10 @@ export function openWindow(options: WindowOptions): AppWindow {
           run(view, selector("release"));
         }
       });
+    },
+
+    setTitle(title) {
+      withAutoreleasePool(() => setObject(window, selector("setTitle:"), nsString(title)));
     },
 
     async run() {

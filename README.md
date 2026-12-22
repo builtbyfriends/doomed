@@ -58,6 +58,7 @@ On Linux and Windows, use `bun run start` instead of the `.dmg`.
 
 The `entry` module is the part that updates replace. `burger publish` bundles it into one JavaScript module, which is the same for every platform, signs it, and sends it to the server. Every open app keeps a connection to the server, so it gets the update at once. It stops the old version and starts the new one in the same process and window.
 
+- Nothing announces an update, unless `updates.showSteps` is on. Then the title bar shows it downloading, installing and done, and each step is held for a second so that you can follow it. The sample has this on.
 - `state` is passed from each version to the next.
 - `start` can return a function that undoes what it started, such as timers.
 - An app that was closed or offline gets the latest update when it connects again. Until then it opens with the last update it had.

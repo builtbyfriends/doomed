@@ -51,10 +51,13 @@ export function openWindow(options: WindowOptions): AppWindow {
   const window = x11.XCreateSimpleWindow(display, root, 0, 0, width, height, 0, 0, background);
   const graphics = x11.XCreateGC(display, window, 0, null);
 
-  const title = Buffer.from(options.title);
-  // Older programs read the first name, which can't hold every character. Desktops read the second.
-  x11.XStoreName(display, window, cstring(options.title));
-  x11.XChangeProperty(display, window, atom("_NET_WM_NAME"), atom("UTF8_STRING"), 8, PROP_MODE_REPLACE, title, title.length);
+  function setTitle(text: string): void {
+    const title = Buffer.from(text);
+    // Older programs read the first name, which can't hold every character. Desktops read the second.
+    x11.XStoreName(display, window, cstring(text));
+    x11.XChangeProperty(display, window, atom("_NET_WM_NAME"), atom("UTF8_STRING"), 8, PROP_MODE_REPLACE, title, title.length);
+  }
+  setTitle(options.title);
   // Xlib expects 32-bit properties as an array of 64-bit integers.
   const pid = new BigUint64Array([BigInt(process.pid)]);
   x11.XChangeProperty(display, window, atom("_NET_WM_PID"), XA_CARDINAL, 32, PROP_MODE_REPLACE, pid, 1);
@@ -94,6 +97,12 @@ export function openWindow(options: WindowOptions): AppWindow {
       x11.XClearArea(display, window, 0, 0, 0, 0, false);
       current = rectangles;
       paint();
+      x11.XFlush(display);
+    },
+
+    setTitle(title) {
+      if (!open) return;
+      setTitle(title);
       x11.XFlush(display);
     },
 

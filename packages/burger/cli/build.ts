@@ -8,7 +8,11 @@ const RUNTIME = join(import.meta.dir, "..", "src", "runtime.ts");
 /** Writes the program that starts the app, so that apps don't need one of their own. */
 async function writeProgram(project: Project, updates: RuntimeOptions["updates"]): Promise<string> {
   const { directory, config } = project;
-  const options: RuntimeOptions = { window: { title: config.name, ...config.window }, updates };
+  const options: RuntimeOptions = {
+    window: { title: config.name, ...config.window },
+    updates,
+    showUpdateSteps: config.updates?.showSteps,
+  };
   const file = outputPath(project, "main.ts");
   await Bun.write(
     file,

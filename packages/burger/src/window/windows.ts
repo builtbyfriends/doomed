@@ -13,6 +13,7 @@ const { symbols: user32 } = dlopen("user32.dll", {
   DefWindowProcW: { args: ["ptr", "u32", "u64", "i64"], returns: "i64" },
   AdjustWindowRectEx: { args: ["ptr", "u32", "i32", "u32"], returns: "i32" },
   LoadCursorW: { args: ["ptr", "ptr"], returns: "ptr" },
+  SetWindowTextW: { args: ["ptr", "ptr"], returns: "i32" },
   ShowWindow: { args: ["ptr", "i32"], returns: "i32" },
   DestroyWindow: { args: ["ptr"], returns: "i32" },
   PeekMessageW: { args: ["ptr", "ptr", "u32", "u32", "u32"], returns: "i32" },
@@ -124,6 +125,10 @@ export function openWindow(options: WindowOptions): AppWindow {
     draw(rectangles) {
       current = rectangles;
       user32.InvalidateRect(window, null, 1);
+    },
+
+    setTitle(title) {
+      user32.SetWindowTextW(window, wideString(title));
     },
 
     async run() {
