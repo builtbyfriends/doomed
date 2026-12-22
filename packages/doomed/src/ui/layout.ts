@@ -1,8 +1,8 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
-import type { Area, Box, Shape } from "../window";
+import type { Area, Box, Shape, Size } from "../window";
 import type { Element, Space } from "./feature";
-import { optionsOf, textOf } from "./screen";
+import { findControl, optionsOf, textOf } from "./screen";
 import { color, radius, space, textSize } from "./tokens";
 
 /** Somewhere to click. A `Choice` has one for each option. */
@@ -36,9 +36,14 @@ export interface Block {
   height: number;
   /** The color of text that doesn't have its own. */
   ink: number;
+  /** Only made when it shows, because it needs the exact width of all text. */
+  content?: Content;
+}
+interface Content {
+  height: number;
   /** What it always shows, from its own top left. How a control looks also depends on what the person is doing. */
-  shapes: Shape[];
-  inside: Placed[];
+  shapes?: Shape[];
+  inside?: Placed[];
   /** Where the options of a `Choice` are. */
   options?: { value: string; label: string; x: number; y: number; width: number }[];
 }
@@ -53,6 +58,8 @@ const CONTROL_PADDING_X = 13;
 const CONTROL_PADDING_Y = 7;
 const INPUT_WIDTH = 220;
 const DISABLED = 0.45;
+/** Text is a little wider or narrower than its characters one by one. */
+const KERNING = 1.05;
 
 const mix = (from: number, to: number, amount: number) =>
   [16, 8, 0].reduce((result, shift) => {
@@ -63,6 +70,9 @@ const mix = (from: number, to: number, amount: number) =>
 const moved = <T extends { x: number; y: number }>(item: T, x: number, y: number): T => ({ ...item, x: item.x + x, y: item.y + y });
 const movedShape = (shape: Shape, x: number, y: number): Shape =>
   "text" in shape && shape.clip ? { ...moved(shape, x, y), clip: moved(shape.clip, x, y) } : moved(shape, x, y);
+
+/** Characters that are as wide in a text as on their own, and that never start a line. */
+const isSimple = (code: number) => (code >= 0x20 && code < 0x7f) || (code >= 0xa0 && code < 0x300) || (code >= 0x2010 && code < 0x2028);
 
 /** Puts one block below the other. */
 function column(blocks: Block[], gap: number, x = 0, top = 0): { inside: Placed[]; height: number } {
@@ -79,6 +89,9 @@ export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
   private readonly naturalWidths = new WeakMap<Element, number>();
+  private readonly estimates = new WeakMap<Element, Size>();
+  /** For each size, the widths of single characters. */
+  private readonly characters = new Map<number, number[]>();
 
   constructor(
     private readonly metrics: TextMetrics,
@@ -87,7 +100,8 @@ export class Layout {
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number): Block {
-    return { width, ink: color.text, shapes: [], ...column(elements.map((element) => this.place(element, width)), space.sm) };
+    const content = column(elements.map((element) => this.place(element, width)), space.sm);
+    return { width, height: content.height, ink: color.text, content };
   }
 
   /** The shapes of a block at a position, but only the parts that are between the top of the window and `bottom`. */
@@ -97,22 +111,30 @@ export class Layout {
       const at = movedShape(shape, x, y);
       if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > 0) shapes.push(at);
     };
-    block.shapes.forEach(add);
+    const { shapes: own = [], inside: blocks = [] } = this.contentOf(block);
+    own.forEach(add);
     if (block.element) this.control(block, block.element).forEach(add);
-    for (const inside of block.inside) this.draw(inside.block, x + inside.x, y + inside.y, bottom, shapes);
+    for (const inside of blocks) this.draw(inside.block, x + inside.x, y + inside.y, bottom, shapes);
     return shapes;
   }
 
-  /** Everything that can be used in a block at a position, in the order in which it is shown. */
-  targets(block: Block, x: number, y: number, inArea = (_y: number, _height: number) => true, targets: Target[] = []): Target[] {
-    if (!inArea(y, block.height)) return targets;
+  /** Where a control is in a block at a position. A `Choice` gives its first option. */
+  locate(control: Element, block: Block, x: number, y: number): Target | undefined {
+    const isAround = ({ element }: Block) => !element || findControl([element], (other) => other === control) !== undefined;
+    return this.targets(block, x, y, isAround)[0];
+  }
+
+  /** What can be used in a block at a position, in the order in which it is shown, but only in the blocks that fit. */
+  targets(block: Block, x: number, y: number, fits: (block: Block, y: number) => boolean, targets: Target[] = []): Target[] {
+    if (!fits(block, y)) return targets;
     const { element, width, height } = block;
-    if (block.options) {
+    const { options, inside: blocks = [] } = this.contentOf(block);
+    if (options) {
       const own = this.controlHeight();
-      for (const option of block.options) targets.push({ element: element!, option: option.value, x: x + option.x, y: y + option.y, width: option.width, height: own });
+      for (const option of options) targets.push({ element: element!, option: option.value, x: x + option.x, y: y + option.y, width: option.width, height: own });
     } else if (element?.type === "Press") targets.push({ element, x, y, width, height });
     else if (element?.type === "Input") targets.push({ element, x, y, width, height, textX: x + this.textX(element, width) });
-    else for (const inside of block.inside) this.targets(inside.block, x + inside.x, y + inside.y, inArea, targets);
+    else for (const inside of blocks) this.targets(inside.block, x + inside.x, y + inside.y, fits, targets);
     return targets;
   }
 
@@ -165,12 +187,85 @@ export class Layout {
   private place(element: Element, width: number, ink = color.text): Block {
     const known = this.blocks.get(element);
     if (known && known.width === width && known.ink === ink) return known;
-    const block: Block = { element, width, ink, shapes: [], inside: [], ...this.contents(element, width, ink) };
+    const estimate = this.estimate(element);
+    // When it surely fits, its height is known without measuring its text.
+    const content = estimate.width <= width ? undefined : this.contents(element, width, ink);
+    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, content };
     this.blocks.set(element, block);
     return block;
   }
 
-  private contents(element: Element, width: number, ink: number): Partial<Block> & { height: number } {
+  private contentOf(block: Block): Content {
+    return (block.content ??= this.contents(block.element!, block.width, block.ink));
+  }
+
+  /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
+  private estimate(element: Element): Size {
+    let size = this.estimates.get(element);
+    if (!size) this.estimates.set(element, (size = this.unwrapped(element)));
+    return size;
+  }
+
+  private unwrapped(element: Element): Size {
+    const { type, props } = element;
+    const below = (children: Element[], gap: number, padding = { x: 0, y: 0 }): Size => {
+      let [width, height] = [0, -gap];
+      for (const child of children) {
+        const size = this.estimate(child);
+        width = Math.max(width, size.width);
+        height += size.height + gap;
+      }
+      return { width: width + 2 * padding.x, height: Math.max(0, height) + 2 * padding.y };
+    };
+    switch (type) {
+      case "text":
+        return this.oneLine(props.value, textSize.md, false);
+      case "Text":
+        return this.oneLine(textOf(element), textSize[(props.size ?? "md") as keyof typeof textSize], props.role === "heading");
+      case "Press": {
+        const padding = { x: CONTROL_PADDING_X, y: CONTROL_PADDING_Y };
+        if (props.children.length > 0) return below(props.children, space.xs, padding);
+        const { width, height } = this.oneLine(props.label, textSize.md, false);
+        return { width: width + 2 * padding.x, height: height + 2 * padding.y };
+      }
+      case "Input":
+        return { width: INPUT_WIDTH, height: this.controlHeight() };
+      case "Choice":
+        return {
+          width: optionsOf(element).reduce((sum, { label }) => sum + this.oneLine(label, textSize.md, false).width + 2 * CONTROL_PADDING_X + space.xs, 0),
+          height: this.controlHeight(),
+        };
+      case "Surface":
+        return below(props.children, space.sm, { x: space.md, y: space.md });
+      default: {
+        const gap = space[(props.gap ?? "sm") as Space];
+        if (props.direction !== "row") return below(props.children, gap);
+        let [width, height] = [0, 0];
+        for (const child of props.children) {
+          const size = this.estimate(child);
+          width += size.width + gap;
+          height = Math.max(height, size.height);
+        }
+        return { width, height };
+      }
+    }
+  }
+
+  /** Adds up the characters, because measuring each text that doesn't show takes most of the time of a long list. */
+  private oneLine(text: string, size: number, bold: boolean): Size {
+    const font = bold ? -size : size;
+    let widths = this.characters.get(font);
+    if (!widths) this.characters.set(font, (widths = []));
+    let width = 0;
+    for (let index = 0; index < text.length; index++) {
+      const code = text.charCodeAt(index);
+      if (!isSimple(code)) return { width: Infinity, height: 0 };
+      width += widths[code] ??= this.metrics.width(text[index]!, size, bold);
+    }
+    return { width: width * KERNING, height: Math.round(size * LINE_HEIGHT) };
+  }
+
+  private contents(element: Element, width: number, ink: number): Content {
     const { type, props } = element;
     const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink) =>
       column(children.map((child) => this.place(child, inner, inherited)), gap, x, y);
@@ -285,7 +380,7 @@ export class Layout {
     };
   }
 
-  private options(element: Element, width: number): Partial<Block> & { height: number } {
+  private options(element: Element, width: number): Content {
     const height = this.controlHeight();
     let [x, y] = [0, 0];
     const options = optionsOf(element).map((option) => {
@@ -298,9 +393,9 @@ export class Layout {
     return { height: y + height, options };
   }
 
-  private choice({ options }: Block, element: Element): Shape[] {
+  private choice(block: Block, element: Element): Shape[] {
     const height = this.controlHeight();
-    return options!.flatMap(({ value, label, x, y, width }) => {
+    return this.contentOf(block).options!.flatMap(({ value, label, x, y, width }) => {
       const { box, ink } = this.controlBox(element, width, height, value === element.props.value);
       return [{ ...box, x, y }, this.controlText(label, x + CONTROL_PADDING_X, y, ink, { x, y, width, height })];
     });

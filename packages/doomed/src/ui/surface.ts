@@ -3,7 +3,7 @@ import type { TextMetrics } from "../text";
 import type { InputEvent, Shape, Size } from "../window";
 import type { Element } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
-import { findControl, optionsOf } from "./screen";
+import { controls, findControl, optionsOf } from "./screen";
 import { page, textSize } from "./tokens";
 
 /** Finds a control again after a change or an update: the `nth` one of its type with its label. */
@@ -165,7 +165,7 @@ export class Surface {
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
     const near = (top: number, height: number) => y >= top && y < top + height;
     return this.layout
-      .targets(this.block!, page, page - this.scroll, near)
+      .targets(this.block!, page, page - this.scroll, (block, top) => near(top, block.height))
       .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
@@ -210,7 +210,7 @@ export class Surface {
 
   private dragTo(x: number): void {
     if (!this.selecting || this.focused?.type !== "Input") return;
-    const target = this.allTargets().find(({ element }) => element === this.focused);
+    const target = this.locate(this.focused);
     if (target) this.attention.caret = this.indexAt(target, x);
   }
 
@@ -223,8 +223,8 @@ export class Surface {
     if (target && target.element === pressed) this.use(target);
   }
 
-  private allTargets(): Target[] {
-    return this.layout.targets(this.block!, page, page - this.scroll);
+  private locate(control: Element): Target | undefined {
+    return this.layout.locate(control, this.block!, page, page - this.scroll);
   }
 
   private use({ element: { type, props }, option }: Pick<Target, "element" | "option">): void {
@@ -260,13 +260,13 @@ export class Surface {
   }
 
   private focusNext(step: 1 | -1): void {
-    // A `Choice` has several targets, but is one stop.
-    const stops = this.allTargets().filter(({ element }, index, all) => !element.props.disabled && all[index - 1]?.element !== element);
-    const current = stops.findIndex(({ element }) => element === this.attention.focused);
-    const next = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
+    const stops = controls(this.elements).filter(({ props }) => !props.disabled);
+    const current = stops.indexOf(this.attention.focused!);
+    const element = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
+    const next = element && this.locate(element);
     if (!next) return;
-    this.focus(next.element, true);
-    if (next.element.type === "Input") this.select(0, next.element.props.value.length);
+    this.focus(element, true);
+    if (element.type === "Input") this.select(0, element.props.value.length);
     if (next.y < 0) this.scroll += next.y - page;
     if (next.y + next.height > this.height) this.scroll += next.y + next.height - this.height + page;
   }

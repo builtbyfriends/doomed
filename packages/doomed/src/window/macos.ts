@@ -63,7 +63,10 @@ const COMMAND_KEYS = new Set(["a", "c", "x", "Backspace", "ArrowLeft", "ArrowRig
 /** How far one step of a mouse wheel moves the content. */
 const WHEEL_STEP = 16;
 
-const FRAME_MS = 1000 / 60;
+/** How often the window looks for clicks and keys. While someone uses it, that is twice for each picture of a 120 Hz display. */
+const CHECK_MS = { inUse: 1000 / 240, idle: 1000 / 60 };
+/** How long after the last event or change it counts as in use. */
+const IN_USE_MS = 1_000;
 
 /**
  * For tests, so that they don't get in the way of whoever uses the Mac. The window is real and other
@@ -119,6 +122,7 @@ function addQuitMenu(app: ObjectPointer, title: string): void {
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
   let shapes: Shape[] = [];
+  let lastUse = performance.now();
 
   const delegateClass = defineClass("DoomedDelegate", "NSObject", {
     "windowWillClose:": {
@@ -225,6 +229,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // Without a date this does not wait: it returns null when nothing is pending.
       let event: ObjectPointer | null;
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
+        lastUse = performance.now();
         if (!handle(event)) setObject(app, selector("sendEvent:"), event);
       }
     });
@@ -235,6 +240,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       const areas = changedAreas(shapes, changed, size());
       shapes = changed;
       if (areas.length === 0) return;
+      lastUse = performance.now();
       withAutoreleasePool(() => {
         if (process.arch === "arm64") {
           for (const { x, y, width, height } of areas) {
@@ -246,6 +252,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           setBool(contentView, selector("setNeedsDisplay:"), true);
           run(contentView, selector("displayIfNeeded"));
         }
+        // Otherwise macOS only gets the new picture when the window looks for events again.
+        run(getClass("CATransaction"), selector("flush"));
       });
     },
 
@@ -288,7 +296,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     async run() {
       while (open) {
         handlePendingEvents();
-        await Bun.sleep(FRAME_MS);
+        await Bun.sleep(performance.now() - lastUse < IN_USE_MS ? CHECK_MS.inUse : CHECK_MS.idle);
       }
     },
   };

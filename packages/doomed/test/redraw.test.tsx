@@ -1,7 +1,7 @@
 // A change must cost as little as what it changes: views, layout and pixels.
 import { expect, test } from "bun:test";
 import { app, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
-import { estimatedMetrics } from "../src/text";
+import { estimatedMetrics, remembered } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { controls } from "../src/ui/screen";
 import { Surface, type SurfaceState } from "../src/ui/surface";
@@ -119,13 +119,38 @@ test("only the view of the feature that changed runs again", () => {
   expect(screen.cost(() => screen.act("rows.first", {})).views).toEqual(["rows"]);
 });
 
-test("scrolling and moving the focus run no view and measure almost no text", () => {
+test("scrolling and moving the focus run no view, and measure no text that showed before", () => {
   const screen = open(200);
-  for (const event of [{ type: "scroll", by: 300 }, key("Tab"), key("Tab")] as InputEvent[]) {
+  screen.cost(() => screen.surface.handle({ type: "scroll", by: 300 }));
+  for (const event of [{ type: "scroll", by: -300 }, { type: "scroll", by: 300 }, key("Tab"), key("Tab")] as InputEvent[]) {
     const { views, measured } = screen.cost(() => screen.surface.handle(event));
     expect(views).toEqual([]);
     expect(measured).toBeLessThan(10);
   }
+});
+
+test("only the rows that show are measured, however many there are", () => {
+  const screen = open(0);
+  const few = 300;
+  expect(screen.cost(() => screen.act("rows.fill", { count: 5_000 })).measured).toBeLessThan(few);
+  expect(screen.cost(() => screen.surface.handle({ type: "resize", width: 450, height: HEIGHT })).measured).toBeLessThan(few);
+  expect(screen.cost(() => screen.surface.handle({ type: "scroll", by: 50_000 })).measured).toBeLessThan(few);
+  // To the last button, and then it shows.
+  expect(screen.cost(() => screen.surface.handle({ ...key("Tab"), shift: true } as InputEvent)).measured).toBeLessThan(few);
+  expect(screen.shapes.some((shape) => "text" in shape && shape.text === "Row 5000")).toBe(true);
+});
+
+test("text that keeps showing is measured once, however much other text there is", () => {
+  const measured = new Map<string, number>();
+  const metrics = remembered((text) => {
+    measured.set(text, (measured.get(text) ?? 0) + 1);
+    return text.length;
+  });
+  for (let round = 0; round < 50; round++) {
+    for (let index = 0; index < 100; index++) expect(metrics(`Shows ${index}`, 15, false)).toBe(`Shows ${index}`.length);
+    for (let index = 0; index < 1_000; index++) metrics(`Typed ${round} ${index}`, 15, false);
+  }
+  expect(Math.max(...measured.values())).toBe(1);
 });
 
 test("a change to one row of many only lays out that row again", () => {

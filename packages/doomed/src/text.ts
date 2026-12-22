@@ -11,21 +11,24 @@ export const estimatedMetrics: TextMetrics = {
   height: (size) => size * 1.2,
 };
 
+/** Doesn't measure the last 10,000 texts again, because that takes long. */
+export function remembered(measure: TextMetrics["width"]): TextMetrics["width"] {
+  let widths = new Map<string, number>();
+  let older = new Map<string, number>();
+  return (text, size, bold) => {
+    const key = `${size} ${bold} ${text}`;
+    let width = widths.get(key);
+    if (width === undefined) {
+      // Text that someone types gives a new width for each key. What nobody asks for again goes away after two rounds.
+      if (widths.size >= 10_000) [older, widths] = [widths, new Map()];
+      widths.set(key, (width = older.get(key) ?? measure(text, size, bold)));
+    }
+    return width;
+  };
+}
+
 export async function loadTextMetrics(): Promise<TextMetrics> {
   if (process.platform !== "darwin") return estimatedMetrics;
   const { textWidth, textHeight } = await import("./window/macos-draw");
-  const widths = new Map<string, number>();
-  return {
-    width(text, size, bold) {
-      const key = `${size} ${bold} ${text}`;
-      let width = widths.get(key);
-      if (width === undefined) {
-        // Text that someone types gives a new width for each key.
-        if (widths.size > 10_000) widths.clear();
-        widths.set(key, (width = textWidth(text, size, bold)));
-      }
-      return width;
-    },
-    height: textHeight,
-  };
+  return { width: remembered(textWidth), height: textHeight };
 }
