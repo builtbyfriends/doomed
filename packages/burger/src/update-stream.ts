@@ -21,14 +21,17 @@ export async function listenForReleases(
       const response = await fetch(`${server}/updates`, { signal: AbortSignal.any([signal, connection.signal]) });
       if (!response.ok || !response.body) throw new Error(`The update server answered ${response.status}`);
       const decoder = new TextDecoder();
-      let unread = "";
+      // The pieces of the line that is still arriving. A large update comes in many.
+      let pieces: string[] = [];
       for await (const chunk of response.body) {
         clearTimeout(silence);
         silence = setTimeout(hangUp, LONGEST_SILENCE_MS);
         retry = FIRST_RETRY_MS;
-        const lines = (unread + decoder.decode(chunk, { stream: true })).split("\n");
-        unread = lines.pop()!;
-        for (const line of lines) {
+        const [first, ...rest] = decoder.decode(chunk, { stream: true }).split("\n");
+        pieces.push(first!);
+        for (const next of rest) {
+          const line = pieces.join("");
+          pieces = [next];
           if (line.startsWith("data: ")) onRelease(JSON.parse(line.slice("data: ".length)));
         }
       }
