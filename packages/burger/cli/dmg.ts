@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { BurgerConfig } from "../src";
 import { build } from "./build";
@@ -66,7 +66,9 @@ export async function buildDmg(project: Project): Promise<void> {
 
   // People install the app by dragging it onto this link.
   await symlink("/Applications", join(staging, "Applications"));
-  await Bun.$`hdiutil create -volname ${config.name} -srcfolder ${staging} -format UDZO -ov ${image}`.quiet();
+  // hdiutil sometimes makes the image too small when it works out the size itself. Unused space compresses to almost nothing.
+  const megabytes = Math.ceil((await stat(executable)).size / 1_000_000) + 50;
+  await Bun.$`hdiutil create -volname ${config.name} -srcfolder ${staging} -size ${megabytes}m -format UDZO -ov ${image}`.quiet();
   await rm(staging, { recursive: true });
 
   if (identity) await Bun.$`codesign --timestamp --sign ${identity} ${image}`;

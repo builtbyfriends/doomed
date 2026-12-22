@@ -1,6 +1,4 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { cstring, getClass, loadFramework, message, selector, withAutoreleasePool } from "../../src/window/objc";
 import type { Capture, DesktopWindow } from ".";
 
@@ -8,6 +6,15 @@ loadFramework("AppKit", "NSBeep");
 
 const { symbols: coreGraphics } = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", {
   CGWindowListCopyWindowInfo: { args: ["u32", "u32"], returns: "ptr" },
+  CGWindowListCreateImage: { args: ["f64", "f64", "f64", "f64", "u32", "u32", "u32"], returns: "ptr" },
+  CGImageGetWidth: { args: ["ptr"], returns: "u64" },
+  CGImageGetHeight: { args: ["ptr"], returns: "u64" },
+  CGImageRelease: { args: ["ptr"], returns: "void" },
+  CGColorSpaceCreateWithName: { args: ["ptr"], returns: "ptr" },
+  CGColorSpaceRelease: { args: ["ptr"], returns: "void" },
+  CGBitmapContextCreate: { args: ["ptr", "u64", "u64", "u64", "u64", "ptr", "u32"], returns: "ptr" },
+  CGContextDrawImage: { args: ["ptr", "f64", "f64", "f64", "f64", "ptr"], returns: "void" },
+  CGContextRelease: { args: ["ptr"], returns: "void" },
 });
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
@@ -23,6 +30,10 @@ const nsString = (text: string) =>
 // Values from the CoreGraphics headers.
 const ALL_WINDOWS = 0;
 const NORMAL_WINDOW_LAYER = 0;
+const INCLUDING_WINDOW = 8;
+const IGNORE_SHADOW = 1;
+const ONE_PIXEL_PER_POINT = 16;
+const RGBA = 1;
 
 export function findWindow(pid: number, id?: number): DesktopWindow | undefined {
   return withAutoreleasePool(() => {
@@ -47,40 +58,28 @@ export function findWindow(pid: number, id?: number): DesktopWindow | undefined 
   });
 }
 
+/** Unlike the `screencapture` command, this can capture windows that are outside every display. */
 export async function capture({ id }: DesktopWindow, contentHeight: number): Promise<Capture> {
-  const png = join(tmpdir(), `window-${id}.png`);
-  const bmp = join(tmpdir(), `window-${id}.bmp`);
-  const captured = await Bun.$`screencapture -x -o -l${id} ${png}`.nothrow().quiet();
-  if (captured.exitCode !== 0) {
-    throw new Error(`Could not capture the window. Does this terminal have the Screen Recording permission? ${captured.stderr}`);
-  }
-  // Screenshots use the display's own colors, so convert them back to sRGB.
-  const srgb = "/System/Library/ColorSync/Profiles/sRGB Profile.icc";
-  await Bun.$`sips --matchTo ${srgb} -s format bmp ${png} --out ${bmp}`.quiet();
+  // CGRectNull, which means the bounds of the window.
+  const image = coreGraphics.CGWindowListCreateImage(Infinity, Infinity, 0, 0, INCLUDING_WINDOW, id, IGNORE_SHADOW | ONE_PIXEL_PER_POINT);
+  if (!image) throw new Error("Could not capture the window. Does this terminal have the Screen Recording permission?");
+  const width = Number(coreGraphics.CGImageGetWidth(image));
+  const height = Number(coreGraphics.CGImageGetHeight(image));
 
-  const image = Buffer.from(await Bun.file(bmp).arrayBuffer());
-  const start = image.readUInt32LE(10);
-  const width = image.readInt32LE(18);
-  const signedHeight = image.readInt32LE(22);
-  const height = Math.abs(signedHeight);
-  const bytesPerPixel = image.readUInt16LE(28) / 8;
-  const stride = Math.ceil((width * bytesPerPixel) / 4) * 4;
-  const scale = await backingScale(png);
+  // Captures use the display's own colors, so draw them into an sRGB image.
+  const pixels = Buffer.alloc(width * height * 4);
+  const srgb = withAutoreleasePool(() => coreGraphics.CGColorSpaceCreateWithName(nsString("kCGColorSpaceSRGB")));
+  const context = coreGraphics.CGBitmapContextCreate(pixels, width, height, 8, width * 4, srgb, RGBA);
+  coreGraphics.CGColorSpaceRelease(srgb);
+  if (!context) throw new Error("Could not make an image to read the window's colors from");
+  coreGraphics.CGContextDrawImage(context, 0, 0, width, height, image);
+  coreGraphics.CGContextRelease(context);
+  coreGraphics.CGImageRelease(image);
 
   return {
-    colorAt(x, y) {
-      // The title bar is part of the capture, so measure from the bottom.
-      const row = height - Math.round((contentHeight - y) * scale);
-      const storedRow = signedHeight > 0 ? height - 1 - row : row;
-      return image.readUIntLE(start + storedRow * stride + Math.round(x * scale) * bytesPerPixel, 3);
-    },
+    // The title bar is part of the capture, so measure from the bottom.
+    colorAt: (x, y) => pixels.readUIntBE(((height - contentHeight + y) * width + x) * 4, 3),
   };
-}
-
-/** 2 on a Retina display, which screenshots record as 144 dots per inch. */
-async function backingScale(png: string): Promise<number> {
-  const output = await Bun.$`sips -g dpiWidth ${png}`.text();
-  return Math.round(Number(output.match(/dpiWidth: ([\d.]+)/)?.[1] ?? 72) / 72);
 }
 
 export function requestClose(pid: number): void {

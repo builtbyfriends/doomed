@@ -21,6 +21,7 @@ async function freePort(): Promise<number> {
 
 export class TestProject {
   private server: Bun.Subprocess | undefined;
+  private readonly copies: string[] = [];
 
   private constructor(
     readonly directory: string,
@@ -57,7 +58,12 @@ export class TestProject {
   }
 
   private async run(...command: string[]): Promise<void> {
-    const child = Bun.spawn([process.execPath, CLI, ...command], { cwd: this.directory, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([process.execPath, CLI, ...command], {
+      cwd: this.directory,
+      env: process.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
     if (exitCode !== 0) throw new Error(`burger ${command.join(" ")} failed:\n${stdout}${stderr}`);
   }
@@ -86,6 +92,7 @@ export class TestProject {
   /** Someone who has everything that belongs to this project and its server, except for its private key. */
   async createAttacker(): Promise<TestProject> {
     const directory = await mkdtemp(join(tmpdir(), "burger-attacker-"));
+    this.copies.push(directory);
     await cp(this.directory, directory, { recursive: true });
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     await Bun.write(join(directory, "keys", "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
@@ -100,6 +107,6 @@ export class TestProject {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.stopServer();
     await this.network.stop();
-    await rm(this.directory, { recursive: true, force: true });
+    for (const directory of [this.directory, ...this.copies]) await rm(directory, { recursive: true, force: true });
   }
 }
