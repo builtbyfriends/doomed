@@ -145,7 +145,6 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setObject(window, selector("setBackgroundColor:"), nsColor(options.background));
-    setObject(window, selector("setDelegate:"), delegate);
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     if (HIDDEN) {
@@ -156,6 +155,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       setObject(window, selector("makeKeyAndOrderFront:"), null);
       setBool(app, selector("activateIgnoringOtherApps:"), true);
     }
+    // Not before this, because setting the size and showing the window can both resize it.
+    setObject(window, selector("setDelegate:"), delegate);
 
     return { app, window, contentView };
   });
