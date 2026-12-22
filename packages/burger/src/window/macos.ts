@@ -17,11 +17,20 @@ const setPair = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "void" })
 
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
+const ACTIVATION_POLICY_ACCESSORY = 1;
+const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
 
 const FRAME_MS = 1000 / 60;
+
+/**
+ * For tests, so that they don't get in the way of whoever uses the Mac. The window is real and other
+ * programs can capture it, but it is far outside every display, and the app has no Dock icon.
+ */
+const HIDDEN = process.env.BURGER_HIDDEN === "1";
+const FAR_AWAY = -16_000;
 
 const create = (type: Pointer): Pointer => get(get(type, selector("alloc")), selector("init"))!;
 
@@ -89,7 +98,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   const { app, window, contentView } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
-    setInteger(app, selector("setActivationPolicy:"), ACTIVATION_POLICY_REGULAR);
+    setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_ACCESSORY : ACTIVATION_POLICY_REGULAR);
     setObject(app, selector("setDelegate:"), delegate);
     addQuitMenu(app, options.title);
     run(app, selector("finishLaunching"));
@@ -97,15 +106,21 @@ export function openWindow(options: WindowOptions): AppWindow {
     const window = create(getClass("NSWindow"));
     const contentView = create(contentViewClass);
     setBool(window, selector("setReleasedWhenClosed:"), false);
-    setInteger(window, selector("setStyleMask:"), STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
+    // macOS moves a window with a title bar back onto the display.
+    setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setObject(window, selector("setBackgroundColor:"), nsColor(options.background));
     setObject(window, selector("setDelegate:"), delegate);
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
-    run(window, selector("center"));
-    setObject(window, selector("makeKeyAndOrderFront:"), null);
-    setBool(app, selector("activateIgnoringOtherApps:"), true);
+    if (HIDDEN) {
+      setPair(window, selector("setFrameOrigin:"), FAR_AWAY, FAR_AWAY);
+      setObject(window, selector("orderBack:"), null);
+    } else {
+      run(window, selector("center"));
+      setObject(window, selector("makeKeyAndOrderFront:"), null);
+      setBool(app, selector("activateIgnoringOtherApps:"), true);
+    }
 
     return { app, window, contentView };
   });

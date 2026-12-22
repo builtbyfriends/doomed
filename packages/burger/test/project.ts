@@ -9,6 +9,9 @@ const CLI = join(import.meta.dir, "..", "cli", "index.ts");
 
 export const APP_NAME = "Sample";
 
+// On macOS nothing shows up while the tests run, unless they are started with BURGER_HIDDEN=0.
+process.env.BURGER_HIDDEN ??= "1";
+
 async function freePort(): Promise<number> {
   const server = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
   const port = server.port!;

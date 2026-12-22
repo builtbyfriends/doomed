@@ -6,7 +6,8 @@ import { outputPath, type Project } from "./project";
 
 const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
-const infoPlist = (config: BurgerConfig) => `<?xml version="1.0" encoding="UTF-8"?>
+/** `hidden` is for tests: it keeps the app out of the Dock from the moment it opens. */
+const infoPlist = (config: BurgerConfig, hidden: boolean) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -16,7 +17,7 @@ const infoPlist = (config: BurgerConfig) => `<?xml version="1.0" encoding="UTF-8
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${text(config.version)}</string>
   <key>CFBundleVersion</key><string>${text(config.version)}</string>
-  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHighResolutionCapable</key><true/>${hidden ? "\n  <key>LSUIElement</key><true/>" : ""}
 </dict>
 </plist>
 `;
@@ -52,7 +53,7 @@ export async function buildDmg(project: Project): Promise<void> {
   await rm(staging, { recursive: true, force: true });
   await mkdir(join(contents, "MacOS"), { recursive: true });
   await cp(executable, join(contents, "MacOS", config.name));
-  await Bun.write(join(contents, "Info.plist"), infoPlist(config));
+  await Bun.write(join(contents, "Info.plist"), infoPlist(config, process.env.BURGER_HIDDEN === "1"));
 
   // Updates never change the .app, so this signature stays valid. The hardened
   // runtime is what Apple requires, and "-" signs without a certificate.

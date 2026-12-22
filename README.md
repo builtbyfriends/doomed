@@ -51,7 +51,7 @@ bun run publish-update   # in another terminal, after changing src/app.ts
 
 On Linux, use `bun run start` instead of the `.dmg`.
 
-`bun run test` in the main folder needs a desktop. Without one on Linux, use `xvfb-run bun test`. `bun packages/burger/test/measure.ts` prints the size and speed of updates.
+`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. That can't show that a window appears in front, which `BURGER_HIDDEN=0 bun run test` can. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/burger/test/measure.ts` prints the size and speed of updates.
 
 ## How updates work
 

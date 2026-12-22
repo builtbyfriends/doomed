@@ -12,10 +12,7 @@ export interface Capture {
 }
 
 export interface Desktop {
-  /**
-   * The visible window of a process, if it has one. With an id, macOS also finds that window
-   * where it isn't visible, because whoever uses the Mac can switch to another Space.
-   */
+  /** The open window of a process, or the one with this id. On macOS it may be hidden or on another Space. */
   findWindow(pid: number, id?: number): DesktopWindow | undefined;
   capture(window: DesktopWindow, contentHeight: number): Promise<Capture>;
   /** Asks the app to close, as the user would. */

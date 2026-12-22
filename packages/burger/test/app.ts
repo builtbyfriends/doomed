@@ -32,7 +32,7 @@ export class Computer {
   }
 
   get environment(): Record<string, string> {
-    return { HOME: this.home, XDG_DATA_HOME: this.home, LOCALAPPDATA: this.home, TEST_REPORTS: this.home };
+    return { HOME: this.home, XDG_DATA_HOME: this.home, LOCALAPPDATA: this.home, TEST_REPORTS: this.home, BURGER_HIDDEN: process.env.BURGER_HIDDEN! };
   }
 
   /** Waits for what the app's code wrote with `report`. */

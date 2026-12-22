@@ -22,12 +22,11 @@ const nsString = (text: string) =>
 
 // Values from the CoreGraphics headers.
 const ALL_WINDOWS = 0;
-const ON_SCREEN_ONLY = 1;
 const NORMAL_WINDOW_LAYER = 0;
 
 export function findWindow(pid: number, id?: number): DesktopWindow | undefined {
   return withAutoreleasePool(() => {
-    const windows = coreGraphics.CGWindowListCopyWindowInfo(id === undefined ? ON_SCREEN_ONLY : ALL_WINDOWS, 0);
+    const windows = coreGraphics.CGWindowListCopyWindowInfo(ALL_WINDOWS, 0);
     if (!windows) throw new Error("macOS gave no window list. The tests need a logged-in desktop.");
     get(windows, selector("autorelease"));
     const count = getInteger(windows, selector("count"));
@@ -38,9 +37,11 @@ export function findWindow(pid: number, id?: number): DesktopWindow | undefined 
       if (integer("kCGWindowOwnerPID") !== pid || integer("kCGWindowLayer") !== NORMAL_WINDOW_LAYER) continue;
       if (id !== undefined && integer("kCGWindowNumber") !== id) continue;
       const title = value("kCGWindowName");
+      // AppKit makes other windows for itself, which have no title.
+      if (!title || getInteger(title, selector("length")) === 0) continue;
       return {
         id: integer("kCGWindowNumber"),
-        title: title ? new CString(get(title, selector("UTF8String")) as Pointer).toString() : "",
+        title: new CString(get(title, selector("UTF8String")) as Pointer).toString(),
       };
     }
   });
