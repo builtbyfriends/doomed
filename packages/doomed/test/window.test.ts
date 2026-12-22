@@ -110,6 +110,9 @@ test("keys that are typed while an update takes over aren't lost", async () => {
     await Bun.sleep(4);
   }
   await publishing;
+  // The recording only has what came after the update, and an update can be faster than the keys.
+  expected += "z";
+  await app.type("z");
   await waitFor("all of the keys", async () => {
     const last = (await computer.recording(APP)).entries.at(-1);
     return (last?.type === "action" && last.input.name === expected) || undefined;
