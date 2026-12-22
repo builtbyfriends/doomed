@@ -10,12 +10,12 @@ const { symbols: user32 } = dlopen("user32.dll", {
   GetClientRect: { args: ["ptr", "ptr"], returns: "i32" },
   GetDC: { args: ["ptr"], returns: "ptr" },
   ReleaseDC: { args: ["ptr", "ptr"], returns: "i32" },
-  PrintWindow: { args: ["ptr", "ptr", "u32"], returns: "i32" },
   PostMessageW: { args: ["ptr", "u32", "u64", "i64"], returns: "i32" },
 });
 const { symbols: gdi32 } = dlopen("gdi32.dll", {
   CreateCompatibleDC: { args: ["ptr"], returns: "ptr" },
   CreateCompatibleBitmap: { args: ["ptr", "i32", "i32"], returns: "ptr" },
+  BitBlt: { args: ["ptr", "i32", "i32", "i32", "i32", "ptr", "i32", "i32", "u32"], returns: "i32" },
   SelectObject: { args: ["ptr", "ptr"], returns: "ptr" },
   GetDIBits: { args: ["ptr", "ptr", "u32", "u32", "ptr", "ptr", "u32"], returns: "i32" },
   DeleteObject: { args: ["ptr"], returns: "i32" },
@@ -23,7 +23,7 @@ const { symbols: gdi32 } = dlopen("gdi32.dll", {
 });
 
 // Values from the Windows headers.
-const PW_CLIENTONLY_RENDERFULLCONTENT = 1 | 2;
+const SRCCOPY = 0x00cc0020;
 const WM_CLOSE = 0x0010;
 
 function textOf(read: (buffer: Uint16Array, length: number) => number): string {
@@ -50,11 +50,11 @@ export async function capture({ id }: DesktopWindow): Promise<Capture> {
   const width = rect[2]!;
   const height = rect[3]!;
 
-  const screen = user32.GetDC(null);
-  const memory = gdi32.CreateCompatibleDC(screen);
-  const bitmap = gdi32.CreateCompatibleBitmap(screen, width, height);
+  const content = user32.GetDC(window);
+  const memory = gdi32.CreateCompatibleDC(content);
+  const bitmap = gdi32.CreateCompatibleBitmap(content, width, height);
   const previous = gdi32.SelectObject(memory, bitmap);
-  const printed = user32.PrintWindow(window, memory, PW_CLIENTONLY_RENDERFULLCONTENT);
+  const copied = gdi32.BitBlt(memory, 0, 0, width, height, content, 0, 0, SRCCOPY);
   gdi32.SelectObject(memory, previous);
 
   // A BITMAPINFOHEADER for 32-bit rows, first row at the top.
@@ -69,8 +69,8 @@ export async function capture({ id }: DesktopWindow): Promise<Capture> {
 
   gdi32.DeleteObject(bitmap);
   gdi32.DeleteDC(memory);
-  user32.ReleaseDC(null, screen);
-  if (!printed || rows !== height) throw new Error("Could not capture the window");
+  user32.ReleaseDC(window, content);
+  if (!copied || rows !== height) throw new Error("Could not capture the window");
   return { colorAt: (x, y) => pixels[y * width + x]! & 0xffffff };
 }
 

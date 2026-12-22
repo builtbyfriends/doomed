@@ -38,7 +38,7 @@ TypeScript checks for window events 60 times a second. Between checks, JavaScrip
 
 ## Limits
 
-- Bun interprets updated code instead of running it as machine code. In one test, a tight arithmetic loop ran about 17 times slower, and creating and sorting objects about 1.3 times slower.
+- Bun interprets updated code instead of running it as machine code. In one test, a tight arithmetic loop ran about 18 times slower, and creating and sorting objects about 1.4 times slower.
 - Updates come from a local file. Nothing downloads them or checks who made them yet.
 - Changes to `src/main.ts`, `src/live.ts` or `src/window/` need a new build and a restart.
 - Every version that was loaded stays in memory until the app closes.
