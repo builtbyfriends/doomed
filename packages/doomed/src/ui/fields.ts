@@ -6,6 +6,9 @@ export interface Field<T> {
   /** The fields of a record, or the field of each value in a list, map or optional. */
   of?: any;
   options?: readonly string[];
+  /** The names that it had in earlier versions. See `was`. */
+  was?: readonly string[];
+  convert?: (old: any) => T;
 }
 
 export type Shape = Record<string, Field<any>>;
@@ -25,6 +28,12 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({ kind: "list", of, first:
 /** Values by text keys. */
 export const map = <T>(of: Field<T>): Field<Record<string, T>> => ({ kind: "map", of, first: {} });
 export const record = <S extends Shape>(of: S): Field<Infer<S>> => ({ kind: "record", of, first: firstValues(of) as Infer<S> });
+
+/**
+ * A field that had another name or type in an earlier version, so that saved state is kept. `convert` gets the old value
+ * if that doesn't fit. Keep it for as long as someone can still have that version.
+ */
+export const was = <T>(names: string | readonly string[], field: Field<T>, convert?: (old: any) => T): Field<T> => ({ ...field, was: [names].flat(), convert });
 
 const mapValues = (object: object, change: (value: any, key: string) => unknown): Record<string, any> =>
   Object.fromEntries(Object.entries(object).map(([key, value]) => [key, change(value, key)]));
@@ -102,13 +111,32 @@ export function normalize(field: Field<any>, value: any): any {
 }
 
 /** Moves a value from another version of the app to this one. What doesn't fit gets its first value. */
-export function carry(field: Field<any>, value: any): any {
-  if (field.kind === "record" && isObject(value)) return carryShape(field.of, value);
-  if (field.kind === "map" && isObject(value)) return mapValues(value, (item) => carry(field.of, item));
-  if (field.kind === "list" && Array.isArray(value)) return value.map((item) => carry(field.of, item));
-  if (field.kind === "optional" && value !== null && value !== undefined) return carry(field.of, value);
+function carry(field: Field<any>, value: any, path: string): any {
+  if (field.kind === "record" && isObject(value)) return carryShape(field.of, value, path);
+  if (field.kind === "map" && isObject(value)) return mapValues(value, (item, key) => carry(field.of, item, `${path}.${key}`));
+  if (field.kind === "list" && Array.isArray(value)) return value.map((item, index) => carry(field.of, item, `${path}[${index}]`));
+  if (field.kind === "optional" && value !== null && value !== undefined) return carry(field.of, value, path);
   return problem(field, value, "") ? structuredClone(field.first) : value;
 }
 
-export const carryShape = (shape: Shape, value: any): Record<string, any> =>
-  mapValues(shape, (field, key) => (isObject(value) && key in value ? carry(field, value[key]) : structuredClone(field.first)));
+/** Throws if a conversion fails, because the version before this one can still use the old value. */
+function convert(field: Field<any>, value: any, path: string): any {
+  let converted: unknown;
+  try {
+    converted = field.convert!(structuredClone(value));
+  } catch (error) {
+    throw new Error(`${path} can't be converted: ${error instanceof Error ? error.message : error}`);
+  }
+  const wrong = problem(field, converted, path);
+  if (wrong) throw new Error(wrong);
+  return converted;
+}
+
+export const carryShape = (shape: Shape, saved: any, path = ""): Record<string, any> =>
+  mapValues(shape, (field, key) => {
+    const at = path ? `${path}.${key}` : key;
+    const name = isObject(saved) ? [key, ...(field.was ?? [])].find((name) => name in saved) : undefined;
+    if (name === undefined) return structuredClone(field.first);
+    if (field.convert && problem(field, saved[name], "")) return convert(field, saved[name], at);
+    return carry(field, saved[name], at);
+  });

@@ -119,11 +119,31 @@ test("A failed rename keeps the name", (t) => {
 });
 ```
 
-`t` has `press`, `type`, `choose`, `submit`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app again), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
+`t` has `press`, `type`, `choose`, `submit`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app with nothing saved, for example after you changed `server`), `relaunch()` (quit, and open it again with its state), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
 
-## Updates
+## Saved state
 
-An open app gets a new version of its code and keeps its state, its data, its requests and what the person is typing. State that doesn't fit the new version gets its first value: a new field, a field with another type, or a choice that doesn't exist any more. So give a field another name if its meaning changes.
+Doomed saves the state on the computer, and the next launch continues with it. Reads are fetched again. A write that had no reply when the app closed gets `failed`, because nobody knows if the server did it. So reset fields such as `saving` in `failed`.
+
+An open app also gets new versions of its code. It keeps its state, its data, its requests and what the person is typing. A new field gets its first value. `doomed publish` stops if a change would lose state that people have, and names each field. To keep it, tell the new version where it was:
+
+```ts
+import { app, choice, feature, number, text, was } from "doomed";
+
+const Search = feature("search", {
+  was: "find", // the feature had this name
+  state: {
+    query: was("text", text()), // the field had this name
+    size: was("size", number(), (old) => Number.parseInt(old) || 0), // it was text
+    theme: was(["look", "mode"], choice(["light", "dark"]), (old) => (old === "black" ? "dark" : "light")),
+  },
+  …
+});
+
+export default app({ dropped: ["search.history"], … }); // nobody needs this field
+```
+
+Keep each `was` and `dropped` in later versions, because people can skip versions. The conversion runs only if the old value doesn't fit. If it throws or its result doesn't fit, the update fails and the version before it continues.
 
 ## Commands
 

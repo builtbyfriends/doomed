@@ -25,7 +25,7 @@
 
 ### What an update keeps
 
-- App state that still fits
+- App state, converted if needed
 - Fetched data and waiting requests
 - Text cursor and selection
 - Scroll position in the window
@@ -59,6 +59,17 @@
 | `view` | JSX made from the state |
 | Components | Functions that return elements |
 
+### Saved state
+
+- State saved while running
+- State returns after a quit
+- State returns after a crash
+- Unanswered writes fail after relaunch
+- Renamed fields keep their value
+- Old values convert to new
+- `publish` stops before losing state
+- `dropped` lets state go
+
 ### Field types
 
 | | |
@@ -71,6 +82,7 @@
 | `list` | Values in an order |
 | `map` | Values by text key |
 | `record` | Named fields with types |
+| `was` | Earlier name and conversion |
 
 ### Actions
 

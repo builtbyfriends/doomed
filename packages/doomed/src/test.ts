@@ -1,5 +1,5 @@
 // Tests of an app, which use it as a person does. `doomed test` runs them.
-import { requestText, type Outcome } from "./ui/engine";
+import { requestText, type Outcome, type Snapshot } from "./ui/engine";
 import type { App, Element } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation, type TestServer } from "./ui/simulation";
@@ -20,10 +20,11 @@ export class AppTest {
     this.simulation.settle();
   }
 
-  private start(): Simulation {
+  private start(from?: Snapshot): Simulation {
     let seed = 0;
-    const simulation = new Simulation(this.app, this.api, { seed: () => ++seed, onOutcome: (outcome) => this.verify(outcome) });
-    for (const { request } of simulation.engine.pending) this.sent.push(requestText(request));
+    const simulation = new Simulation(this.app, this.api, { seed: () => ++seed, onOutcome: (outcome) => this.verify(outcome) }, from);
+    // The app that closed sent the writes that still wait.
+    for (const { request, kind } of simulation.engine.pending) if (kind === "read") this.sent.push(requestText(request));
     return simulation;
   }
 
@@ -38,13 +39,23 @@ export class AppTest {
     return this.api.data;
   }
 
-  /** Starts the app again. Holds, failures and the server stay, so this also tests the next launch. */
+  /** Opens the app as on another computer, where nothing is saved. Holds, failures and the server stay. */
   open(): void {
+    this.restart();
+  }
+
+  /** Quits the app and opens it again, with the state that it saved. Writes that wait for a reply fail. */
+  relaunch(): void {
+    this.restart(structuredClone(this.simulation.engine.saved()));
+  }
+
+  private restart(from?: Snapshot): void {
     const { now, held, failing } = this.simulation;
-    this.simulation = this.start();
+    this.simulation = this.start(from);
     this.simulation.now = now;
     for (const name of held) this.simulation.held.add(name);
     for (const [name, error] of failing) this.simulation.failing.set(name, error);
+    for (const reply of this.simulation.engine.unanswered) this.simulation.apply(reply);
     this.simulation.settle();
   }
 

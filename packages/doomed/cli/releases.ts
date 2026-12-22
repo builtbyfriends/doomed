@@ -2,6 +2,7 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { TARGET } from "../src/release";
 import type { Project } from "./project";
+import type { SavedShape } from "./saved-shape";
 
 const EXTENSION = ".zst";
 
@@ -35,4 +36,18 @@ export async function addLatest(project: Project, { version, executable }: Compi
 
 export async function removeLatest(project: Project, versions: number[]): Promise<void> {
   for (const version of versions) await rm(releaseFile(project, version));
+}
+
+const statesFile = ({ directory }: Project) => join(directory, "releases", "state.json");
+
+/** What the state looked like in every version that people can have, from old to new. */
+export async function releasedStates(project: Project): Promise<SavedShape[]> {
+  const file = Bun.file(statesFile(project));
+  return (await file.exists()) ? await file.json() : [];
+}
+
+export async function addReleasedState(project: Project, state: SavedShape): Promise<void> {
+  const states = await releasedStates(project);
+  if (states.some((released) => Bun.deepEquals(released, state))) return;
+  await Bun.write(statesFile(project), JSON.stringify([...states, state], null, 2));
 }

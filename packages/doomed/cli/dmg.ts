@@ -4,6 +4,7 @@ import type { DoomedConfig } from "../src";
 import { compile } from "./compile";
 import { outputPath, type Project } from "./project";
 import { addLatest } from "./releases";
+import { recordState } from "./saved-shape";
 import { signExecutable, signingIdentity } from "./sign";
 
 const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
@@ -51,6 +52,8 @@ export async function buildDmg(project: Project): Promise<void> {
   await Bun.$`codesign --verify --strict ${app}`;
   // Signing the app as a whole changed the executable, and updates have to start from what is on people's computers.
   await addLatest(project, { version, executable: await Bun.file(executable).bytes() });
+
+  await recordState(project);
 
   // People install the app by dragging it onto this link.
   await symlink("/Applications", join(staging, "Applications"));

@@ -22,7 +22,13 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   process.on("uncaughtException", sendError);
   process.on("unhandledRejection", sendError);
   // The window is gone, even if the app has timers left.
-  process.on("disconnect", () => process.exit());
+  process.on("disconnect", () => {
+    try {
+      stop?.();
+    } finally {
+      process.exit();
+    }
+  });
   process.on("message", (message: ToProgram) => {
     if (message.type === "event") return onEvent(message.event);
     if (message.type === "reply") return onReply(message.id, message.reply);

@@ -48,7 +48,7 @@ export async function runApp(options: RuntimeOptions): Promise<never> {
   await updater.start();
   if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
   await window.run();
-  updater.close();
+  await updater.close();
   process.exit();
 }
 

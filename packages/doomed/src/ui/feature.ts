@@ -52,6 +52,8 @@ type AllInputs<Inputs, Names extends PropertyKey> = { [Name in Names]: Name exte
 export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, WriteResults, Inputs, Used, Names extends PropertyKey> {
   /** Other features whose state and data this one reads, and whose actions it calls. */
   uses?: Used;
+  /** The names that this feature had in earlier versions, so that it keeps their state. */
+  was?: string | string[];
   state: State;
   /** Data to fetch. Doomed sends the request when it changes, and keeps each reply under its request. Null sends nothing. */
   reads?: {
@@ -121,6 +123,8 @@ export function feature<State extends Shape, Reads = {}, WriteInputs = {}, Write
 export interface App {
   title: string;
   features: Feature[];
+  /** Saved state of earlier versions that nobody needs, such as "shop.query". `doomed publish` stops for anything else that is lost. */
+  dropped?: string[];
   view: () => Node;
 }
 

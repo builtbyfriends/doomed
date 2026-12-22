@@ -4,11 +4,13 @@ import { loadTextMetrics } from "../text";
 import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, GetRequest, WriteRequest } from "./feature";
 import { startRecording } from "./recording";
+import { SavedState } from "./saved-state";
 import { Surface, type SurfaceState } from "./surface";
 
 export interface AppOptions {
   /** The app's id. */
   id: string;
+  version: number;
   /** Where the app's requests go. */
   server?: string;
 }
@@ -16,10 +18,24 @@ export interface AppOptions {
 // Loaded before the version before it stops, so that this doesn't add to the time between them.
 const metrics = await loadTextMetrics();
 
-export function startApp(app: App, { id, server }: AppOptions, { window, state, requests }: AppContext): () => void {
-  const from = state.engine as Snapshot | undefined;
+export function startApp(app: App, options: AppOptions, context: AppContext): () => void {
+  // From the version before this one, which ran until now.
+  const from = context.state.engine as Snapshot | undefined;
+  if (from) return run(app, options, context, from);
+  const saved = SavedState.read(options.id, options.version);
+  if (!saved) return run(app, options, context);
+  try {
+    return run(app, options, context, saved);
+  } catch (error) {
+    // Otherwise the app would never open again.
+    console.error("The app can't open with its saved state, so it opens without.", error);
+    SavedState.setAside(options.id, options.version);
+    return run(app, options, context);
+  }
+}
+
+function run(app: App, { id, version, server }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
   const engine = new Engine(app, from);
-  const record = startRecording(id, from);
   const timers = new Map<string, { every: number; timer: Timer }>();
 
   function apply(entry: DistributiveOmit<Entry, "at" | "seed">): void {
@@ -30,6 +46,7 @@ export function startApp(app: App, { id, server }: AppOptions, { window, state, 
     outcome.started.forEach(send);
     updateTimers();
     surface.changed();
+    saved.changed();
   }
 
   function report({ label, entry, error, failedChecks }: Outcome): void {
@@ -68,16 +85,23 @@ export function startApp(app: App, { id, server }: AppOptions, { window, state, 
     copy: window.copy,
   });
 
+  // First, because it fails if the state doesn't suit this version. Until here, nothing else has happened.
+  surface.draw();
+  const record = startRecording(id, from);
+  const saved = new SavedState(id, version, () => engine.saved());
   window.setTitle(app.title);
   window.onEvent((event) => surface.handle(event));
   requests.onReply((id, reply) => apply({ type: "reply", id, ...reply }));
+  // The replies can only still arrive if this process took over from another one.
+  if (!state.engine) engine.unanswered.forEach(apply);
   // Also those that the version before this one sent. They aren't sent twice.
   engine.pending.forEach(send);
   updateTimers();
-  surface.draw();
+  saved.changed();
 
   return () => {
     for (const { timer } of timers.values()) clearInterval(timer);
+    saved.close();
     state.engine = engine.snapshot();
     state.surface = surface.state;
   };

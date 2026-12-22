@@ -81,11 +81,12 @@ export class Updater {
     );
   }
 
-  close(): void {
+  /** Gives the app's code the time to save its state. */
+  async close(): Promise<void> {
     this.closing.abort();
     // Closing the app during a trial doesn't mean that the update failed.
     if (this.trial) this.endTrial(this.trial.refused);
-    this.process?.kill();
+    await this.process?.stop();
   }
 
   /** Gives the version that is running something that happened, such as a click. */

@@ -3,6 +3,7 @@ import { compile } from "./compile";
 import { readPrivateKey } from "./keys";
 import { updateServerOf, type Project } from "./project";
 import { addLatest, latestVersions, readLatest, removeLatest } from "./releases";
+import { checkState, recordState } from "./saved-shape";
 
 /** Compiles the app's current code and pushes what changed to every installed app. */
 export async function publish(project: Project): Promise<void> {
@@ -10,6 +11,7 @@ export async function publish(project: Project): Promise<void> {
   const latest = await latestVersions(project);
   if (latest.length === 0) throw new Error(`No app was built here yet for ${TARGET}. Build it before updating it.`);
 
+  await checkState(project);
   const version = Date.now();
   const file = await compile(project, version);
   const executable = await Bun.file(file).bytes();
@@ -25,6 +27,7 @@ export async function publish(project: Project): Promise<void> {
 
   await addLatest(project, { version, executable });
   await removeLatest(project, latest);
+  await recordState(project);
 
   const { connected } = (await response.json()) as { connected: number };
   const size = Math.max(...releases.map(({ delta }) => delta.length));

@@ -137,3 +137,83 @@ test("an update whose view fails is undone, and nothing is lost", async () => {
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   expect(server.requests).toHaveLength(1);
 }, TIMEOUT_MS);
+
+test("the state is there again after quitting and after a crash, but a save that got no reply has failed", async () => {
+  await using server = slowServer();
+  const code = form().replace("done: (s) => { s.saved = true; }", 'done: (s) => { s.saved = true; }, failed: (s) => { s.name += "!"; }');
+  await using project = await TestProject.create(code, { entry: "src/app.tsx", server: server.url });
+  await using computer = await Computer.create();
+  const nameIs = (name: string) =>
+    waitFor(`the name to be ${name}`, async () => {
+      const { from, entries } = await computer.recording(APP);
+      const last = entries.findLast((entry) => entry.type === "action" && entry.name === "form.name");
+      return (last?.type === "action" ? last.input.name : from?.state.form.name) === name || undefined;
+    });
+  {
+    await using app = await computer.launch(project);
+    await app.waitForColor(SURFACE, ...BOX_END);
+    await app.click(...INPUT);
+    await app.type("Ann");
+    await nameIs("Ann");
+    // At once, so before anything is saved in the background.
+    await app.close();
+  }
+  {
+    await using app = await computer.launch(project);
+    await app.waitForColor(SURFACE, ...BOX_END);
+    await nameIs("Ann");
+    await app.click(...INPUT);
+    await app.type("a");
+    await nameIs("Anna");
+    await app.click(...BUTTON);
+    await waitFor("the request", () => server.requests[0]);
+    // Leaving this block kills the process with the window.
+  }
+  await Bun.sleep(500);
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  const { from, entries } = await waitFor("the failed save", async () => {
+    const recording = await computer.recording(APP);
+    return recording.entries.length > 0 ? recording : undefined;
+  });
+  expect(from?.state.form).toEqual({ name: "Anna", saved: false });
+  expect(entries).toEqual([expect.objectContaining({ type: "reply", ok: false })]);
+  expect(server.requests).toHaveLength(1);
+}, TIMEOUT_MS);
+
+test("an app that can't open with its saved state opens without it, and keeps the file", async () => {
+  await using project = await TestProject.create(form().replace('s.name || "Nobody"', '(s.name === "x" ? (s as any).missing.length : s.name) || "Nobody"'), { entry: "src/app.tsx", server: "http://localhost:1" });
+  await using computer = await Computer.create();
+  {
+    await using app = await computer.launch(project);
+    await app.waitForColor(SURFACE, ...BOX_END);
+    await app.click(...INPUT);
+    await app.type("x");
+    await Bun.sleep(1_000);
+  }
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  expect((await computer.recording(APP)).from).toBeUndefined();
+}, TIMEOUT_MS);
+
+test("an update that would lose saved state isn't published until the app says what happens to it", async () => {
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: "http://localhost:1" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await app.click(...INPUT);
+  await app.type("Ann");
+  const renamed = (field: string) =>
+    form()
+      .replace("name: text()", `person: ${field}`)
+      .replaceAll("s.name", "s.person")
+      .replace("Text, text }", "Text, text, was }");
+  await expect(project.publish(renamed("text()"))).rejects.toThrow(/form\.name is gone.*was\("name"/);
+  await project.publish(renamed('was("name", text())'));
+  await waitFor("the update to have the name", async () => {
+    await app.type("a");
+    const { from, entries } = await computer.recording(APP);
+    const typed = entries.findLast((entry) => entry.type === "action");
+    return (from && typed?.type === "action" && /^Anna+$/.test(typed.input.name)) || undefined;
+  });
+}, TIMEOUT_MS);

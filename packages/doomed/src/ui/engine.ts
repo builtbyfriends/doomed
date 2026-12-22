@@ -134,9 +134,32 @@ export class Engine {
     });
   }
 
+  /** What the next launch continues from. It fetches the data again, so only what `last` shows until then is kept. */
+  saved(): Snapshot {
+    return {
+      state: this.state,
+      replies: [],
+      newest: [],
+      shown: [...this.shown],
+      oldestThatCounts: [...this.oldestThatCounts],
+      pending: this.pending.filter(({ kind }) => kind === "write"),
+      nextId: this.nextId,
+    };
+  }
+
+  /** After the app was closed: the replies to writes that never arrived. Nobody knows if the server did them. */
+  get unanswered() {
+    return this.pending
+      .filter(({ kind }) => kind === "write")
+      .map(({ id }) => ({ type: "reply" as const, id, ok: false as const, error: "The app closed before the server replied" }));
+  }
+
   /** The snapshot can be from another version of the app, so keep only what fits this one. */
   private continueFrom(from: Snapshot): void {
-    for (const { feature, definition } of this.app.features) this.state[feature] = carryShape(definition.state, from.state[feature]);
+    for (const { feature, definition } of this.app.features) {
+      const name = [feature, definition.was ?? []].flat().find((name) => name in from.state);
+      this.state[feature] = carryShape(definition.state, name && from.state[name], feature);
+    }
     this.nextId = from.nextId;
     this.pending = from.pending.filter(({ kind, name }) => this.definitionOf(kind, name));
     for (const [write, id] of from.oldestThatCounts) this.oldestThatCounts.set(write, id);

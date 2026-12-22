@@ -31,7 +31,7 @@ export async function compile(project: Project, version: number): Promise<string
     },
     showUpdateSteps: config.updates?.showSteps,
   };
-  const appOptions: AppOptions = { id: config.id, server: config.server };
+  const appOptions: AppOptions = { id: config.id, version, server: config.server };
   const entry = outputPath(project, "main.ts");
   await Bun.write(
     entry,

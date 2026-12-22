@@ -33,7 +33,7 @@ These rules apply:
 
 - Each update applies only to the version before it. If an app is some versions behind, it downloads each update in order, then runs only the last one.
 - The new version keeps the state, the fetched data, the requests that have no reply yet, and the position of the caret.
-- State that doesn't fit the new version gets its first value. For example, this applies to a new field.
+- A new field gets its first value. A field with another name or type keeps its value if the app says how. `doomed publish` stops if a change would lose state.
 - An app doesn't run an update unless the update was made with the app's private key.
 - The app goes back to the last version that worked if an update:
   - doesn't load
@@ -85,7 +85,7 @@ export const Counter = feature("counter", {
 
 These rules apply:
 
-- State is plain data, and each field has a type.
+- State is plain data, and each field has a type. The app saves it, and the next launch continues with it.
 - Only the actions of a feature change its state. Other features can read the state and call the actions.
 - App code doesn't wait. A feature declares its requests as data, and Doomed sends them:
 

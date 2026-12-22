@@ -83,7 +83,11 @@ The installed app itself is never replaced or changed. An executable only has th
 - **Only you can send updates.** An app's first build makes a key pair in `keys/`. Apps only run code signed with that private key. The server only has the public key, so someone who breaks into it still can't send code to your users.
 - Nothing announces an update, unless `updates.showSteps` is on, as in the sample. Then the title bar shows each step for long enough to read.
 
-**Back up `keys/update-private.pem` and `releases/`, and keep the key out of git.** `releases/` has the executables that the next update is the difference from, about 20 MB each. If you know that nobody has a build, you can delete its file there, which makes publishing faster. Without either of them, installed apps can't be updated.
+**Back up `keys/update-private.pem` and `releases/`, and keep the key out of git.** `releases/` has the executables that the next update is the difference from, about 20 MB each, and `state.json`, the state of each version. If you know that nobody has a build, you can delete its file there, which makes publishing faster. Without either of them, installed apps can't be updated.
+
+## Saved state
+
+An app saves its state in its data folder within 250 ms of a change, and when it closes. The next launch continues with it. `doomed publish` compares the state with that of each version that you built or published before. It stops if people would lose something, and [names each field and how to keep it](packages/doomed/AGENTS.md#saved-state).
 
 ## Releasing for macOS
 
