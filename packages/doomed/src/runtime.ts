@@ -54,5 +54,5 @@ export async function runApp(options: RuntimeOptions): Promise<never> {
 
 /** For tests: a hidden window gets no clicks or keys, so each line of the program's input is one event. */
 async function postEventsFromInput(post: (event: InputEvent) => void): Promise<void> {
-  for await (const line of console) post(JSON.parse(line));
+  for await (const line of console) if (line) post(JSON.parse(line));
 }

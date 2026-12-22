@@ -1,0 +1,149 @@
+# Writing an app with Doomed
+
+This is for the agents that write the app. Apps are TypeScript. An app is made of features. A feature has all of its state, the only code that changes it, and a view. This isn't React: there are no hooks and no `fetch`, and app code never waits. The entry module, such as `src/app.tsx`, has an `app` as its default export. Put each feature in its own file.
+
+```tsx
+import { feature, flag, Input, list, optional, Press, record, Stack, Text, text } from "doomed";
+
+const Contact = record({ id: text(), name: text() });
+
+export const Contacts = feature("contacts", {
+  state: { query: text(), selected: optional(text()), newName: text(), saving: flag(), error: text() },
+
+  reads: {
+    contacts: {
+      value: list(Contact),
+      request: (s) => ({ get: "/contacts", query: { q: s.query } }),
+      changed: (s, contacts) => {
+        if (!contacts.some((c) => c.id === s.selected)) s.selected = null;
+      },
+    },
+  },
+
+  writes: {
+    rename: {
+      input: { id: text(), name: text() },
+      request: ({ id, name }) => ({ post: `/contacts/${id}/rename`, body: { name } }),
+      done: (s) => { s.saving = false; s.newName = ""; },
+      failed: (s, { error }) => { s.saving = false; s.error = error; },
+      refresh: ["contacts"],
+    },
+  },
+
+  actions: {
+    search: { input: { query: text() }, run: (s, { query }) => { s.query = query; } },
+    select: { input: { id: text() }, run: (s, { id }) => { s.selected = id; s.error = ""; } },
+    typeName: { input: { name: text() }, run: (s, { name }) => { s.newName = name; } },
+    save: {
+      run: (s, _, { writes }) => {
+        if (!s.selected || s.saving) return;
+        s.saving = true;
+        s.error = "";
+        writes.rename({ id: s.selected, name: s.newName });
+      },
+    },
+    retry: { run: (_s, _, { refresh }) => refresh("contacts") },
+  },
+
+  checks: {
+    "The selected contact is in the list": (s, { contacts }) =>
+      s.selected === null || !contacts.ready || contacts.refreshing || contacts.value.some((c) => c.id === s.selected),
+  },
+
+  view: (s, a, { contacts }) => (
+    <Stack gap="md">
+      <Text size="lg" role="heading">Contacts</Text>
+      <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
+      {contacts.status === "loading" && <Text color="muted">Loading</Text>}
+      {contacts.status === "failed" && (
+        <Stack direction="row"><Text role="alert" color="danger">{contacts.error}</Text><Press label="Try again" onPress={() => a.retry()} /></Stack>
+      )}
+      {contacts.ready && (
+        <Stack label="Results">
+          {contacts.value.map((c) => <Press key={c.id} label={c.name} selected={c.id === s.selected} onPress={() => a.select({ id: c.id })} />)}
+        </Stack>
+      )}
+      {s.selected && (
+        <Stack direction="row">
+          <Input label="New name" value={s.newName} onChange={(name) => a.typeName({ name })} onSubmit={() => a.save()} />
+          <Press label="Save" disabled={s.saving} onPress={() => a.save()} />
+        </Stack>
+      )}
+      {s.error && <Text role="alert" color="danger">{s.error}</Text>}
+    </Stack>
+  ),
+});
+```
+
+```tsx
+// src/app.tsx
+import { app } from "doomed";
+import { Contacts } from "./contacts";
+export default app({ title: "Contacts", features: [Contacts], view: () => <Contacts /> });
+```
+
+## Parts of a feature
+
+- **state** uses field types: `text()`, `number()`, `flag()`, `choice(["a", "b"])`, `optional(text())`, `list(...)`, `map(...)` (text keys) and `record({ ... })`. An argument is the first value: `number(25)`. Compute what you can in the view, rather than storing it.
+- **actions** are the only code that changes state. `run(s, input, { now, random, writes, data, uses, refresh, ignore })` changes `s` directly. `now` is the time in milliseconds. `random()` is a number from 0 to 1. If an action throws, its changes are undone.
+- **reads** are data from the server. `request(s, uses)` returns the request that the state needs, or null. Doomed sends it when it changes, keeps each reply under its request, and shows only the reply for the current request. A read is `{ status, ready, value, error, refreshing, last }`. Check `ready` before you use `value`. `last` is the most recent value, even while a different request is loading, so don't copy fetched data into state. An earlier request that is needed again shows its kept reply without a new request, until a `refresh` of that read clears the others. A failed read stays failed until `refresh("name")`. `changed(s, value, c)` is optional. It runs when the value is different, also for a kept reply, to correct state that depends on it. A field that can be missing from a reply is `optional`, and is then null.
+- **writes** change something on the server. `writes.name(input)` in an action starts one. Then `done(s, { input, result }, c)` or `failed(s, { input, error }, c)` runs, and can start other writes. `result` needs a field type in `result:`. `refresh` lists reads of this feature to fetch again after it succeeds. With `latest: true`, only the reply to the newest request counts. `ignore("name")` in an action makes the replies that are still on their way not count.
+- **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Null stops the timer. Ticks can be late.
+- **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code.
+- **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
+- **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements.
+
+## Elements
+
+`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`). A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+
+## Tests
+
+Checks are rules for every moment. Tests are for what must happen: keep one for each promise in the brief, in files that end in `.test.ts`. A test uses the app like a person. Nothing waits, so tests take milliseconds.
+
+`api.ts` next to the entry module is the server for tests and commands. It exports `createServer()`, which returns `{ data, handle(method, path, query, body) }`. `data` is everything that the server has, as plain data. `handle` returns `{ status, body }`. An error has the body `{ error: "..." }`.
+
+```ts
+// contacts.test.ts
+import { test } from "doomed/test";
+
+test("A failed rename keeps the name", (t) => {
+  t.press("Ann Lee");
+  t.type("New name", "Ann Li");
+  t.fail("contacts.rename", "Server is down");
+  t.press("Save");
+  t.sees("Server is down");
+  t.succeed("contacts.rename");
+  t.press("Save");
+  t.sees("Ann Li", "Results"); // in the group labeled Results
+});
+```
+
+`t` has `press`, `type`, `choose`, `submit`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app again), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
+
+## Updates
+
+An open app gets a new version of its code and keeps its state, its data, its requests and what the person is typing. State that doesn't fit the new version gets its first value: a new field, a field with another type, or a choice that doesn't exist any more. So give a field another name if its meaning changes.
+
+## Commands
+
+Run these in the folder with `doomed.config.ts`. Run `doomed check` after each change. `doomed` without a command lists all of them.
+
+| Command | |
+| --- | --- |
+| `outline` | The features: state, actions, reads, writes, timers and checks |
+| `screen`, `state shop.cart` | What the app shows and has. `--at 12` is after step 12 |
+| `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"` | Use the app as a person does |
+| `do shop.add '{"id":"p1"}'` | Run an action |
+| `wait 5s`, `sleep 60s` | Let time pass. After `sleep`, timers run late |
+| `log`, `rewind 12` | Each step with what changed and what was sent. Go back to a step and continue from there |
+| `set shop '{"query":"pen"}'` | Put values into the state |
+| `data products.Mug.stock 0` | Change what the test server has, as another person or device could |
+| `hold shop.save`, `release shop.save`, `fail shop.save "Down"`, `succeed shop.save` | Make replies wait, arrive or fail |
+| `open` | Load the recording of the app's last run on this computer, and replay it |
+| `shot screen.png` | A picture of the screen |
+| `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
+
+To investigate a problem, start with `doomed open`. Each step in `log` has the state before and after it, so find the first step that is wrong. Then use `rewind` to try the corrected code from just before that step.
+
+`check` gives an error for a file with more than 300 lines. Move part of its state to another feature, or part of its view to a component.

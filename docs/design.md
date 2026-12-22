@@ -13,7 +13,7 @@ Doomed has two main parts:
 
 An open app has two processes:
 
-- **The window process** shows the window. Updates don't replace it.
+- **The window process** shows the window and sends the app's requests. Updates don't replace it.
 - **The app process** runs the app code and tells the window process what to draw. Updates replace it.
 
 An update has these steps:
@@ -32,7 +32,8 @@ An update has these steps:
 These rules apply:
 
 - Each update applies only to the version before it. If an app is some versions behind, it downloads each update in order, then runs only the last one.
-- `state` can contain only data that `structuredClone` can copy. For example, it can't contain functions.
+- The new version keeps the state, the fetched data, the requests that have no reply yet, and the position of the caret.
+- State that doesn't fit the new version gets its first value. For example, this applies to a new field.
 - An app doesn't run an update unless the update was made with the app's private key.
 - The app goes back to the last version that worked if an update:
   - doesn't load
@@ -67,6 +68,37 @@ The set of tokens is fixed so that agents can't add a token for each value that 
 
 Doomed enforces this contract. An element can't use a style that isn't in the app's design system.
 
+### App code
+
+App code doesn't use React. A feature has state, actions and a view. The view uses JSX.
+
+This example is a button that counts clicks:
+
+```tsx
+// features/counter.tsx
+export const Counter = feature("counter", {
+  state: { count: number() },
+  actions: { increment: { run: (s) => { s.count++; } } },
+  view: (s, a) => <Press label={`Count: ${s.count}`} onPress={() => a.increment()} />,
+});
+```
+
+These rules apply:
+
+- State is plain data, and each field has a type.
+- Only the actions of a feature change its state. Other features can read the state and call the actions.
+- App code doesn't wait. A feature declares its requests as data, and Doomed sends them:
+
+```tsx
+reads: {
+  products: { value: list(Product), request: (s) => ({ get: "/products", query: { q: s.query } }) },
+},
+```
+
+- A feature can have checks, which are rules that must always be true.
+
+[AGENTS.md](../packages/doomed/AGENTS.md) describes all parts of a feature.
+
 ### Agent and screen reader access
 
 An agent and a screen reader get the UI as text. Both use the same labels.
@@ -76,44 +108,24 @@ An agent and a screen reader get the UI as text. Both use the same labels.
   <img src="images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
 </picture>
 
+## Agent tools
+
+Each click, key, reply and timer is one step in a log. The same steps always give the same state. Thus an agent can go back to each step and see the screen, the state and what changed:
+
+```
+$ doomed press "Add Mug"
+#4 shop.add {"id":"p1"}
+    shop.cart.0: nothing → {"id":"p1","quantity":1}
+```
+
+- An open app records its log. `doomed open` replays it without the server.
+- Tests use the app as a person does, but without a window or a clock. Each test takes some milliseconds.
+- `doomed explore` uses the app at random. If a check fails, it gives the shortest list of steps that causes the failure.
+- `doomed check` finds app code that can't be replayed, such as `Date.now()`, and gives the correction.
+
 ## Open questions
 
 These parts of the UI aren't decided. Each possible answer below can change.
-
-### Does app code use React?
-
-The alternative to React is a feature that has state, actions and a view. The view uses JSX, but not React. All state is plain data, so an update can move it to the new version.
-
-This example is a button that counts clicks:
-
-```tsx
-// components/button.tsx
-export const Button = component({
-  props: { label: text(), onPress: action() },
-  view: (p) => (
-    <Press label={p.label} onPress={p.onPress}>
-      <Surface color="accent">
-        <Text>{p.label}</Text>
-      </Surface>
-    </Press>
-  ),
-});
-
-// features/counter.tsx
-export const Counter = feature({
-  state: { count: 0 },
-  actions: { increment: (s) => { s.count++ } },
-  view: (s, a) => <Button label={`Count: ${s.count}`} onPress={a.increment} />,
-});
-
-// screens/home.tsx
-export const Home = screen({
-  title: "Home",
-  view: () => <Counter />,
-});
-```
-
-`color="accent"` is a token name. `color="#ff5a36"` doesn't build.
 
 ### Which rules does each layer have?
 
@@ -142,17 +154,3 @@ These are possible tokens:
 These are possible foundations: `Text`, `Icon`, `Image`, `Surface`, `Stack`, `Grid`, `Scroll`, `Press`, `Choice` and `Input`.
 
 A `Canvas` element could show content that the foundations can't, such as a map.
-
-### How does an agent read and operate an app?
-
-This is a possible design:
-
-- The agent calls actions by name, such as `increment`. It doesn't have to find and click a button.
-- It gets a short outline of the state first, such as `messages: 10,000 items`. Then it asks for the data that it needs.
-- After an action, it gets only what changed, such as `count: 3 → 4`.
-
-Tests could set a token limit for common agent tasks. Here, a token is a unit of text that a model reads, not a design token.
-
-### How do features share state?
-
-### What happens to saved state when an update changes its structure?

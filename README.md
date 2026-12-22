@@ -6,7 +6,7 @@ It needs Bun 1.5 or later (`bun upgrade`).
 
 ## Making an app
 
-An app is a config file and a module with a `start` function. `examples/square` is a complete one.
+An app is a config file and a module with an `app`. `examples/shop` is a complete one. [AGENTS.md](packages/doomed/AGENTS.md) explains the app code.
 
 ```ts
 // doomed.config.ts
@@ -16,20 +16,27 @@ export default defineConfig({
   id: "com.example.hello",
   name: "Hello",
   version: "1.0.0",
-  entry: "src/app.ts",
-  window: { width: 640, height: 480, background: 0x14141a },
+  entry: "src/app.tsx",
+  server: "https://api.example.com",
+  window: { width: 640, height: 480, background: 0xf7f7f5 },
   updates: { server: "https://updates.example.com" },
 });
 ```
 
-```ts
-// src/app.ts
-import type { AppContext } from "doomed";
+```tsx
+// src/app.tsx
+import { app, feature, number, Press } from "doomed";
 
-export function start({ window, state }: AppContext) {
-  window.draw([{ x: 220, y: 140, width: 200, height: 200, color: 0xff5a36 }]);
-}
+const Counter = feature("counter", {
+  state: { count: number() },
+  actions: { increment: { run: (s) => { s.count++; } } },
+  view: (s, a) => <Press label={`Count: ${s.count}`} onPress={() => a.increment()} />,
+});
+
+export default app({ title: "Hello", features: [Counter], view: () => <Counter /> });
 ```
+
+`tsconfig.json` needs `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
 
 | Command | |
 | --- | --- |
@@ -38,24 +45,28 @@ export function start({ window, state }: AppContext) {
 | `doomed dmg` | Package the app for macOS as a disk image in `dist/` |
 | `doomed server` | Run the update server |
 | `doomed publish` | Push what changed in the app's code to every installed app |
+| `doomed check` | Check the types, the rules and the tests, and use the app at random |
+
+`doomed` lists the commands that agents use to run and investigate an app without its window.
 
 ## Trying the sample
 
 ```sh
 bun install
-cd examples/square
-bun run dmg              # open dist/Square.dmg and drag Square to Applications
-bun run server           # leave this running, and open Square
-bun run publish-update   # in another terminal, after changing src/app.ts
+cd examples/shop
+bun run api              # the shop's own server. Leave this running
+bun run server           # the update server, in another terminal. Leave this running too
+bun run start            # in a third terminal: build Shop and open it
+bun run publish-update   # in a fourth, after changing the code in src/
 ```
 
-On Linux, use `bun run start` instead of the `.dmg`.
+`examples/square` is the smallest app, and draws its own shapes. `bun run dmg` there makes a disk image to install it from.
 
 `bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `DOOMED_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/doomed/test/measure.ts` prints the size and speed of updates.
 
 ## How updates work
 
-An open app is two processes. One has the window and never changes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
+An open app is two processes. One has the window, sends the app's requests, and never changes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
 
 1. `doomed publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
 2. The app keeps a connection to the server, so it gets the difference at once. In the background it makes the next executable from the one it has, saves it next to the app's data, and checks that it is exactly what was signed.
@@ -64,7 +75,7 @@ An open app is two processes. One has the window and never changes. The other ru
 The installed app itself is never replaced or changed. An executable only has the parts of Bun that the app uses, and an update brings along any others that it needs.
 
 - **Updates apply in order.** Each only fits the version before it. An app that is several versions behind downloads each one, and then runs the last.
-- **`state` is carried over.** It can hold anything that `structuredClone` can copy, such as maps and dates, but not functions or open connections.
+- **State is carried over**, with the fetched data, the requests that have no reply yet, and what someone is typing.
 - **Broken updates are undone.** If an update can't load, takes over 3 seconds to start, or has an error or crashes in its first 5 seconds, the version before it comes back. The next update still applies.
 - **A bad connection changes nothing.** The app keeps running what it has, and continues when it reconnects.
 - **Only you can send updates.** An app's first build makes a key pair in `keys/`. Apps only run code signed with that private key. The server only has the public key, so someone who breaks into it still can't send code to your users.
