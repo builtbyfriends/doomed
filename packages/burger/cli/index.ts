@@ -1,17 +1,53 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { build } from "./build";
+import { startUpdateServer } from "../src/server";
+import { build, start } from "./build";
 import { buildDmg } from "./dmg";
-import { loadProject, type Project } from "./project";
+import { readPublicKey } from "./keys";
+import { loadProject, outputPath, type Project } from "./project";
+import { publish } from "./publish";
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { port: { type: "string" } } });
+const USAGE = `Usage: burger <command>, in a folder with a burger.config.ts
+
+  start     Build the app and open it
+  build     Build the app as one executable
+  dmg       Package the app for macOS as a disk image
+  publish   Push what changed in the app's code to every installed app
+  server    Run the update server
+              --port 4000  --host localhost  --directory dist/server`;
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: { port: { type: "string" }, host: { type: "string" }, directory: { type: "string" } },
+});
+
+async function serve(project: Project): Promise<void> {
+  const { url } = await startUpdateServer({
+    app: project.config.id,
+    publicKey: await readPublicKey(project),
+    directory: values.directory ?? outputPath(project, "server"),
+    port: Number(values.port ?? 4000),
+    hostname: values.host,
+  });
+  console.log(`Pushing updates from ${url}`);
+}
 
 const commands: Record<string, (project: Project) => Promise<unknown>> = {
+  start,
   build,
   dmg: buildDmg,
-  // Not written yet: this server has no updates, and publishing sends nothing.
-  server: async () => Bun.serve({ port: Number(values.port), fetch: () => new Response() }),
-  publish: async () => {},
+  publish,
+  server: serve,
 };
 
-await commands[positionals[0]!]!(await loadProject("."));
+const command = commands[positionals[0] ?? ""];
+if (!command) {
+  console.error(USAGE);
+  process.exit(1);
+}
+try {
+  await command(await loadProject("."));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+}

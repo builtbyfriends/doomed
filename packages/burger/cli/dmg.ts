@@ -21,6 +21,19 @@ const infoPlist = (config: BurgerConfig) => `<?xml version="1.0" encoding="UTF-8
 </plist>
 `;
 
+/** What macOS otherwise forbids an app that is signed for release. Apple accepts both for notarized apps. */
+const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Running machine code that isn't part of the .app, which is what updates are. -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+  <!-- Bun's JIT, which runs the framework's own code for the window. -->
+  <key>com.apple.security.cs.allow-jit</key><true/>
+</dict>
+</plist>
+`;
+
 /** Packages the app as a .app inside a disk image. */
 export async function buildDmg(project: Project): Promise<void> {
   if (process.platform !== "darwin") throw new Error("A .dmg can only be built on macOS");
@@ -45,7 +58,9 @@ export async function buildDmg(project: Project): Promise<void> {
   // runtime is what Apple requires, and "-" signs without a certificate.
   const app = join(staging, `${config.name}.app`);
   const timestamp = identity ? "--timestamp" : "--timestamp=none";
-  await Bun.$`codesign --force --options runtime ${timestamp} --sign ${identity ?? "-"} ${app}`;
+  const entitlements = outputPath(project, "entitlements.plist");
+  await Bun.write(entitlements, ENTITLEMENTS);
+  await Bun.$`codesign --force --options runtime --entitlements ${entitlements} ${timestamp} --sign ${identity ?? "-"} ${app}`;
   await Bun.$`codesign --verify --strict ${app}`;
 
   // People install the app by dragging it onto this link.

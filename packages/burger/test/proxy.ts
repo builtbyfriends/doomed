@@ -4,6 +4,9 @@ import { waitFor } from "./wait";
 export class UpdateProxy {
   /** How many bytes apps have downloaded. */
   downloaded = 0;
+  /** When the last update came by, and when an app last connected, in milliseconds since 1970. */
+  lastUpdateAt = 0;
+  lastConnectionAt = 0;
   private bytesUntilCut = Infinity;
   private corruptNext = false;
   private readonly downloads = new Set<AbortController>();
@@ -47,6 +50,7 @@ export class UpdateProxy {
     }
     if (this.isCut) return new Response("The network is down", { status: 503 });
 
+    this.lastConnectionAt = performance.timeOrigin + performance.now();
     const connection = new AbortController();
     request.signal.addEventListener("abort", () => connection.abort());
     this.downloads.add(connection);
@@ -59,7 +63,9 @@ export class UpdateProxy {
     try {
       for await (let chunk of body) {
         // Anything shorter only keeps the connection open.
-        if (this.corruptNext && chunk.length > 300) {
+        const isUpdate = chunk.length > 300;
+        if (isUpdate) this.lastUpdateAt = performance.timeOrigin + performance.now();
+        if (this.corruptNext && isUpdate) {
           chunk = chunk.slice();
           chunk[chunk.length >> 1]! ^= 1;
           this.corruptNext = false;

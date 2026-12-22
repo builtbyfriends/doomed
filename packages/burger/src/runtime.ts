@@ -1,10 +1,46 @@
-import type { AppVersion } from ".";
+// The process with the window. It stays open while updates replace the app's code.
+import type { AppContext } from ".";
+import { Updater, type InstalledProgram, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type WindowOptions } from "./window";
 
-/** Opens the window and runs the app until the window closes. */
-export async function runApp(app: AppVersion, options: { window: WindowOptions }): Promise<never> {
+export interface RuntimeOptions {
+  app: string;
+  window: WindowOptions;
+  updates?: UpdateOptions;
+  showUpdateSteps?: boolean;
+}
+
+const STEP_MS = 1_000;
+const RESULT_MS = 3_000;
+const STEP_TITLES: Record<UpdateStep, string> = {
+  downloading: "Downloading update…",
+  installing: "Installing update…",
+  done: "Update done",
+  failed: "Update failed",
+};
+
+/** Opens the window and runs the app until the window closes. The CLI generates the program that calls this. */
+export async function runApp(installed: InstalledProgram, options: RuntimeOptions): Promise<never> {
   const window = await openWindow(options.window);
-  app.start({ window, state: {} });
+  let title = options.window.title;
+  let resetTitle: Timer | undefined;
+
+  const updater = new Updater(options.app, installed, options.updates, {
+    onDraw: (rectangles: Parameters<AppContext["window"]["draw"]>[0]) => window.draw(rectangles),
+    onTitle: (changed) => window.setTitle((title = changed)),
+    // The app's code decided to end the app, or crashed.
+    onExit: (code) => process.exit(code),
+    onStep(step) {
+      if (!options.showUpdateSteps) return;
+      clearTimeout(resetTitle);
+      window.setTitle(`${title} (${STEP_TITLES[step]})`);
+      // Long enough to read.
+      if (step === "downloading" || step === "installing") return Bun.sleep(STEP_MS);
+      resetTitle = setTimeout(() => window.setTitle(title), RESULT_MS);
+    },
+  });
+  await updater.start();
   await window.run();
+  updater.close();
   process.exit();
 }
