@@ -1,7 +1,8 @@
 // These build a real app with the CLI, open it, push updates to it, and watch its window from outside.
 import { expect, test } from "bun:test";
-import { Computer } from "./app";
+import { Computer, isRunning } from "./app";
 import { TestProject } from "./project";
+import { waitFor } from "./wait";
 
 const ORANGE = 0xff5a36;
 const GREEN = 0x2fbf71;
@@ -186,6 +187,22 @@ for (const [problem, code] of [
     });
   }, TIMEOUT_MS);
 }
+
+test("the app's code ends with the window's process, even while it is frozen", async () => {
+  await using project = await TestProject.create(square(ORANGE, `report("pid", process.pid); while (true) {}`));
+  await using computer = await Computer.create();
+  let pid: number;
+  {
+    await using _app = await computer.launch(project);
+    pid = Number(await computer.waitForReport("pid"));
+    // Leaving this block kills the process with the window, without a chance to clean up.
+  }
+  try {
+    await waitFor("the app's code to end", () => !isRunning(pid) || undefined);
+  } finally {
+    if (isRunning(pid)) process.kill(pid, "SIGKILL");
+  }
+}, TIMEOUT_MS);
 
 test("the app opens with its last update when the server can't be reached", async () => {
   await using project = await TestProject.create(square(ORANGE));

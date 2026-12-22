@@ -62,9 +62,13 @@ const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
   show("executable", kb((await stat(project.built(process.platform === "win32" ? "Sample.exe" : "Sample"))).size));
   show("the app's compiled code", kb((await stat(project.built("app.program"))).size));
   await using computer = await Computer.create();
-  const launched = performance.now();
+  // The first launch of a new executable can be slower, because macOS checks it.
+  for (const launch of ["first", "second", "third"]) {
+    const launched = performance.now();
+    await using _app = await computer.launch(project);
+    show(`${launch} launch until the window is open`, `${(performance.now() - launched).toFixed(0)} ms`);
+  }
   await using running = await computer.launch(project);
-  show("launch until the window is open", `${(performance.now() - launched).toFixed(0)} ms`);
   show("speed as built", await computer.waitForReport("built"));
   const children = async () => (await Bun.$`pgrep -P ${running.pid}`.nothrow().text()).trim().split("\n").map(Number);
   await Bun.sleep(500);

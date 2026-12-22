@@ -50,4 +50,6 @@ export function runProgram(app: AppVersion): void {
     }
   });
   send({ type: "ready" });
+  // Frozen code never gets to see the disconnect.
+  new Worker(new URL("./watchdog.ts", import.meta.url).href);
 }

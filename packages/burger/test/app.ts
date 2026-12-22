@@ -14,6 +14,15 @@ function sameColor(a: number, b: number): boolean {
   return [16, 8, 0].every((shift) => Math.abs(((a >> shift) & 0xff) - ((b >> shift) & 0xff)) <= 8);
 }
 
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Someone's computer, with its own copy of everything that the app saves. */
 export class Computer {
   private constructor(readonly home: string) {}
@@ -101,7 +110,7 @@ export class RunningApp {
 
   private expectSameWindow(): void {
     if (!this.isRunning()) throw new Error("The app exited");
-    const current = desktop.findWindow(this.pid);
+    const current = desktop.findWindow(this.pid, this.window.id);
     if (current?.id !== this.window.id) {
       throw new Error(`The window was ${this.window.id} but is now ${current?.id ?? "gone"}`);
     }
@@ -109,12 +118,7 @@ export class RunningApp {
 
   private isRunning(): boolean {
     if (this.process) return this.process.exitCode === null && this.process.signalCode === null;
-    try {
-      process.kill(this.pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
+    return isRunning(this.pid);
   }
 
   /** Closes the window as a user would. */

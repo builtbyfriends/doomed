@@ -2,7 +2,7 @@
 
 A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
 
-It needs Bun 1.5 or later (`bun upgrade`). Updates are tested on Linux with X11. They are written for macOS and Windows too, but haven't been tried there yet.
+It needs Bun 1.5 or later (`bun upgrade`). Updates are tested on macOS and on Linux with X11. The window code also supports Windows, but updates haven't been tried there.
 
 ## Making an app
 
@@ -88,7 +88,7 @@ The app is signed with an entitlement that lets it run code that isn't part of t
 - Publish from each kind of computer that has the app, such as Apple silicon Macs and Linux. Bun only compiles for the kind it runs on.
 - Publish with the same version of Bun that the installed app was built with. A new Bun, and changes to the framework or `burger.config.ts`, need a new installer.
 - The installed app contains all of Bun, which it needs to run new machine code.
-- Small additions can make a delta of a few hundred KB, because they move the compiled code around them.
+- A small change can make a delta of around 100 KB, and an addition a few hundred, because they move the compiled code around them.
 - The server keeps every update, and is one process without HTTPS. Put it behind a proxy that has it.
 - An update that freezes after it started, or fails after its first 5 seconds, isn't undone. The next update still replaces it.
 - On macOS and Windows, updates wait while a window is being resized or a menu is open.

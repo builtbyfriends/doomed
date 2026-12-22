@@ -21,12 +21,13 @@ const nsString = (text: string) =>
   getWithObject(getClass("NSString"), selector("stringWithUTF8String:"), cstring(text));
 
 // Values from the CoreGraphics headers.
+const ALL_WINDOWS = 0;
 const ON_SCREEN_ONLY = 1;
 const NORMAL_WINDOW_LAYER = 0;
 
-export function findWindow(pid: number): DesktopWindow | undefined {
+export function findWindow(pid: number, id?: number): DesktopWindow | undefined {
   return withAutoreleasePool(() => {
-    const windows = coreGraphics.CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0);
+    const windows = coreGraphics.CGWindowListCopyWindowInfo(id === undefined ? ON_SCREEN_ONLY : ALL_WINDOWS, 0);
     if (!windows) throw new Error("macOS gave no window list. The tests need a logged-in desktop.");
     get(windows, selector("autorelease"));
     const count = getInteger(windows, selector("count"));
@@ -35,6 +36,7 @@ export function findWindow(pid: number): DesktopWindow | undefined {
       const value = (key: string) => getWithObject(info, selector("objectForKey:"), nsString(key));
       const integer = (key: string) => getInteger(value(key), selector("intValue"));
       if (integer("kCGWindowOwnerPID") !== pid || integer("kCGWindowLayer") !== NORMAL_WINDOW_LAYER) continue;
+      if (id !== undefined && integer("kCGWindowNumber") !== id) continue;
       const title = value("kCGWindowName");
       return {
         id: integer("kCGWindowNumber"),
