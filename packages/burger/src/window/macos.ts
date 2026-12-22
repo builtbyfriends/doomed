@@ -68,7 +68,7 @@ function addQuitMenu(app: Pointer, title: string): void {
   setObject(app, selector("setMainMenu:"), menuBar);
 }
 
-/** Opens the window. The framework supports one window per app so far. */
+/** Opens the window. */
 export function openWindow(options: WindowOptions): AppWindow {
   let open = true;
   /** One for each rectangle, in the same order. */

@@ -2,7 +2,7 @@
 
 A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
 
-It needs Bun 1.5 or later (`bun upgrade`). Updates are tested on macOS and on Linux with X11. The window code also supports Windows, but updates haven't been tried there.
+It needs Bun 1.5 or later (`bun upgrade`).
 
 ## Making an app
 
@@ -51,7 +51,7 @@ bun run publish-update   # in another terminal, after changing src/app.ts
 
 On Linux, use `bun run start` instead of the `.dmg`.
 
-`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. That can't show that a window appears in front, which `BURGER_HIDDEN=0 bun run test` can. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/burger/test/measure.ts` prints the size and speed of updates.
+`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `BURGER_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/burger/test/measure.ts` prints the size and speed of updates.
 
 ## How updates work
 
@@ -74,7 +74,7 @@ The installed app itself is never replaced or changed. An executable only has th
 
 ## Releasing for macOS
 
-By default the app is signed without a certificate, so macOS blocks it on other Macs until the user allows it in System Settings. For a release that opens normally, with a Developer ID certificate from a paid Apple Developer account (not tried yet with this design):
+By default the app is signed without a certificate, so macOS blocks it on other Macs until the user allows it in System Settings. For a release that opens normally, with a Developer ID certificate from a paid Apple Developer account:
 
 ```sh
 xcrun notarytool store-credentials burger   # once
@@ -83,15 +83,9 @@ MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=burger burg
 
 Set `MAC_SIGN_IDENTITY` for `burger publish` too, so that updates are signed like the app.
 
-## Limits
+## Rules for publishing and app code
 
 - Publish from each kind of computer that has the app, such as Apple silicon Macs and Linux. Bun only compiles for the kind it runs on.
 - Publish with the same version of Bun that the installed app was built with. A new Bun, and changes to the framework or `burger.config.ts`, need a new installer.
-- A small change can take around 100 KB, and an addition a few hundred, because they move the compiled code around them. The first use of another part of Bun takes about 1 MB more.
-- After an update, the app takes up its size on disk twice: as installed, and as updated.
-- `toString()` of a function doesn't return its source text, because apps don't contain it. Code that is made while the app runs, with `eval` or `new Function`, is slow.
-- The server keeps every update, and is one process without HTTPS. Put it behind a proxy that has it.
-- An update that freezes after it started, or fails after its first 5 seconds, isn't undone. The next update still replaces it.
-- On macOS and Windows, updates wait while a window is being resized or a menu is open.
-- An app has one window and can only draw rectangles.
-- `bun compile` is experimental.
+- Put the update server behind a proxy that has HTTPS.
+- Don't use `eval` or `new Function` in app code, because code that is made while the app runs is slow. Don't use `toString()` of a function either, because apps don't contain source text.

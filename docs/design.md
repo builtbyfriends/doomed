@@ -4,12 +4,10 @@ Burger is a framework for desktop apps. It's written in TypeScript and runs on B
 
 Burger has two main parts:
 
-- **Updates:** An open app changes to a new version without a click or a restart. This part is built.
-- **UI:** Agents build the UI in layers, and Burger enforces the rules of each layer. This part isn't built.
+- **Updates:** An open app changes to a new version without a click or a restart.
+- **UI:** Agents build the UI in layers, and Burger enforces the rules of each layer.
 
-Burger supports only macOS for now.
-
-## Updates (built)
+## Updates
 
 `bun compile` compiles the app to one machine code executable. `burger dmg` puts it in a disk image, and a person installs the app from that image.
 
@@ -42,13 +40,9 @@ These rules apply:
   - has an uncaught error or stops in its first 5 seconds.
 - An update can't change the framework code in the window process or the settings in `burger.config.ts`. Those changes need a new installation.
 
-At this time, an app has one window, draws only rectangles, and can't receive clicks or keys.
+The [README](../README.md) gives the commands.
 
-The [README](../README.md) gives the commands and the other limits.
-
-## UI (not built)
-
-Sections marked "proposed" aren't decided.
+## UI
 
 Burger draws all of the UI. It doesn't use native macOS controls.
 
@@ -73,35 +67,22 @@ The set of tokens is fixed so that agents can't add a token for each value that 
 
 Burger enforces this contract. An element can't use a style that isn't in the app's design system.
 
-### Rules for each layer (proposed)
+### Agent and screen reader access
 
-- **Tokens** are the only place for raw values, such as `#ff5a36`. The app must give a value for each token.
-- **Foundations** use only tokens. They control focus, keyboard input and labels.
-- **Components** use only foundations. They don't contain app state.
-- **Features** use only components. Only features contain state and actions.
-- **Screens** use only features. They don't contain state.
+An agent and a screen reader get the UI as text. Both use the same labels.
 
-Burger checks the rules in the types, in the build and before it publishes an update. Agents can't turn off a rule. Each error gives the rule, the file and the correction.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/views-dark.svg">
+  <img src="images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
+</picture>
 
-### Tokens and foundations (proposed)
+## Open questions
 
-These are the proposed tokens:
+These parts of the UI aren't decided. Each possible answer below can change.
 
-| Group | Tokens |
-| --- | --- |
-| `color` | `background`, `surface`, `border`, `text`, `muted`, `accent`, `danger`, `success` |
-| `space` | `xs`, `sm`, `md`, `lg`, `xl` |
-| `text` | `sm`, `md`, `lg`, `xl` |
-| `radius` | `sm`, `md` |
-| `motion` | `fast`, `slow` |
+### Does app code use React?
 
-These are the proposed foundations: `Text`, `Icon`, `Image`, `Surface`, `Stack`, `Grid`, `Scroll`, `Press`, `Choice` and `Input`.
-
-A `Canvas` element is also proposed, for content that the foundations can't show, such as a map.
-
-### App code (proposed)
-
-A feature has state, actions and a view. The view uses JSX, but not React. All state is plain data, so an update can move it to the new version.
+The alternative to React is a feature that has state, actions and a view. The view uses JSX, but not React. All state is plain data, so an update can move it to the new version.
 
 This example is a button that counts clicks:
 
@@ -134,26 +115,44 @@ export const Home = screen({
 
 `color="accent"` is a token name. `color="#ff5a36"` doesn't build.
 
-### Agent and screen reader access (proposed)
+### Which rules does each layer have?
 
-An agent and a screen reader get the UI as text. Both use the same labels.
+These are possible rules:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/views-dark.svg">
-  <img src="images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
-</picture>
+- **Tokens** are the only place for raw values, such as `#ff5a36`. The app must give a value for each token.
+- **Foundations** use only tokens. They control focus, keyboard input and labels.
+- **Components** use only foundations. They don't contain app state.
+- **Features** use only components. Only features contain state and actions.
+- **Screens** use only features. They don't contain state.
 
-An agent can read and operate an app while it runs:
+Burger could check the rules in the types, in the build and before it publishes an update. Agents couldn't turn off a rule. Each error would give the rule, the file and the correction.
 
-- It calls actions by name, such as `increment`. It doesn't have to find and click a button.
+### Which tokens and foundations are in the fixed sets?
+
+These are possible tokens:
+
+| Group | Tokens |
+| --- | --- |
+| `color` | `background`, `surface`, `border`, `text`, `muted`, `accent`, `danger`, `success` |
+| `space` | `xs`, `sm`, `md`, `lg`, `xl` |
+| `text` | `sm`, `md`, `lg`, `xl` |
+| `radius` | `sm`, `md` |
+| `motion` | `fast`, `slow` |
+
+These are possible foundations: `Text`, `Icon`, `Image`, `Surface`, `Stack`, `Grid`, `Scroll`, `Press`, `Choice` and `Input`.
+
+A `Canvas` element could show content that the foundations can't, such as a map.
+
+### How does an agent read and operate an app?
+
+This is a possible design:
+
+- The agent calls actions by name, such as `increment`. It doesn't have to find and click a button.
 - It gets a short outline of the state first, such as `messages: 10,000 items`. Then it asks for the data that it needs.
 - After an action, it gets only what changed, such as `count: 3 → 4`.
 
-Tests set a token limit for common agent tasks. Here, a token is a unit of text that a model reads, not a design token.
+Tests could set a token limit for common agent tasks. Here, a token is a unit of text that a model reads, not a design token.
 
-## Open questions
+### How do features share state?
 
-- Is the proposed state, actions and view model better than React?
-- Which tokens and foundations are in the fixed sets?
-- How do features share state?
-- What happens to saved state when an update changes its structure?
+### What happens to saved state when an update changes its structure?

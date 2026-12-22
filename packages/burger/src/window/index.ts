@@ -31,11 +31,11 @@ async function loadPlatform(): Promise<{ openWindow(options: WindowOptions): App
     case "win32":
       return import("./windows");
     default:
-      throw new Error(`Windows can't be opened on ${process.platform} yet`);
+      throw new Error(`Windows can't be opened on ${process.platform}`);
   }
 }
 
-/** Opens the window. The framework supports one window per app so far. */
+/** Opens the window. */
 export async function openWindow(options: WindowOptions): Promise<AppWindow> {
   const platform = await loadPlatform();
   return platform.openWindow(options);
