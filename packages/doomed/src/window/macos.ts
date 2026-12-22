@@ -91,6 +91,7 @@ function areasBeingDrawn(view: ObjectPointer): Area[] {
   getPair(view, selector("getRectsBeingDrawn:count:"), list, count);
   if (count[0] === 0n) return [];
   const numbers = new Float64Array(toArrayBuffer(Number(list[0]) as Pointer, 0, Number(count[0]) * 32));
+  if (process.argv[3] === "steps") console.error("  drew", [...numbers].join(" "));
   return Array.from({ length: Number(count[0]) }, (_, index) => {
     const [x, y, width, height] = numbers.subarray(index * 4) as unknown as [number, number, number, number];
     return { x, y, width, height };
