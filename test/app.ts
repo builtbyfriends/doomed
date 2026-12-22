@@ -1,23 +1,94 @@
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { publishUpdate } from "../scripts/publish-update";
+import config from "../burger.config";
+import { publishUpdate, sendRelease } from "../scripts/publish-update";
+import { startUpdateServer } from "../server";
 import { desktop, type DesktopWindow } from "./desktop";
 
 const ROOT = join(import.meta.dir, "..");
 const CONTENT_HEIGHT = 480;
 const TIMEOUT_MS = 5_000;
 
-export const executable = join(ROOT, "dist", process.platform === "win32" ? "square.exe" : "square");
+/** How long an update has to run before the app keeps it for the next launch, with some room. */
+export const TRIAL_MS = 6_000;
 
-/** Builds the app exactly as it ships. */
-export async function buildApp(): Promise<void> {
-  const build = Bun.spawn([process.execPath, "run", "build"], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
-  const [exitCode, stdout, stderr] = await Promise.all([build.exited, build.stdout.text(), build.stderr.text()]);
-  if (exitCode !== 0) throw new Error(`The build failed:\n${stdout}${stderr}`);
+const executable = join(ROOT, "dist", process.platform === "win32" ? "square.exe" : "square");
+
+// The address is part of the build, so every test uses the same one.
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+const probe = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
+const port = probe.port!;
+await probe.stop(true);
+const serverUrl = `http://localhost:${port}`;
+
+/** Runs a build script the way a release does, but for the test server and with a key of its own. */
+export async function buildApp(script = "build"): Promise<void> {
+  const keys = await mkdtemp(join(tmpdir(), "square-keys-"));
+  try {
+    await Bun.write(join(keys, "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
+    const build = Bun.spawn([process.execPath, "run", script], {
+      cwd: ROOT,
+      env: { ...process.env, BURGER_KEYS: keys, BURGER_UPDATE_SERVER: serverUrl },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([build.exited, build.stdout.text(), build.stderr.text()]);
+    if (exitCode !== 0) throw new Error(`The build failed:\n${stdout}${stderr}`);
+  } finally {
+    await rm(keys, { recursive: true, force: true });
+  }
 }
 
-async function waitFor<T>(what: string, check: () => T | undefined | Promise<T | undefined>): Promise<T> {
+/** An update server, with a folder for its files and for what the app saves. */
+export class TestServer {
+  private constructor(
+    readonly directory: string,
+    private server: Awaited<ReturnType<typeof startUpdateServer>> | undefined,
+  ) {}
+
+  static async start(): Promise<TestServer> {
+    const directory = await mkdtemp(join(tmpdir(), "square-"));
+    const server = new TestServer(directory, undefined);
+    await server.restart();
+    return server;
+  }
+
+  async stop(): Promise<void> {
+    await this.server?.stop();
+    this.server = undefined;
+  }
+
+  async restart(key: KeyObject = publicKey): Promise<void> {
+    await this.stop();
+    this.server = await startUpdateServer({ app: config.id, publicKey: key, file: join(this.directory, "release.json"), port });
+  }
+
+  /** Publishes a new version of the app, given as the source of its `src/app.ts`. */
+  async publish(source: string, key: KeyObject = privateKey): Promise<void> {
+    const entry = join(this.directory, "app.ts");
+    await Bun.write(entry, source);
+    await publishUpdate(entry, serverUrl, key);
+  }
+
+  /** Publishes code as it is, without building it. */
+  async publishCode(code: string): Promise<void> {
+    await sendRelease(code, serverUrl, privateKey);
+  }
+
+  /** Where the app keeps its files, instead of in the home folder of whoever runs the tests. */
+  get appEnvironment(): Record<string, string> {
+    return { HOME: this.directory, XDG_DATA_HOME: this.directory, LOCALAPPDATA: this.directory };
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.stop();
+    await rm(this.directory, { recursive: true, force: true });
+  }
+}
+
+export async function waitFor<T>(what: string, check: () => T | undefined | Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + TIMEOUT_MS;
   while (Date.now() < deadline) {
     const result = await check();
@@ -36,16 +107,15 @@ function sameColor(a: number, b: number): boolean {
 
 /** The compiled app, running as its own process and watched from outside it. */
 export class RunningApp {
-  private constructor(
-    private readonly process: Bun.Subprocess<"ignore", "ignore", "pipe">,
-    private readonly directory: string,
+  constructor(
+    readonly pid: number,
     readonly window: DesktopWindow,
+    private readonly process?: Bun.Subprocess<"ignore", "ignore", "pipe">,
   ) {}
 
-  static async launch({ update }: { update?: string } = {}): Promise<RunningApp> {
-    const directory = await mkdtemp(join(tmpdir(), "square-"));
-    if (update) await publish(directory, update);
-    const child = Bun.spawn([executable, "--updates", join(directory, "update.js")], {
+  static async launch(server: TestServer): Promise<RunningApp> {
+    const child = Bun.spawn([executable], {
+      env: { ...process.env, ...server.appEnvironment },
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",
@@ -57,21 +127,11 @@ export class RunningApp {
         }
         return desktop.findWindow(child.pid);
       });
-      return new RunningApp(child, directory, window);
+      return new RunningApp(child.pid, window, child);
     } catch (error) {
       child.kill();
       throw error;
     }
-  }
-
-  /** Publishes a new version of the app, given as the source of its `src/app.ts`. */
-  update(source: string): Promise<void> {
-    return publish(this.directory, source);
-  }
-
-  /** Puts a file where updates arrive, without building it. */
-  async updateWithRawFile(contents: string): Promise<void> {
-    await Bun.write(join(this.directory, "update.js"), contents);
   }
 
   async colorAt(x: number, y: number): Promise<number> {
@@ -112,28 +172,38 @@ export class RunningApp {
   }
 
   private expectSameWindow(): void {
-    if (this.process.exitCode !== null) throw new Error(`The app exited with code ${this.process.exitCode}`);
-    const current = desktop.findWindow(this.process.pid);
+    if (!this.isRunning()) throw new Error("The app exited");
+    const current = desktop.findWindow(this.pid);
     if (current?.id !== this.window.id) {
       throw new Error(`The window was ${this.window.id} but is now ${current?.id ?? "gone"}`);
     }
   }
 
-  /** Closes the window as a user would, and returns the exit code. */
-  async close(): Promise<number> {
-    desktop.requestClose(this.process.pid, this.window);
-    return waitFor("the app to exit", () => this.process.exitCode ?? undefined);
+  isRunning(): boolean {
+    if (this.process) return this.process.exitCode === null && this.process.signalCode === null;
+    try {
+      process.kill(this.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Closes the window as a user would. */
+  async close(): Promise<void> {
+    desktop.requestClose(this.pid, this.window);
+    await this.waitForExit();
+  }
+
+  /** Returns the exit code, if this process started the app itself. */
+  async waitForExit(): Promise<number | undefined> {
+    await waitFor("the app to exit", () => !this.isRunning() || undefined);
+    return this.process?.exitCode ?? undefined;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    this.process.kill();
-    await this.process.exited;
-    await rm(this.directory, { recursive: true, force: true });
+    if (!this.isRunning()) return;
+    process.kill(this.pid, "SIGKILL");
+    await this.waitForExit();
   }
-}
-
-async function publish(directory: string, source: string): Promise<void> {
-  const entry = join(directory, "app.ts");
-  await Bun.write(entry, source);
-  await publishUpdate(entry, join(directory, "update.js"));
 }

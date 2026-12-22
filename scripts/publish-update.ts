@@ -1,18 +1,24 @@
-import { mkdir, rename } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import type { KeyObject } from "node:crypto";
+import { resolve } from "node:path";
+import config from "../burger.config";
+import { signRelease } from "../src/release";
+import { readPrivateKey } from "./keys";
 
-/** Bundles a version of the app into one file that running apps can load, on any platform. */
-export async function publishUpdate(entry: string, outfile: string): Promise<void> {
+/** Bundles and signs a version of the app, and has the server push it to every app that is running. */
+export async function publishUpdate(entry: string, server: string, privateKey: KeyObject) {
   const { outputs } = await Bun.build({ entrypoints: [resolve(entry)], target: "bun" });
-  await mkdir(dirname(outfile), { recursive: true });
-  // Renaming is atomic, so a running app never reads half an update.
-  const partial = `${outfile}.partial`;
-  await Bun.write(partial, outputs[0]!);
-  await rename(partial, outfile);
+  const code = await outputs[0]!.text();
+  return sendRelease(code, server, privateKey);
+}
+
+export async function sendRelease(code: string, server: string, privateKey: KeyObject) {
+  const release = signRelease({ app: config.id, version: Date.now(), code }, privateKey);
+  const response = await fetch(`${server}/releases`, { method: "POST", body: JSON.stringify(release) });
+  if (!response.ok) throw new Error(`The update server refused the update: ${await response.text()}`);
+  return (await response.json()) as { version: number; connected: number };
 }
 
 if (import.meta.main) {
-  const [entry = "src/app.ts", outfile = "dist/update.js"] = Bun.argv.slice(2);
-  await publishUpdate(entry, outfile);
-  console.log(`Published ${entry} to ${outfile}`);
+  const { version, connected } = await publishUpdate(Bun.argv[2] ?? "src/app.ts", config.updateServer, await readPrivateKey());
+  console.log(`Pushed version ${version} to ${connected} running app(s)`);
 }

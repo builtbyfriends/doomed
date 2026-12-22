@@ -1,12 +1,23 @@
-import { parseArgs } from "node:util";
 import * as app from "./app";
-import { applyUpdates, LiveApp } from "./live";
+import { LiveApp } from "./live";
+import { Updater, type BuildInfo } from "./updater";
 import { openWindow } from "./window";
 
-const { values } = parseArgs({ options: { updates: { type: "string" } } });
+// Set by scripts/build.ts. Missing when the TypeScript runs directly.
+declare const BUILD: BuildInfo;
 
 const window = await openWindow({ title: "Square", width: 640, height: 480, background: 0x14141a });
-const live = new LiveApp(app, { window, state: {} });
-if (values.updates) await applyUpdates(live, values.updates);
+const live = new LiveApp({ window, state: {} });
 
-await window.run();
+if (typeof BUILD === "undefined") {
+  live.run(app);
+  await window.run();
+} else {
+  const updater = new Updater(live, BUILD, app);
+  await updater.start();
+  await window.run();
+  updater.close();
+}
+
+// The app may have left timers running, which would keep the program open without a window.
+process.exit();
