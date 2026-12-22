@@ -1,0 +1,12 @@
+{
+  "name": "square-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:native": "bun scripts/build-native.ts",
+    "dev": "bun run build:native && bun src/main.ts",
+    "build": "bun run build:native && bun compile src/main.ts --outfile dist/square",
+    "start": "bun run build && ./dist/square"
+  },
+  "engines": { "bun": ">=1.5.0" }
+}
