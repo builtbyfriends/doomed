@@ -18,7 +18,7 @@ export interface UpdateOptions {
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
 export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onTitle" | "onCopy" | "onRequest"> {
-  /** The size of the window now. */
+  /** The size of the window now, or the one that it will open with. */
   size(): Size;
   /** The app's code ended by itself. */
   onExit(code: number): void;
@@ -60,6 +60,7 @@ export class Updater {
     this.newest = { version: own };
   }
 
+  /** The app's code already starts before the first `await`. */
   async start(): Promise<void> {
     this.newest = { version: this.savedVersion() ?? this.own };
     this.store.keepOnly([this.own]);
@@ -191,7 +192,7 @@ export class Updater {
     }
   }
 
-  /** Loads a version, and only then asks for the state to start it with. */
+  /** Starts a version. If `state` is a function, it loads the version first, so that the one before it runs until then. */
   private async run(version: number, state: AppContext["state"] | (() => Promise<AppContext["state"]>)): Promise<void> {
     const next = new AppProcess(this.executable(version), {
       onDraw: this.events.onDraw,
@@ -209,13 +210,16 @@ export class Updater {
         else this.events.onExit(code);
       },
     });
-    await next.load();
-    this.waiting = [];
-    const startState = typeof state === "function" ? await state() : state;
+    let startState: AppContext["state"];
+    if (typeof state === "function") {
+      await next.load();
+      this.waiting = [];
+      startState = await state();
+    } else startState = state;
     this.process = next;
     this.running = version;
     const started = next.start(startState, this.events.size(), this.opening !== undefined);
-    const waiting = this.waiting;
+    const waiting = this.waiting ?? [];
     this.waiting = undefined;
     for (const input of waiting) next.input(input);
     await started;

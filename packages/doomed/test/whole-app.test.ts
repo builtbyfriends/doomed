@@ -94,7 +94,7 @@ test("a version whose window crashes isn't opened again", async () => {
   {
     await using app = await computer.launch(project);
     await app.waitForColor(ORANGE);
-    await project.changeFramework("runtime.ts", (code) => code.replace("await updater.start();", `process.kill(process.pid, "SIGKILL");`));
+    await project.changeFramework("runtime.ts", (code) => code.replace("await started;", `process.kill(process.pid, "SIGKILL");`));
     await project.publish(square(GREEN));
     await app.waitForColor(GREEN);
     await Bun.sleep(TRIAL_MS);
