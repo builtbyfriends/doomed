@@ -17,7 +17,7 @@ const setPair = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "void" })
 
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
-const ACTIVATION_POLICY_ACCESSORY = 1;
+const ACTIVATION_POLICY_PROHIBITED = 2;
 const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
@@ -27,7 +27,8 @@ const FRAME_MS = 1000 / 60;
 
 /**
  * For tests, so that they don't get in the way of whoever uses the Mac. The window is real and other
- * programs can capture it, but it is far outside every display, and the app has no Dock icon.
+ * programs can capture it, but it is far outside every display, and macOS never lets the app come to the
+ * front or have a Dock icon.
  */
 const HIDDEN = process.env.BURGER_HIDDEN === "1";
 const FAR_AWAY = -16_000;
@@ -98,7 +99,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   const { app, window, contentView } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
-    setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_ACCESSORY : ACTIVATION_POLICY_REGULAR);
+    setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_PROHIBITED : ACTIVATION_POLICY_REGULAR);
     setObject(app, selector("setDelegate:"), delegate);
     addQuitMenu(app, options.title);
     run(app, selector("finishLaunching"));

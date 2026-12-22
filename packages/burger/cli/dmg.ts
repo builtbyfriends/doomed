@@ -8,7 +8,7 @@ import { signExecutable, signingIdentity } from "./sign";
 
 const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
-/** `hidden` is for tests: it keeps the app out of the Dock from the moment it opens. */
+/** `hidden` is for tests: it keeps the app out of the Dock and out of the front from the moment it opens. */
 const infoPlist = (config: BurgerConfig, hidden: boolean) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -19,7 +19,7 @@ const infoPlist = (config: BurgerConfig, hidden: boolean) => `<?xml version="1.0
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${text(config.version)}</string>
   <key>CFBundleVersion</key><string>${text(config.version)}</string>
-  <key>NSHighResolutionCapable</key><true/>${hidden ? "\n  <key>LSUIElement</key><true/>" : ""}
+  <key>NSHighResolutionCapable</key><true/>${hidden ? "\n  <key>LSBackgroundOnly</key><true/>" : ""}
 </dict>
 </plist>
 `;
