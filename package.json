@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun src/main.ts",
-    "build": "bun compile src/main.ts --outfile dist/square",
-    "start": "bun run build && ./dist/square",
+    "dev": "bun src/main.ts --updates dist/update.js",
+    "build": "bun compile --aot-allow-code-from-disk src/main.ts --outfile dist/square",
+    "start": "bun run build && ./dist/square --updates dist/update.js",
+    "update": "bun scripts/publish-update.ts",
     "test": "bun test"
   },
   "engines": { "bun": ">=1.5.0" }

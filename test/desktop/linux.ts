@@ -1,28 +1,28 @@
-import { dlopen, JSCallback, type Pointer } from "bun:ffi";
+import { dlopen, FFIType, JSCallback, type Pointer } from "bun:ffi";
 import type { Capture, DesktopWindow } from ".";
 
 const { symbols: x11 } = dlopen("libX11.so.6", {
   XOpenDisplay: { args: ["ptr"], returns: "ptr" },
   XSetErrorHandler: { args: ["ptr"], returns: "ptr" },
-  XDefaultRootWindow: { args: ["ptr"], returns: "u64_fast" },
-  XInternAtom: { args: ["ptr", "ptr", "bool"], returns: "u64_fast" },
-  XQueryTree: { args: ["ptr", "u64_fast", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+  XDefaultRootWindow: { args: ["ptr"], returns: FFIType.u64_fast },
+  XInternAtom: { args: ["ptr", "ptr", "bool"], returns: FFIType.u64_fast },
+  XQueryTree: { args: ["ptr", FFIType.u64_fast, "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
   XGetWindowProperty: {
-    args: ["ptr", "u64_fast", "u64_fast", "i64_fast", "i64_fast", "bool", "u64_fast", "ptr", "ptr", "ptr", "ptr", "ptr"],
+    args: ["ptr", FFIType.u64_fast, FFIType.u64_fast, FFIType.i64_fast, FFIType.i64_fast, "bool", FFIType.u64_fast, "ptr", "ptr", "ptr", "ptr", "ptr"],
     returns: "i32",
   },
-  XGetWindowAttributes: { args: ["ptr", "u64_fast", "ptr"], returns: "i32" },
-  XFetchName: { args: ["ptr", "u64_fast", "ptr"], returns: "i32" },
-  XGetImage: { args: ["ptr", "u64_fast", "i32", "i32", "u32", "u32", "u64_fast", "i32"], returns: "ptr" },
-  XGetPixel: { args: ["ptr", "i32", "i32"], returns: "u64_fast" },
+  XGetWindowAttributes: { args: ["ptr", FFIType.u64_fast, "ptr"], returns: "i32" },
+  XFetchName: { args: ["ptr", FFIType.u64_fast, "ptr"], returns: "i32" },
+  XGetImage: { args: ["ptr", FFIType.u64_fast, "i32", "i32", "u32", "u32", FFIType.u64_fast, "i32"], returns: "ptr" },
+  XGetPixel: { args: ["ptr", "i32", "i32"], returns: FFIType.u64_fast },
   XDestroyImage: { args: ["ptr"], returns: "i32" },
-  XSendEvent: { args: ["ptr", "u64_fast", "bool", "i64_fast", "ptr"], returns: "i32" },
+  XSendEvent: { args: ["ptr", FFIType.u64_fast, "bool", FFIType.i64_fast, "ptr"], returns: "i32" },
   XFlush: { args: ["ptr"], returns: "i32" },
   XFree: { args: ["ptr"], returns: "i32" },
 });
 const { symbols: libc } = dlopen("libc.so.6", {
-  memcpy: { args: ["ptr", "ptr", "u64_fast"], returns: "ptr" },
-  strlen: { args: ["ptr"], returns: "u64_fast" },
+  memcpy: { args: ["ptr", "ptr", FFIType.u64_fast], returns: "ptr" },
+  strlen: { args: ["ptr"], returns: FFIType.u64_fast },
 });
 
 const cstring = (text: string) => Buffer.from(`${text}\0`);

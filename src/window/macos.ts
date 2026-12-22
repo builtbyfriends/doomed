@@ -1,20 +1,6 @@
 import type { Pointer } from "bun:ffi";
 import { cstring, defineClass, getClass, loadFramework, message, selector, withAutoreleasePool } from "./objc";
-
-/** Colors are 0xRRGGBB. Positions and sizes are logical pixels from the top left. */
-export interface WindowOptions {
-  title: string;
-  width: number;
-  height: number;
-  background: number;
-}
-
-export interface Square {
-  x: number;
-  y: number;
-  size: number;
-  color: number;
-}
+import type { AppWindow, WindowOptions } from ".";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -73,7 +59,7 @@ function addQuitMenu(app: Pointer, title: string): void {
 }
 
 /** Opens the window. The proof of concept supports one window per program. */
-export function openWindow(options: WindowOptions) {
+export function openWindow(options: WindowOptions): AppWindow {
   let open = true;
   let squareView: Pointer | undefined;
 
@@ -136,8 +122,7 @@ export function openWindow(options: WindowOptions) {
   }
 
   return {
-    /** Draws the square, or moves and recolors it if it is already there. */
-    drawSquare(square: Square): void {
+    drawSquare(square) {
       withAutoreleasePool(() => {
         if (!squareView) {
           squareView = create(getClass("NSView"));
@@ -151,8 +136,7 @@ export function openWindow(options: WindowOptions) {
       });
     },
 
-    /** Handles window events until the window closes. JavaScript timers and I/O keep running. */
-    async run(): Promise<void> {
+    async run() {
       while (open) {
         handlePendingEvents();
         await Bun.sleep(FRAME_MS);

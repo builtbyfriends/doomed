@@ -1,7 +1,7 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cstring, getClass, loadFramework, message, selector, withAutoreleasePool } from "../../src/objc";
+import { cstring, getClass, loadFramework, message, selector, withAutoreleasePool } from "../../src/window/objc";
 import type { Capture, DesktopWindow } from ".";
 
 loadFramework("AppKit", "NSBeep");

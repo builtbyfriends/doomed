@@ -1,16 +1,12 @@
+import { parseArgs } from "node:util";
+import * as app from "./app";
+import { applyUpdates, LiveApp } from "./live";
 import { openWindow } from "./window";
 
-const width = 640;
-const height = 480;
-const size = 200;
+const { values } = parseArgs({ options: { updates: { type: "string" } } });
 
-const window = openWindow({ title: "Square", width, height, background: 0x14141a });
-
-window.drawSquare({
-  x: (width - size) / 2,
-  y: (height - size) / 2,
-  size,
-  color: 0xff5a36,
-});
+const window = await openWindow({ title: "Square", width: 640, height: 480, background: 0x14141a });
+const live = new LiveApp(app, { window, state: {} });
+if (values.updates) await applyUpdates(live, values.updates);
 
 await window.run();
