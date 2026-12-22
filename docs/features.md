@@ -1,0 +1,188 @@
+# Doomed features
+
+[AGENTS.md](../packages/doomed/AGENTS.md) and the [design](design.md) give the details.
+
+## Updates
+
+- Updates apply without a restart
+- Updates apply without a click
+- Window stays open during updates
+- Sends only what changed
+- Updates arrive over live connection
+- Missed updates download in order
+- Updates rebuild in the background
+- Only your key signs updates
+- Each rebuilt executable is verified
+- Old versions can't come back
+- Damaged updates download again
+- Broken updates undo themselves
+- Next update still applies
+- Installed app never changes
+- Updated version survives a relaunch
+- Lost connections reconnect automatically
+- Opens without the update server
+- Optional update steps in title
+
+### What an update keeps
+
+- App state that still fits
+- Fetched data and waiting requests
+- Text cursor and selection
+- Scroll position in the window
+- Keys typed during the update
+
+## Build and install
+
+- App code is machine code
+- One executable for each app
+- Installs from a disk image
+- Unused Bun parts left out
+- Source text left out
+- Can't load other code
+- One typed config file
+- Update keys made automatically
+- Written only in TypeScript
+
+## Features and state
+
+| | |
+| --- | --- |
+| `app` | Title, features and main view |
+| `feature` | State, actions and view together |
+| `state` | Plain data with typed fields |
+| `actions` | Only way to change state |
+| `reads` | Server data, declared as requests |
+| `writes` | Server changes, started by actions |
+| `timers` | Actions that repeat on schedule |
+| `checks` | Rules that must stay true |
+| `uses` | Access to other features |
+| `view` | JSX made from the state |
+| Components | Functions that return elements |
+
+### Field types
+
+| | |
+| --- | --- |
+| `text` | A piece of text |
+| `number` | Any finite number |
+| `flag` | True or false value |
+| `choice` | One of fixed options |
+| `optional` | A value or null |
+| `list` | Values in an order |
+| `map` | Values by text key |
+| `record` | Named fields with types |
+
+### Actions
+
+- Input types checked when run
+- Failed actions change nothing
+- Same time and randomness replayed
+- Actions can call other features
+
+### Server data
+
+- Requests send when state changes
+- Replies checked against declared types
+- Late replies can't replace newer
+- Earlier replies kept for reuse
+- Old value shows while refreshing
+- Loading, failed and ready statuses
+- `changed` corrects state after replies
+- `refresh` fetches a read again
+- Writes refresh reads after success
+- `latest` counts only newest write
+- `ignore` drops replies in progress
+- Requests stop after 30 seconds
+
+## UI
+
+| | |
+| --- | --- |
+| `Text` | Text, headings, statuses and alerts |
+| `Stack` | Rows and columns with gaps |
+| `Surface` | Box with background and border |
+| `Press` | Button with a label |
+| `Input` | One line text field |
+| `Choice` | Pick one of several options |
+
+- Fixed colors, spacing and sizes
+- Elements accept no custom styles
+- Controls must have labels
+- Text and rows wrap automatically
+- Disabled, selected and pressed looks
+- Keyboard focus with Tab
+- Enter or Space presses buttons
+- Arrow keys change choices
+- Select, copy, cut and paste
+- Double click selects a word
+- Word and line cursor shortcuts
+- Emoji count as one character
+- Page scrolls when it's long
+
+## Window
+
+- Real macOS window, no webview
+- Text drawn with system font
+- Resizes with the layout
+- Quits with Cmd-Q
+- Hidden windows for tests
+- Requests sent from window process
+- Frozen app code gets stopped
+- Draws boxes on Linux, Windows
+- Custom drawing without features
+
+## Agent tools
+
+- Every step recorded while running
+- Recordings replay without a server
+- Agents use apps without windows
+- Simulated server from `api.ts`
+- Simulated clock, without real waiting
+- Errors say what's allowed
+
+| Command | |
+| --- | --- |
+| `outline` | Lists everything in each feature |
+| `screen` | Shows the screen as text |
+| `state` | Shows state and fetched data |
+| `log` | Shows steps and their changes |
+| `do` | Runs an action by name |
+| `press` | Presses a button by label |
+| `type` | Changes the text in inputs |
+| `submit` | Presses Enter in an input |
+| `choose` | Picks an option by value |
+| `wait` | Lets simulated time pass |
+| `sleep` | Simulates a sleeping computer |
+| `rewind` | Goes back to a step |
+| `reset` | Starts the app again |
+| `set` | Puts values into state |
+| `data` | Shows or changes server data |
+| `hold` | Keeps server replies waiting |
+| `release` | Lets a held reply arrive |
+| `fail` | Makes server replies fail |
+| `succeed` | Ends holds and failures |
+| `open` | Replays the app's last run |
+| `shot` | Saves a screen picture (macOS) |
+| `explore` | Uses the app at random |
+| `test` | Runs the app's tests |
+| `check` | Types, rules, tests and explore |
+
+### Tests and checks
+
+- Tests use labels like people
+- Tests run in milliseconds
+- Tests simulate slow, failed replies
+- Failed checks fail the test
+- `explore` finds shortest failing steps
+- `check` finds unreplayable code
+- `check` limits file length
+
+## Project commands
+
+| Command | |
+| --- | --- |
+| `start` | Builds and opens the app |
+| `build` | Makes the app's executable |
+| `dmg` | Makes the macOS disk image |
+| `publish` | Sends changes to installed apps |
+| `server` | Runs the update server |

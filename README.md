@@ -49,6 +49,8 @@ export default app({ title: "Hello", features: [Counter], view: () => <Counter /
 
 `doomed` lists the commands that agents use to run and investigate an app without its window.
 
+[docs/features.md](docs/features.md) lists every feature.
+
 ## Trying the sample
 
 ```sh
