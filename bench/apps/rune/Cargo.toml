@@ -1,0 +1,15 @@
+[package]
+name = "bench-rune"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "94d483bab9923ec682652f47c86d9f864feb2ab3" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

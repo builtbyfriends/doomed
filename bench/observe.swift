@@ -1,0 +1,458 @@
+// Opens an app like a person does, uses it with real clicks and keys, and times what appears on the screen.
+// It only looks from outside, so every framework is measured in the same way. Prints JSON.
+//
+//   observe <App.app> <launches> <tab-first|focused> <folder for pictures>
+import AppKit
+import CoreMedia
+import ScreenCaptureKit
+
+// MARK: Time
+
+let millisecondsPerTick: Double = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return Double(info.numer) / Double(info.denom) / 1_000_000
+}()
+
+func now() -> Double { Double(mach_absolute_time()) * millisecondsPerTick }
+func sleep(_ milliseconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(max(0, milliseconds) * 1_000_000)) }
+
+struct Problem: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+// MARK: What is on the screen
+
+struct Frame {
+    /// When the display showed it.
+    let time: Double
+    let width: Int
+    let height: Int
+    let brightness: [UInt8]
+
+    /// The pixels in some rows and columns that look different.
+    func changes(from other: Frame, rows: Range<Int>, columns: Range<Int>, by threshold: Int = 24) -> Int {
+        guard width == other.width, height == other.height else { return rows.count * columns.count }
+        var count = 0
+        brightness.withUnsafeBufferPointer { a in
+            other.brightness.withUnsafeBufferPointer { b in
+                for y in rows.clamped(to: 0..<height) {
+                    for index in columns.clamped(to: 0..<width) where abs(Int(a[y * width + index]) - Int(b[y * width + index])) > threshold { count += 1 }
+                }
+            }
+        }
+        return count
+    }
+
+    func save(to path: String) {
+        let provider = CGDataProvider(data: Data(brightness) as CFData)!
+        let image = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: [], provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+}
+
+/// Gets every new picture of the screen or of one window. macOS sends nothing while nothing changes.
+final class Capture: NSObject, SCStreamOutput, @unchecked Sendable {
+    private var stream: SCStream!
+    private let queue = DispatchQueue(label: "frames", qos: .userInteractive)
+    private let onFrame: (Frame) -> Void
+
+    init(_ filter: SCContentFilter, width: Int, height: Int, onFrame: @escaping (Frame) -> Void) async throws {
+        self.onFrame = onFrame
+        super.init()
+        let settings = SCStreamConfiguration()
+        settings.width = width
+        settings.height = height
+        settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        settings.minimumFrameInterval = .zero
+        settings.queueDepth = 8
+        settings.showsCursor = false
+        settings.ignoreShadowsSingleWindow = true
+        stream = SCStream(filter: filter, configuration: settings, delegate: nil)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+    }
+
+    func stop() async { try? await stream.stopCapture() }
+
+    /// Reads something that `onFrame` writes.
+    func read<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
+
+    func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of _: SCStreamOutputType) {
+        guard let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+            let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue,
+            let displayed = info[.displayTime] as? UInt64, let image = CMSampleBufferGetImageBuffer(sample)
+        else { return }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let width = CVPixelBufferGetWidthOfPlane(image, 0)
+        let height = CVPixelBufferGetHeightOfPlane(image, 0)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 0)
+        let base = CVPixelBufferGetBaseAddressOfPlane(image, 0)!
+        let brightness = [UInt8](unsafeUninitializedCapacity: width * height) { buffer, count in
+            for y in 0..<height { memcpy(buffer.baseAddress! + y * width, base + y * stride, width) }
+            count = width * height
+        }
+        onFrame(Frame(time: Double(displayed) * millisecondsPerTick, width: width, height: height, brightness: brightness))
+    }
+}
+
+struct Window {
+    let id: CGWindowID
+    let pid: pid_t
+    let bounds: CGRect
+}
+
+/// The app's window, and whether it is in front of all others.
+func findWindow() -> (window: Window, isInFront: Bool)? {
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    // The order is from front to back.
+    let normal = all.filter { $0[kCGWindowLayer as String] as? Int == 0 }
+    for (index, info) in normal.enumerated() {
+        guard let title = info[kCGWindowName as String] as? String, title.hasPrefix("Bench"),
+            let id = info[kCGWindowNumber as String] as? CGWindowID, let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }), bounds.width >= 600
+        else { continue }
+        return (Window(id: id, pid: pid, bounds: bounds), index == 0)
+    }
+    return nil
+}
+
+// MARK: What the app costs
+
+typealias ResponsiblePid = @convention(c) (pid_t) -> pid_t
+/// macOS runs the web views of an app in processes that aren't its children. This is how Activity Monitor finds whose they are.
+let responsiblePid = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"), to: ResponsiblePid.self)
+
+func processes(of roots: Set<pid_t>) -> [pid_t] {
+    var pids = [pid_t](repeating: 0, count: 8_192)
+    let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+    func parent(_ pid: pid_t) -> pid_t {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? pid_t(info.pbi_ppid) : 0
+    }
+    return pids.prefix(max(0, count)).filter { pid in
+        guard pid > 1 else { return false }
+        if roots.contains(responsiblePid(pid)) { return true }
+        var ancestor = pid
+        while ancestor > 1 {
+            if roots.contains(ancestor) { return true }
+            ancestor = parent(ancestor)
+        }
+        return false
+    }
+}
+
+func name(of pid: pid_t) -> String {
+    var buffer = [CChar](repeating: 0, count: 256)
+    proc_name(pid, &buffer, 256)
+    return String(cString: buffer)
+}
+
+func usage(of pid: pid_t) -> (cpu: Double, memory: Double) {
+    var info = rusage_info_v4()
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    guard result == 0 else { return (0, 0) }
+    return (Double(info.ri_user_time + info.ri_system_time) * millisecondsPerTick, Double(info.ri_phys_footprint) / 1_000_000)
+}
+
+struct Cost {
+    let at = now()
+    let cpu: [pid_t: Double]
+    let memory: Double
+
+    init(_ roots: Set<pid_t>) {
+        let all = processes(of: roots).map { ($0, usage(of: $0)) }
+        cpu = Dictionary(uniqueKeysWithValues: all.map { ($0.0, $0.1.cpu) })
+        memory = all.reduce(0) { $0 + $1.1.memory }
+    }
+
+    /// 100 is one CPU core that is always busy.
+    func percent(since earlier: Cost) -> Double {
+        cpu.reduce(0) { $0 + $1.value - (earlier.cpu[$1.key] ?? 0) } / (at - earlier.at) * 100
+    }
+    var total: Double { cpu.values.reduce(0, +) }
+}
+
+/// The two ways to read this program's own CPU time must agree, because Apple doesn't document the unit of one of them.
+func checkCpuUnit() throws {
+    var own = Darwin.rusage()
+    let until = now() + 100
+    while now() < until {}
+    let read = usage(of: getpid()).cpu
+    getrusage(RUSAGE_SELF, &own)
+    let expected = Double(own.ru_utime.tv_sec + own.ru_stime.tv_sec) * 1_000 + Double(own.ru_utime.tv_usec + own.ru_stime.tv_usec) / 1_000
+    if abs(read / expected - 1) > 0.1 { throw Problem("CPU time reads \(read) ms, but it is \(expected) ms") }
+}
+
+// MARK: Using the app
+
+enum Key: CGKeyCode {
+    case a = 0, seven = 26, tab = 48, delete = 51
+}
+
+/// Only the app gets these, so a wrong focus can't type into anything else. Returns when it was pressed.
+@discardableResult
+func press(_ key: Key, _ pid: pid_t) -> Double {
+    let down = CGEvent(keyboardEventSource: nil, virtualKey: key.rawValue, keyDown: true)!
+    let up = CGEvent(keyboardEventSource: nil, virtualKey: key.rawValue, keyDown: false)!
+    down.flags = []
+    up.flags = []
+    let time = now()
+    down.postToPid(pid)
+    up.postToPid(pid)
+    return time
+}
+
+// MARK: Results
+
+func rounded(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+
+struct Launch: Encodable {
+    /// From asking macOS to open the app until its window is on the screen.
+    let window: Double
+    /// Until the window looks as it does two seconds later.
+    let content: Double
+    /// The CPU time that all of its processes used until the end of the measurement.
+    let cpu: Double
+}
+
+struct Scroll: Encodable {
+    let framesPerSecond: Double
+    /// The time between new frames, in ms.
+    let intervals: [Double]
+    let cpuPercent: Double
+}
+
+struct Result: Encodable {
+    let refreshRate: Int
+    let launches: [Launch]
+    let processes: [String]
+    let memory: Double
+    let memoryAfterUse: Double
+    let idleCpuPercent: Double
+    /// From the key press until the display shows the new heading, in ms.
+    let typing: [Double]
+    let typingMissed: Int
+    /// The same for a key press that filters 5,000 rows.
+    let filtering: [Double]
+    let filteringMissed: Int
+    let scroll: Scroll
+}
+
+let SETTLE = 1_500.0
+let SCROLL_SECONDS = 2.5
+let SCROLL_STEP: Int32 = 20
+let EVENTS_PER_SECOND = 120.0
+let KEYS = 20
+
+@main
+struct Observe {
+    static func main() async {
+        do {
+            let result = try await observe()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            print(String(data: try encoder.encode(result), encoding: .utf8)!)
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func open(_ app: URL) async throws -> NSRunningApplication {
+        let settings = NSWorkspace.OpenConfiguration()
+        settings.createsNewApplicationInstance = true
+        settings.addsToRecentItems = false
+        return try await NSWorkspace.shared.openApplication(at: app, configuration: settings)
+    }
+
+    static func close(_ app: NSRunningApplication, _ window: Window) async throws {
+        let all = processes(of: [app.processIdentifier, window.pid])
+        app.terminate()
+        let until = now() + 3_000
+        while now() < until, all.contains(where: { kill($0, 0) == 0 }) { await sleep(20) }
+        // Only what this run opened.
+        for pid in all where kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        await sleep(300)
+        if findWindow() != nil { throw Problem("The window is still there after quitting the app") }
+    }
+
+    static func observe() async throws -> Result {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 5, let count = Int(arguments[2]) else { throw Problem("observe <App.app> <launches> <tab-first|focused> <folder>") }
+        let app = URL(fileURLWithPath: arguments[1])
+        let pictures = arguments[4]
+        guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
+            throw Problem("Allow Screen Recording and Accessibility for the app that runs this, in System Settings > Privacy & Security")
+        }
+        if findWindow() != nil { throw Problem("Close the window named Bench first") }
+        try checkCpuUnit()
+
+        // Launches
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }), let screen = NSScreen.screens.first else { throw Problem("There is no display") }
+        var frames: [Frame] = []
+        let wholeScreen = try await Capture(SCContentFilter(display: display, excludingWindows: []), width: display.width / 2, height: display.height / 2) { frames.append($0) }
+        await sleep(300)
+
+        var launches: [Launch] = []
+        var opened: (app: NSRunningApplication, window: Window)!
+        for index in 0..<count {
+            wholeScreen.read { frames.removeSubrange(0..<max(0, frames.count - 1)) }
+            let start = now()
+            let running = try await open(app)
+            var found: Window?
+            while found == nil, now() < start + 20_000 {
+                found = findWindow()?.window
+                if found == nil { await sleep(4) }
+            }
+            guard found != nil else { throw Problem("No window opened within 20 seconds") }
+            await sleep(SETTLE)
+            // Some apps move or resize their window while they open it.
+            guard let (window, isInFront) = findWindow() else { throw Problem("The window closed again") }
+            guard isInFront else { throw Problem("Another window is in front") }
+            opened = (running, window)
+            let seen = wholeScreen.read { frames }
+            guard let last = seen.last, let first = seen.first else { throw Problem("The screen capture gave no pictures") }
+            // Without the edges, where the shadow and rounded corners are.
+            let inside = window.bounds.insetBy(dx: 12, dy: 12)
+            let rows = Int(inside.minY / 2)..<Int(inside.maxY / 2)
+            let columns = Int(inside.minX / 2)..<Int(inside.maxX / 2)
+            let pixels = Double(rows.count * columns.count)
+            func differs(_ frame: Frame, from other: Frame, by share: Double) -> Bool {
+                Double(frame.changes(from: other, rows: rows, columns: columns, by: 48)) > pixels * share
+            }
+            // It is there for good after the last frame that looked different. The text cursor is too small to count.
+            let lastDifferent = seen.lastIndex { differs($0, from: last, by: 0.001) } ?? 0
+            let appeared = seen.first { $0.time > start && differs($0, from: first, by: 0.3) } ?? seen[min(lastDifferent + 1, seen.count - 1)]
+            launches.append(Launch(
+                window: rounded(appeared.time - start),
+                content: rounded(seen[min(lastDifferent + 1, seen.count - 1)].time - start),
+                cpu: rounded(Cost([running.processIdentifier, window.pid]).total)))
+            if index == 0 { last.save(to: "\(pictures)/launch.png") }
+            if index < count - 1 { try await close(running, window) }
+        }
+        await wholeScreen.stop()
+
+        // Doing nothing
+        let (running, window) = opened!
+        let roots: Set<pid_t> = [running.processIdentifier, window.pid]
+        await sleep(2_000)
+        let beforeIdle = Cost(roots)
+        await sleep(3_000)
+        let afterIdle = Cost(roots)
+        let names = processes(of: roots).map(name)
+
+        // Typing. The pictures now only have the window, at one pixel for each point.
+        guard let target = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).windows.first(where: { $0.windowID == window.id }) else {
+            throw Problem("The window can't be captured")
+        }
+        let titleBar = Int(NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height)
+        let heading = titleBar..<(titleBar + 76)
+        let list = (titleBar + 152)..<Int(window.bounds.height)
+        let columns = 0..<Int(window.bounds.width)
+        var changes: [(time: Double, heading: Int, list: Int)] = []
+        var previous: Frame?
+        let ofWindow = try await Capture(SCContentFilter(desktopIndependentWindow: target), width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
+            if let previous {
+                changes.append((frame.time, frame.changes(from: previous, rows: heading, columns: columns), frame.changes(from: previous, rows: list, columns: columns)))
+            }
+            previous = frame
+        }
+        await sleep(500)
+
+        func delays(_ key: Key, every pause: Double, _ hasChanged: @escaping ((time: Double, heading: Int, list: Int)) -> Bool) async throws -> (found: [Double], missed: Int) {
+            guard findWindow()?.isInFront == true else { throw Problem("Another window came in front") }
+            var pressed: [Double] = []
+            for index in 0..<KEYS {
+                pressed.append(press(index % 2 == 0 ? key : .delete, window.pid))
+                // Not in step with the display.
+                await sleep(pause + Double.random(in: 0..<16))
+            }
+            await sleep(300)
+            let seen = ofWindow.read { changes }
+            let found = pressed.enumerated().compactMap { index, time -> Double? in
+                let end = index + 1 < pressed.count ? pressed[index + 1] : time + 300
+                return seen.first { $0.time > time && $0.time <= end && hasChanged($0) }.map { rounded($0.time - time) }
+            }
+            return (found, pressed.count - found.count)
+        }
+
+        if arguments[3] == "tab-first" { press(.tab, window.pid) }
+        await sleep(300)
+        press(.a, window.pid)
+        await sleep(300)
+        ofWindow.read { previous }?.save(to: "\(pictures)/typed.png")
+        press(.delete, window.pid)
+        await sleep(300)
+        let typing = try await delays(.a, every: 130) { $0.heading > 60 }
+
+        press(.tab, window.pid)
+        await sleep(300)
+        press(.seven, window.pid)
+        await sleep(400)
+        ofWindow.read { previous }?.save(to: "\(pictures)/filtered.png")
+        press(.delete, window.pid)
+        await sleep(400)
+        let filtering = try await delays(.seven, every: 200) { $0.list > 300 }
+
+        // Scrolling
+        guard findWindow()?.isInFront == true else { throw Problem("Another window came in front") }
+        let mouse = CGEvent(source: nil)!.location
+        let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY + 60)
+        CGWarpMouseCursorPosition(middle)
+        await sleep(200)
+        ofWindow.read { changes.removeAll() }
+        let beforeScroll = Cost(roots)
+        let scrolling = now()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let thread = Thread {
+                for index in 0..<Int(SCROLL_SECONDS * EVENTS_PER_SECOND) {
+                    let at = scrolling + Double(index) * 1_000 / EVENTS_PER_SECOND
+                    mach_wait_until(UInt64(at / millisecondsPerTick))
+                    let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -SCROLL_STEP, wheel2: 0, wheel3: 0)!
+                    event.location = middle
+                    event.post(tap: .cghidEventTap)
+                }
+                done.resume()
+            }
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+        let scrolled = now()
+        let afterScroll = Cost(roots)
+        await sleep(300)
+        CGWarpMouseCursorPosition(mouse)
+        ofWindow.read { previous }?.save(to: "\(pictures)/scrolled.png")
+        // Without the start, when the app and the display get up to speed.
+        let shown = ofWindow.read { changes }.filter { $0.heading + $0.list > 300 && $0.time > scrolling + 250 && $0.time <= scrolled }.map(\.time)
+        guard shown.count > 2 else { throw Problem("Scrolling changed nothing") }
+        let intervals = zip(shown.dropFirst(), shown).map { rounded($0 - $1) }
+        await ofWindow.stop()
+        let afterUse = Cost(roots)
+        try await close(running, window)
+
+        return Result(
+            refreshRate: screen.maximumFramesPerSecond,
+            launches: launches,
+            processes: names,
+            memory: rounded(afterIdle.memory),
+            memoryAfterUse: rounded(afterUse.memory),
+            idleCpuPercent: rounded(afterIdle.percent(since: beforeIdle)),
+            typing: typing.found,
+            typingMissed: typing.missed,
+            filtering: filtering.found,
+            filteringMissed: filtering.missed,
+            scroll: Scroll(
+                framesPerSecond: rounded(Double(shown.count - 1) / (shown.last! - shown.first!) * 1_000),
+                intervals: intervals,
+                cpuPercent: rounded(afterScroll.percent(since: beforeScroll))))
+    }
+}

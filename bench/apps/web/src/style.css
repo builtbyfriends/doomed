@@ -1,0 +1,11 @@
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #f7f7f5; color: #1d1d1b; font: 15px/22px system-ui; }
+h1 { margin: 0 0 8px; height: 49px; font-size: 34px; line-height: 49px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 8px; }
+.item { position: absolute; left: 0; height: 44px; padding-bottom: 8px; }
+.muted { color: #6d6d68; }
+input, button { height: 36px; padding: 0 13px; border: 1px solid #dcdcd7; border-radius: 7px; background: #fff; color: inherit; font: inherit; }
+input { width: 220px; }
+input:focus { outline: none; border: 2px solid #2f5fd0; padding: 0 12px; }
+button.selected { background: #2f5fd0; border-color: #2f5fd0; color: #fff; }
+p { margin: 8px 0; }

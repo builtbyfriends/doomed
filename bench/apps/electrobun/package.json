@@ -1,0 +1,5 @@
+{
+  "name": "bench-electrobun",
+  "private": true,
+  "devDependencies": { "electrobun": "2.0.8" }
+}

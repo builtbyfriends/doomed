@@ -1,0 +1,5 @@
+{
+  "name": "bench-tauri",
+  "private": true,
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}

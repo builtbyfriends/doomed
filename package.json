@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": ["packages/*", "examples/*"],
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "bench": "bun bench/index.ts"
   },
   "engines": { "bun": ">=1.5.0" }
 }

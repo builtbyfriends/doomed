@@ -1,0 +1,10 @@
+build/
+dist/
+node_modules/
+target/
+gen/
+.hutch/
+artifacts/
+keys/
+releases/
+icons/
