@@ -49,7 +49,7 @@ test.if(process.platform === "darwin")("an app installed from the .dmg updates w
   await using app = await openInstalled(installed, computer);
   await app.waitForColor(BLUE);
   // It's an app with the same name and id, but it runs from the data folder.
-  const info = await Bun.$`lsappinfo info -only bundleid,name,bundlepath ${`pid=${app.pid}`}`.nothrow().text();
+  const info = await Bun.$`lsappinfo info -only bundleid,name,bundlepath ${app.pid}`.nothrow().text();
   expect(info).toContain("dev.doomed.sample");
   expect(info).toContain("Application Support");
   await Bun.$`codesign --verify --strict ${installed}`;
