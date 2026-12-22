@@ -15,7 +15,7 @@ const TRIAL_MS = 6_000;
 
 /** The code of an app that shows one square. `more` runs after that, inside `start`. */
 const square = (color: number, more = "", outside = "") => `
-  import type { AppContext } from "burger";
+  import type { AppContext } from "doomed";
   import { writeFileSync } from "node:fs";
   const report = (name: string, text: unknown) => writeFileSync(process.env.TEST_REPORTS + "/" + name, String(text));
   ${outside}

@@ -1,6 +1,6 @@
 import { cp, mkdir, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { BurgerConfig } from "../src";
+import type { DoomedConfig } from "../src";
 import { compile } from "./compile";
 import { outputPath, type Project } from "./project";
 import { addLatest } from "./releases";
@@ -9,7 +9,7 @@ import { signExecutable, signingIdentity } from "./sign";
 const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
 /** `hidden` is for tests: it keeps the app out of the Dock and out of the front from the moment it opens. */
-const infoPlist = (config: BurgerConfig, hidden: boolean) => `<?xml version="1.0" encoding="UTF-8"?>
+const infoPlist = (config: DoomedConfig, hidden: boolean) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -44,7 +44,7 @@ export async function buildDmg(project: Project): Promise<void> {
   await mkdir(join(contents, "MacOS"), { recursive: true });
   const executable = join(contents, "MacOS", config.name);
   await cp(compiled, executable);
-  await Bun.write(join(contents, "Info.plist"), infoPlist(config, process.env.BURGER_HIDDEN === "1"));
+  await Bun.write(join(contents, "Info.plist"), infoPlist(config, process.env.DOOMED_HIDDEN === "1"));
 
   const app = join(staging, `${config.name}.app`);
   await signExecutable(project, app);

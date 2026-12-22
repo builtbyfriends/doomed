@@ -15,7 +15,7 @@ export interface AppVersion {
   start(context: AppContext): (() => void) | void;
 }
 
-export interface BurgerConfig {
+export interface DoomedConfig {
   /** Identifies the app to the operating system, such as "com.example.notes". Never change it after a release. */
   id: string;
   /** The app's name, also used for its files and as the title of its window. */
@@ -42,5 +42,5 @@ export interface BurgerConfig {
   };
 }
 
-/** Lets the editor check and complete `burger.config.ts`. */
-export const defineConfig = (config: BurgerConfig): BurgerConfig => config;
+/** Lets the editor check and complete `doomed.config.ts`. */
+export const defineConfig = (config: DoomedConfig): DoomedConfig => config;

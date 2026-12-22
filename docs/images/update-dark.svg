@@ -51,7 +51,7 @@ text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 
 <path class="wire" d="M86 170V228M156 264H206"/>
 <rect class="box" x="16" y="100" width="140" height="70" rx="8"/>
-<text class="code mid" x="86" y="126">burger publish</text>
+<text class="code mid" x="86" y="126">doomed publish</text>
 <rect class="box" x="16" y="228" width="140" height="72" rx="8"/>
 <text class="name mid" x="86" y="288">Update server</text>
 

@@ -9,8 +9,8 @@ const CLI = join(import.meta.dir, "..", "cli", "index.ts");
 
 export const APP_NAME = "Sample";
 
-// On macOS nothing shows up while the tests run, unless they are started with BURGER_HIDDEN=0.
-process.env.BURGER_HIDDEN ??= "1";
+// On macOS nothing shows up while the tests run, unless they are started with DOOMED_HIDDEN=0.
+process.env.DOOMED_HIDDEN ??= "1";
 
 async function freePort(): Promise<number> {
   const server = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
@@ -31,12 +31,12 @@ export class TestProject {
 
   /** Makes the app, starts its update server, and builds it with this code as its first version. */
   static async create(code: string, command: "build" | "dmg" = "build"): Promise<TestProject> {
-    const directory = await mkdtemp(join(tmpdir(), "burger-"));
+    const directory = await mkdtemp(join(tmpdir(), "doomed-"));
     const project = new TestProject(directory, new UpdateProxy(await freePort()));
     await Bun.write(
-      join(directory, "burger.config.ts"),
+      join(directory, "doomed.config.ts"),
       `export default ${JSON.stringify({
-        id: "dev.burger.sample",
+        id: "dev.doomed.sample",
         name: APP_NAME,
         version: "1.0.0",
         entry: "src/app.ts",
@@ -46,7 +46,7 @@ export class TestProject {
     );
     // What "bun install" does for an app that depends on the framework.
     await mkdir(join(directory, "node_modules"));
-    await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "burger"), "junction");
+    await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "doomed"), "junction");
     await project.write(code);
     await project.run(command);
     await project.startServer();
@@ -65,7 +65,7 @@ export class TestProject {
       stderr: "pipe",
     });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
-    if (exitCode !== 0) throw new Error(`burger ${command.join(" ")} failed:\n${stdout}${stderr}`);
+    if (exitCode !== 0) throw new Error(`doomed ${command.join(" ")} failed:\n${stdout}${stderr}`);
   }
 
   async startServer(): Promise<void> {
@@ -83,7 +83,7 @@ export class TestProject {
     await this.server?.exited;
   }
 
-  /** Changes the app's code and pushes it with `burger publish`. */
+  /** Changes the app's code and pushes it with `doomed publish`. */
   async publish(code: string): Promise<void> {
     await this.write(code);
     await this.run("publish");
@@ -91,7 +91,7 @@ export class TestProject {
 
   /** Someone who has everything that belongs to this project and its server, except for its private key. */
   async createAttacker(): Promise<TestProject> {
-    const directory = await mkdtemp(join(tmpdir(), "burger-attacker-"));
+    const directory = await mkdtemp(join(tmpdir(), "doomed-attacker-"));
     this.copies.push(directory);
     await cp(this.directory, directory, { recursive: true });
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");

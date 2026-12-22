@@ -1,4 +1,4 @@
-# Burger
+# Doomed
 
 A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
 
@@ -9,8 +9,8 @@ It needs Bun 1.5 or later (`bun upgrade`).
 An app is a config file and a module with a `start` function. `examples/square` is a complete one.
 
 ```ts
-// burger.config.ts
-import { defineConfig } from "burger";
+// doomed.config.ts
+import { defineConfig } from "doomed";
 
 export default defineConfig({
   id: "com.example.hello",
@@ -24,7 +24,7 @@ export default defineConfig({
 
 ```ts
 // src/app.ts
-import type { AppContext } from "burger";
+import type { AppContext } from "doomed";
 
 export function start({ window, state }: AppContext) {
   window.draw([{ x: 220, y: 140, width: 200, height: 200, color: 0xff5a36 }]);
@@ -33,11 +33,11 @@ export function start({ window, state }: AppContext) {
 
 | Command | |
 | --- | --- |
-| `burger start` | Build the app and open it |
-| `burger build` | Build the app as one executable in `dist/` |
-| `burger dmg` | Package the app for macOS as a disk image in `dist/` |
-| `burger server` | Run the update server |
-| `burger publish` | Push what changed in the app's code to every installed app |
+| `doomed start` | Build the app and open it |
+| `doomed build` | Build the app as one executable in `dist/` |
+| `doomed dmg` | Package the app for macOS as a disk image in `dist/` |
+| `doomed server` | Run the update server |
+| `doomed publish` | Push what changed in the app's code to every installed app |
 
 ## Trying the sample
 
@@ -51,13 +51,13 @@ bun run publish-update   # in another terminal, after changing src/app.ts
 
 On Linux, use `bun run start` instead of the `.dmg`.
 
-`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `BURGER_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/burger/test/measure.ts` prints the size and speed of updates.
+`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `DOOMED_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/doomed/test/measure.ts` prints the size and speed of updates.
 
 ## How updates work
 
 An open app is two processes. One has the window and never changes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
 
-1. `burger publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
+1. `doomed publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
 2. The app keeps a connection to the server, so it gets the difference at once. In the background it makes the next executable from the one it has, saves it next to the app's data, and checks that it is exactly what was signed.
 3. It starts the new executable as a second process, without a window. Once that is ready, the old code stops, hands over its `state`, and the new code continues in the same window.
 
@@ -77,15 +77,15 @@ The installed app itself is never replaced or changed. An executable only has th
 By default the app is signed without a certificate, so macOS blocks it on other Macs until the user allows it in System Settings. For a release that opens normally, with a Developer ID certificate from a paid Apple Developer account:
 
 ```sh
-xcrun notarytool store-credentials burger   # once
-MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=burger burger dmg
+xcrun notarytool store-credentials doomed   # once
+MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=doomed doomed dmg
 ```
 
-Set `MAC_SIGN_IDENTITY` for `burger publish` too, so that updates are signed like the app.
+Set `MAC_SIGN_IDENTITY` for `doomed publish` too, so that updates are signed like the app.
 
 ## Rules for publishing and app code
 
 - Publish from each kind of computer that has the app, such as Apple silicon Macs and Linux. Bun only compiles for the kind it runs on.
-- Publish with the same version of Bun that the installed app was built with. A new Bun, and changes to the framework or `burger.config.ts`, need a new installer.
+- Publish with the same version of Bun that the installed app was built with. A new Bun, and changes to the framework or `doomed.config.ts`, need a new installer.
 - Put the update server behind a proxy that has HTTPS.
 - Don't use `eval` or `new Function` in app code, because code that is made while the app runs is slow. Don't use `toString()` of a function either, because apps don't contain source text.

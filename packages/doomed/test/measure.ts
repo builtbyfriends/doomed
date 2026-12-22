@@ -1,10 +1,10 @@
-// Prints what updates cost on this computer: bun packages/burger/test/measure.ts
+// Prints what updates cost on this computer: bun packages/doomed/test/measure.ts
 import { stat } from "node:fs/promises";
 import { Computer } from "./app";
 import { TestProject } from "./project";
 
 const app = (body: string, outside = "") => `
-  import type { AppContext } from "burger";
+  import type { AppContext } from "doomed";
   import { writeFileSync } from "node:fs";
   const report = (name: string, text: unknown) => writeFileSync(process.env.TEST_REPORTS + "/" + name, String(text));
   ${outside}

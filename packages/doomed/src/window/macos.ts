@@ -30,7 +30,7 @@ const FRAME_MS = 1000 / 60;
  * programs can capture it, but it is far outside every display, and macOS never lets the app come to the
  * front or have a Dock icon.
  */
-const HIDDEN = process.env.BURGER_HIDDEN === "1";
+const HIDDEN = process.env.DOOMED_HIDDEN === "1";
 const FAR_AWAY = -16_000;
 
 const create = (type: Pointer): Pointer => get(get(type, selector("alloc")), selector("init"))!;
@@ -74,7 +74,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   /** One for each rectangle, in the same order. */
   const views: Pointer[] = [];
 
-  const delegateClass = defineClass("BurgerDelegate", "NSObject", {
+  const delegateClass = defineClass("DoomedDelegate", "NSObject", {
     "windowWillClose:": {
       returns: "void",
       call: () => {
@@ -92,7 +92,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   });
 
   // AppKit measures from the bottom left unless a view says it is flipped.
-  const contentViewClass = defineClass("BurgerContentView", "NSView", {
+  const contentViewClass = defineClass("DoomedContentView", "NSView", {
     isFlipped: { returns: "bool", call: () => true },
   });
 

@@ -1,5 +1,5 @@
 {
-  "name": "burger-workspace",
+  "name": "doomed-workspace",
   "private": true,
   "workspaces": ["packages/*", "examples/*"],
   "scripts": {

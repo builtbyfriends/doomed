@@ -1,7 +1,7 @@
-import { defineConfig } from "burger";
+import { defineConfig } from "doomed";
 
 export default defineConfig({
-  id: "dev.burger.square",
+  id: "dev.doomed.square",
   name: "Square",
   version: "0.1.0",
   entry: "src/app.ts",

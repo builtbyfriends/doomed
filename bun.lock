@@ -3,24 +3,24 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "burger-workspace",
+      "name": "doomed-workspace",
     },
     "examples/square": {
       "name": "square",
       "dependencies": {
-        "burger": "workspace:*",
+        "doomed": "workspace:*",
       },
     },
-    "packages/burger": {
-      "name": "burger",
+    "packages/doomed": {
+      "name": "doomed",
       "version": "0.1.0",
       "bin": {
-        "burger": "./cli/index.ts",
+        "doomed": "./cli/index.ts",
       },
     },
   },
   "packages": {
-    "burger": ["burger@workspace:packages/burger"],
+    "doomed": ["doomed@workspace:packages/doomed"],
 
     "square": ["square@workspace:examples/square"],
   }

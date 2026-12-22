@@ -9,7 +9,7 @@ const ORANGE = 0xff5a36;
 const GREEN = 0x2fbf71;
 
 const square = (color: number) => `
-  import type { AppContext } from "burger";
+  import type { AppContext } from "doomed";
   export function start({ window }: AppContext) {
     window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${color} }]);
   }

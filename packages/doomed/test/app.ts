@@ -28,11 +28,11 @@ export class Computer {
   private constructor(readonly home: string) {}
 
   static async create(): Promise<Computer> {
-    return new Computer(await mkdtemp(join(tmpdir(), "burger-home-")));
+    return new Computer(await mkdtemp(join(tmpdir(), "doomed-home-")));
   }
 
   get environment(): Record<string, string> {
-    return { HOME: this.home, XDG_DATA_HOME: this.home, LOCALAPPDATA: this.home, TEST_REPORTS: this.home, BURGER_HIDDEN: process.env.BURGER_HIDDEN! };
+    return { HOME: this.home, XDG_DATA_HOME: this.home, LOCALAPPDATA: this.home, TEST_REPORTS: this.home, DOOMED_HIDDEN: process.env.DOOMED_HIDDEN! };
   }
 
   /** Waits for what the app's code wrote with `report`. */

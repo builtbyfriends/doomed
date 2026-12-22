@@ -7,7 +7,7 @@ import { readPublicKey } from "./keys";
 import { loadProject, outputPath, type Project } from "./project";
 import { publish } from "./publish";
 
-const USAGE = `Usage: burger <command>, in a folder with a burger.config.ts
+const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
 
   start     Build the app and open it
   build     Build the app as one executable

@@ -80,7 +80,7 @@ export function openWindow(options: WindowOptions): AppWindow {
   );
 
   const instance = kernel32.GetModuleHandleW(null);
-  const className = wideString("BurgerWindow");
+  const className = wideString("DoomedWindow");
   const classPointer = ptr(className);
   const windowClass = Buffer.alloc(WNDCLASSEXW_BYTES);
   const writePointer = (value: Pointer | null, offset: number) =>

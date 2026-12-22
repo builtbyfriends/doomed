@@ -1,4 +1,4 @@
-import type { AppContext } from "burger";
+import type { AppContext } from "doomed";
 
 const size = 200;
 

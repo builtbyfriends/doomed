@@ -1,15 +1,15 @@
-# Burger design
+# Doomed design
 
-Burger is a framework for desktop apps. It's written in TypeScript and runs on Bun. Agents write the app code. People don't.
+Doomed is a framework for desktop apps. It's written in TypeScript and runs on Bun. Agents write the app code. People don't.
 
-Burger has two main parts:
+Doomed has two main parts:
 
 - **Updates:** An open app changes to a new version without a click or a restart.
-- **UI:** Agents build the UI in layers, and Burger enforces the rules of each layer.
+- **UI:** Agents build the UI in layers, and Doomed enforces the rules of each layer.
 
 ## Updates
 
-`bun compile` compiles the app to one machine code executable. `burger dmg` puts it in a disk image, and a person installs the app from that image.
+`bun compile` compiles the app to one machine code executable. `doomed dmg` puts it in a disk image, and a person installs the app from that image.
 
 An open app has two processes:
 
@@ -23,7 +23,7 @@ An update has these steps:
   <img src="images/update-light.svg" alt="Animation of the five steps of an update.">
 </picture>
 
-1. `burger publish` compiles the new version and finds the difference from the last version.
+1. `doomed publish` compiles the new version and finds the difference from the last version.
 2. The update server sends the difference to each connected app. Other apps get it when they connect.
 3. The app uses the difference to make the new executable. It doesn't change the installed app.
 4. The new executable starts as a second app process.
@@ -38,13 +38,13 @@ These rules apply:
   - doesn't load
   - takes more than 3 seconds to start
   - has an uncaught error or stops in its first 5 seconds.
-- An update can't change the framework code in the window process or the settings in `burger.config.ts`. Those changes need a new installation.
+- An update can't change the framework code in the window process or the settings in `doomed.config.ts`. Those changes need a new installation.
 
 The [README](../README.md) gives the commands.
 
 ## UI
 
-Burger draws all of the UI. It doesn't use native macOS controls.
+Doomed draws all of the UI. It doesn't use native macOS controls.
 
 ### Layers
 
@@ -65,7 +65,7 @@ An app has five layers. Each layer is composed from the layer before it.
 
 The set of tokens is fixed so that agents can't add a token for each value that they want.
 
-Burger enforces this contract. An element can't use a style that isn't in the app's design system.
+Doomed enforces this contract. An element can't use a style that isn't in the app's design system.
 
 ### Agent and screen reader access
 
@@ -125,7 +125,7 @@ These are possible rules:
 - **Features** use only components. Only features contain state and actions.
 - **Screens** use only features. They don't contain state.
 
-Burger could check the rules in the types, in the build and before it publishes an update. Agents couldn't turn off a rule. Each error would give the rule, the file and the correction.
+Doomed could check the rules in the types, in the build and before it publishes an update. Agents couldn't turn off a rule. Each error would give the rule, the file and the correction.
 
 ### Which tokens and foundations are in the fixed sets?
 
