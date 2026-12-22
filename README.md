@@ -1,34 +1,34 @@
 # Square POC
 
-A native window with one square in it. TypeScript describes the square, Rust opens the window and paints it. There is no webview.
+A native macOS window with one square in it, written only in TypeScript. There is no webview and no Rust, Swift or C to build.
 
 ## Run
 
-Needs Bun 1.5 or later (`bun upgrade`) and [Rust](https://rustup.rs) 1.88 or later.
+Needs macOS and Bun 1.5 or later (`bun upgrade`).
 
 ```sh
 bun run start   # build dist/square and open it
 bun run dev     # run the TypeScript directly, without compiling it
 ```
 
-`dist/square` is one file. It contains the Rust library and runs without Bun or Rust installed.
+`dist/square` is one file that runs without Bun installed.
 
 ## How it fits together
 
 | File | Role |
 | --- | --- |
 | `src/main.ts` | The app: window size, square position and colors |
-| `src/window.ts` | TypeScript API over the Rust library, through `bun:ffi` |
-| `native/src/lib.rs` | Window, events and painting (`winit` and `softbuffer`) |
-| `scripts/build-native.ts` | Builds the Rust library and puts it where `window.ts` embeds it |
+| `src/window.ts` | Window, events and drawing, using AppKit |
+| `src/objc.ts` | Bridge from TypeScript to AppKit, through `bun:ffi` |
 
-`bun compile` turns the TypeScript into machine code and writes an executable. It does not produce a library that a Rust program could link, so the executable is the program and Rust is a library inside it.
+macOS keeps the square on screen and redraws it. TypeScript only says where it is and what color it has.
 
 TypeScript checks for window events 60 times a second. Between checks, JavaScript timers and I/O keep running.
 
 ## Limits
 
-- Painting is done on the CPU. Animation or complex scenes will need a GPU renderer.
+- Each platform needs its own version of `src/window.ts`. Only macOS exists.
+- TypeScript can't check calls into macOS. A wrong signature in `message()` can crash the app instead of throwing an error.
+- While a window is being resized or a menu is open, macOS holds the main thread and JavaScript timers wait.
 - `bun compile` is experimental and builds only for the platform it runs on.
-- The executable is about 77 MB on Linux, nearly all of it the Bun runtime.
 - The app supports one window and one square.
