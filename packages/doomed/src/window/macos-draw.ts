@@ -1,7 +1,8 @@
-// Draws and measures text and boxes with AppKit. Measuring works without a window.
+// Draws text and boxes with AppKit.
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "./changes";
-import { cstring, getClass, loadFramework, message, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
+import { FONT_WEIGHT_SEMIBOLD } from "./macos-text";
+import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { Area, Box, Shape, Size, TextLine } from ".";
 
 loadFramework("AppKit", "NSBeep");
@@ -20,11 +21,8 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
-const getNumber = message({ args: ["ptr", "ptr"], returns: "f64" });
 const getColor = message({ args: ["ptr", "ptr", "f64", "f64", "f64", "f64"], returns: "ptr" });
 const getFont = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "ptr" });
-/** The method returns an NSSize. This is its width. */
-const getWidth = message({ args: ["ptr", "ptr", "ptr"], returns: "f64" });
 const setPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "void" });
 const initSized = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "ptr" });
 const run = message({ args: ["ptr", "ptr"], returns: "void" });
@@ -35,22 +33,7 @@ const drawAt = message({ args: ["ptr", "ptr", "f64", "f64", "ptr"], returns: "vo
 
 // Values from the AppKit headers.
 const FONT_WEIGHT_REGULAR = 0;
-const FONT_WEIGHT_SEMIBOLD = 0.3;
 const FILE_TYPE_PNG = 4n;
-
-export const nsString = (text: string): ObjectPointer => getObject(getClass("NSString"), selector("stringWithUTF8String:"), cstring(text))!;
-
-const retain = (object: ObjectPointer | null): ObjectPointer => get(object, selector("retain"))!;
-
-/** Keeps what `make` returns, because an app uses few fonts and colors, again and again. */
-function kept<Key extends string | number>(make: (key: Key) => ObjectPointer): (key: Key) => ObjectPointer {
-  const all = new Map<Key, ObjectPointer>();
-  return (key) => {
-    let found = all.get(key);
-    if (!found) all.set(key, (found = withAutoreleasePool(() => retain(make(key)))));
-    return found;
-  };
-}
 
 export const nsColor = kept((rgb: number) => {
   const channel = (shift: number) => ((rgb >> shift) & 0xff) / 255;
@@ -72,14 +55,6 @@ const attributes = kept((key: string) => {
   return dictionary;
 });
 const attributesOf = (size: number, bold: boolean, color: number) => attributes(`${size} ${bold ? 1 : 0} ${color}`);
-
-export const textWidth = (text: string, size: number, bold: boolean): number =>
-  withAutoreleasePool(() => getWidth(nsString(text), selector("sizeWithAttributes:"), attributesOf(size, bold, 0)));
-
-export function textHeight(size: number, bold: boolean): number {
-  const font = fontOf(size, bold);
-  return getNumber(font, selector("ascender")) - getNumber(font, selector("descender")) + getNumber(font, selector("leading"));
-}
 
 function addPath(context: ObjectPointer, x: number, y: number, width: number, height: number, radius: number): void {
   const [right, bottom] = [x + width, y + height];

@@ -1,7 +1,7 @@
 import { CString, toArrayBuffer, type Pointer } from "bun:ffi";
 import { changedAreas } from "./changes";
-import { drawShapes, nsColor, nsString } from "./macos-draw";
-import { defineClass, getClass, message, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
+import { drawShapes, nsColor } from "./macos-draw";
+import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { Area, AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });

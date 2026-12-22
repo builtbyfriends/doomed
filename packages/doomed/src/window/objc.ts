@@ -64,6 +64,23 @@ export function withAutoreleasePool<T>(body: () => T): T {
   }
 }
 
+const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
+
+/** The current autorelease pool releases it. */
+export const nsString = (text: string): ObjectPointer => getObject(getClass("NSString"), selector("stringWithUTF8String:"), cstring(text))!;
+
+const retain = message({ args: ["ptr", "ptr"], returns: "ptr" });
+
+/** Keeps what `make` returns, because an app uses few fonts and colors, again and again. */
+export function kept<Key extends string | number>(make: (key: Key) => ObjectPointer): (key: Key) => ObjectPointer {
+  const all = new Map<Key, ObjectPointer>();
+  return (key) => {
+    let found = all.get(key);
+    if (!found) all.set(key, (found = withAutoreleasePool(() => retain(make(key), selector("retain"))!)));
+    return found;
+  };
+}
+
 export interface Method {
   returns: "void" | "bool" | "u64";
   call: () => number | boolean | void;

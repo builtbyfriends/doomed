@@ -29,6 +29,6 @@ export function remembered(measure: TextMetrics["width"]): TextMetrics["width"] 
 
 export async function loadTextMetrics(): Promise<TextMetrics> {
   if (process.platform !== "darwin") return estimatedMetrics;
-  const { textWidth, textHeight } = await import("./window/macos-draw");
+  const { textWidth, textHeight } = await import("./window/macos-text");
   return { width: remembered(textWidth), height: textHeight };
 }
