@@ -1,14 +1,19 @@
-import { CString, toArrayBuffer, type Pointer } from "bun:ffi";
-import { changedAreas } from "./changes";
-import { drawShapes, nsColor } from "./macos-draw";
+import { CString, dlopen, type Pointer } from "bun:ffi";
+import { nsColor } from "./macos-draw";
+import { Pictures } from "./macos-picture";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Area, AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
+import { Pace, type Refreshes } from "./pace";
+import type { AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
 const getInteger = message({ args: ["ptr", "ptr"], returns: "i64" });
 const getNumber = message({ args: ["ptr", "ptr"], returns: "f64" });
 const getBool = message({ args: ["ptr", "ptr"], returns: "bool" });
+const responds = message({ args: ["ptr", "ptr", "ptr"], returns: "bool" });
+const linkTo = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
+const addTo = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "void" });
+const setRange = message({ args: ["ptr", "ptr", "f32", "f32", "f32"], returns: "void" });
 const copyValue = message({ args: ["ptr", "ptr", "ptr", "u64"], returns: "void" });
 const getEvent = message({ args: ["ptr", "ptr", "u64", "ptr", "ptr", "bool"], returns: "ptr" });
 const initMenuItem = message({ args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
@@ -23,13 +28,14 @@ const keyEvent = message({
 const postEvent = message({ args: ["ptr", "ptr", "ptr", "bool"], returns: "void" });
 const setString = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "bool" });
 const run = message({ args: ["ptr", "ptr"], returns: "void" });
-const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "void" });
 const setObject = message({ args: ["ptr", "ptr", "ptr"], returns: "void" });
 const setBool = message({ args: ["ptr", "ptr", "bool"], returns: "void" });
 const setInteger = message({ args: ["ptr", "ptr", "i64"], returns: "void" });
-/** An NSRect goes in the same registers as four numbers, but only on Apple silicon. */
-const setRect = message({ args: ["ptr", "ptr", "f64", "f64", "f64", "f64"], returns: "void" });
 const setPair = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "void" });
+
+const { symbols: animation } = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", {
+  CACurrentMediaTime: { args: [], returns: "f64" },
+});
 
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
@@ -87,19 +93,6 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
   return [...numbers];
 }
 
-/** What macOS wants drawn: what changed, and what it lost itself. It ignores whatever is drawn outside this. */
-function areasBeingDrawn(view: ObjectPointer): Area[] {
-  const list = new BigUint64Array(1);
-  const count = new BigInt64Array(1);
-  getPair(view, selector("getRectsBeingDrawn:count:"), list, count);
-  if (count[0] === 0n) return [];
-  const numbers = new Float64Array(toArrayBuffer(Number(list[0]) as Pointer, 0, Number(count[0]) * 32));
-  return Array.from({ length: Number(count[0]) }, (_, index) => {
-    const [x, y, width, height] = numbers.subarray(index * 4) as unknown as [number, number, number, number];
-    return { x, y, width, height };
-  });
-}
-
 /** Adds the application menu, which is what makes Cmd-Q work. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const quit = initMenuItem(
@@ -121,8 +114,10 @@ function addQuitMenu(app: ObjectPointer, title: string): void {
 /** Opens the window. */
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
-  let shapes: Shape[] = [];
+  /** What the window should show. */
+  let shapes: Shape[] | undefined;
   let lastUse = performance.now();
+  let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
 
   const delegateClass = defineClass("DoomedDelegate", "NSObject", {
     "windowWillClose:": {
@@ -135,6 +130,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       returns: "void",
       call: () => onEvent({ type: "resize", ...size() }),
     },
+    // A display with other pixels, such as when the window moves to another one.
+    "windowDidChangeBackingProperties:": { returns: "void", call: () => shapes && pace.request() },
+    "windowDidChangeScreen:": { returns: "void", call: () => followDisplay() },
+    "refreshed:": {
+      returns: "void",
+      call: () => {
+        refreshes = { at: getNumber(link!, selector("timestamp")) * 1000, every: getNumber(link!, selector("duration")) * 1000 || refreshes.every };
+      },
+    },
     // Cancels macOS's own exit, so that `run` returns and the program ends normally.
     "applicationShouldTerminate:": {
       returns: "u64",
@@ -145,13 +149,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
   });
 
-  // AppKit measures from the bottom left unless a view says it is flipped.
-  const contentViewClass = defineClass("DoomedContentView", "NSView", {
-    isFlipped: { returns: "bool", call: () => true },
-    "drawRect:": { returns: "void", call: () => shapes.length > 0 && drawShapes(shapes, areasBeingDrawn(contentView)) },
-  });
-
-  const { app, window, contentView } = withAutoreleasePool(() => {
+  const { app, window, contentView, delegate, layer } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
     setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_PROHIBITED : ACTIVATION_POLICY_REGULAR);
@@ -160,7 +158,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     run(app, selector("finishLaunching"));
 
     const window = create(getClass("NSWindow"));
-    const contentView = create(contentViewClass);
+    const contentView = create(getClass("NSView"));
+    const layer = create(getClass("CALayer"));
+    // In this order, the layer is ours and AppKit doesn't draw in it.
+    setObject(contentView, selector("setLayer:"), layer);
+    setBool(contentView, selector("setWantsLayer:"), true);
     setBool(window, selector("setReleasedWhenClosed:"), false);
     // macOS moves a window with a title bar back onto the display.
     setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
@@ -179,8 +181,35 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     // Not before this, because setting the size and showing the window can both resize it.
     setObject(window, selector("setDelegate:"), delegate);
 
-    return { app, window, contentView };
+    return { app, window, contentView, delegate, layer };
   });
+
+  const pictures = new Pictures(layer, options.background);
+  const pace = new Pace(
+    () => pictures.show(shapes!, size(), getNumber(window, selector("backingScaleFactor"))),
+    () => refreshes,
+    () => animation.CACurrentMediaTime() * 1000,
+  );
+
+  /** Tells when the display refreshes. It also keeps a display with a changing rate at its fastest while the window is in use. */
+  let link: ObjectPointer | undefined;
+  function followDisplay(): void {
+    withAutoreleasePool(() => {
+      if (link) run(link, selector("invalidate"));
+      link = undefined;
+      const screen = get(window, selector("screen")) ?? get(getClass("NSScreen"), selector("mainScreen"));
+      const make = selector("displayLinkWithTarget:selector:");
+      // From macOS 14.
+      if (!screen || !responds(screen, selector("respondsToSelector:"), make)) return;
+      link = linkTo(screen, make, delegate, selector("refreshed:"))!;
+      const fastest = Number(getInteger(screen, selector("maximumFramesPerSecond")));
+      refreshes = { at: 0, every: 1000 / fastest };
+      setRange(link, selector("setPreferredFrameRateRange:"), fastest / 2, fastest, fastest);
+      // The run loop keeps it.
+      addTo(link, selector("addToRunLoop:forMode:"), get(getClass("NSRunLoop"), selector("currentRunLoop")), nsString("kCFRunLoopCommonModes"));
+    });
+  }
+  followDisplay();
 
   function size(): Size {
     const [, , width, height] = withAutoreleasePool(() => structOf(contentView, "frame", 4)) as [number, number, number, number];
@@ -237,24 +266,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
   return {
     draw(changed) {
-      const areas = changedAreas(shapes, changed, size());
       shapes = changed;
-      if (areas.length === 0) return;
       lastUse = performance.now();
-      withAutoreleasePool(() => {
-        if (process.arch === "arm64") {
-          for (const { x, y, width, height } of areas) {
-            setRect(contentView, selector("setNeedsDisplayInRect:"), x, y, width, height);
-            // One by one, because macOS otherwise draws the whole area around all of them.
-            run(contentView, selector("displayIfNeeded"));
-          }
-        } else {
-          setBool(contentView, selector("setNeedsDisplay:"), true);
-          run(contentView, selector("displayIfNeeded"));
-        }
-        // Otherwise macOS only gets the new picture when the window looks for events again.
-        run(getClass("CATransaction"), selector("flush"));
-      });
+      pace.request();
     },
 
     size,
@@ -294,9 +308,16 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
 
     async run() {
+      let wasInUse = true;
       while (open) {
         handlePendingEvents();
-        await Bun.sleep(performance.now() - lastUse < IN_USE_MS ? CHECK_MS.inUse : CHECK_MS.idle);
+        const inUse = performance.now() - lastUse < IN_USE_MS;
+        if (inUse !== wasInUse) {
+          if (link) setBool(link, selector("setPaused:"), !inUse);
+          if (!inUse) pictures.rest();
+          wasInUse = inUse;
+        }
+        await Bun.sleep(inUse ? CHECK_MS.inUse : CHECK_MS.idle);
       }
     },
   };

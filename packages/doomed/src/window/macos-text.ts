@@ -1,5 +1,4 @@
-// Measures text with CoreText, because loading AppKit would make the app's process slower to start. AppKit draws with
-// CoreText too, so the sizes are the same.
+// Measures and draws text with CoreText, because loading AppKit would make the app's process slower to start.
 import { dlopen } from "bun:ffi";
 import { getClass, kept, message, nsString, type ObjectPointer, selector, withAutoreleasePool } from "./objc";
 
@@ -11,12 +10,15 @@ const { symbols: coreText } = dlopen("/System/Library/Frameworks/CoreText.framew
   CTFontGetAscent: { args: ["ptr"], returns: "f64" },
   CTFontGetDescent: { args: ["ptr"], returns: "f64" },
   CTFontGetLeading: { args: ["ptr"], returns: "f64" },
+  CTLineDraw: { args: ["ptr", "ptr"], returns: "void" },
   CTLineCreateWithAttributedString: { args: ["ptr"], returns: "ptr" },
   CTLineGetTypographicBounds: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "f64" },
 });
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
+const setPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "void" });
+const run = message({ args: ["ptr", "ptr"], returns: "void" });
 const numberFrom = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
 
 // Values from the CoreText and AppKit headers.
@@ -42,13 +44,22 @@ const fonts = kept((key: string) => {
 });
 const keyOf = (size: number, bold: boolean) => `${size} ${bold ? 1 : 0}`;
 
-/** The value of kCTFontAttributeName. */
-const attributes = kept((key: string) => dictionary("NSFont", fonts(key)));
+const attributes = kept((key: string) => {
+  const both = get(getClass("NSMutableDictionary"), selector("dictionary"))!;
+  // The values of kCTFontAttributeName and kCTForegroundColorFromContextAttributeName.
+  setPair(both, selector("setObject:forKey:"), fonts(key), nsString("NSFont"));
+  setPair(both, selector("setObject:forKey:"), numberFrom(getClass("NSNumber"), selector("numberWithDouble:"), 1), nsString("CTForegroundColorFromContext"));
+  return both;
+});
 
-function lineWidth(line: string, font: ObjectPointer): number {
-  const string = getPair(get(getClass("NSAttributedString"), selector("alloc")), selector("initWithString:attributes:"), nsString(line), font);
-  return coreText.CTLineGetTypographicBounds(released(coreText.CTLineCreateWithAttributedString(released(string))), null, null, null);
+/** The caller has to release it. */
+function createLine(line: string, attributes: ObjectPointer): ObjectPointer {
+  const string = getPair(get(getClass("NSAttributedString"), selector("alloc")), selector("initWithString:attributes:"), nsString(line), attributes);
+  return coreText.CTLineCreateWithAttributedString(released(string))!;
 }
+
+const lineWidth = (line: string, attributes: ObjectPointer): number =>
+  coreText.CTLineGetTypographicBounds(released(createLine(line, attributes)), null, null, null);
 
 /** The width of the widest line. */
 export const textWidth = (text: string, size: number, bold: boolean): number =>
@@ -57,4 +68,33 @@ export const textWidth = (text: string, size: number, bold: boolean): number =>
 export function textHeight(size: number, bold: boolean): number {
   const font = fonts(keyOf(size, bold));
   return coreText.CTFontGetAscent(font) + coreText.CTFontGetDescent(font) + coreText.CTFontGetLeading(font);
+}
+
+/** More than one window shows. */
+const MAX_LINES = 2_000;
+let lines = new Map<string, ObjectPointer[]>();
+let older = new Map<string, ObjectPointer[]>();
+
+/** The same text mostly shows again in the next picture, and finding its letters takes longer than drawing them. */
+function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
+  const font = keyOf(size, bold);
+  const key = `${font} ${text}`;
+  let found = lines.get(key);
+  if (found) return found;
+  if (lines.size >= MAX_LINES) {
+    for (const line of [...older.values()].flat()) run(line, selector("release"));
+    [older, lines] = [lines, new Map()];
+  }
+  found = older.get(key) ?? text.split(LINE_BREAK).map((line) => createLine(line, attributes(font)));
+  older.delete(key);
+  lines.set(key, found);
+  return found;
+}
+
+/** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
+export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void): void {
+  const ascent = coreText.CTFontGetAscent(fonts(keyOf(size, bold)));
+  linesOf(text, size, bold).forEach((line, index) => {
+    moveTo(ascent + index * textHeight(size, bold), () => coreText.CTLineDraw(line, context));
+  });
 }
