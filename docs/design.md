@@ -20,10 +20,15 @@ An open app has two processes:
 
 An update has these steps:
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/update-dark.svg">
+  <img src="images/update-light.svg" alt="Animation of the five steps of an update.">
+</picture>
+
 1. `burger publish` compiles the new version and finds the difference from the last version.
 2. The update server sends the difference to each connected app. Other apps get it when they connect.
 3. The app uses the difference to make the new executable. It doesn't change the installed app.
-4. The app starts the new executable as a second app process.
+4. The new executable starts as a second app process.
 5. The old app process stops and gives its `state` to the new one. The window stays open.
 
 These rules apply:
@@ -50,6 +55,11 @@ Burger draws all of the UI. It doesn't use native macOS controls.
 ### Layers
 
 An app has five layers. Each layer is composed from the layer before it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/layers-dark.svg">
+  <img src="images/layers-light.svg" alt="Tokens make foundations. Foundations make a button. The button makes a counter feature. The feature makes a screen.">
+</picture>
 
 | Layer | Contents | What agents can do |
 | --- | --- | --- |
@@ -124,9 +134,16 @@ export const Home = screen({
 
 `color="accent"` is a token name. `color="#ff5a36"` doesn't build.
 
-### Agent access (proposed)
+### Agent and screen reader access (proposed)
 
-An agent can also read and operate an app while it runs:
+An agent and a screen reader get the UI as text. Both use the same labels.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/views-dark.svg">
+  <img src="images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
+</picture>
+
+An agent can read and operate an app while it runs:
 
 - It calls actions by name, such as `increment`. It doesn't have to find and click a button.
 - It gets a short outline of the state first, such as `messages: 10,000 items`. Then it asks for the data that it needs.

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 222" width="760" height="222" role="img" aria-label="A person presses a button and sees Count: 3 change to Count: 4. An agent reads the change as count: 3 to 4. A screen reader says: Count: 4, button.">
+<style>
+svg{--box:#161b22;--area:#0d1117;--line:#3d444d;--text:#f0f6fc;--muted:#9198a1;--old:#ff7a59;--new:#4fb3c6;--on:#0d1117}
+text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--text)}
+.muted{fill:var(--muted);font-size:12px}.title{font-size:17px;font-weight:600}.name{font-weight:600}.mid{text-anchor:middle}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.box{fill:var(--box);stroke:var(--line)}.area{fill:var(--area);stroke:var(--line)}.wire{stroke:var(--line);stroke-width:2;fill:none}
+.old{fill:var(--old)}.new{fill:var(--new)}.on{fill:var(--on);font-weight:600;font-size:12px}
+#before{opacity:0;animation:before 8s ease-in-out infinite}
+@keyframes before{0%{opacity:1}36.25%{opacity:1}40%{opacity:0}100%{opacity:0}}
+#after{opacity:1;animation:after 8s ease-in-out infinite}
+@keyframes after{0%{opacity:0}40%{opacity:0}43.75%{opacity:1}100%{opacity:1}}
+#press{opacity:0;animation:press 8s ease-in-out infinite}
+@keyframes press{0%{opacity:0}33.75%{opacity:0}36.25%{opacity:0.3}40%{opacity:0.3}43.75%{opacity:0}100%{opacity:0}}
+#pointer{transform:translate(196px,196px);animation:pointer 8s ease-in-out infinite}
+@keyframes pointer{0%{transform:translate(196px,196px)}15%{transform:translate(196px,196px)}31.25%{transform:translate(134px,138px)}62.5%{transform:translate(134px,138px)}80%{transform:translate(196px,196px)}100%{transform:translate(196px,196px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<text class="name" x="8" y="24">A person sees</text><rect class="area" x="8" y="38" width="236" height="176" rx="10"/>
+<text class="name" x="262" y="24">An agent reads</text><rect class="area" x="262" y="38" width="236" height="176" rx="10"/>
+<text class="name" x="516" y="24">A screen reader says</text><rect class="area" x="516" y="38" width="236" height="176" rx="10"/>
+<path class="wire" style="stroke-width:1" d="M8 62H244"/><circle cx="22" cy="50" r="3" fill="var(--line)"/><circle cx="33" cy="50" r="3" fill="var(--line)"/><circle cx="44" cy="50" r="3" fill="var(--line)"/><text class="muted mid" x="126" y="54">Home</text>
+<rect class="old" x="66" y="110" width="120" height="40" rx="8"/>
+<g id="before"><text class="on mid" x="126" y="135" style="font-size:14px">Count: 3</text>
+<text class="code" x="278" y="80">screen: Home</text><text class="code" x="278" y="106">button: "Count: 3"</text><text class="code" x="278" y="132">state: count = 3</text><text class="code" x="278" y="158">actions: increment</text>
+<text class="mid" x="634" y="131" style="font-size:16px">“Count: 3, button”</text></g>
+<g id="after"><text class="on mid" x="126" y="135" style="font-size:14px">Count: 4</text>
+<text class="code" x="278" y="131">count: 3 → 4</text>
+<text class="mid" x="634" y="131" style="font-size:16px">“Count: 4, button”</text></g>
+<rect id="press" x="66" y="110" width="120" height="40" rx="8" fill="#000"/>
+<path id="pointer" d="M0 0V17L4.5 13L7.5 19.5L10.5 18L7.5 12H13Z" fill="var(--text)" stroke="var(--box)" stroke-width="1.5"/>
+</svg>

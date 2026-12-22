@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 436" width="760" height="436" role="img" aria-label="An update goes from the publish command to the open app. The app makes the new executable, starts it as a second app process, moves the state to it and keeps the window open.">
+<style>
+svg{--box:#ffffff;--area:#f6f8fa;--line:#d0d7de;--text:#1f2328;--muted:#59636e;--old:#e8502e;--new:#1f7a8c;--on:#ffffff}
+text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--text)}
+.muted{fill:var(--muted);font-size:12px}.title{font-size:17px;font-weight:600}.name{font-weight:600}.mid{text-anchor:middle}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.box{fill:var(--box);stroke:var(--line)}.area{fill:var(--area);stroke:var(--line)}.wire{stroke:var(--line);stroke-width:2;fill:none}
+.old{fill:var(--old)}.new{fill:var(--new)}.on{fill:var(--on);font-weight:600;font-size:12px}
+#c1{opacity:0;animation:c1 18s ease-in-out infinite}
+@keyframes c1{0%{opacity:1}15%{opacity:1}16.67%{opacity:0}100%{opacity:0}}
+#c2{opacity:0;animation:c2 18s ease-in-out infinite}
+@keyframes c2{0%{opacity:0}16.67%{opacity:0}18.33%{opacity:1}31.67%{opacity:1}33.33%{opacity:0}100%{opacity:0}}
+#c3{opacity:0;animation:c3 18s ease-in-out infinite}
+@keyframes c3{0%{opacity:0}33.33%{opacity:0}35%{opacity:1}48.33%{opacity:1}50%{opacity:0}100%{opacity:0}}
+#c4{opacity:0;animation:c4 18s ease-in-out infinite}
+@keyframes c4{0%{opacity:0}50%{opacity:0}51.67%{opacity:1}62.22%{opacity:1}63.89%{opacity:0}100%{opacity:0}}
+#c5{opacity:0;animation:c5 18s ease-in-out infinite}
+@keyframes c5{0%{opacity:0}63.89%{opacity:0}65.56%{opacity:1}81.67%{opacity:1}83.33%{opacity:0}100%{opacity:0}}
+#c6{opacity:1;animation:c6 18s ease-in-out infinite}
+@keyframes c6{0%{opacity:0}83.33%{opacity:0}85%{opacity:1}100%{opacity:1}}
+#diff{opacity:0;animation:diff 18s ease-in-out infinite}
+@keyframes diff{0%{opacity:0}4.44%{opacity:0}6.67%{opacity:1}44.44%{opacity:1}46.67%{opacity:0}100%{opacity:0}}
+#diffmove{transform:translate(476px,368px);animation:diffmove 18s ease-in-out infinite}
+@keyframes diffmove{0%{transform:translate(86px,152px)}7.78%{transform:translate(86px,152px)}14.44%{transform:translate(86px,256px)}18.89%{transform:translate(86px,256px)}27.78%{transform:translate(321px,271px)}33.89%{transform:translate(321px,271px)}37.78%{transform:translate(476px,271px)}41.11%{transform:translate(476px,368px)}100%{transform:translate(476px,368px)}}
+#file{opacity:1;animation:file 18s ease-in-out infinite}
+@keyframes file{0%{opacity:0}41.67%{opacity:0}45.56%{opacity:1}97.22%{opacity:1}100%{opacity:0}}
+#make{opacity:0;animation:make 18s ease-in-out infinite}
+@keyframes make{0%{opacity:0}40%{opacity:0}41.67%{opacity:1}47.78%{opacity:1}49.44%{opacity:0}100%{opacity:0}}
+#launch{opacity:0;animation:launch 18s ease-in-out infinite}
+@keyframes launch{0%{opacity:0}51.11%{opacity:0}53.33%{opacity:1}62.22%{opacity:1}63.89%{opacity:0}100%{opacity:0}}
+#proc{opacity:1;animation:proc 18s ease-in-out infinite}
+@keyframes proc{0%{opacity:0}53.89%{opacity:0}57.22%{opacity:1}97.22%{opacity:1}100%{opacity:0}}
+#oldproc{opacity:0;animation:oldproc 18s ease-in-out infinite}
+@keyframes oldproc{0%{opacity:1}71.11%{opacity:1}73.89%{opacity:0}97.22%{opacity:0}100%{opacity:1}}
+#statemove{transform:translate(686px,254px);animation:statemove 18s ease-in-out infinite}
+@keyframes statemove{0%{transform:translate(686px,136px)}66.11%{transform:translate(686px,136px)}68.33%{transform:translate(476px,136px)}70.56%{transform:translate(476px,271px)}72.22%{transform:translate(321px,271px)}73.89%{transform:translate(321px,271px)}76.11%{transform:translate(476px,254px)}79.44%{transform:translate(686px,254px)}100%{transform:translate(686px,254px)}}
+#state{opacity:1;animation:state 18s ease-in-out infinite}
+@keyframes state{0%{opacity:1}97.22%{opacity:1}98.89%{opacity:0}100%{opacity:0}}
+#sq{opacity:1;animation:sq 18s ease-in-out infinite}
+@keyframes sq{0%{opacity:0}80.56%{opacity:0}82.78%{opacity:1}97.22%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<text id="c1" class="title" x="16" y="34">1. The publish command finds the difference between versions.</text>
+<text id="c2" class="title" x="16" y="34">2. The update server sends the difference to the open app.</text>
+<text id="c3" class="title" x="16" y="34">3. The app uses it to make the new executable.</text>
+<text id="c4" class="title" x="16" y="34">4. The new executable starts as a second app process.</text>
+<text id="c5" class="title" x="16" y="34">5. The old process stops and gives its state to the new one.</text>
+<text id="c6" class="title" x="16" y="34">The new version runs. The window stayed open.</text>
+<rect class="area" x="188" y="60" width="556" height="360" rx="12"/>
+<text class="muted" x="206" y="84">Mac</text>
+
+<path class="wire" d="M86 170V228M156 264H206"/>
+<rect class="box" x="16" y="100" width="140" height="70" rx="8"/>
+<text class="code mid" x="86" y="126">burger publish</text>
+<rect class="box" x="16" y="228" width="140" height="72" rx="8"/>
+<text class="name mid" x="86" y="288">Update server</text>
+
+<rect class="box" x="206" y="100" width="230" height="190" rx="8"/>
+<text class="name" x="220" y="122">Window process</text>
+<rect class="area" x="226" y="134" width="190" height="116" rx="8"/>
+<path class="wire" style="stroke-width:1" d="M226 154H416"/>
+<circle cx="238" cy="144" r="3" fill="var(--line)"/><circle cx="249" cy="144" r="3" fill="var(--line)"/><circle cx="260" cy="144" r="3" fill="var(--line)"/>
+<rect class="old" x="297" y="178" width="48" height="48" rx="2"/>
+<rect id="sq" class="new" x="297" y="178" width="48" height="48" rx="2"/>
+
+<g id="oldproc"><path class="wire" d="M436 136H516"/><rect class="box" x="516" y="100" width="210" height="72" rx="8" style="stroke:var(--old)"/>
+<text class="name" x="530" y="131">App process</text><text class="muted" x="530" y="151">old version</text></g>
+<g id="proc"><path class="wire" d="M436 254H516"/><rect class="box" x="516" y="218" width="210" height="72" rx="8" style="stroke:var(--new)"/>
+<text class="name" x="530" y="249">App process</text><text class="muted" x="530" y="269">new version</text></g>
+
+<rect class="box" x="206" y="336" width="230" height="64" rx="8" style="stroke:var(--old)"/>
+<text class="name" x="220" y="364">Installed app</text><text class="muted" x="220" y="384">doesn't change</text>
+<g id="file"><rect class="box" x="516" y="336" width="210" height="64" rx="8" style="stroke:var(--new)"/>
+<text class="name" x="530" y="364">New executable</text><text class="muted" x="530" y="384">in the app's data folder</text></g>
+<path id="make" d="M438 368H510M503 361L511 368L503 375" style="stroke:var(--new);stroke-width:2;fill:none"/>
+<path id="launch" d="M621 334V298M614 305L621 297L628 305" style="stroke:var(--new);stroke-width:2;fill:none"/>
+
+<g id="diff"><g id="diffmove"><rect class="new" x="-37" y="-12" width="74" height="24" rx="12"/><text class="on mid" y="4">difference</text></g></g>
+<g id="state"><g id="statemove"><rect x="-26" y="-12" width="52" height="24" rx="12" fill="var(--text)"/><text class="mid" y="4" style="fill:var(--box);font-weight:600;font-size:12px">state</text></g></g>
+</svg>
