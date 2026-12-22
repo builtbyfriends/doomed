@@ -2,6 +2,9 @@
 import type { AppContext } from ".";
 import type { Rectangle } from "./window";
 
+/** The environment variable that makes the app's executable run the app's code instead of opening the window. */
+export const RUN_APP_CODE = "BURGER_RUN_APP_CODE";
+
 export type ToProgram = { type: "start"; state: AppContext["state"] } | { type: "stop" };
 
 export type FromProgram =

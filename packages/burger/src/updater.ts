@@ -1,7 +1,9 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { AppContext } from ".";
 import { AppProcess } from "./app-process";
-import { applyDelta, sha256, TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
+import { rebuild } from "./rebuild";
+import { sha256, TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
 import { UpdateStore } from "./update-store";
 import { listenForReleases } from "./update-stream";
 
@@ -10,11 +12,6 @@ export interface UpdateOptions {
   server: string;
   /** Checks that updates come from whoever built this app. */
   publicKey: string;
-}
-
-export interface InstalledProgram {
-  version: number;
-  program: Uint8Array;
 }
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
@@ -47,18 +44,19 @@ export class Updater {
 
   constructor(
     private readonly app: string,
-    private readonly installed: InstalledProgram,
+    /** The version that the installed app has. */
+    private readonly installed: number,
     private readonly options: UpdateOptions | undefined,
     private readonly events: UpdaterEvents,
   ) {
     this.store = new UpdateStore(app);
     this.publicKey = options && createPublicKey(options.publicKey);
-    this.newest = { version: installed.version };
+    this.newest = { version: installed };
   }
 
   async start(): Promise<void> {
-    this.newest = { version: this.savedVersion() ?? this.writeInstalled() };
-    this.store.keepPrograms([this.newest.version]);
+    this.newest = { version: this.savedVersion() ?? this.installed };
+    this.store.keepExecutables([this.newest.version]);
     try {
       await this.run(this.newest.version, {});
     } catch (error) {
@@ -90,15 +88,14 @@ export class Updater {
     this.queue = this.queue.then(task).catch((error) => console.error("An update failed.", error));
   }
 
-  /** The version from an earlier update, if it is newer than the installed one and its program is intact. */
+  /** The version from an earlier update, if it is newer than the installed one and its executable is intact. */
   private savedVersion(): number | undefined {
     const { release: signed } = this.store.get();
     if (!signed || !this.publicKey) return undefined;
     try {
       const release = verifyRelease(signed, this.app, this.publicKey);
-      if (release.version <= this.installed.version) return undefined;
-      const program = this.store.readProgram(release.version);
-      if (!program || sha256(program) !== release.sha256) throw new Error("Its program is missing or was changed");
+      if (release.version <= this.installed) return undefined;
+      if (sha256(readFileSync(this.executable(release.version))) !== release.sha256) throw new Error("Its executable was changed");
       return release.version;
     } catch (error) {
       console.error("Ignored the saved update.", error);
@@ -106,25 +103,25 @@ export class Updater {
     }
   }
 
-  /** The program has to be a file of its own to run. */
-  private writeInstalled(): number {
-    const { version, program } = this.installed;
-    const existing = this.store.readProgram(version);
-    if (!existing || !Buffer.from(existing).equals(program)) this.store.writeProgram(version, program);
-    return version;
+  /** The installed app is itself the executable of its version. */
+  private executable(version: number): string {
+    return version === this.installed ? process.execPath : this.store.executable(version);
   }
 
-  /** Turns the newest program into the next one, without running it. Throws if anything is wrong with it. */
-  private rebuild(signed: SignedRelease): void {
+  /** Turns the newest executable into the next one, without running it. Throws if anything is wrong with it. */
+  private async rebuild(signed: SignedRelease): Promise<void> {
     const release: Release = verifyRelease(signed, this.app, this.publicKey!);
     if (release.target !== TARGET) throw new Error(`The update is for ${release.target}, not ${TARGET}`);
     // Otherwise whoever controls the server could bring back an old version.
     if (release.from !== this.newest.version || release.version <= release.from) {
       throw new Error(`The update leads from ${release.from} to ${release.version}, but the app has ${this.newest.version}`);
     }
-    const from = this.store.readProgram(release.from);
-    if (!from) throw new Error("The program that the update applies to is missing");
-    this.store.writeProgram(release.version, applyDelta(release, signed.delta, from));
+    await rebuild({
+      release,
+      delta: signed.delta,
+      from: this.executable(release.from),
+      to: this.store.executable(release.version),
+    });
     this.newest = { version: release.version, release: signed };
   }
 
@@ -169,7 +166,7 @@ export class Updater {
 
   /** Loads a version, and only then asks for the state to start it with. */
   private async run(version: number, state: AppContext["state"] | (() => Promise<AppContext["state"]>)): Promise<void> {
-    const next = new AppProcess(this.store.programFile(version), {
+    const next = new AppProcess(this.executable(version), {
       onDraw: this.events.onDraw,
       onTitle: this.events.onTitle,
       onError: (error) => {
@@ -204,7 +201,7 @@ export class Updater {
   private passTrial({ payload, signature }: SignedRelease): void {
     this.store.save({ release: { payload, signature } });
     this.endTrial(this.trial!.refused);
-    this.store.keepPrograms([this.running, this.newest.version]);
+    this.store.keepExecutables([this.running, this.newest.version]);
   }
 
   private endTrial(refused: number): void {

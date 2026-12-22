@@ -1,8 +1,8 @@
 // The format of an update, shared by the app, the server and the commands.
 import { createHash, sign, verify, type KeyObject } from "node:crypto";
-import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { applyDelta, createDelta } from "./delta";
 
-/** A step from one version of an app's compiled program to a later one. */
+/** A step from one version of an app's executable to a later one. */
 export interface Release {
   /** The id of the app that this is for. */
   app: string;
@@ -12,7 +12,7 @@ export interface Release {
   from: number;
   /** When it was made, in milliseconds. A higher version is a newer one. */
   version: number;
-  /** Describes the program after the update, so that nothing else is ever run. */
+  /** Describes the executable after the update, so that nothing else is ever run. */
   size: number;
   sha256: string;
 }
@@ -21,7 +21,7 @@ export interface SignedRelease {
   /** The release as JSON. The signature covers this exact text. */
   payload: string;
   signature: string;
-  /** What changed, in base64. It needs no signature, because the program that it leads to is checked. */
+  /** What changed, in base64. It needs no signature, because the executable that it leads to is checked. */
   delta: string;
 }
 
@@ -37,20 +37,10 @@ export function createRelease(
   privateKey: KeyObject,
 ): SignedRelease {
   const payload = JSON.stringify({ ...release, size: to.length, sha256: sha256(to) } satisfies Release);
-  const delta = zstdCompressSync(to, {
-    // The old program is the dictionary, so whatever is still the same becomes a reference to it.
-    dictionary: from,
-    params: {
-      [constants.ZSTD_c_compressionLevel]: 19,
-      // Has to reach from the end of the new program back to the start of the old one.
-      [constants.ZSTD_c_windowLog]: Math.ceil(Math.log2(from.length + to.length)),
-      [constants.ZSTD_c_enableLongDistanceMatching]: 1,
-    },
-  });
   return {
     payload,
     signature: sign(null, Buffer.from(payload), privateKey).toString("base64"),
-    delta: delta.toString("base64"),
+    delta: Buffer.from(createDelta(from, to)).toString("base64"),
   };
 }
 
@@ -64,9 +54,9 @@ export function verifyRelease(signed: Pick<SignedRelease, "payload" | "signature
   return release;
 }
 
-/** Rebuilds the new program from the old one. Throws unless the result is exactly what was signed. */
-export function applyDelta(release: Release, delta: string, from: Uint8Array): Uint8Array {
-  const program = zstdDecompressSync(Buffer.from(delta, "base64"), { dictionary: from, maxOutputLength: release.size });
-  if (sha256(program) !== release.sha256) throw new Error("The updated program isn't the one that was signed");
-  return program;
+/** Rebuilds the new executable from the old one. Throws unless the result is exactly what was signed. */
+export function applyRelease(release: Release, encodedDelta: string, from: Uint8Array): Uint8Array {
+  const executable = applyDelta(from, Buffer.from(encodedDelta, "base64"), release.size);
+  if (sha256(executable) !== release.sha256) throw new Error("The updated executable isn't the one that was signed");
+  return executable;
 }

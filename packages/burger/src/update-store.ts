@@ -1,4 +1,4 @@
-// The files that the app keeps between launches: its compiled programs, and which one to run.
+// The files that the app keeps between launches: the executables that updates made, and which one to run.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,9 @@ export interface Saved {
   /** The newest version that failed, or that is still being tried. It and older ones are not started again. */
   refused?: number;
 }
+
+/** Windows only runs files that end in this. */
+const EXTENSION = process.platform === "win32" ? ".exe" : ".program";
 
 function dataDirectory(app: string): string {
   switch (process.platform) {
@@ -27,7 +30,7 @@ export class UpdateStore {
   private saved: Saved = {};
 
   constructor(app: string) {
-    // A build with another Bun can't run these programs, so each has its own folder.
+    // A build with another Bun can't continue from these, so each has its own folder.
     this.directory = join(dataDirectory(app), TARGET);
     mkdirSync(this.directory, { recursive: true });
     try {
@@ -47,37 +50,25 @@ export class UpdateStore {
     this.write("saved.json", JSON.stringify(this.saved));
   }
 
-  programFile(version: number): string {
-    return join(this.directory, `${version}.program`);
+  executable(version: number): string {
+    return join(this.directory, `${version}${EXTENSION}`);
   }
 
-  readProgram(version: number): Uint8Array | undefined {
-    try {
-      return readFileSync(this.programFile(version));
-    } catch {
-      return undefined;
-    }
-  }
-
-  writeProgram(version: number, program: Uint8Array): void {
-    this.write(`${version}.program`, program);
-  }
-
-  /** Deletes the programs of all other versions. */
-  keepPrograms(versions: number[]): void {
-    const kept = new Set(versions.map((version) => `${version}.program`));
+  /** Deletes the executables of all other versions. */
+  keepExecutables(versions: number[]): void {
+    const kept = new Set(versions.map((version) => `${version}${EXTENSION}`));
     for (const name of readdirSync(this.directory)) {
-      if (!name.endsWith(".program") || kept.has(name)) continue;
+      if (!name.endsWith(EXTENSION) || kept.has(name)) continue;
       try {
         rmSync(join(this.directory, name));
       } catch {
-        // Windows can't delete a program that is still closing. The next launch will.
+        // Windows can't delete an executable that is still closing. The next launch will.
       }
     }
   }
 
-  /** Renaming is atomic, so a crash never leaves half a file. It also leaves a running program alone. */
-  private write(name: string, data: string | Uint8Array): void {
+  /** Renaming is atomic, so a crash never leaves half a file. */
+  private write(name: string, data: string): void {
     const path = join(this.directory, name);
     writeFileSync(`${path}.partial`, data);
     renameSync(`${path}.partial`, path);

@@ -1,5 +1,5 @@
 import type { AppContext } from ".";
-import type { FromProgram, ToProgram } from "./messages";
+import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
 
 const START_TIMEOUT_MS = 3_000;
 const STOP_TIMEOUT_MS = 1_000;
@@ -20,15 +20,14 @@ export class AppProcess {
   private readonly stopped = Promise.withResolvers<AppContext["state"] | undefined>();
   private phase: "loading" | "running" | "closing" = "loading";
 
-  constructor(programFile: string, private readonly events: AppProcessEvents) {
+  constructor(executable: string, private readonly events: AppProcessEvents) {
     // Whoever waits for these gets the error. If nobody does, it isn't one.
     this.ready.promise.catch(() => {});
     this.started.promise.catch(() => {});
 
-    this.child = Bun.spawn([process.execPath, "--aot-program-file", programFile], {
-      // The app's own executable contains all of Bun. This makes it act as `bun`, which can
-      // run any program compiled for it. Both processes then share its memory.
-      env: { ...process.env, BUN_BE_BUN: "1" },
+    this.child = Bun.spawn([executable], {
+      // Every executable of the app can open the window or run the app's code. This picks the second.
+      env: { ...process.env, [RUN_APP_CODE]: "1" },
       stdio: ["ignore", "inherit", "inherit"],
       serialization: "advanced",
       ipc: (message: FromProgram) => this.handle(message),

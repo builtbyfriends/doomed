@@ -1,9 +1,11 @@
 // The process with the window. It stays open while updates replace the app's code.
 import type { AppContext } from ".";
-import { Updater, type InstalledProgram, type UpdateOptions, type UpdateStep } from "./updater";
+import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type WindowOptions } from "./window";
 
 export interface RuntimeOptions {
+  /** The version of the app's code that this executable has. */
+  version: number;
   app: string;
   window: WindowOptions;
   updates?: UpdateOptions;
@@ -20,12 +22,12 @@ const STEP_TITLES: Record<UpdateStep, string> = {
 };
 
 /** Opens the window and runs the app until the window closes. The CLI generates the program that calls this. */
-export async function runApp(installed: InstalledProgram, options: RuntimeOptions): Promise<never> {
+export async function runApp(options: RuntimeOptions): Promise<never> {
   const window = await openWindow(options.window);
   let title = options.window.title;
   let resetTitle: Timer | undefined;
 
-  const updater = new Updater(options.app, installed, options.updates, {
+  const updater = new Updater(options.app, options.version, options.updates, {
     onDraw: (rectangles: Parameters<AppContext["window"]["draw"]>[0]) => window.draw(rectangles),
     onTitle: (changed) => window.setTitle((title = changed)),
     // The app's code decided to end the app, or crashed.

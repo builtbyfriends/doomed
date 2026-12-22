@@ -1,8 +1,10 @@
 import { cp, mkdir, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { BurgerConfig } from "../src";
-import { build } from "./build";
+import { compile } from "./compile";
 import { outputPath, type Project } from "./project";
+import { addLatest } from "./releases";
+import { signExecutable, signingIdentity } from "./sign";
 
 const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
@@ -22,26 +24,13 @@ const infoPlist = (config: BurgerConfig, hidden: boolean) => `<?xml version="1.0
 </plist>
 `;
 
-/** What macOS otherwise forbids an app that is signed for release. Apple accepts both for notarized apps. */
-const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <!-- Running machine code that isn't part of the .app, which is what updates are. -->
-  <key>com.apple.security.cs.disable-library-validation</key><true/>
-  <!-- Bun's JIT, which runs the framework's own code for the window. -->
-  <key>com.apple.security.cs.allow-jit</key><true/>
-</dict>
-</plist>
-`;
-
 /** Packages the app as a .app inside a disk image. */
 export async function buildDmg(project: Project): Promise<void> {
   if (process.platform !== "darwin") throw new Error("A .dmg can only be built on macOS");
   const { config } = project;
 
   // Both are needed for a public release. Without them the app only opens freely on the Mac that built it.
-  const identity = process.env.MAC_SIGN_IDENTITY;
+  const identity = signingIdentity();
   const notaryProfile = process.env.MAC_NOTARY_PROFILE;
   if (notaryProfile && !identity) throw new Error("Apple only notarizes signed apps: set MAC_SIGN_IDENTITY too");
 
@@ -49,20 +38,19 @@ export async function buildDmg(project: Project): Promise<void> {
   const contents = join(staging, `${config.name}.app`, "Contents");
   const image = outputPath(project, `${config.name}.dmg`);
 
-  const executable = await build(project);
+  const version = Date.now();
+  const compiled = await compile(project, version);
   await rm(staging, { recursive: true, force: true });
   await mkdir(join(contents, "MacOS"), { recursive: true });
-  await cp(executable, join(contents, "MacOS", config.name));
+  const executable = join(contents, "MacOS", config.name);
+  await cp(compiled, executable);
   await Bun.write(join(contents, "Info.plist"), infoPlist(config, process.env.BURGER_HIDDEN === "1"));
 
-  // Updates never change the .app, so this signature stays valid. The hardened
-  // runtime is what Apple requires, and "-" signs without a certificate.
   const app = join(staging, `${config.name}.app`);
-  const timestamp = identity ? "--timestamp" : "--timestamp=none";
-  const entitlements = outputPath(project, "entitlements.plist");
-  await Bun.write(entitlements, ENTITLEMENTS);
-  await Bun.$`codesign --force --options runtime --entitlements ${entitlements} ${timestamp} --sign ${identity ?? "-"} ${app}`;
+  await signExecutable(project, app);
   await Bun.$`codesign --verify --strict ${app}`;
+  // Signing changed the executable, and updates have to start from what is on people's computers.
+  await addLatest(project, { version, executable: await Bun.file(executable).bytes() });
 
   // People install the app by dragging it onto this link.
   await symlink("/Applications", join(staging, "Applications"));

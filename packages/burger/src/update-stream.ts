@@ -10,8 +10,8 @@ export interface ReleaseListener {
   /** The version to continue from. */
   version(): number;
   onDownloadStart(): void;
-  /** Called for each release in order. If it throws, the release is downloaded again. */
-  onRelease(release: SignedRelease): void;
+  /** Called for each release in order, after the one before is done. If it fails, the release is downloaded again. */
+  onRelease(release: SignedRelease): Promise<void>;
   /** There is nothing newer than the last release, for now. */
   onNewest(): void;
 }
@@ -43,7 +43,7 @@ export async function listenForReleases(server: string, listener: ReleaseListene
             event = line.slice("event: ".length);
             if (event === "release") listener.onDownloadStart();
           } else if (line.startsWith("data: ")) {
-            if (event === "release") listener.onRelease(JSON.parse(line.slice("data: ".length)));
+            if (event === "release") await listener.onRelease(JSON.parse(line.slice("data: ".length)));
             if (event === "newest") {
               listener.onNewest();
               // Only now is it clear that both the connection and the releases were good.

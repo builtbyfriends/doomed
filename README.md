@@ -57,11 +57,11 @@ On Linux, use `bun run start` instead of the `.dmg`.
 
 An open app is two processes. One has the window and never changes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
 
-1. `burger publish` compiles the app's code, and signs and sends only the difference from the version before it.
-2. The app keeps a connection to the server, so it gets the difference at once. It rebuilds the new compiled code from the code it has, and checks that the result is exactly what was signed.
-3. It starts the new code in a second process. Once that is ready, the old code stops, hands over its `state`, and the new code continues in the same window.
+1. `burger publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
+2. The app keeps a connection to the server, so it gets the difference at once. In the background it makes the next executable from the one it has, saves it next to the app's data, and checks that it is exactly what was signed.
+3. It starts the new executable as a second process, without a window. Once that is ready, the old code stops, hands over its `state`, and the new code continues in the same window.
 
-The installed app itself is never replaced or changed.
+The installed app itself is never replaced or changed. An executable only has the parts of Bun that the app uses, and an update brings along any others that it needs.
 
 - **Updates apply in order.** Each only fits the version before it. An app that is several versions behind downloads each one, and then runs the last.
 - **`state` is carried over.** It can hold anything that `structuredClone` can copy, such as maps and dates, but not functions or open connections.
@@ -70,7 +70,7 @@ The installed app itself is never replaced or changed.
 - **Only you can send updates.** An app's first build makes a key pair in `keys/`. Apps only run code signed with that private key. The server only has the public key, so someone who breaks into it still can't send code to your users.
 - Nothing announces an update, unless `updates.showSteps` is on, as in the sample. Then the title bar shows each step for long enough to read.
 
-**Back up `keys/update-private.pem` and `releases/`, and keep the key out of git.** `releases/` has the compiled code that the next update is the difference from. Without either of them, installed apps can't be updated.
+**Back up `keys/update-private.pem` and `releases/`, and keep the key out of git.** `releases/` has the executables that the next update is the difference from, about 20 MB each. If you know that nobody has a build, you can delete its file there, which makes publishing faster. Without either of them, installed apps can't be updated.
 
 ## Releasing for macOS
 
@@ -81,14 +81,15 @@ xcrun notarytool store-credentials burger   # once
 MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=burger burger dmg
 ```
 
-The app is signed with an entitlement that lets it run code that isn't part of the `.app`. That is what updates are, and it is why the app checks each one itself.
+Set `MAC_SIGN_IDENTITY` for `burger publish` too, so that updates are signed like the app.
 
 ## Limits
 
 - Publish from each kind of computer that has the app, such as Apple silicon Macs and Linux. Bun only compiles for the kind it runs on.
 - Publish with the same version of Bun that the installed app was built with. A new Bun, and changes to the framework or `burger.config.ts`, need a new installer.
-- The installed app contains all of Bun, which it needs to run new machine code.
-- A small change can make a delta of around 100 KB, and an addition a few hundred, because they move the compiled code around them.
+- A small change can take around 100 KB, and an addition a few hundred, because they move the compiled code around them. The first use of another part of Bun takes about 1 MB more.
+- After an update, the app takes up its size on disk twice: as installed, and as updated.
+- `toString()` of a function doesn't return its source text, because apps don't contain it. Code that is made while the app runs, with `eval` or `new Function`, is slow.
 - The server keeps every update, and is one process without HTTPS. Put it behind a proxy that has it.
 - An update that freezes after it started, or fails after its first 5 seconds, isn't undone. The next update still replaces it.
 - On macOS and Windows, updates wait while a window is being resized or a menu is open.

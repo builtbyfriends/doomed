@@ -1,6 +1,6 @@
 // Runs one version of the app's code, in a process of its own that an update replaces.
 import type { AppVersion } from ".";
-import type { FromProgram, ToProgram } from "./messages";
+import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
 
 const send = (message: FromProgram) => process.send!(message);
 
@@ -10,7 +10,7 @@ const sendError = (error: unknown) =>
 /** The CLI generates the program that calls this. */
 export function runProgram(app: AppVersion): void {
   // Otherwise programs that the app starts would inherit it. See `AppProcess`.
-  delete process.env.BUN_BE_BUN;
+  delete process.env[RUN_APP_CODE];
 
   let state = {};
   let stop: (() => void) | void;
