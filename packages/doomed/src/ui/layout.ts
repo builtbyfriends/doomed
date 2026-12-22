@@ -60,6 +60,8 @@ const INPUT_WIDTH = 220;
 const DISABLED = 0.45;
 /** Text is a little wider or narrower than its characters one by one. */
 const KERNING = 1.05;
+/** In a longer list only this many of the widest items are measured. The list can then be a little wider than it has to be. */
+const MEASURED_ITEMS = 20;
 
 const mix = (from: number, to: number, amount: number) =>
   [16, 8, 0].reduce((result, shift) => {
@@ -180,7 +182,17 @@ export class Layout {
     }
   }
 
-  private widest = (elements: Element[]) => Math.max(0, ...elements.map((element) => this.naturalWidth(element)));
+  private widest(elements: Element[]): number {
+    if (elements.length <= MEASURED_ITEMS) return Math.max(0, ...elements.map((element) => this.naturalWidth(element)));
+    const widths = elements.map((element) => ({ element, estimate: this.estimate(element).width })).sort((a, b) => (a.estimate === b.estimate ? 0 : b.estimate - a.estimate));
+    let widest = 0;
+    for (const [index, { element, estimate }] of widths.entries()) {
+      if (estimate <= widest) break;
+      if (index >= MEASURED_ITEMS && estimate < Infinity) return estimate;
+      widest = Math.max(widest, this.naturalWidth(element));
+    }
+    return widest;
+  }
   private labelWidth = (label: string) => this.metrics.width(label, textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => Math.round(textSize.md * LINE_HEIGHT) + 2 * CONTROL_PADDING_Y;
 

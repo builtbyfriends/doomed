@@ -7,6 +7,15 @@ const ROWS = Array.from({ length: 5_000 }, (_, id) => ({
   price: `$${((id * 37) % 90) + 1}`,
 }));
 
+const Row = ({ row, selected, onPick }: { row: (typeof ROWS)[number]; selected: boolean; onPick(): void }) => (
+  <Stack direction="row">
+    <Text>{row.name}</Text>
+    <Text color="muted">{row.detail}</Text>
+    <Text>{row.price}</Text>
+    <Press label={`Pick ${row.id}`} selected={selected} onPress={onPick} />
+  </Stack>
+);
+
 const Bench = feature("bench", {
   state: { echo: text(), query: text(), picked: optional(number()) },
   actions: {
@@ -24,14 +33,7 @@ const Bench = feature("bench", {
           <Input label="Filter" value={s.query} onChange={(query) => a.filter({ query })} />
         </Stack>
         <Text>{`${rows.length} rows`}</Text>
-        {rows.map((row) => (
-          <Stack key={row.id} direction="row">
-            <Text>{row.name}</Text>
-            <Text color="muted">{row.detail}</Text>
-            <Text>{row.price}</Text>
-            <Press label={`Pick ${row.id}`} selected={row.id === s.picked} onPress={() => a.pick({ id: row.id })} />
-          </Stack>
-        ))}
+        {rows.map((row) => <Row key={row.id} row={row} selected={row.id === s.picked} onPick={() => a.pick({ id: row.id })} />)}
       </Stack>
     );
   },

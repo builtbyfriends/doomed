@@ -91,7 +91,7 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
 - **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Null stops the timer. Ticks can be late.
 - **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code.
 - **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
-- **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements.
+- **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements. It runs again only when its props change, so make each row of a long list a component with a `key`, and give it only what it shows: `<Row key={c.id} contact={c} selected={c.id === s.selected} onSelect={() => a.select({ id: c.id })} />`. A component must show the same for the same props.
 
 ## Elements
 

@@ -4,6 +4,8 @@ import type { Field, Infer, Shape } from "./fields";
 export interface Element {
   type: any;
   props: any;
+  /** Stands for the component or view that made it. That keeps the element, so nothing else can take it over. */
+  by?: object;
 }
 export type Node = Element | string | number | null | undefined | boolean | Node[];
 

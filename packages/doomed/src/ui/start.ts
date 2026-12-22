@@ -3,7 +3,7 @@ import type { AppContext } from "..";
 import { loadTextMetrics } from "../text";
 import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, GetRequest, WriteRequest } from "./feature";
-import { startRecording } from "./recording";
+import { recordingPath, startRecording } from "./recording";
 import { SavedState } from "./saved-state";
 import { Surface, type SurfaceState } from "./surface";
 
@@ -37,7 +37,7 @@ export function startApp(app: App, options: AppOptions, context: AppContext, onT
 }
 
 function run(app: App, { id, version, server }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
-  const engine = new Engine(app, from);
+  const engine = new Engine(app, from, false);
   const timers = new Map<string, { every: number; timer: Timer }>();
 
   function apply(entry: DistributiveOmit<Entry, "at" | "seed">): void {
@@ -89,7 +89,7 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
 
   // First, because it fails if the state doesn't suit this version. Until here, nothing else has happened.
   surface.draw();
-  const record = startRecording(id, from);
+  const record = startRecording(recordingPath(id), from, () => engine.snapshot());
   const saved = new SavedState(id, version, () => engine.saved());
   window.setTitle(app.title);
   window.onEvent((event) => surface.handle(event));

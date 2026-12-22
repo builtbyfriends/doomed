@@ -1,11 +1,11 @@
 // What an app writes down while it runs, so that an agent can replay it with `doomed open`.
-import { mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDirectory } from "../data-directory";
 import type { Entry, Snapshot } from "./engine";
 
 export interface Recording {
-  /** What the app continued from, if an update started it. */
+  /** What the app continued from, if it wasn't its first state. */
   from?: Snapshot;
   entries: Entry[];
 }
@@ -17,18 +17,35 @@ export function readRecording(path: string): Recording {
   return { from: first.from, entries };
 }
 
-/** Starts a new recording, and returns what adds to it. The one before it stays as `recording.previous.jsonl`. */
-export function startRecording(app: string, from: Snapshot | undefined): (entry: Entry) => void {
-  const path = recordingPath(app);
+/** Many hours of a fast timer. */
+const MAX_BYTES = 10_000_000;
+
+/**
+ * Starts a new recording, and returns what adds to it. Call that before the engine applies the entry. When a recording
+ * gets long, another one starts from what the engine then knows. The one before it stays as `recording.previous.jsonl`.
+ */
+export function startRecording(path: string, from: Snapshot | undefined, snapshot: () => Snapshot, maxBytes = MAX_BYTES): (entry: Entry) => void {
   mkdirSync(dirname(path), { recursive: true });
+  let file = start(path, from);
+  let bytes = 0;
+  return (entry) => {
+    if (bytes >= maxBytes) {
+      closeSync(file);
+      file = start(path, snapshot());
+      bytes = 0;
+    }
+    // At once, so that nothing is missing if the app crashes or an update replaces it.
+    bytes += writeSync(file, `${JSON.stringify(entry)}\n`);
+  };
+}
+
+function start(path: string, from: Snapshot | undefined): number {
   try {
     renameSync(path, path.replace(/\.jsonl$/, ".previous.jsonl"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   const file = openSync(path, "w");
-  // At once, so that nothing is missing if the app crashes or an update replaces it.
-  const write = (value: unknown) => void writeSync(file, `${JSON.stringify(value)}\n`);
-  write({ from });
-  return write;
+  writeSync(file, `${JSON.stringify({ from })}\n`);
+  return file;
 }

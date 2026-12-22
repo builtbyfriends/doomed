@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { app, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
 import { estimatedMetrics, remembered } from "../src/text";
 import { Engine } from "../src/ui/engine";
-import { controls } from "../src/ui/screen";
+import { controls, toText } from "../src/ui/screen";
 import { Surface, type SurfaceState } from "../src/ui/surface";
 import type { InputEvent, Shape } from "../src/window";
 import { changedAreas } from "../src/window/changes";
@@ -22,6 +22,22 @@ const Search = feature("search", {
   },
 });
 
+interface RowProps {
+  row: { name: string; count: number };
+  onAdd(): void;
+  onRemove(): void;
+}
+const Row = ({ row, onAdd, onRemove }: RowProps) => {
+  views.push(row.name);
+  return (
+    <Stack direction="row">
+      <Text>{row.name}</Text>
+      <Press label={`Add ${row.count}`} onPress={onAdd} />
+      <Press label="Remove" disabled={row.count > 2} onPress={() => onRemove()} />
+    </Stack>
+  );
+};
+
 const Rows = feature("rows", {
   state: { rows: list(record({ id: number(), name: text(), count: number() })), next: number(), size: choice(["s", "m"]), wide: flag() },
   actions: {
@@ -38,7 +54,9 @@ const Rows = feature("rows", {
       <Stack gap={s.wide ? "lg" : "sm"}>
         <Choice label="Size" value={s.size} options={["s", "m"]} onChange={(size) => a.size({ size })} />
         <Stack direction="row"><Press label="First" onPress={() => a.first()} /><Press label="Widen" selected={s.wide} onPress={() => a.widen()} /></Stack>
-        {s.rows.map((row) => (
+        {s.rows.map((row) => row.id % 2 === 0 ? (
+          <Row key={row.id} row={row} onAdd={() => a.add({ id: row.id })} onRemove={() => a.remove({ id: row.id })} />
+        ) : (
           <Stack direction="row">
             <Text>{row.name}</Text>
             <Press label={`Add ${row.count}`} onPress={() => a.add({ id: row.id })} />
@@ -116,7 +134,68 @@ test("only the view of the feature that changed runs again", () => {
   const screen = open(5);
   expect(screen.cost(() => screen.act("search.type", { query: "a" })).views).toEqual(["search"]);
   expect(screen.cost(() => screen.act("around.press", {})).views).toEqual(["around"]);
-  expect(screen.cost(() => screen.act("rows.first", {})).views).toEqual(["rows"]);
+  expect(screen.cost(() => screen.act("rows.widen", {})).views).toEqual(["rows"]);
+});
+
+test("a component only runs again when its props change", () => {
+  const screen = open(1_000);
+  expect(screen.cost(() => screen.act("rows.widen", {})).views).toEqual(["rows"]);
+  // The same object as before, but with something else in it.
+  expect(screen.cost(() => screen.act("rows.add", { id: 500 })).views).toEqual(["rows", "Row 501"]);
+  expect(screen.cost(() => screen.act("rows.add", { id: 501 })).views).toEqual(["rows"]);
+  expect(screen.cost(() => screen.act("rows.remove", { id: 502 })).views).toEqual(["rows"]);
+});
+
+test("a component that didn't run again calls the newest function, and one that shows what a function returns runs", () => {
+  let runs = 0;
+  const Button = ({ onPress }: { onPress(): void }) => { runs++; return <Press label="Button" onPress={onPress} />; };
+  const Show = ({ content }: { content(): string }) => <Text>{content()}</Text>;
+  const Inside = ({ content }: { content(): string }) => <Stack><Show content={content} /></Stack>;
+  const Counter = feature("counter", {
+    state: { count: number(), pressed: number() },
+    actions: {
+      more: { run: (s) => { s.count++; } },
+      press: { input: { at: number() }, run: (s, { at }) => { s.pressed = at; } },
+    },
+    view: (s, a) => {
+      const { count } = s;
+      return <Stack><Button onPress={() => a.press({ at: count })} /><Inside content={() => `Count ${count}`} /></Stack>;
+    },
+  });
+  const engine = new Engine(app({ title: "Counter", features: [Counter], view: () => <Counter /> }));
+  const act = (name: string, input: any) => void engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 });
+  engine.render(act);
+  for (let count = 1; count <= 3; count++) {
+    act("counter.more", {});
+    const elements = engine.render(act);
+    controls(elements)[0]!.props.onPress();
+    expect(engine.state.counter.pressed).toBe(count);
+    expect(toText(elements)).toContain(`Count ${count}`);
+  }
+  expect(runs).toBe(1);
+});
+
+test("buttons of two features that look the same keep doing their own thing", () => {
+  const make = (name: string) => feature(name, {
+    state: { presses: number() },
+    actions: { press: { run: (s) => { s.presses++; } } },
+    view: (_s, a) => <Press label="Press" onPress={() => a.press()} />,
+  });
+  const [One, Two] = [make("one"), make("two")];
+  const Both = feature("both", {
+    state: { hidden: flag() },
+    actions: { toggle: { run: (s) => { s.hidden = !s.hidden; } } },
+    view: (s) => <Stack>{!s.hidden && <One />}<Two /></Stack>,
+  });
+  const engine = new Engine(app({ title: "Both", features: [One, Two, Both], view: () => <Both /> }));
+  const act = (name: string, input: any) => void engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 });
+  engine.render(act);
+  for (let round = 0; round < 2; round++) {
+    act("both.toggle", {});
+    engine.render(act);
+  }
+  controls(engine.render(act))[0]!.props.onPress();
+  expect([engine.state.one.presses, engine.state.two.presses]).toEqual([1, 0]);
 });
 
 test("scrolling and moving the focus run no view, and measure no text that showed before", () => {
@@ -138,6 +217,15 @@ test("only the rows that show are measured, however many there are", () => {
   // To the last button, and then it shows.
   expect(screen.cost(() => screen.surface.handle({ ...key("Tab"), shift: true } as InputEvent)).measured).toBeLessThan(few);
   expect(screen.shapes.some((shape) => "text" in shape && shape.text === "Row 5000")).toBe(true);
+});
+
+test("a list next to something else only measures the rows that show", () => {
+  const List = ({ count }: { count: number }) => <Stack>{Array.from({ length: count }, (_, id) => <Text>{`Some row ${id}`}</Text>)}</Stack>;
+  const elements = new Engine(app({ title: "Side", features: [], view: () => <Stack direction="row"><Press label="Side" onPress={() => {}} /><List count={5_000} /></Stack> })).render(() => {});
+  let measured = 0;
+  const width: typeof estimatedMetrics.width = (...args) => (measured++, estimatedMetrics.width(...args));
+  new Surface({ metrics: { ...estimatedMetrics, width }, width: WIDTH, height: HEIGHT, render: () => elements, draw() {}, copy() {} }).draw();
+  expect(measured).toBeLessThan(300);
 });
 
 test("text that keeps showing is measured once, however much other text there is", () => {

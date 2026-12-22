@@ -1,8 +1,12 @@
 // What app code can count on: state, reads, writes and timers, without a window.
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { app, choice, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
 import { explore } from "../cli/agent/explore";
-import { Engine } from "../src/ui/engine";
+import { Engine, type Entry } from "../src/ui/engine";
+import { readRecording, startRecording } from "../src/ui/recording";
 import { Simulation, type TestServer } from "../src/ui/simulation";
 
 const only = (...features: App["features"]): App => app({ title: "Test", features, view: () => null });
@@ -228,4 +232,61 @@ test("random use types values that the server has, and finds the shortest way to
     { kind: "use", type: "Input", label: "Code", value: "SAVE10" },
     { kind: "use", type: "Press", label: "Use" },
   ]);
+});
+
+test("an object that moves to another list isn't shared, and one that stays in its list isn't copied", () => {
+  const Item = record({ count: number() });
+  const Lists = feature("lists", {
+    state: { items: list(Item), others: list(Item) },
+    actions: {
+      fill: { run: (s) => { s.items = [{ count: 1 }, { count: 2 }, { count: 3 }]; } },
+      drop: { run: (s) => { s.items = s.items.filter(({ count }) => count !== 1); s.items[0]!.count = 20; } },
+      twice: { run: (s) => { s.items = [s.items[0]!, s.items[0]!]; s.items[1]!.count = 5; } },
+      share: { run: (s) => { s.others = s.items.filter(({ count }) => count > 0); s.others[0]!.count = 7; } },
+      fail: { run: (s) => { s.items = s.items.filter(({ count }) => count > 5); s.items[0]!.count = 9; throw new Error("No"); } },
+    },
+    view: () => null,
+  });
+  const { engine, act } = run(only(Lists));
+  const counts = () => [engine.state.lists.items, engine.state.lists.others].map((items) => items.map(({ count }: any) => count));
+  act("lists.fill", {});
+  const last = engine.state.lists.items[2];
+  act("lists.drop", {});
+  expect(counts()).toEqual([[20, 3], []]);
+  expect(engine.state.lists.items[1]).toBe(last);
+  act("lists.fail", {});
+  expect(counts()).toEqual([[20, 3], []]);
+  act("lists.twice", {});
+  expect(counts()).toEqual([[20, 5], []]);
+  act("lists.share", {});
+  expect(counts()).toEqual([[20, 5], [7, 5]]);
+});
+
+test("an app that runs for long keeps no steps in memory, and a recording of limited size that still replays", () => {
+  const Clock = feature("clock", {
+    state: { ticks: number(), rolls: list(number()) },
+    actions: {},
+    timers: { tick: { every: () => 100, run: (s, { random }) => { s.ticks++; s.rolls = [...s.rolls.slice(-4), random()]; } } },
+    view: () => null,
+  });
+  const directory = mkdtempSync(join(tmpdir(), "doomed-recording-"));
+  try {
+    const path = join(directory, "recording.jsonl");
+    const engine = new Engine(only(Clock), undefined, false);
+    const record = startRecording(path, undefined, () => engine.snapshot(), 10_000);
+    for (let seed = 1; seed <= 1_000; seed++) {
+      const entry: Entry = { type: "timer", name: "clock.tick", at: seed * 100, seed };
+      record(entry);
+      expect(engine.apply(entry).number).toBe(seed);
+    }
+    expect(engine.log).toEqual([]);
+    for (const file of [path, join(directory, "recording.previous.jsonl")]) expect(statSync(file).size).toBeLessThan(11_000);
+    const { from, entries } = readRecording(path);
+    const again = new Engine(only(Clock), from);
+    for (const entry of entries) again.apply(entry);
+    expect(again.state.clock).toEqual(engine.state.clock);
+    expect(again.state.clock.ticks).toBe(1_000);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
 });

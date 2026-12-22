@@ -1,4 +1,5 @@
 // Runs an app's features. Everything that happens is an entry, and the same entries always give the same state.
+import { Components } from "./components";
 import type { App, Element, Feature, GetRequest, Node, WriteRequest } from "./feature";
 import { carryShape, firstValues, normalize, problem, shapeProblem } from "./fields";
 import { readOnly, Recorder, unwrap } from "./recorder";
@@ -51,6 +52,7 @@ interface View {
   from: any[];
   /** A feature inside it is still an element of its own, because it can change without this one. */
   elements: Element[];
+  components: Components;
 }
 
 const IDLE = { status: "idle", ready: false, value: undefined, error: undefined, refreshing: false };
@@ -86,6 +88,7 @@ function mustNotWait(result: any, name: string): void {
 export class Engine {
   readonly state: Record<string, any> = {};
   readonly log: Outcome[] = [];
+  private steps = 0;
   /** Requests that have no reply yet. */
   pending: Pending[] = [];
   private readonly features = new Map<string, Feature>();
@@ -102,11 +105,17 @@ export class Engine {
   private readonly stateChanges = new Map<string, number>();
   private readonly views = new Map<string, View>();
   private screen: Element[] = [];
+  /** The components outside of all features. */
+  private readonly components = new Components();
+  /** Elements without a feature in them. */
+  private readonly complete = new WeakSet<Element>();
   private lastCall: Call | undefined;
 
   constructor(
     readonly app: App,
     from?: Snapshot,
+    /** For tests and commands. An app that runs for days would fill the memory with it. */
+    private readonly keepsLog = true,
   ) {
     for (const feature of app.features) {
       if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);
@@ -206,13 +215,22 @@ export class Engine {
     );
   }
 
-  /** Kept, because a view with a long list otherwise makes thousands of them each time. */
+  /** What views get. An object is the same one until something in it changes, so that a component can tell from its props. */
   private readonly readable = new WeakMap<object, any>();
+  private readonly readableReplies = new WeakMap<object, any>();
   private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State", this.readable);
-  private readableData = (feature: Feature) => readOnly(this.data(feature), "Fetched data");
+  private readableData = (feature: Feature) => readOnly(this.data(feature), "Fetched data", this.readableReplies);
 
+  private readonly callers = new WeakMap<Call, Map<string, Record<string, (input?: any) => void>>>();
   private calls({ feature, definition }: Feature, call: Call): Record<string, (input?: any) => void> {
-    return Object.fromEntries(Object.keys(definition.actions).map((action) => [action, (input) => call(`${feature}.${action}`, input ?? {})]));
+    let callers = this.callers.get(call);
+    if (!callers) this.callers.set(call, (callers = new Map()));
+    let calls = callers.get(feature);
+    if (!calls) {
+      calls = Object.fromEntries(Object.keys(definition.actions).map((action) => [action, (input) => call(`${feature}.${action}`, input ?? {})]));
+      callers.set(feature, calls);
+    }
+    return calls;
   }
 
   private uses(feature: Feature, call: Call, refresh?: (feature: Feature, read: string) => void): any {
@@ -265,7 +283,7 @@ export class Engine {
   }
 
   apply(entry: Entry): Outcome {
-    const outcome: Outcome = { number: this.log.length + 1, entry, label: "", changes: [], started: [], failedChecks: [] };
+    const outcome: Outcome = { number: ++this.steps, entry, label: "", changes: [], started: [], failedChecks: [] };
     const changes = new Recorder();
     const refresh = new Set<string>();
     const ignore = new Set<string>();
@@ -372,10 +390,11 @@ export class Engine {
       attempt(() => mustNotWait(changed(stateOf(feature), readOnly(value, "Fetched data"), context(feature)), `${name} changed`), `${name} changed: `),
     );
 
+    for (const object of changes.changedObjects()) this.readable.delete(object);
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
     outcome.changes.push(...changes.describe(short));
     outcome.failedChecks = this.failedChecks();
-    this.log.push(outcome);
+    if (this.keepsLog) this.log.push(outcome);
     return outcome;
   }
 
@@ -483,22 +502,13 @@ export class Engine {
     const from = [feature, ...Object.values<Feature>(definition.uses ?? {})].flatMap((used) => this.shownBy(used));
     const known = this.views.get(feature.feature);
     if (known && known.from.every((value, index) => value === from[index])) return known.elements;
-    const elements = reuse(known?.elements ?? [], this.expand(definition.view(this.readableState(feature), this.calls(feature, call), this.readableData(feature), this.uses(feature, call))));
-    this.views.set(feature.feature, { from, elements });
+    const components = known?.components ?? new Components();
+    const made = components.update(() =>
+      expand(definition.view(this.readableState(feature), this.calls(feature, call), this.readableData(feature), this.uses(feature, call)), components),
+    );
+    const elements = reuse(known?.elements ?? [], made);
+    this.views.set(feature.feature, { from, elements, components });
     return elements;
-  }
-
-  /** Runs components, and leaves foundations, plain text and features. */
-  private expand(node: Node): Element[] {
-    if (node === null || node === undefined || typeof node === "boolean" || node === "") return [];
-    if (Array.isArray(node)) return node.flatMap((item) => this.expand(item));
-    if (typeof node !== "object") return [{ type: "text", props: { value: String(node) } }];
-    const { type, props } = node;
-    if (type === "fragment") return this.expand(props.children);
-    if (type.feature) return [{ type, props: {} }];
-    if (type.foundation) return [{ type: type.foundation, props: { ...props, children: this.expand(props.children) } }];
-    if (typeof type === "function") return this.expand(type(props));
-    throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
   }
 
   /**
@@ -520,18 +530,41 @@ export class Engine {
           return inside;
         }
         const { children } = element.props;
-        if (!children) return element;
+        if (!children || this.complete.has(element)) return element;
         const inside = fill(children);
+        if (inside === children && children.every((child: Element) => !child.type.feature && (!child.props.children || this.complete.has(child)))) this.complete.add(element);
         return inside === children ? element : { ...element, props: { ...element.props, children: inside } };
       });
       return filled.length === elements.length && filled.every((element, index) => element === elements[index]) ? elements : filled;
     };
-    return (this.screen = reuse(this.screen, fill(this.expand(this.app.view()))));
+    return (this.screen = reuse(this.screen, fill(this.components.update(() => expand(this.app.view(), this.components)))));
   }
 }
 
+/** Runs components, and leaves foundations, plain text and features. */
+function expand(node: Node, components: Components, by: object = components, elements: Element[] = []): Element[] {
+  if (node === null || node === undefined || typeof node === "boolean" || node === "") return elements;
+  if (Array.isArray(node)) {
+    for (const item of node) expand(item, components, by, elements);
+    return elements;
+  }
+  if (typeof node !== "object") {
+    elements.push({ type: "text", props: { value: String(node) }, by });
+    return elements;
+  }
+  const { type, props } = node;
+  if (type === "fragment") return expand(props.children, components, by, elements);
+  if (type.feature) elements.push({ type, props: {}, by });
+  else if (type.foundation) elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by) }, by });
+  else if (typeof type === "function") {
+    const shown = components.elements(type, props, (props, before, by) => reuse(before, expand(type(props), components, by)));
+    for (const element of shown) elements.push(element);
+  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
+  return elements;
+}
+
 const copy = (elements: Element[]): Element[] =>
-  elements.map(({ type, props }) => ({ type, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
+  elements.map(({ type, props, by }) => ({ type, by, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
 
 /** Always gives the same numbers for the same seed, so that a replay does what the app did. */
 function randomFrom(seed: number): () => number {

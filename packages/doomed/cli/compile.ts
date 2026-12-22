@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUN_APP_CODE } from "../src/messages";
 import type { RuntimeOptions } from "../src/runtime";
@@ -9,15 +10,35 @@ import { signExecutable } from "./sign";
 
 const SOURCE = join(import.meta.dir, "..", "src");
 
-const FLAGS = [
-  // Leaves out the parts of Bun that neither the app nor the framework uses.
-  "--trim",
-  // Leaves out the text of functions. It also makes Bun refuse to load code that wasn't compiled into the app.
-  "--no-compile-function-source",
-  // The app must not depend on files that happen to be in the folder that it is opened from.
-  "--no-compile-autoload-dotenv",
-  "--no-compile-autoload-bunfig",
-];
+/**
+ * Parts of Bun that Doomed never uses, and what names them in an app that does. Bun keeps them all by itself, because
+ * some names are only known at run time. Finding a name too often only makes the app larger.
+ */
+const UNUSED: Partial<Record<Bun.Build.TrimFeature, RegExp>> = {
+  inspector: /inspector/,
+  profiler: /profile|HeapSnapshot/i,
+  "node-vm": /["':]vm["']/,
+  shell: /\$`/,
+  serve: /\bserve\b|["':]https?["']/,
+  http2: /http2/,
+  http3: /http3|quic/i,
+  s3: /s3/i,
+  redis: /redis/i,
+  sql: /sql/i,
+  image: /Image/,
+  archive: /Archive/,
+  "html-rewriter": /HTMLRewriter/,
+  password: /\bpassword\b/,
+  "web-crypto": /subtle|CryptoKey/i,
+  brotli: /brotli/i,
+};
+
+async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
+  const { outputs } = await Bun.build({ entrypoints: [entry], target: "bun", external: ["doomed", "doomed/*"], throw: false });
+  // The real build says what is wrong.
+  const code = (await Promise.all(outputs.map((output) => output.text()))).join("\n");
+  return (Object.keys(UNUSED) as (keyof typeof UNUSED)[]).filter((feature) => !UNUSED[feature]!.test(code));
+}
 
 /** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
 export async function windowContract(): Promise<string> {
@@ -58,7 +79,28 @@ export {};
   );
   // Always the same path, because the compiler's output depends on it.
   const outfile = outputPath(project, "compiled");
-  await Bun.$`${process.execPath} compile ${FLAGS} ${entry} --outfile ${outfile}`.cwd(directory);
+  const tsconfig = join(directory, "tsconfig.json");
+  const { success, logs } = await Bun.build({
+    entrypoints: [entry],
+    target: "bun",
+    tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
+    check: true,
+    throw: false,
+    compile: {
+      aot: true,
+      outfile,
+      // Without `eval` and the like, there is nothing to interpret. The app can only run the code that was compiled into it.
+      trim: { remove: ["interpreter", ...(await unusedBy(resolve(directory, config.entry)))] },
+      disallowCodeGenerationFromStrings: "strict",
+      // Leaves out the text of functions. It also makes Bun refuse to load code that wasn't compiled into the app.
+      functionSource: false,
+      // The app must not depend on files that happen to be in the folder that it is opened from.
+      autoloadDotenv: false,
+      autoloadBunfig: false,
+    },
+  });
+  for (const log of logs) console.error(log);
+  if (!success) throw new Error("The app doesn't compile");
   // Every version is signed the same way, because a different signature would be part of what an update has to change.
   await signExecutable(project, outfile);
   return process.platform === "win32" ? `${outfile}.exe` : outfile;

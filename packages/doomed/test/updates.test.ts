@@ -236,12 +236,14 @@ test("an update can use parts of Bun that the installed app was built without", 
       square(
         GREEN,
         `const database = new Database(":memory:");
-         report("sum", (database.query("select 40 + 2 as sum").get() as { sum: number }).sum);`,
+         report("sum", (database.query("select 40 + 2 as sum").get() as { sum: number }).sum);
+         void Bun.$\`echo from the shell\`.text().then((text) => report("shell", text.trim()));`,
         `import { Database } from "bun:sqlite";`,
       ),
     );
     await app.waitForColor(GREEN);
     expect(await computer.waitForReport("sum")).toBe("42");
+    expect(await computer.waitForReport("shell")).toBe("from the shell");
   });
 }, TIMEOUT_MS);
 

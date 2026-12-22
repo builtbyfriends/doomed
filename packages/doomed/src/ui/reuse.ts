@@ -20,14 +20,14 @@ export function reuse(old: Element[], fresh: Element[]): Element[] {
 
 /** The element changed, but not all that is in it has to be different. */
 function reuseInside(old: Element, fresh: Element): Element {
-  if (old.type !== fresh.type || !fresh.props.children) return fresh;
-  return { type: fresh.type, props: { ...fresh.props, children: reuse(old.props.children, fresh.props.children) } };
+  if (old.type !== fresh.type || old.by !== fresh.by || !fresh.props.children) return fresh;
+  return { ...fresh, props: { ...fresh.props, children: reuse(old.props.children, fresh.props.children) } };
 }
 
 /** Functions don't show, and each time a view runs they are new. */
 function same(a: Element, b: Element): boolean {
   if (a === b) return true;
-  if (a.type !== b.type) return false;
+  if (a.type !== b.type || a.by !== b.by) return false;
   // Loops, because this runs for every element of a view that changed.
   let count = 0;
   for (const name in a.props) {

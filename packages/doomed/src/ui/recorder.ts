@@ -21,11 +21,14 @@ export function unwrap(value: any): any {
 export class Recorder {
   private readonly changes: Change[] = [];
   private readonly proxies = new WeakMap<object, any>();
+  /** What each object is in. */
+  private readonly parents = new Map<object, object>();
 
   /** `path` is what the object is called when a change is described. */
-  record(object: any, path: string): any {
+  record(object: any, path: string, parent?: object): any {
     const known = this.proxies.get(object);
     if (known) return known;
+    if (parent) this.parents.set(object, parent);
     const write = (key: string | symbol) =>
       this.changes.push({ object, key, existed: key in object, old: object[key], path: `${path}.${String(key)}` });
     const proxy = new Proxy(object, {
@@ -33,11 +36,12 @@ export class Recorder {
         if (key === RAW) return object;
         const value = object[key];
         if (typeof value !== "object" || value === null) return value;
-        return this.record(value, Array.isArray(object) ? `${path}[${String(key)}]` : `${path}.${String(key)}`);
+        return this.record(value, Array.isArray(object) ? `${path}[${String(key)}]` : `${path}.${String(key)}`, object);
       },
       set: (_, key, value) => {
+        const old = object[key];
         write(key);
-        object[key] = unwrap(value);
+        object[key] = this.isListOf(value, old) ? value.map((item) => this.move(item, old)) : unwrap(value);
         return true;
       },
       deleteProperty: (_, key) => {
@@ -49,6 +53,21 @@ export class Recorder {
     return proxy;
   }
 
+  /** A new list made from the one that it replaces, such as with `filter`. */
+  private isListOf(value: any, old: any): value is any[] {
+    return Array.isArray(value) && !(value as any)[RAW] && Array.isArray(old);
+  }
+
+  /** Objects that stay in a list aren't copied, so that the rest of Doomed can tell that they didn't change. */
+  private move(item: any, from: object): any {
+    const raw = item?.[RAW];
+    if (!raw || this.parents.get(raw) !== from) return unwrap(item);
+    // The second time it is another object, and when it is used again it has another path.
+    this.parents.delete(raw);
+    this.proxies.delete(raw);
+    return raw;
+  }
+
   mark(): number {
     return this.changes.length;
   }
@@ -56,6 +75,15 @@ export class Recorder {
   /** The names of the features that changed. */
   changedSince(mark: number): Set<string> {
     return new Set(this.changes.slice(mark).map(({ path }) => path.split(/[.[]/)[0]!));
+  }
+
+  /** The objects that changed, and those that they are in. */
+  changedObjects(): Set<object> {
+    const objects = new Set<object>();
+    for (const { object } of this.changes) {
+      for (let next: object | undefined = object; next && !objects.has(next); next = this.parents.get(next)) objects.add(next);
+    }
+    return objects;
   }
 
   undoTo(mark: number): void {

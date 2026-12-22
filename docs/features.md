@@ -61,7 +61,7 @@
 | `checks` | Rules that must stay true |
 | `uses` | Access to other features |
 | `view` | JSX made from the state |
-| Components | Functions that return elements |
+| Components | Rerun only when props change |
 
 ### Saved state
 
@@ -134,6 +134,7 @@
 - Word and line cursor shortcuts
 - Emoji count as one character
 - Page scrolls when it's long
+- Only visible rows are measured
 
 ## Window
 
@@ -150,6 +151,7 @@
 ## Agent tools
 
 - Every step recorded while running
+- Recordings have a limited size
 - Recordings replay without a server
 - Agents use apps without windows
 - Simulated server from `api.ts`
