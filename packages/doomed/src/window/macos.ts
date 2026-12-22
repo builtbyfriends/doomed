@@ -237,9 +237,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (areas.length === 0) return;
       withAutoreleasePool(() => {
         if (process.arch === "arm64") {
-          for (const { x, y, width, height } of areas) setRect(contentView, selector("setNeedsDisplayInRect:"), x, y, width, height);
-        } else setBool(contentView, selector("setNeedsDisplay:"), true);
-        run(contentView, selector("displayIfNeeded"));
+          for (const { x, y, width, height } of areas) {
+            setRect(contentView, selector("setNeedsDisplayInRect:"), x, y, width, height);
+            // One by one, because macOS otherwise draws the whole area around all of them.
+            run(contentView, selector("displayIfNeeded"));
+          }
+        } else {
+          setBool(contentView, selector("setNeedsDisplay:"), true);
+          run(contentView, selector("displayIfNeeded"));
+        }
       });
     },
 
