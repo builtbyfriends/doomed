@@ -8,7 +8,7 @@ const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Bun makes small pieces of machine code to call the system's own functions, such as those for windows. -->
+  <!-- Bun's documentation recommends this for compiled programs. Burger's own code also runs without it. -->
   <key>com.apple.security.cs.allow-jit</key><true/>
 </dict>
 </plist>

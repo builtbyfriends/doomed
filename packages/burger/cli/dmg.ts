@@ -49,7 +49,7 @@ export async function buildDmg(project: Project): Promise<void> {
   const app = join(staging, `${config.name}.app`);
   await signExecutable(project, app);
   await Bun.$`codesign --verify --strict ${app}`;
-  // Signing changed the executable, and updates have to start from what is on people's computers.
+  // Signing the app as a whole changed the executable, and updates have to start from what is on people's computers.
   await addLatest(project, { version, executable: await Bun.file(executable).bytes() });
 
   // People install the app by dragging it onto this link.

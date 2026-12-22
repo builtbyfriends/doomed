@@ -3,6 +3,7 @@ import { RUN_APP_CODE } from "../src/messages";
 import type { RuntimeOptions } from "../src/runtime";
 import { exportPublicKey, readOrCreatePrivateKey } from "./keys";
 import { outputPath, type Project } from "./project";
+import { signExecutable } from "./sign";
 
 const SOURCE = join(import.meta.dir, "..", "src");
 
@@ -47,5 +48,7 @@ export {};
   // Always the same path, because the compiler's output depends on it.
   const outfile = outputPath(project, "compiled");
   await Bun.$`${process.execPath} compile ${FLAGS} ${entry} --outfile ${outfile}`.cwd(directory);
+  // Every version is signed the same way, because a different signature would be part of what an update has to change.
+  await signExecutable(project, outfile);
   return process.platform === "win32" ? `${outfile}.exe` : outfile;
 }

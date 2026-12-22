@@ -3,7 +3,6 @@ import { compile } from "./compile";
 import { readPrivateKey } from "./keys";
 import { updateServerOf, type Project } from "./project";
 import { addLatest, latestVersions, readLatest, removeLatest } from "./releases";
-import { signExecutable } from "./sign";
 
 /** Compiles the app's current code and pushes what changed to every installed app. */
 export async function publish(project: Project): Promise<void> {
@@ -13,7 +12,6 @@ export async function publish(project: Project): Promise<void> {
 
   const version = Date.now();
   const file = await compile(project, version);
-  await signExecutable(project, file);
   const executable = await Bun.file(file).bytes();
 
   // Usually there is one. Building an installer adds another, until the next update brings them together.

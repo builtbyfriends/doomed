@@ -58,7 +58,7 @@ const show = (what: string, value: unknown) => console.log(`${what.padEnd(46)} $
 const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
 
 {
-  await using project = await TestProject.create(app(`${square(1)} ${speed("built")} ${onStop}`));
+  await using project = await TestProject.create(app(`${square(0xff5a36)} ${speed("built")} ${onStop}`));
   show("executable", kb((await stat(project.executable)).size));
   await using computer = await Computer.create();
   // The first launch of a new executable can be slower, because macOS checks it.
@@ -82,16 +82,16 @@ const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
     show(`update: ${what}`, `${kb(project.network.downloaded - before)}, ${(startedAt - project.network.lastUpdateAt).toFixed(1)} ms after it was sent, ${(startedAt - stoppedAt).toFixed(1)} ms between old and new`);
   };
   const at = (name: string) => `report("${name}", startedAt);`;
-  await update("another color", "a", app(`${square(2)} ${speed("built")} ${at("a")} ${onStop}`));
-  await update("another color again", "b", app(`${square(3)} ${speed("built")} ${at("b")} ${onStop}`));
-  await update("a new class", "c", app(`${square(3)} ${speed("updated")} ${at("c")} state.cart = new Cart().add("tea", 3).print(); ${onStop}`, FEATURE));
+  await update("another color", "a", app(`${square(0x2fbf71)} ${speed("built")} ${at("a")} ${onStop}`));
+  await update("another color again", "b", app(`${square(0x3a7bff)} ${speed("built")} ${at("b")} ${onStop}`));
+  await update("a new class", "c", app(`${square(0x3a7bff)} ${speed("updated")} ${at("c")} state.cart = new Cart().add("tea", 3).print(); ${onStop}`, FEATURE));
   show("speed after updates", await computer.waitForReport("updated"));
   await Bun.sleep(500);
   show("memory after updates, window process", await memoryOf(running.pid));
   show("memory after updates, app code process", await memoryOf((await children())[0]!));
 }
 {
-  const step = (count: number) => app(`${square(count)} state.list = [${Array.from({ length: count }, (_, i) => `(${i} + Math.random()).toFixed(${i})`)}]; report("step", "${count} " + startedAt);`);
+  const step = (count: number) => app(`${square(0x100000 + count)} state.list = [${Array.from({ length: count }, (_, i) => `(${i} + Math.random()).toFixed(${i})`)}]; report("step", "${count} " + startedAt);`);
   await using project = await TestProject.create(step(1));
   for (let count = 2; count <= 11; count++) await project.publish(step(count));
   await using computer = await Computer.create();
