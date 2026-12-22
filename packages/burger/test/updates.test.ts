@@ -1,5 +1,6 @@
 // These build a real app with the CLI, open it, push updates to it, and watch its window from outside.
 import { expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
 import { Computer, isRunning } from "./app";
 import { TestProject } from "./project";
 import { waitFor } from "./wait";
@@ -217,4 +218,93 @@ test("the app opens with its last update when the server can't be reached", asyn
   await project.stopServer();
   await using app = await computer.launch(project);
   await app.waitForColor(GREEN);
+}, TIMEOUT_MS);
+
+test("the installed app leaves out the parts of Bun that it doesn't use", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  // An executable with all of Bun is over 140 MB.
+  expect(Bun.file(project.executable).size).toBeLessThan(80_000_000);
+}, TIMEOUT_MS);
+
+test("an update can use parts of Bun that the installed app was built without", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  await app.withoutRestart(async () => {
+    await project.publish(
+      square(
+        GREEN,
+        `const database = new Database(":memory:");
+         report("sum", (database.query("select 40 + 2 as sum").get() as { sum: number }).sum);`,
+        `import { Database } from "bun:sqlite";`,
+      ),
+    );
+    await app.waitForColor(GREEN);
+    expect(await computer.waitForReport("sum")).toBe("42");
+  });
+}, TIMEOUT_MS);
+
+test("an update that adds code carries far less than the app", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  const before = project.network.downloaded;
+  await project.publish(
+    square(
+      GREEN,
+      `report("total", new Cart().add("tea", 3).add("cup", 9, 2).add("tea", 3).total());`,
+      `class Cart {
+         private items = new Map<string, { price: number; count: number }>();
+         add(id: string, price: number, count = 1) {
+           const item = this.items.get(id);
+           if (item) item.count += count;
+           else this.items.set(id, { price, count });
+           return this;
+         }
+         total() { return [...this.items.values()].reduce((sum, { price, count }) => sum + price * count, 0); }
+       }`,
+    ),
+  );
+  await app.waitForColor(GREEN);
+  expect(await computer.waitForReport("total")).toBe("24");
+  expect(project.network.downloaded - before).toBeLessThan(1_000_000);
+}, TIMEOUT_MS);
+
+test("the installed app can't be made to run other code", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  // This turns an executable that contains all of Bun into `bun` itself.
+  const child = Bun.spawn([project.executable, "-e", `require("fs").writeFileSync(process.env.TEST_REPORTS + "/attacked", "true")`], {
+    env: { ...process.env, ...computer.environment, BUN_BE_BUN: "1" },
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  try {
+    await expect(computer.waitForReport("attacked")).rejects.toThrow("Timed out");
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+  }
+}, TIMEOUT_MS);
+
+test("the installed app doesn't contain the source text of the app's code", async () => {
+  await using project = await TestProject.create(
+    // Calling toString is what makes the compiler keep the text. Any npm package may do it.
+    square(ORANGE, `report("double", double.toString().length > 0 && double(21));`, `function double(n: number) { /* A comment for us only */ return n * 2; }`),
+  );
+  await using computer = await Computer.create();
+  await using _app = await computer.launch(project);
+  expect(await computer.waitForReport("double")).toBe("42");
+  expect(Buffer.from(await Bun.file(project.executable).bytes()).includes("A comment for us only")).toBe(false);
+}, TIMEOUT_MS);
+
+test("the app's code only runs in the process that updates replace", async () => {
+  await using project = await TestProject.create(square(ORANGE, "", `report("loaded-by-" + process.pid, true);`));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  const loaded = (await readdir(computer.home)).filter((name) => name.startsWith("loaded-by-"));
+  expect(loaded).toHaveLength(1);
+  expect(loaded).not.toContain(`loaded-by-${app.pid}`);
 }, TIMEOUT_MS);

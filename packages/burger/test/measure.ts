@@ -59,7 +59,7 @@ const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
 
 {
   await using project = await TestProject.create(app(`${square(1)} ${speed("built")} ${onStop}`));
-  show("executable", kb((await stat(project.built(process.platform === "win32" ? "Sample.exe" : "Sample"))).size));
+  show("executable", kb((await stat(project.executable)).size));
   show("the app's compiled code", kb((await stat(project.built("app.program"))).size));
   await using computer = await Computer.create();
   // The first launch of a new executable can be slower, because macOS checks it.

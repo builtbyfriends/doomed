@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktop, type DesktopWindow } from "./desktop";
-import { APP_NAME, type TestProject } from "./project";
+import type { TestProject } from "./project";
 import { waitFor } from "./wait";
 
 const CONTENT_HEIGHT = 480;
@@ -42,7 +42,7 @@ export class Computer {
   }
 
   async launch(project: TestProject): Promise<RunningApp> {
-    const child = Bun.spawn([project.built(process.platform === "win32" ? `${APP_NAME}.exe` : APP_NAME)], {
+    const child = Bun.spawn([project.executable], {
       env: { ...process.env, ...this.environment },
       stdio: ["ignore", "ignore", "pipe"],
     });

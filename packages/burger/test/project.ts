@@ -104,6 +104,10 @@ export class TestProject {
     return join(this.directory, "dist", file);
   }
 
+  get executable(): string {
+    return this.built(process.platform === "win32" ? `${APP_NAME}.exe` : APP_NAME);
+  }
+
   async [Symbol.asyncDispose](): Promise<void> {
     await this.stopServer();
     await this.network.stop();
