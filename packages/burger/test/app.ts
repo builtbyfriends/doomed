@@ -140,14 +140,20 @@ export class RunningApp {
   }
 
   async waitForColor(x: number, y: number, expected: number): Promise<void> {
-    let seen = 0;
+    let seen = "nothing yet";
     try {
       await waitFor("", async () => {
-        seen = await this.colorAt(x, y);
-        return sameColor(seen, expected) || undefined;
+        try {
+          const color = await this.colorAt(x, y);
+          seen = hex(color);
+          return sameColor(color, expected) || undefined;
+        } catch (error) {
+          // macOS sometimes can't capture a window for a moment, so try again until the time is up.
+          seen = `${error}`;
+        }
       });
     } catch (error) {
-      throw new Error(`Expected ${hex(expected)} at ${x},${y} but saw ${hex(seen)}`, { cause: error });
+      throw new Error(`Expected ${hex(expected)} at ${x},${y} but saw ${seen}`, { cause: error });
     }
   }
 
