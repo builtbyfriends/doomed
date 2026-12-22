@@ -1,0 +1,102 @@
+// An app made with the framework, handled the way its developer would: through files and commands.
+import { generateKeyPairSync } from "node:crypto";
+import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { UpdateProxy } from "./proxy";
+
+const CLI = join(import.meta.dir, "..", "cli", "index.ts");
+
+export const APP_NAME = "Sample";
+
+async function freePort(): Promise<number> {
+  const server = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
+  const port = server.port!;
+  await server.stop(true);
+  return port;
+}
+
+export class TestProject {
+  private server: Bun.Subprocess | undefined;
+
+  private constructor(
+    readonly directory: string,
+    /** What the app is built to connect to. It passes everything on to the real server. */
+    readonly network: UpdateProxy,
+  ) {}
+
+  /** Makes the app, starts its update server, and builds it with this code as its first version. */
+  static async create(code: string, command: "build" | "dmg" = "build"): Promise<TestProject> {
+    const directory = await mkdtemp(join(tmpdir(), "burger-"));
+    const project = new TestProject(directory, new UpdateProxy(await freePort()));
+    await Bun.write(
+      join(directory, "burger.config.ts"),
+      `export default ${JSON.stringify({
+        id: "dev.burger.sample",
+        name: APP_NAME,
+        version: "1.0.0",
+        entry: "src/app.ts",
+        window: { width: 640, height: 480, background: 0x14141a },
+        updates: { server: project.network.url },
+      })};`,
+    );
+    // What "bun install" does for an app that depends on the framework.
+    await mkdir(join(directory, "node_modules"));
+    await symlink(join(import.meta.dir, ".."), join(directory, "node_modules", "burger"), "junction");
+    await project.write(code);
+    await project.run(command);
+    await project.startServer();
+    return project;
+  }
+
+  private write(code: string): Promise<number> {
+    return Bun.write(join(this.directory, "src", "app.ts"), code);
+  }
+
+  private async run(...command: string[]): Promise<void> {
+    const child = Bun.spawn([process.execPath, CLI, ...command], { cwd: this.directory, stdout: "pipe", stderr: "pipe" });
+    const [exitCode, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
+    if (exitCode !== 0) throw new Error(`burger ${command.join(" ")} failed:\n${stdout}${stderr}`);
+  }
+
+  async startServer(): Promise<void> {
+    await this.stopServer();
+    this.server = Bun.spawn([process.execPath, CLI, "server", "--port", `${this.network.serverPort}`], {
+      cwd: this.directory,
+      stdout: "ignore",
+      stderr: "inherit",
+    });
+    await this.network.waitForServer();
+  }
+
+  async stopServer(): Promise<void> {
+    this.server?.kill();
+    await this.server?.exited;
+  }
+
+  /** Changes the app's code and pushes it with `burger publish`. */
+  async publish(code: string): Promise<void> {
+    await this.write(code);
+    await this.run("publish");
+  }
+
+  /** Someone who has everything that belongs to this project and its server, except for its private key. */
+  async createAttacker(): Promise<TestProject> {
+    const directory = await mkdtemp(join(tmpdir(), "burger-attacker-"));
+    await cp(this.directory, directory, { recursive: true });
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    await Bun.write(join(directory, "keys", "update-private.pem"), privateKey.export({ type: "pkcs8", format: "pem" }));
+    await Bun.write(join(directory, "keys", "update-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
+    return new TestProject(directory, this.network);
+  }
+
+  built(file: string): string {
+    return join(this.directory, "dist", file);
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.stopServer();
+    await this.network.stop();
+    await rm(this.directory, { recursive: true, force: true });
+  }
+}

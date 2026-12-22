@@ -1,0 +1,9 @@
+{
+  "name": "burger-workspace",
+  "private": true,
+  "workspaces": ["packages/*", "examples/*"],
+  "scripts": {
+    "test": "bun test"
+  },
+  "engines": { "bun": ">=1.5.0" }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "square",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "burger dev",
+    "start": "burger start",
+    "dmg": "burger dmg",
+    "server": "burger server",
+    "publish-update": "burger publish"
+  },
+  "dependencies": { "burger": "workspace:*" }
+}

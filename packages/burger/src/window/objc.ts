@@ -1,0 +1,87 @@
+// A small bridge to the Objective-C runtime, which is how macOS frameworks
+// can be called without native code of our own.
+import { dlopen, JSCallback, type FFIFunction, type Pointer } from "bun:ffi";
+
+const LIBOBJC = "/usr/lib/libobjc.A.dylib";
+
+const { symbols: runtime } = dlopen(LIBOBJC, {
+  objc_getClass: { args: ["ptr"], returns: "ptr" },
+  sel_registerName: { args: ["ptr"], returns: "ptr" },
+  objc_allocateClassPair: { args: ["ptr", "ptr", "u64"], returns: "ptr" },
+  objc_registerClassPair: { args: ["ptr"], returns: "void" },
+  class_addMethod: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "bool" },
+  objc_autoreleasePoolPush: { args: [], returns: "ptr" },
+  objc_autoreleasePoolPop: { args: ["ptr"], returns: "void" },
+});
+
+export const cstring = (text: string) => Buffer.from(`${text}\0`);
+
+/** Loads a system framework, so that its classes can be found by name. */
+export function loadFramework(name: string, anyFunction: string): void {
+  dlopen(`/System/Library/Frameworks/${name}.framework/${name}`, {
+    [anyFunction]: { args: [], returns: "void" },
+  });
+}
+
+export function getClass(name: string): Pointer {
+  const found = runtime.objc_getClass(cstring(name));
+  if (!found) throw new Error(`Objective-C class not found: ${name}`);
+  return found;
+}
+
+const selectors = new Map<string, Pointer>();
+
+export function selector(name: string): Pointer {
+  let found = selectors.get(name);
+  if (!found) {
+    found = runtime.sel_registerName(cstring(name))!;
+    selectors.set(name, found);
+  }
+  return found;
+}
+
+/**
+ * `objc_msgSend` must be called with the exact signature of the method, so
+ * each signature gets its own binding.
+ *
+ * An NSSize or NSPoint is passed as two f64 arguments. Larger structs, such
+ * as NSRect, are passed differently on Intel and Apple silicon: avoid them.
+ */
+export function message<const F extends FFIFunction>(signature: F) {
+  return dlopen(LIBOBJC, { objc_msgSend: signature }).symbols.objc_msgSend;
+}
+
+/** Releases the temporary objects that macOS creates while `body` runs. */
+export function withAutoreleasePool<T>(body: () => T): T {
+  const pool = runtime.objc_autoreleasePoolPush();
+  try {
+    return body();
+  } finally {
+    runtime.objc_autoreleasePoolPop(pool);
+  }
+}
+
+export interface Method {
+  returns: "void" | "bool" | "u64";
+  call: () => number | boolean | void;
+}
+
+// The type codes that Objective-C uses to describe a method.
+const TYPE_CODES = { void: "v", bool: "B", u64: "Q" };
+
+// The runtime calls these for as long as the program runs, so keep them alive.
+const callbacks: JSCallback[] = [];
+
+/** Defines a class whose methods are JavaScript functions. Arguments are not passed on. */
+export function defineClass(name: string, superclass: string, methods: Record<string, Method>): Pointer {
+  const defined = runtime.objc_allocateClassPair(getClass(superclass), cstring(name), 0);
+  if (!defined) throw new Error(`Objective-C class already exists: ${name}`);
+  for (const [methodName, { returns, call }] of Object.entries(methods)) {
+    const callback = new JSCallback(call, { args: [], returns });
+    callbacks.push(callback);
+    const encoding = `${TYPE_CODES[returns]}@:${methodName.endsWith(":") ? "@" : ""}`;
+    runtime.class_addMethod(defined, selector(methodName), callback.ptr, cstring(encoding));
+  }
+  runtime.objc_registerClassPair(defined);
+  return defined;
+}

@@ -1,0 +1,203 @@
+// These build a real app with the CLI, open it, push updates to it, and watch its window from outside.
+import { expect, test } from "bun:test";
+import { Computer } from "./app";
+import { TestProject } from "./project";
+
+const ORANGE = 0xff5a36;
+const GREEN = 0x2fbf71;
+const BLUE = 0x3a7bff;
+
+const TIMEOUT_MS = 60_000;
+/** How long an update has to work before the app keeps it for the next launch, with some room. */
+const TRIAL_MS = 6_000;
+
+/** The code of an app that shows one square. `more` runs after that, inside `start`. */
+const square = (color: number, more = "", outside = "") => `
+  import type { AppContext } from "burger";
+  import { writeFileSync } from "node:fs";
+  const report = (name: string, text: unknown) => writeFileSync(process.env.TEST_REPORTS + "/" + name, String(text));
+  ${outside}
+  export function start({ window, state }: AppContext) {
+    window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${color} }]);
+    ${more}
+  }
+`;
+
+test("an update goes into the running app, with no close, click or restart", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  await app.withoutRestart(async () => {
+    for (const color of [GREEN, BLUE, GREEN]) {
+      await project.publish(square(color));
+      await app.waitForColor(color);
+    }
+  });
+}, TIMEOUT_MS);
+
+test("an update carries only what changed", async () => {
+  // Part of every version, and too random to compress. Sending the whole app would send this too.
+  const unchanged = `(globalThis as any).unchanged = "${Buffer.from(crypto.getRandomValues(new Uint8Array(60_000))).toString("base64")}";`;
+  await using project = await TestProject.create(square(ORANGE, unchanged));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  const before = project.network.downloaded;
+  await project.publish(square(GREEN, unchanged));
+  await app.waitForColor(GREEN);
+  expect(project.network.downloaded - before).toBeLessThan(5_000);
+}, TIMEOUT_MS);
+
+test("updated code runs as machine code, as fast as the code the app was built with", async () => {
+  // Runs once and briefly, so that an interpreter or a JIT has no time to warm up.
+  const measure = (name: string) => `
+    const started = performance.now();
+    let sum = 0;
+    for (let i = 0; i < 20_000_000; i++) sum = (sum * 31 + i) | 0;
+    state.sum = sum;
+    report("${name}", performance.now() - started);
+  `;
+  await using project = await TestProject.create(square(ORANGE, measure("built")));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  const built = Number(await computer.waitForReport("built"));
+  await project.publish(square(GREEN, measure("updated")));
+  const updated = Number(await computer.waitForReport("updated"));
+  expect(updated).toBeLessThan(built * 2);
+}, TIMEOUT_MS);
+
+test("an app that is several versions behind applies each update in order", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  // Each version adds to the one before, so its difference only fits on top of that one.
+  const code = ["one", "two", "three"].map((name) => `state.${name} = [..."${name}"].map((letter) => letter.toUpperCase());`);
+  await project.publish(square(BLUE, code.slice(0, 1).join("\n")));
+  await project.publish(square(BLUE, code.slice(0, 2).join("\n")));
+  await project.publish(square(GREEN, `${code.join("\n")}\nreport("state", JSON.stringify(state));`));
+
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(GREEN);
+  expect(JSON.parse(await computer.waitForReport("state"))).toEqual({
+    one: ["O", "N", "E"],
+    two: ["T", "W", "O"],
+    three: ["T", "H", "R", "E", "E"],
+  });
+}, TIMEOUT_MS);
+
+test("a connection that drops partway through several updates changes nothing until they all arrive", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await project.publish(square(BLUE, `state.list = [3, 1, 2].sort((a, b) => a - b);`));
+  await project.publish(square(GREEN, `state.list = [3, 1, 2].sort((a, b) => a - b).map((n) => n.toFixed(2));`));
+
+  // Another computer shows how much there is to download.
+  await using other = await Computer.create();
+  await using otherApp = await other.launch(project);
+  await otherApp.waitForColor(GREEN);
+  await otherApp.close();
+  const total = project.network.downloaded;
+
+  await using computer = await Computer.create();
+  project.network.cutAfter(Math.floor(total * 0.75));
+  await using app = await computer.launch(project);
+  await app.withoutRestart(async () => {
+    await Bun.sleep(1_000);
+    expect(project.network.isCut).toBe(true);
+    await app.waitForColor(ORANGE);
+    project.network.repair();
+    await app.waitForColor(GREEN);
+  });
+}, TIMEOUT_MS);
+
+test("an update that is damaged on the way is not run, and is downloaded again", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(ORANGE);
+  await app.withoutRestart(async () => {
+    project.network.corruptNextUpdate();
+    await project.publish(square(GREEN));
+    await app.waitForColor(GREEN);
+    expect(project.network.hasCorrupted).toBe(true);
+  });
+}, TIMEOUT_MS);
+
+test("an update that is signed with another key is not run", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.withoutRestart(async () => {
+    const attacker = await project.createAttacker();
+    await project.stopServer();
+    await attacker.startServer();
+    await attacker.publish(square(BLUE, `report("attacked", true);`));
+    await Bun.sleep(2_000);
+    await app.waitForColor(ORANGE);
+    await attacker.stopServer();
+    // Shows that the app was listening all along.
+    await project.startServer();
+    await project.publish(square(GREEN));
+    await app.waitForColor(GREEN);
+    await expect(computer.waitForReport("attacked")).rejects.toThrow("Timed out");
+  });
+}, TIMEOUT_MS);
+
+test("state survives an update", async () => {
+  await using project = await TestProject.create(
+    square(ORANGE, `state.cart = new Map([["tea", { count: 2, added: new Date(0) }]]);`),
+  );
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await project.publish(
+    square(GREEN, `const tea = (state.cart as Map<string, any>).get("tea"); report("tea", tea.count + " " + tea.added.toISOString());`),
+  );
+  expect(await computer.waitForReport("tea")).toBe("2 1970-01-01T00:00:00.000Z");
+}, TIMEOUT_MS);
+
+test("the version that was replaced has stopped", async () => {
+  await using project = await TestProject.create(
+    square(ORANGE, `setInterval(() => window.draw([{ x: 220, y: 140, width: 200, height: 200, color: ${ORANGE} }]), 5);`),
+  );
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await project.publish(square(GREEN));
+  await app.waitForColor(GREEN);
+  await Bun.sleep(300);
+  await app.waitForColor(GREEN);
+}, TIMEOUT_MS);
+
+for (const [problem, code] of [
+  ["throws", `throw new Error("This version is broken");`],
+  ["throws a little later", `setTimeout(() => { throw new Error("This version is broken"); }, 300);`],
+  ["crashes", `process.kill(process.pid, "SIGKILL");`],
+  ["freezes", `while (true) {}`],
+] as const) {
+  test(`an update that ${problem} is undone in the same window, and the next one still applies`, async () => {
+    await using project = await TestProject.create(square(ORANGE));
+    await using computer = await Computer.create();
+    await using app = await computer.launch(project);
+    await app.waitForColor(ORANGE);
+    await app.withoutRestart(async () => {
+      await project.publish(square(BLUE, `report("broken", true); ${code}`));
+      await computer.waitForReport("broken");
+      await app.waitForColor(ORANGE);
+      await project.publish(square(GREEN));
+      await app.waitForColor(GREEN);
+    });
+  }, TIMEOUT_MS);
+}
+
+test("the app opens with its last update when the server can't be reached", async () => {
+  await using project = await TestProject.create(square(ORANGE));
+  await using computer = await Computer.create();
+  {
+    await using app = await computer.launch(project);
+    await project.publish(square(GREEN));
+    await app.waitForColor(GREEN);
+    await Bun.sleep(TRIAL_MS);
+    await app.close();
+  }
+  await project.stopServer();
+  await using app = await computer.launch(project);
+  await app.waitForColor(GREEN);
+}, TIMEOUT_MS);
