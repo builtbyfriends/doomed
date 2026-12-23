@@ -254,3 +254,30 @@ test.skipIf(process.platform !== "darwin")("the window scrolls while the app's c
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   expect(performance.now() - start).toBeLessThan(1_500);
 }, TIMEOUT_MS);
+
+/** How long a process has used the CPU, in ms. */
+async function cpuTime(pid: number): Promise<number> {
+  const [minutes, seconds] = (await Bun.$`ps -o time= -p ${pid}`.text()).trim().split(":").slice(-2).map(Number) as [number, number];
+  return (minutes * 60 + seconds) * 1000;
+}
+
+test.skipIf(process.platform !== "darwin")("a window at rest sleeps, and wakes for a click and an update", async () => {
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: "http://localhost:1" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await Bun.sleep(2_500);
+  const before = await cpuTime(app.pid);
+  await Bun.sleep(10_000);
+  expect((await cpuTime(app.pid)) - before).toBeLessThanOrEqual(20);
+
+  const clicked = performance.now();
+  await app.click(...INPUT);
+  await app.type("Ann");
+  await waitFor("the name", async () => (await computer.recording(APP).catch(() => undefined))?.entries.some((entry) => entry.type === "action") || undefined);
+  expect(performance.now() - clicked).toBeLessThan(500);
+
+  await Bun.sleep(2_500);
+  await project.publish(form({ selected: true }));
+  await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
+}, TIMEOUT_MS);

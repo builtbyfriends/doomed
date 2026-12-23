@@ -1,6 +1,7 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
+import { findSleep, WOKEN, type Sleep } from "./macos-wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";
@@ -72,8 +73,13 @@ const COMMAND_KEYS = new Set(["a", "c", "x", "Backspace", "ArrowLeft", "ArrowRig
 /** How far one step of a mouse wheel moves the content. */
 const WHEEL_STEP = 16;
 
-/** How often the window looks for clicks and keys. While someone uses it, that is twice for each picture of a 120 Hz display. */
-const CHECK_MS = { inUse: 1000 / 240, idle: 1000 / 60 };
+/**
+ * How often the window looks for clicks and keys. While someone uses it, that is twice for each picture of a 120 Hz
+ * display. At rest it sleeps until something happens, or looks this often if it can't.
+ */
+const CHECK_MS = { inUse: 1000 / 240, atRest: 1000 / 60 };
+/** The longest sleep. Timers don't end it, so at rest they can be this late. */
+const SLEEP_MS = 1_000;
 /** How long after the last event or change it counts as in use. */
 const IN_USE_MS = 1_000;
 
@@ -295,6 +301,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // Without a date this does not wait: it returns null when nothing is pending.
       let event: ObjectPointer | null;
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
+        if (Number(getInteger(event, selector("type"))) === WOKEN) continue;
         lastUse = performance.now();
         if (!handle(event)) setObject(app, selector("sendEvent:"), event);
       }
@@ -347,6 +354,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     async run() {
       let wasInUse = true;
+      let sleep: Sleep | undefined;
       while (open) {
         handlePendingEvents();
         scroll();
@@ -355,10 +363,22 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
           wasInUse = inUse;
+          // Now, because it needs a moment in which nothing else happens.
+          if (!inUse && !sleep) {
+            sleep = await findSleep(app, RUN_LOOP_MODE);
+            // Something can have happened since.
+            continue;
+          }
+        }
+        if (!inUse && sleep) {
+          sleep(SLEEP_MS);
+          // Lets Bun do what ended the sleep.
+          await Bun.sleep(0);
+          continue;
         }
         // Also right after each refresh, so that the next picture has the most time. Less than 1 ms wouldn't sleep at all.
         const time = now();
-        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.idle);
+        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
     },
   };
