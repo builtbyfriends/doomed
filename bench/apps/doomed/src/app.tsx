@@ -35,8 +35,8 @@ const Bench = feature("bench", {
     pick: { input: { id: number() }, run: (s, { id }) => { s.picked = id; } },
   },
   timers: {
-    // The fastest that a display here shows, because Doomed has no action for each frame.
-    move: { every: (s) => (squareCount(s.echo) > 0 ? 8 : null), run: (s) => { s.step++; } },
+    // Doomed has no action for each frame. A timer is up to 1 ms late, so with 8 it would miss some of a display's 120.
+    move: { every: (s) => (squareCount(s.echo) > 0 ? 7 : null), run: (s) => { s.step++; } },
   },
   view: (s, a) => {
     const count = squareCount(s.echo);

@@ -46,6 +46,11 @@ struct Frame {
         return count
     }
 
+    /// Where the text in some rows ends. It is brighter than what is behind it.
+    func textEnd(rows: Range<Int>) -> Int {
+        (0..<width).last { x in rows.clamped(to: 0..<height).contains { brightness[$0 * width + x] > 150 } } ?? 0
+    }
+
     /// Only this part, so that nothing else on the screen is ever saved.
     func cropped(to area: CGRect) -> Frame {
         let area = area.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
@@ -298,6 +303,8 @@ struct Level: Encodable {
     /// The longest time without a new frame, in ms.
     let longest: Double
     let cpuPercent: Double
+    /// How long squares still moved after the key press that stops them, in ms.
+    let late: Double
 }
 
 struct Moving: Encodable {
@@ -321,6 +328,10 @@ let UNUSABLE_FPS = 10.0
 let START_MOVING = 700.0
 let MOVING = 2_000.0
 let REST_BETWEEN = 3_000.0
+/// An app that can't keep up can show what it got many seconds ago.
+let LONGEST_WAIT = 60_000.0
+/// Without a new frame for this long, the squares have stopped.
+let STOPPED = 1_000.0
 
 @main
 struct Observe {
@@ -384,16 +395,22 @@ struct Observe {
         if arguments[3] == "tab-first" { press(.tab, window.pid) }
         await sleep(300)
 
+        // Doomed opens with what was there when it closed.
+        for _ in 0...LEVELS { press(.delete, window.pid) }
+        await sleep(1_000)
+
         // The squares are below the inputs.
         let titleBar = Int(NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height)
         let area = (titleBar + 170)..<(titleBar + 640)
         let columns = 24..<Int(window.bounds.width) - 24
-        var levels: [Level] = []
-        for index in 0..<LEVELS {
-            press(.seven, window.pid)
-            await sleep(START_MOVING)
+        let heading = titleBar + 8..<(titleBar + 68)
+        func checkUndisturbed() throws {
             _ = try windowInFront()
             if inputByHand() != inputBefore { throw Problem("Someone used the keyboard or the mouse, so the times aren't valid") }
+        }
+        var levels: [Level] = []
+        var headingEnd = 0
+        for index in 0..<LEVELS {
             var shown: [Double] = []
             var previous: Frame?
             let capture = try await Capture(display, area: window.bounds, width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
@@ -402,6 +419,20 @@ struct Observe {
             }
             // The capture needs a moment to get up to speed.
             await sleep(300)
+            if index > 0 { press(.delete, window.pid) }
+            let pressed = now()
+            press(.seven, window.pid)
+            // Until the display shows this level: squares move, and the heading has one more seven. The first starts at 24.
+            var end = 0
+            while !(max(24, headingEnd) + 10..<max(24, headingEnd) + 30).contains(end) {
+                if now() > pressed + LONGEST_WAIT { throw Problem("\(250 << index) squares never showed") }
+                await sleep(50)
+                try checkUndisturbed()
+                end = capture.read { shown.last.map { $0 > pressed } == true ? previous?.textEnd(rows: heading) ?? 0 : 0 }
+            }
+            headingEnd = end
+            await sleep(START_MOVING)
+            try checkUndisturbed()
             let before = Cost(roots)
             let from = now()
             await sleep(MOVING)
@@ -410,21 +441,31 @@ struct Observe {
             await sleep(200)
             let until = from + MOVING
             let times = capture.read { shown }.filter { $0 >= from && $0 < until }
-            capture.read { previous }?.save(to: "\(arguments[4])/squares-\(250 << index).png")
+            let last = capture.read { previous }
+            // Before saving it, because the picture has whatever is in front.
+            try checkUndisturbed()
+            last?.save(to: "\(arguments[4])/squares-\(250 << index).png")
+            // Another letter stops the squares.
+            let stopped = now()
+            press(.a, window.pid)
+            while now() < max(stopped, capture.read { shown.last } ?? 0) + STOPPED {
+                if now() > stopped + LONGEST_WAIT { break }
+                await sleep(50)
+                try checkUndisturbed()
+            }
+            let late = max(0, (capture.read { shown.last } ?? 0) - stopped)
             await capture.stop()
             let edges = [from] + times + [until]
             let level = Level(
                 squares: 250 << index,
                 framesPerSecond: rounded(Double(times.count) / MOVING * 1_000),
                 longest: rounded(zip(edges.dropFirst(), edges).map { $0 - $1 }.max() ?? MOVING),
-                cpuPercent: rounded(after.percent(since: before)))
+                cpuPercent: rounded(after.percent(since: before)),
+                late: rounded(late))
             levels.append(level)
             if level.framesPerSecond < UNUSABLE_FPS { break }
-            // Another letter stops the squares. macOS shows fewer new frames after many seconds of changes, and recovers
-            // when nothing happens.
-            press(.a, window.pid)
+            // macOS shows fewer new frames after many seconds of changes, and recovers when nothing happens.
             await sleep(REST_BETWEEN)
-            press(.delete, window.pid)
         }
         try await close(running, window)
         return Moving(refreshRate: screen.maximumFramesPerSecond, levels: levels)

@@ -24,7 +24,7 @@ The app is dark and has two inputs and a list of 5,000 rows. One input changes t
 
 ## Moving squares
 
-`bun bench:fps` finds how much each framework can move before it drops frames. It types sevens in the first input of the same app, and each seven doubles the number of moving squares, from 250 to 32,000. It counts the new frames that the display shows. Each app draws the squares with the framework's own way to draw many shapes, and moves them as often as the framework allows. Results are saved in `results/fps/`.
+`bun bench:fps` finds how much each framework can move before it drops frames. It types sevens in the first input of the same app, and each seven doubles the number of moving squares, from 250 to 32,000. It counts the new frames that the display shows. It also measures how long squares still move after the key press that stops them, because an app that can't keep up can show what it got seconds ago. Each app draws the squares with the framework's own way to draw many shapes, and moves them as often as the framework allows. Results are saved in `results/fps/`. macOS's web view, which Tauri and Electrobun use, shows at most 60 frames in each second.
 
 ## Notes
 

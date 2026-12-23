@@ -14,7 +14,7 @@ import { buildObserver, bundle, FRAMEWORKS } from "./build";
 /** What observe.swift prints. */
 interface Moving {
   refreshRate: number;
-  levels: { squares: number; framesPerSecond: number; longest: number; cpuPercent: number }[];
+  levels: { squares: number; framesPerSecond: number; longest: number; cpuPercent: number; late: number }[];
 }
 
 const BUILD = join(import.meta.dir, "build");
@@ -34,6 +34,7 @@ for (const name of names) {
   await framework.build();
 }
 
+const started = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
 const observed: Record<string, Moving> = {};
 for (const name of names) {
   const { name: title, file, tabFirst } = FRAMEWORKS[name]!;
@@ -41,6 +42,8 @@ for (const name of names) {
   const pictures = join(BUILD, "pictures", name);
   await mkdir(pictures, { recursive: true });
   observed[name] = await Bun.$`${observer} ${bundle(file)} fps ${tabFirst ? "tab-first" : "focused"} ${pictures}`.json();
+  // So that a stop later on doesn't lose what is already measured.
+  await Bun.write(join(BUILD, "runs", `fps-${started}-${name}.json`), JSON.stringify(observed[name]));
 }
 
 const counts = [...new Set(names.flatMap((name) => observed[name]!.levels.map(({ squares }) => squares)))];
