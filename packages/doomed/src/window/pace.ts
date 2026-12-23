@@ -32,6 +32,11 @@ export class Pace {
     private readonly now: () => number,
   ) {}
 
+  /** A timer is about to show a picture. */
+  get busy(): boolean {
+    return this.waiting !== undefined;
+  }
+
   /** Shows the newest picture, now or right after the next refresh. */
   request(): void {
     if (this.waiting === undefined) this.showAfter(this.untilFree());
