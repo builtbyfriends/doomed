@@ -14,8 +14,14 @@ export const optionsOf = ({ props }: Element): Option[] =>
   props.options.map((option: string | Option) => (typeof option === "string" ? { value: option, label: option } : option));
 
 /** What someone can use on the screen, in the order in which it is shown. */
-export const controls = (elements: Element[]): Element[] =>
-  elements.flatMap((element) => (CONTROLS.includes(element.type) ? [element] : controls(element.props.children ?? [])));
+export function controls(elements: Element[], found: Element[] = []): Element[] {
+  // One list for all, because `explore` asks after every step, and a long list has thousands of elements.
+  for (const element of elements) {
+    if (CONTROLS.includes(element.type)) found.push(element);
+    else if (element.props.children) controls(element.props.children, found);
+  }
+  return found;
+}
 
 /** The first control or drawing that fits. Unlike `controls`, it stops there and makes no lists. */
 export function findControl(elements: Element[], fits: (element: Element) => boolean): Element | undefined {

@@ -1,5 +1,7 @@
 // Uses the app at random, with late and failed replies, until a check fails. Then it finds the shortest way there.
+import { availableParallelism } from "node:os";
 import type { Entry } from "../../src/ui/engine";
+import type { Element } from "../../src/ui/feature";
 import { controls, optionsOf } from "../../src/ui/screen";
 import { callServer, Simulation } from "../../src/ui/simulation";
 import type { LoadedApp } from "./load";
@@ -11,10 +13,27 @@ type Step =
   | { kind: "reply"; which: number; ok: boolean }
   | { kind: "timer"; name: string };
 
-interface Run {
+export interface Run {
   steps: Step[];
   entries: Entry[];
   problem?: string;
+}
+
+interface Found {
+  run: number;
+  found: Run;
+}
+
+export interface ExploreTask {
+  entry: string;
+  run: number;
+}
+
+export interface ExploreResult {
+  run: number;
+  /** Only if it ended in a problem. */
+  found?: Run;
+  error?: string;
 }
 
 const STEPS = 40;
@@ -22,13 +41,61 @@ const STEP_MS = 700;
 /** Text that often finds mistakes, next to the values that the server has. */
 const TEXTS = ["", "a", "5", "zz"];
 const MAX_VALUES = 200;
+/** Each has the whole app in memory. */
+const MAX_THREADS = 8;
 
-/** Returns the shortest run it could find that ends in a problem. */
-export function explore(loaded: LoadedApp, runs: number): { run: number; found: Run } | undefined {
+/** A run's number says all of its steps, so it's the same run in every thread. */
+export type Explorer = (run: number) => Run;
+
+export function explorerOf(loaded: LoadedApp): Explorer {
   const values = [...TEXTS, ...textsOf(loaded.createServer().data)];
+  return (run) => perform(loaded, randomSteps(randomFrom(run * 7919), values));
+}
+
+/**
+ * Returns the first run that ends in a problem, with the shortest steps it could find. For most apps all runs take a
+ * second or two. With thousands of elements on the screen it's far longer, so after `aloneMs` other threads do the rest.
+ */
+export async function explore(loaded: LoadedApp, runs: number, aloneMs = 1_000): Promise<Found | undefined> {
+  const perform = explorerOf(loaded);
+  const start = performance.now();
   for (let run = 1; run <= runs; run++) {
-    const found = perform(loaded, randomSteps(randomFrom(run * 7919), values));
+    if (loaded.entry && performance.now() - start >= aloneMs) {
+      const first = await exploreInThreads(loaded.entry, run, runs);
+      return first && { run: first.run, found: shorten(loaded, first.found) };
+    }
+    const found = perform(run);
     if (found.problem) return { run, found: shorten(loaded, found) };
+  }
+}
+
+/** Of all runs from `from` to `to`, the first one that ends in a problem, however fast each thread is. */
+async function exploreInThreads(entry: string, from: number, to: number): Promise<Found | undefined> {
+  let next = from;
+  let first: Found | undefined;
+  const threads = Math.min(availableParallelism(), MAX_THREADS, to - from + 1);
+  const workers = Array.from({ length: threads }, () => new Worker(new URL("./explore-worker.ts", import.meta.url).href));
+  const work = (worker: Worker) =>
+    new Promise<void>((resolve, reject) => {
+      const giveNext = () => {
+        // Runs start in order. So once one has a problem, every earlier run is done or on its way.
+        if (first || next > to) return resolve();
+        worker.postMessage({ entry, run: next++ } satisfies ExploreTask);
+      };
+      worker.onmessage = ({ data: { run, found, error } }: MessageEvent<ExploreResult>) => {
+        if (error !== undefined) return reject(new Error(error));
+        if (found && !(first && first.run < run)) first = { run, found };
+        giveNext();
+      };
+      worker.onerror = ({ message }) => reject(new Error(message));
+      worker.addEventListener("close", () => reject(new Error("A thread of explore stopped before its run was done")));
+      giveNext();
+    });
+  try {
+    await Promise.all(workers.map(work));
+    return first;
+  } finally {
+    for (const worker of workers) worker.terminate();
   }
 }
 
@@ -46,6 +113,15 @@ function textsOf(data: any): string[] {
   return [...found];
 }
 
+const usableOf = new WeakMap<Element[], Element[]>();
+
+/** A screen is the same object until something on it changes, so this looks at thousands of elements only once. */
+function usableOn(screen: Element[]): Element[] {
+  let found = usableOf.get(screen);
+  if (!found) usableOf.set(screen, (found = controls(screen).filter(({ props }) => !props.disabled)));
+  return found;
+}
+
 type Next = (simulation: Simulation, index: number) => Step | undefined;
 
 function randomSteps(random: () => number, values: string[]): Next {
@@ -54,7 +130,7 @@ function randomSteps(random: () => number, values: string[]): Next {
     if (index >= STEPS) return undefined;
     const { pending } = simulation.engine;
     const timers = simulation.engine.timers();
-    const usable = controls(simulation.screen()).filter(({ props }) => !props.disabled);
+    const usable = usableOn(simulation.screen());
     const kind = random();
     const reply = (): Step => ({ kind: "reply", which: Math.floor(random() * pending.length), ok: random() > 0.15 });
     if (pending.length > 0 && (kind < 0.4 || usable.length === 0)) return reply();
@@ -109,7 +185,7 @@ function doStep(simulation: Simulation, step: Step): boolean {
     return true;
   }
   const type = step.kind === "submit" ? "Input" : step.type;
-  const element = controls(simulation.screen()).find(({ type: found, props }) => found === type && props.label === step.label && !props.disabled);
+  const element = usableOn(simulation.screen()).find(({ type: found, props }) => found === type && props.label === step.label);
   if (!element) return false;
   if (step.kind === "submit") element.props.onSubmit?.();
   else if (type === "Press") element.props.onPress();

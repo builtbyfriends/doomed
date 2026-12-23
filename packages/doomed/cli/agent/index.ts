@@ -92,19 +92,17 @@ function setAt(root: any, path: string, value: any): void {
   parent[step(parent, last) ?? last] = value;
 }
 
-function runExplore(context: Context): Promise<boolean> | boolean {
-  const { loaded, session, options } = context;
+async function runExplore({ loaded, session, options }: Context): Promise<boolean> {
   const runs = options.runs ?? 300;
-  const result = explore(loaded, runs);
+  const result = await explore(loaded, runs);
   if (!result) {
     console.log(`explore: ${runs} runs, no failed checks or errors`);
     return true;
   }
-  return session.load(result.found.entries).then((log) => {
-    console.log(`explore: ${result.found.problem}\nFound on run ${result.run}. The shortest steps are:\n${describeAll(log)}`);
-    console.log("These steps are now the session. Try: screen --at N, state --at N");
-    return false;
-  });
+  const log = await session.load(result.found.entries);
+  console.log(`explore: ${result.found.problem}\nFound on run ${result.run}. The shortest steps are:\n${describeAll(log)}`);
+  console.log("These steps are now the session. Try: screen --at N, state --at N");
+  return false;
 }
 
 async function runTests({ loaded, args: [only = ""] }: Context): Promise<boolean> {

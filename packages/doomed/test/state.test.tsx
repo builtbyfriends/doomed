@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app, choice, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
 import { explore } from "../cli/agent/explore";
+import { loadEntry } from "../cli/agent/load";
 import { Engine, type Entry } from "../src/ui/engine";
 import { readRecording, startRecording } from "../src/ui/recording";
 import { Simulation, type TestServer } from "../src/ui/simulation";
@@ -209,7 +210,7 @@ test("the next version keeps the state that fits it, and the data and requests",
   expect(engine.state.shop.saved).toBe(true);
 });
 
-test("random use types values that the server has, and finds the shortest way to a failed check", () => {
+test("random use types values that the server has, and finds the shortest way to a failed check", async () => {
   const Codes = feature("codes", {
     state: { typed: text(), found: flag() },
     actions: {
@@ -226,12 +227,25 @@ test("random use types values that the server has, and finds the shortest way to
   });
   const definition = app({ title: "Codes", features: [Codes], view: () => <Codes /> });
   const createServer = () => ({ data: { codes: { SAVE10: 10 } }, handle: () => ({ status: 200, body: null }) });
-  const result = explore({ app: definition, createServer, directory: "" }, 300);
+  const result = await explore({ app: definition, createServer, directory: "" }, 300);
   expect(result?.found.problem).toBe("Check failed: codes: The code isn't found");
   expect(result?.found.steps).toEqual([
     { kind: "use", type: "Input", label: "Code", value: "SAVE10" },
     { kind: "use", type: "Press", label: "Use" },
   ]);
+});
+
+test("random use in other threads finds the same as in one", async () => {
+  const loaded = await loadEntry(join(import.meta.dir, "fixtures", "rare-problem.tsx"));
+  const alone = await explore(loaded, 300, Infinity);
+  expect(alone!.run).toBeGreaterThan(10);
+  expect(await explore(loaded, 300, 0)).toEqual(alone);
+  expect(await explore(loaded, alone!.run - 1, 0)).toBeUndefined();
+});
+
+test("a thread of random use that can't load the app is an error", async () => {
+  const loaded = await loadEntry(join(import.meta.dir, "fixtures", "rare-problem.tsx"));
+  await expect(explore({ ...loaded, entry: join(import.meta.dir, "missing.tsx") }, 300, 0)).rejects.toThrow("missing.tsx");
 });
 
 test("an object that moves to another list isn't shared, and one that stays in its list isn't copied", () => {
