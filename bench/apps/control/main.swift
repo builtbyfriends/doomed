@@ -15,13 +15,13 @@ final class ControlView: NSView {
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
         wantsLayer = true
-        layer!.backgroundColor = NSColor(srgbRed: 0.97, green: 0.97, blue: 0.96, alpha: 1).cgColor
+        layer!.backgroundColor = NSColor(srgbRed: 0x16 / 255, green: 0x16 / 255, blue: 0x15 / 255, alpha: 1).cgColor
         heading.frame = CGRect(x: 24, y: 24, width: 200, height: 49)
         list.frame = CGRect(x: 24, y: 160, width: 600, height: 6_000)
         for index in 0..<136 {
             let stripe = CALayer()
             stripe.frame = CGRect(x: 0, y: CGFloat(index) * 44, width: 600, height: 20)
-            stripe.backgroundColor = NSColor.darkGray.cgColor
+            stripe.backgroundColor = NSColor.lightGray.cgColor
             list.addSublayer(stripe)
         }
         layer!.addSublayer(list)
@@ -34,7 +34,7 @@ final class ControlView: NSView {
     private func paint() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        heading.backgroundColor = (headingOn ? NSColor.systemBlue : NSColor.black).cgColor
+        heading.backgroundColor = (headingOn ? NSColor.systemBlue : NSColor.white).cgColor
         list.opacity = listOn ? 0.3 : 1
         // The stripes repeat, so the list never ends.
         list.frame.origin.y = 160 - offset.truncatingRemainder(dividingBy: 1_056)
@@ -70,6 +70,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
 }
 
 let app = NSApplication.shared
+app.appearance = NSAppearance(named: .darkAqua)
 let delegate = Delegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)

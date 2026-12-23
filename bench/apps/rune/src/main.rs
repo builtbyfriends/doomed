@@ -47,15 +47,15 @@ fn field(edit: &TextEdit, label: &'static str) -> El {
     text_input(edit, FIELD)
         .key(label)
         .label(label)
-        .placeholder(label, rgb(0x6d6d68))
+        .placeholder(label, rgb(0xa0a09a))
         .single_line()
-        .color(rgb(0x1d1d1b))
+        .color(rgb(0xededea))
         .size(220.0, 36.0)
         .px(13.0)
         .radius(7.0)
-        .fill(Color::WHITE)
-        .border(1.0, rgb(0xdcdcd7))
-        .focus_border(rgb(0x2f5fd0))
+        .fill(rgb(0x222220))
+        .border(1.0, rgb(0x3d3d39))
+        .focus_border(rgb(0x3b6bdc))
 }
 
 fn list_row(s: &State, index: usize) -> El {
@@ -71,18 +71,18 @@ fn list_row(s: &State, index: usize) -> El {
         .px(13.0)
         .center_y()
         .radius(7.0)
-        .fill(if picked { rgb(0x2f5fd0) } else { Color::WHITE })
-        .border(1.0, if picked { rgb(0x2f5fd0) } else { rgb(0xdcdcd7) })
+        .fill(if picked { rgb(0x3b6bdc) } else { rgb(0x222220) })
+        .border(1.0, if picked { rgb(0x3b6bdc) } else { rgb(0x3d3d39) })
         .on_press(move |s: &mut State| s.picked = Some(id))
-        .child(text(item.pick.as_str()).font(BODY).color(if picked { Color::WHITE } else { rgb(0x1d1d1b) }));
+        .child(text(item.pick.as_str()).font(BODY).color(if picked { Color::WHITE } else { rgb(0xededea) }));
     row()
         .w_full()
         .h(ROW_HEIGHT)
         .gap(8.0)
         .center_y()
-        .child(text(item.name.as_str()).font(BODY).color(rgb(0x1d1d1b)))
-        .child(text(item.detail.as_str()).font(BODY).color(rgb(0x6d6d68)))
-        .child(text(item.price.as_str()).font(BODY).color(rgb(0x1d1d1b)))
+        .child(text(item.name.as_str()).font(BODY).color(rgb(0xededea)))
+        .child(text(item.detail.as_str()).font(BODY).color(rgb(0xa0a09a)))
+        .child(text(item.price.as_str()).font(BODY).color(rgb(0xededea)))
         .child(button)
 }
 
@@ -105,14 +105,14 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .w_full()
         .padding(24.0)
         .gap(8.0)
-        .child(text(heading).key("heading").font(TextStyle::new(34.0, 600.0)).color(rgb(0x1d1d1b)).h(49.0))
+        .child(text(heading).key("heading").font(TextStyle::new(34.0, 600.0)).color(rgb(0xededea)).h(49.0))
         .child(inputs)
-        .child(text(format!("{} rows", s.shown.len())).font(BODY).color(rgb(0x1d1d1b)).h(22.0))
+        .child(text(format!("{} rows", s.shown.len())).font(BODY).color(rgb(0xededea)).h(22.0))
         .child(rows);
     col()
         .w_full()
         .h_full()
-        .fill(rgb(0xf7f7f5))
+        .fill(rgb(0x161615))
         // The window has no title bar of its own, so the content would be under its buttons.
         .child(col().w_full().h(TITLE_BAR))
         .child(col().key("page").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(page))

@@ -5,5 +5,5 @@ export default defineConfig({
   name: "BenchDoomed",
   version: "1.0.0",
   entry: "src/app.tsx",
-  window: { width: 900, height: 700, background: 0xf7f7f5 },
+  window: { width: 900, height: 700, background: 0x161615 },
 });

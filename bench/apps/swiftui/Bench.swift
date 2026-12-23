@@ -17,10 +17,11 @@ extension Color {
     }
 }
 
-let ink = Color(rgb: 0x1d1d1b)
-let muted = Color(rgb: 0x6d6d68)
-let line = Color(rgb: 0xdcdcd7)
-let accent = Color(rgb: 0x2f5fd0)
+let surface = Color(rgb: 0x222220)
+let ink = Color(rgb: 0xededea)
+let muted = Color(rgb: 0xa0a09a)
+let line = Color(rgb: 0x3d3d39)
+let accent = Color(rgb: 0x3b6bdc)
 
 struct RowView: View {
     let row: Row
@@ -37,7 +38,7 @@ struct RowView: View {
                     .foregroundStyle(picked ? .white : ink)
                     .padding(.horizontal, 13)
                     .frame(height: 36)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(picked ? accent : .white).stroke(picked ? accent : line))
+                    .background(RoundedRectangle(cornerRadius: 7).fill(picked ? accent : surface).stroke(picked ? accent : line))
             }
             .buttonStyle(.plain)
         }
@@ -56,7 +57,7 @@ struct Field: View {
             .autocorrectionDisabled()
             .padding(.horizontal, 13)
             .frame(width: 220, height: 36)
-            .background(RoundedRectangle(cornerRadius: 7).fill(.white).stroke(focused ? accent : line, lineWidth: focused ? 2 : 1))
+            .background(RoundedRectangle(cornerRadius: 7).fill(surface).stroke(focused ? accent : line, lineWidth: focused ? 2 : 1))
     }
 }
 
@@ -90,8 +91,8 @@ struct Bench: View {
         }
         .font(.system(size: 15))
         .foregroundStyle(ink)
-        .background(Color(rgb: 0xf7f7f5))
-        .environment(\.colorScheme, .light)
+        .background(Color(rgb: 0x161615))
+        .preferredColorScheme(.dark)
         .onChange(of: query) { shown = query.isEmpty ? allRows : allRows.filter { $0.name.contains(query) } }
         // Setting it once is ignored when the window isn't ready yet.
         .task {
