@@ -1,5 +1,5 @@
 // The screen as an agent reads it.
-import type { Element } from "./feature";
+import type { Drawing, Element } from "./feature";
 
 const CONTROLS = ["Press", "Input", "Choice"];
 /** A drawing isn't for the keyboard. */
@@ -176,12 +176,25 @@ export function toShortText(elements: Element[], depth = 0): string {
       if (type !== "Stack" && type !== "Surface") return toText([element], depth) || [];
       const inside: Element[] = props.children;
       const isRow = props.direction === "row" && inside.every((child) => child.type !== "Stack" && child.type !== "Surface");
-      const text = isRow ? indent + inside.map((child) => toText([child])).join(" · ") : toShortText(inside, props.label ? depth + 1 : depth);
+      const text = isRow ? indent + inside.map((child) => toText([child])).join(" · ") : toShortText(inside, props.label || element.style ? depth + 1 : depth);
       if (!text.trim()) return [];
-      if (!props.label) return text;
-      return text.includes("\n") ? `${indent}${props.label}:\n${text}` : `${indent}${props.label}: ${text.trim()}`;
+      const name = `${props.label ?? ""}${styleText(element)}`.trim();
+      if (!name) return text;
+      return text.includes("\n") ? `${indent}${name}:\n${text}` : `${indent}${name}: ${text.trim()}`;
     })
     .join("\n");
+}
+
+/** What an agent changed in how this looks. */
+const styleText = ({ style }: Element): string =>
+  style ? ` (style ${Object.entries(style).map(([name, value]) => `${name}=${value}`).join(" ")})` : "";
+
+/** The texts in a drawing. */
+function wordsIn(shapes: Drawing[]): string {
+  const texts = shapes.flatMap((shape) => ("text" in shape ? [JSON.stringify(shape.text)] : []));
+  if (texts.length === 0) return "";
+  const more = texts.length > MAX_LABELS ? ` and ${texts.length - MAX_LABELS} more` : "";
+  return ` and the text ${texts.slice(0, MAX_LABELS).join(", ")}${more}`;
 }
 
 export function toText(elements: Element[], depth = 0): string {
@@ -189,20 +202,20 @@ export function toText(elements: Element[], depth = 0): string {
   return elements
     .map((element) => {
       const { type, props } = element;
-      const disabled = props.disabled ? " (disabled)" : "";
+      const after = (props.disabled ? " (disabled)" : "") + styleText(element);
       switch (type) {
         case "text":
           return indent + props.value;
         case "Text":
-          return `${indent}${props.role === "heading" ? "# " : props.role ? `[${props.role}] ` : ""}${textOf(element)}`;
+          return `${indent}${props.role === "heading" ? "# " : props.role ? `[${props.role}] ` : ""}${textOf(element)}${after}`;
         case "Press":
-          return `${indent}[${props.label}]${props.selected ? " (selected)" : ""}${disabled}`;
+          return `${indent}[${props.label}]${props.selected ? " (selected)" : ""}${after}`;
         case "Input":
-          return `${indent}${props.label}: "${props.value}"${disabled}`;
+          return `${indent}${props.label}: "${props.value}"${after}`;
         case "Choice":
-          return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${disabled}`;
+          return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${after}`;
         case "Canvas":
-          return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${props.shapes.length} shapes${disabled}`;
+          return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${props.shapes.length} shapes${wordsIn(props.shapes)}${after}`;
         default:
           return props.label ? `${indent}${props.label}:\n${toText(props.children, depth + 1)}` : toText(props.children, depth);
       }

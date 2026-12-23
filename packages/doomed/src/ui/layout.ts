@@ -86,11 +86,12 @@ const tint = (name: "accent" | "danger" | "success"): [fill: number, border: num
 /** Characters that are as wide in a text as on their own, and that never start a line. */
 const isSimple = (code: number) => (code >= 0x20 && code < 0x7f) || (code >= 0xa0 && code < 0x300) || (code >= 0x2010 && code < 0x2028);
 
-/** Puts one block below the other. */
-function column(blocks: Block[], gap: number, x = 0, top = 0): { inside: Placed[]; height: number } {
+/** Puts one block below the other. `before` is the last result, because in a long list most blocks stay where they are. */
+function column(blocks: Block[], gap: number, x = 0, top = 0, before: Placed[] = []): { inside: Placed[]; height: number } {
   let y = top;
-  const inside = blocks.map((block) => {
-    const placed = { block, x, y };
+  const inside = blocks.map((block, index) => {
+    const old = before[index];
+    const placed = old?.block === block && old.x === x && old.y === y ? old : { block, x, y };
     y += block.height + gap;
     return placed;
   });
@@ -100,6 +101,8 @@ function column(blocks: Block[], gap: number, x = 0, top = 0): { inside: Placed[
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
+  /** What the last screen was made of. */
+  private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
   private readonly estimates = new WeakMap<Element, Size>();
   /** For each size, the widths of single characters. */
@@ -113,7 +116,18 @@ export class Layout {
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number): Block {
-    const content = column(elements.map((element) => this.place(element, width)), space.sm);
+    const content = column(
+      elements.map((element, index) => {
+        // Faster than looking it up, because most rows of a long list are at the same place as last time.
+        const block = this.placed[index]?.block;
+        return block?.element === element && block.width === width && block.ink === color.text ? block : this.place(element, width);
+      }),
+      space.sm,
+      0,
+      0,
+      this.placed,
+    );
+    this.placed = content.inside;
     return { width, height: content.height, ink: color.text, content };
   }
 

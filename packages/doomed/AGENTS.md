@@ -187,7 +187,7 @@ The commands above work on a copy without a window. With `drive` in front, a com
 | `drive shot window.png` | A picture of the window |
 | `drive` | Does each line of its input as soon as it arrives, so you can write many steps without waiting. It ends with exit code 1 if a step failed |
 
-`drive screen` has the size of each `Canvas`. The points of `draw` start at its top left corner. To add a shape or a text, use an action of the app.
+`drive screen` has the size of each `Canvas` and the texts in it. `state` has its points. The points of `draw` start at its top left corner. To add a shape or a text, use an action of the app.
 
 Give each row a `label`, such as `<Surface label={task.title}>`, so that you can name it. For many changes, use one action that takes a list instead of many steps.
 
