@@ -3,8 +3,9 @@
 import { dlopen, type Pointer } from "bun:ffi";
 import { repaint } from "./changes";
 import { bitmapContext, drawArea, releaseContext, srgb } from "./macos-draw";
+import { Gpu } from "./macos-gpu";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Shape, Size } from ".";
+import type { Area, Line, Shape, Size } from ".";
 
 const { symbols: surfaces } = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", {
   IOSurfaceCreate: { args: ["ptr"], returns: "ptr" },
@@ -36,6 +37,8 @@ const PIXEL_FORMAT = 0x42475241;
 const BYTES_PER_PIXEL = 4;
 /** One that shows, two that macOS may still be reading, and one to draw in. It only makes as many as it needs. */
 const MAX_PICTURES = 4;
+/** With fewer lines, the CPU is about as fast, and the GPU would take memory for nothing. */
+const MANY_LINES = 300;
 
 interface Picture {
   surface: ObjectPointer;
@@ -44,6 +47,8 @@ interface Picture {
   pixels: Pointer;
   bytesPerRow: number;
   rows: number;
+  /** For the GPU, once it drew in this picture. */
+  texture?: ObjectPointer;
   /** What it has now. Nothing in a new one. */
   shapes?: Shape[];
 }
@@ -52,10 +57,13 @@ export class Pictures {
   private all: Picture[] = [];
   private shown: Picture | undefined;
   private size: Size & { scale: number } = { width: 0, height: 0, scale: 0 };
+  /** Nothing until there is a lot to draw, and null if this Mac can't. */
+  private gpu: Gpu | null | undefined;
 
   constructor(
     private readonly layer: ObjectPointer,
     private background: number,
+    private readonly manyLines = MANY_LINES,
   ) {
     // While someone resizes the window, the picture stays where it is instead of stretching.
     withAutoreleasePool(() => setObject(layer, selector("setContentsGravity:"), nsString("topLeft")));
@@ -86,7 +94,7 @@ export class Pictures {
     withAutoreleasePool(() => {
       surfaces.IOSurfaceLock(picture.surface, 0, null);
       if (moved !== 0) move(picture, Math.round(moved * scale));
-      for (const area of areas) drawArea(picture.context, shapes, area, this.background, scale);
+      for (const area of areas) drawArea(picture.context, shapes, area, this.background, scale, (lines, within) => this.drawMany(picture, lines, within));
       surfaces.IOSurfaceUnlock(picture.surface, 0, null);
       picture.shapes = shapes;
       this.shown = picture;
@@ -104,8 +112,24 @@ export class Pictures {
     return true;
   }
 
+  /** Draws lines on the GPU if there are many. */
+  private drawMany(picture: Picture, lines: Line[], area: Area): boolean {
+    if (lines.length < this.manyLines || !lines.every(Gpu.canDraw)) return false;
+    if (this.gpu === undefined) this.gpu = Gpu.start() ?? null;
+    if (!this.gpu) return false;
+    const { scale } = this.size;
+    const size = { width: Math.ceil(this.size.width * scale), height: Math.ceil(this.size.height * scale) };
+    picture.texture ??= this.gpu.textureOf(picture.surface, size.width, size.height);
+    // Only one of the two can use the pixels at a time.
+    surfaces.IOSurfaceUnlock(picture.surface, 0, null);
+    this.gpu.draw(picture.texture, size, lines, area, scale);
+    surfaces.IOSurfaceLock(picture.surface, 0, null);
+    return true;
+  }
+
   /** Gives back the memory that only fast changes need. One picture besides the one that shows is enough for the next change. */
   rest(): void {
+    this.gpu?.rest();
     for (const picture of this.all.filter((picture) => picture !== this.shown).slice(1)) {
       release(picture);
       this.all.splice(this.all.indexOf(picture), 1);
@@ -148,7 +172,8 @@ function move({ pixels, bytesPerRow, rows }: Picture, by: number): void {
   memory.memmove(at(Math.max(0, by)), at(Math.max(0, -by)), (rows - Math.abs(by)) * bytesPerRow);
 }
 
-function release({ surface, context }: Picture): void {
+function release({ surface, context, texture }: Picture): void {
+  if (texture) run(texture, selector("release"));
   releaseContext(context);
   // The display keeps it for as long as it needs it.
   run(surface, selector("release"));
