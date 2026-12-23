@@ -27,6 +27,8 @@ export interface Attention {
   /** The selected part of the focused `Input`. `caret` is the end that moves. */
   anchor: number;
   caret: number;
+  /** How far the text of the focused `Input` is moved left, because it's longer than the input. */
+  offset?: number;
   /** The `Input` that an agent types in. The person can use another one at the same time. */
   typing?: Element;
 }
@@ -546,11 +548,21 @@ export class Layout {
 
   private widthBefore = (element: Element, index: number) => this.metrics.widthBefore(element.props.value, index, this.look.textSize.md, false);
 
-  /** Where the text of an input starts. This keeps the caret in view when the text is longer than the input. */
+  /**
+   * Where the text of an input starts. Text that is longer than the input only moves when the caret would go out of view.
+   * Otherwise it would move away under the mouse of someone who clicks or selects.
+   */
   private textX(element: Element, width: number): number {
     const caret = this.caretIn(element);
     if (caret === undefined) return CONTROL_PADDING_X;
-    return CONTROL_PADDING_X - Math.ceil(Math.max(0, this.widthBefore(element, caret) - (width - 2 * CONTROL_PADDING_X)));
+    const { attention } = this;
+    const room = width - 2 * CONTROL_PADDING_X;
+    const at = this.widthBefore(element, caret);
+    if (attention.typing === element) return CONTROL_PADDING_X - Math.ceil(Math.max(0, at - room));
+    const end = Math.ceil(Math.max(0, this.widthBefore(element, element.props.value.length) - room));
+    const offset = Math.min(attention.offset ?? 0, Math.floor(at), end);
+    attention.offset = Math.max(offset, Math.ceil(at - room), 0);
+    return CONTROL_PADDING_X - attention.offset;
   }
 
   private caretIn(element: Element): number | undefined {

@@ -169,6 +169,62 @@ test("boxes and the lines that letters stand on are on whole pixels", () => {
   }
 });
 
+/** Each letter is 8.25 wide. `to` is how far into the text the mouse goes, in letters. */
+function select(screen: ReturnType<typeof open>, content: string, clicks: number, ...to: number[]) {
+  const { x, y } = screen.line(content)!;
+  const at = (letters: number) => ({ x: x + letters * 8.25, y: y + 5 });
+  screen.surface.handle({ type: "down", ...at(to[0]!), clicks, shift: false });
+  for (const letters of to.slice(1)) screen.surface.handle({ type: "move", ...at(letters) });
+  screen.surface.handle({ type: "up", ...at(to.at(-1)!) });
+  screen.key("c", { command: true });
+  return screen.copied.at(-1);
+}
+
+test("the highlight goes from the start of the first selected letter to the end of the last one", () => {
+  const screen = open();
+  screen.click("Name");
+  screen.type("one two");
+  expect(select(screen, "one two", 1, 1.2, 4.9)).toBe("ne t");
+  const { x, y } = screen.line("one two")!;
+  expect(screen.shapes.find((shape) => shape.width === 4 * 8.25)).toMatchObject({ x: x + 8.25, y, height: 18 });
+  expect(select(screen, "one two", 1, 4.9, 1.2)).toBe("ne t");
+});
+
+test("a double click selects the word under the mouse, and then goes on by words", () => {
+  const screen = open();
+  screen.click("Name");
+  screen.type("one two, three");
+  // Also on the last half of its last letter.
+  for (const letters of [0.1, 1.5, 2.9]) expect(select(screen, "one two, three", 2, letters)).toBe("one");
+  expect(select(screen, "one two, three", 2, 5)).toBe("two");
+  expect(select(screen, "one two, three", 2, 5, 5.4)).toBe("two");
+  expect(select(screen, "one two, three", 2, 5, 10)).toBe("two, three");
+  expect(select(screen, "one two, three", 2, 5, 10, 1)).toBe("one two");
+  expect(select(screen, "one two, three", 3, 5, 5.4)).toBe("one two, three");
+  expect(select(screen, "one two, three", 2, 30)).toBe("three");
+});
+
+test("long text stays where it is under the mouse", () => {
+  const screen = open();
+  const long = "0123456789".repeat(5);
+  screen.click("Name");
+  screen.type(long);
+  const start = () => screen.line(long)!.x;
+  const before = start();
+  expect(select(screen, long, 1, 30, 35)).toBe("01234");
+  expect(start()).toBe(before);
+  screen.key("ArrowLeft");
+  screen.key("ArrowLeft");
+  expect(start()).toBe(before);
+  // It only moves to keep the caret in view.
+  screen.key("Home");
+  expect(start()).toBeGreaterThan(before);
+  // After the end there is no empty room.
+  screen.key("End");
+  screen.key("Backspace");
+  expect(screen.line(long.slice(0, -1))!.x).toBeGreaterThan(before);
+});
+
 test("an emoji is one character", () => {
   const screen = open();
   screen.click("Name");

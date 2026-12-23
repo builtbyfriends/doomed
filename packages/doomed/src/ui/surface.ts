@@ -16,7 +16,7 @@ interface Name {
 
 /** What an update keeps, so that someone can go on typing. */
 export interface SurfaceState {
-  attention: Pick<Attention, "ring" | "anchor" | "caret"> & { focused?: Name };
+  attention: Pick<Attention, "ring" | "anchor" | "caret" | "offset"> & { focused?: Name };
   scroll: number;
   /** Missing in what an earlier version of Doomed gives. */
   styles?: Style[];
@@ -50,6 +50,18 @@ const after = (text: string, index: number) => boundaries(text).find((at) => at 
 const wordBefore = (text: string, index: number) => /\S*\s*$/.exec(text.slice(0, index))!.index;
 const wordAfter = (text: string, index: number) => index + /^\s*\S*/.exec(text.slice(index))![0].length;
 
+interface Range {
+  from: number;
+  to: number;
+}
+
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+/** The word that has the character at a position, or the space or sign that is there. At the end, it's the last one. */
+function wordAt(text: string, index: number): Range {
+  const found = words.segment(text).containing(Math.min(index, text.length - 1));
+  return found ? { from: found.index, to: found.index + found.segment.length } : { from: 0, to: 0 };
+}
+
 /** Where the mouse is in a drawing. A line ends at the edge. */
 const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
   x: Math.max(0, Math.min(width, at.x - x)),
@@ -78,8 +90,8 @@ export class Surface {
   private names: { focused?: Name; pressed?: Name; typing?: Name; drawnIn?: Name };
   private stale = true;
   private drawing = false;
-  /** The mouse is selecting text in the input that has the focus. */
-  private selecting = false;
+  /** The mouse is selecting text in the input that has the focus. After a double click it goes on by whole words, from this one. */
+  private selecting: { by: "character" } | { by: "all" } | { by: "word"; first: Range } | undefined;
   private readonly marks: Marks;
   private lastUsed = -Infinity;
 
@@ -96,8 +108,8 @@ export class Surface {
   }
 
   get state(): SurfaceState {
-    const { ring, anchor, caret } = this.attention;
-    return { attention: { ring, anchor, caret, focused: this.names.focused }, scroll: this.scroll, styles: this.marks.state };
+    const { ring, anchor, caret, offset } = this.attention;
+    return { attention: { ring, anchor, caret, offset, focused: this.names.focused }, scroll: this.scroll, styles: this.marks.state };
   }
 
   get size(): Size {
@@ -287,6 +299,7 @@ export class Surface {
   }
 
   private focus(element: Element | undefined, ring: boolean): void {
+    if (this.attention.focused !== element) this.attention.offset = 0;
     this.attention.focused = element;
     this.names.focused = element && this.nameOf(element);
     this.attention.ring = ring;
@@ -310,7 +323,7 @@ export class Surface {
       return element.props.onStart?.(pointIn(target, event));
     }
     // Before the focus changes, because the text can move when it does.
-    const index = element.type === "Input" ? this.indexAt(target, event.x) : 0;
+    const [index, word] = element.type === "Input" ? [this.indexAt(target, event.x), this.wordUnder(target, event.x)] : [0];
     const wasFocused = this.attention.focused === element;
     this.focus(element, false);
     if (element.type !== "Input") {
@@ -318,8 +331,8 @@ export class Surface {
       return;
     }
     const text: string = element.props.value;
-    this.selecting = true;
-    if (event.clicks === 2) this.select(wordBefore(text, after(text, index)), wordAfter(text, index));
+    this.selecting = event.clicks === 2 ? { by: "word", first: word! } : event.clicks > 2 ? { by: "all" } : { by: "character" };
+    if (event.clicks === 2) this.select(word!.from, word!.to);
     else if (event.clicks > 2) this.select(0, text.length);
     else this.select(event.shift && wasFocused ? this.attention.anchor : index, index);
   }
@@ -333,13 +346,21 @@ export class Surface {
   private dragTo(x: number): void {
     if (!this.selecting || this.focused?.type !== "Input") return;
     const target = this.locate(this.focused);
-    if (target) this.attention.caret = this.indexAt(target, x);
+    if (!target || this.selecting.by === "all") return;
+    if (this.selecting.by === "character") {
+      this.attention.caret = this.indexAt(target, x);
+      return;
+    }
+    const { first } = this.selecting;
+    const word = this.wordUnder(target, x);
+    if (word.from < first.from) this.select(first.to, word.from);
+    else this.select(first.from, Math.max(first.to, word.to));
   }
 
   private up(event: Extract<InputEvent, { type: "up" }>): void {
     const { pressed } = this.attention;
     this.press(undefined);
-    this.selecting = false;
+    this.selecting = undefined;
     this.names.drawnIn = undefined;
     const target = this.targetAt(event);
     // Moving away before letting go is how a person changes their mind.
@@ -361,11 +382,20 @@ export class Surface {
     this.attention.caret = caret;
   }
 
+  private xOf({ element, textX = 0 }: Target, index: number): number {
+    return textX + this.options.metrics.widthBefore(element.props.value, index, this.look.textSize.md, false);
+  }
+
   /** The position in an input's text that is closest to a click. */
-  private indexAt({ element, textX = 0 }: Target, x: number): number {
-    const { value } = element.props;
-    const distance = (index: number) => Math.abs(textX + this.options.metrics.widthBefore(value, index, this.look.textSize.md, false) - x);
-    return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
+  private indexAt(target: Target, x: number): number {
+    const distance = (index: number) => Math.abs(this.xOf(target, index) - x);
+    return boundaries(target.element.props.value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
+  }
+
+  /** The word under the mouse. Not the one at the closest position, because the last half of a word's last letter is closer to what comes after it. */
+  private wordUnder(target: Target, x: number): Range {
+    const { value } = target.element.props;
+    return wordAt(value, boundaries(value).findLast((index) => this.xOf(target, index) <= x) ?? 0);
   }
 
   private key(event: Extract<InputEvent, { type: "key" }>): void {
