@@ -1,5 +1,5 @@
 import { Choice, choice, feature, flag, Input, list, number, optional, Press, record, Stack, Surface, Text, text } from "doomed";
-import { cartChanged, copy, Item, orderOf, Product, Removed, sameItems, startSaving } from "./cart";
+import { cartChanged, copy, Item, Product, Removed, sameItems } from "./cart";
 import { codeAt, Coupons } from "./coupons";
 import { deliveries, deliveryFee } from "./delivery";
 import { Favorites, isFavorite } from "./favorites";
@@ -29,16 +29,7 @@ export const Shop = feature("shop", {
     loaded: flag(),
     /** The cart the server has. Null after a failed save, when that isn't certain. */
     onServer: optional(list(Item)),
-    /** When the cart last changed, if that change still has to be looked at for saving. */
-    changedAt: optional(number()),
-    saving: flag(),
-    saveFailed: flag(),
-    /** The coupon of the order being placed. */
-    orderCoupon: optional(text()),
     delivery: choice(deliveries),
-    placing: flag(),
-    placed: optional(number()),
-    orderError: text(),
     removed: optional(Removed),
     someNotAdded: flag(),
   },
@@ -64,39 +55,29 @@ export const Shop = feature("shop", {
   },
 
   writes: {
-    // One at a time. An order waits for it, so that it can't arrive after the order and bring the cart back.
+    // In one queue, so that a save can't arrive after the order and bring the cart back.
     saveCart: {
+      queue: "cart",
+      wait: SAVE_DELAY,
       input: { items: list(Item) },
       request: ({ items }) => ({ post: "/cart", body: { items } }),
-      done: (s, { input }, { writes }) => {
-        s.saving = false;
-        s.onServer = copy(input.items);
-        if (s.placing) writes.checkout(orderOf(s));
-      },
-      failed: (s, _, { writes }) => {
-        s.saving = false;
-        s.saveFailed = true;
-        s.onServer = null;
-        if (s.placing) writes.checkout(orderOf(s));
-      },
+      done: (s, { input }) => { s.onServer = copy(input.items); },
+      failed: (s) => { s.onServer = null; },
     },
     checkout: {
-      input: { items: list(record({ id: text(), quantity: number() })), coupon: optional(text()), delivery: choice(deliveries) },
+      queue: "cart",
+      input: { items: list(Item), coupon: optional(text()), delivery: choice(deliveries) },
       result: record({ order: number() }),
       request: ({ items, coupon, delivery }) => ({ post: "/checkout", body: coupon ? { items, coupon, delivery } : { items, delivery } }),
-      done: (s, { result }, { uses }) => {
+      done: (s, _, { uses, ignore }) => {
+        ignore("saveCart");
         uses.Orders.refresh("orders");
         uses.Coupons.actions.clear();
-        s.placing = false;
-        s.placed = result.order;
         s.cart = [];
         s.onServer = [];
-        s.changedAt = null;
-        s.saveFailed = false;
         s.removed = null;
         s.someNotAdded = false;
       },
-      failed: (s, { error }) => { s.placing = false; s.orderError = error; },
       refresh: ["products"],
     },
   },
@@ -106,47 +87,47 @@ export const Shop = feature("shop", {
     search: { input: { query: text() }, run: (s, { query }) => { s.query = query; } },
     add: {
       input: { id: text() },
-      run: (s, { id }, { data, now }) => {
-        if (!s.loaded || s.placing) return;
-        const p = data.products.last?.find((p) => p.id === id);
+      run: (s, { id }, c) => {
+        if (!s.loaded || c.data.checkout.running) return;
+        const p = c.data.products.last?.find((p) => p.id === id);
         if (!p) return;
         const line = s.cart.find((l) => l.id === id);
         if ((line?.quantity ?? 0) >= p.stock) return;
         if (line) line.quantity++;
         else s.cart.push({ id, quantity: 1 });
         if (s.removed?.id === id) s.removed = null;
-        cartChanged(s, now);
+        cartChanged(s, c);
       },
     },
     less: {
       input: { id: text() },
-      run: (s, { id }, { now }) => {
+      run: (s, { id }, c) => {
         const line = s.cart.find((l) => l.id === id);
-        if (s.placing || !line) return;
+        if (c.data.checkout.running || !line) return;
         if (line.quantity > 1) line.quantity--;
         else {
-          s.removed = { id, index: s.cart.indexOf(line), at: now };
+          s.removed = { id, index: s.cart.indexOf(line), at: c.now };
           s.cart = s.cart.filter((l) => l.id !== id);
         }
-        cartChanged(s, now);
+        cartChanged(s, c);
       },
     },
     undo: {
-      run: (s, _, { data, now }) => {
+      run: (s, _, c) => {
         const removed = s.removed;
-        const stock = data.products.last?.find((p) => p.id === removed?.id)?.stock ?? 0;
-        if (s.placing || !removed || stock < 1) return;
+        const stock = c.data.products.last?.find((p) => p.id === removed?.id)?.stock ?? 0;
+        if (c.data.checkout.running || !removed || stock < 1) return;
         s.cart.splice(removed.index, 0, { id: removed.id, quantity: 1 });
         s.removed = null;
-        cartChanged(s, now);
+        cartChanged(s, c);
       },
     },
     /** Adds an earlier order's items on top of the cart, as far as the stock goes. */
     orderAgain: {
       input: { items: list(Item) },
-      run: (s, { items }, { data, now }) => {
-        const products = data.products.last;
-        if (!s.loaded || s.placing || !products) return;
+      run: (s, { items }, c) => {
+        const products = c.data.products.last;
+        if (!s.loaded || c.data.checkout.running || !products) return;
         let notAdded = 0;
         for (const { id, quantity } of items) {
           const stock = products.find((p) => p.id === id)?.stock ?? 0;
@@ -157,30 +138,18 @@ export const Shop = feature("shop", {
           if (line) line.quantity += added;
           else s.cart.push({ id, quantity: added });
           if (s.removed?.id === id) s.removed = null;
-          cartChanged(s, now);
+          cartChanged(s, c);
         }
         // Last, because cartChanged clears it.
         s.someNotAdded = notAdded > 0;
       },
     },
-    /** Saves the cart without waiting, if no save or order is under way. */
-    saveNow: {
-      run: (s, _, { writes }) => {
-        if (!s.loaded || s.saving || s.placing) return;
-        startSaving(s);
-        writes.saveCart({ items: copy(s.cart) });
-      },
-    },
-    chooseDelivery: { input: { delivery: text() }, run: (s, { delivery }) => { if (!s.placing) s.delivery = delivery as typeof s.delivery; } },
+    saveNow: { run: (s, _, { data, writes }) => { if (s.loaded && !data.checkout.running) writes.saveCart({ items: copy(s.cart) }, { wait: 0 }); } },
+    chooseDelivery: { input: { delivery: text() }, run: (s, { delivery }, { data }) => { if (!data.checkout.running) s.delivery = delivery as typeof s.delivery; } },
     checkOut: {
-      run: (s, _, { writes, now, uses }) => {
-        if (s.placing || s.cart.length === 0) return;
-        s.placing = true;
-        s.placed = null;
-        s.orderError = "";
-        s.orderCoupon = codeAt(uses.Coupons.state, now);
-        // Otherwise saveCart sends the order when it finishes.
-        if (!s.saving) writes.checkout(orderOf(s));
+      run: (s, _, { data, writes, now, uses }) => {
+        if (data.checkout.running || s.cart.length === 0) return;
+        writes.checkout({ items: copy(s.cart), coupon: codeAt(uses.Coupons.state, now), delivery: s.delivery });
       },
     },
     reloadProducts: { run: (_s, _, { refresh }) => refresh("products") },
@@ -201,18 +170,6 @@ export const Shop = feature("shop", {
         if (s.removed && now - s.removed.at >= UNDO_TIME) s.removed = null;
       },
     },
-    // Ticks often and compares times, so that each change starts the wait again.
-    autosave: {
-      every: (s) => (s.changedAt !== null && !s.saving && !s.placing ? 100 : null),
-      run: (s, { now, writes }) => {
-        if (s.changedAt === null || now - s.changedAt < SAVE_DELAY) return;
-        startSaving(s);
-        // Changed and changed back: there's nothing to save.
-        if (s.onServer && sameItems(s.cart, s.onServer)) s.saving = false;
-        if (!s.saving) return;
-        writes.saveCart({ items: copy(s.cart) });
-      },
-    },
   },
 
   checks: {
@@ -220,14 +177,14 @@ export const Shop = feature("shop", {
     // It can have more than the stock, when the stock has dropped since.
     "The cart never has an empty line": (s) => s.cart.every((l) => l.quantity >= 1),
     "The cart is empty until the saved cart has loaded": (s) => s.loaded || s.cart.length === 0,
-    "A changed cart is saved, waiting to be saved, or has an alert": (s) =>
-      !s.loaded || s.saving || s.placing || s.saveFailed || s.changedAt !== null || (s.onServer !== null && sameItems(s.cart, s.onServer)),
+    "A changed cart is saved, waiting to be saved, or has an alert": (s, { saveCart }) =>
+      !s.loaded || saveCart.running || saveCart.error !== null || (s.onServer !== null && sameItems(s.cart, s.onServer)),
     "Each product has at most one cart line": (s) => new Set(s.cart.map((l) => l.id)).size === s.cart.length,
-    "A placed order is in the order history": (s, _data, { Orders: { data } }) =>
-      s.placed === null || data.orders.status !== "ready" || data.orders.refreshing || data.orders.value.some((o) => o.number === s.placed),
+    "A placed order is in the order history": (_s, { checkout: { result } }, { Orders: { data } }) =>
+      result === null || data.orders.status !== "ready" || data.orders.refreshing || data.orders.value.some((o) => o.number === result.order),
   },
 
-  view: (s, a, { products, savedCart }, { Coupons: { state: coupons }, Favorites: favorites }) => {
+  view: (s, a, { products, savedCart, saveCart, checkout }, { Coupons: { state: coupons }, Favorites: favorites }) => {
     const lines = s.cart.flatMap((l) => {
       const p = products.last?.find((p) => p.id === l.id);
       return p ? [{ ...p, quantity: l.quantity }] : [];
@@ -262,7 +219,7 @@ export const Shop = feature("shop", {
                   key={p.id}
                   product={p}
                   favorite={favorite}
-                  canAdd={s.loaded && !s.placing && (s.cart.find((l) => l.id === p.id)?.quantity ?? 0) < p.stock}
+                  canAdd={s.loaded && !checkout.running && (s.cart.find((l) => l.id === p.id)?.quantity ?? 0) < p.stock}
                   onAdd={() => a.add({ id: p.id })}
                   onFavorite={() => favorites.actions.set({ id: p.id, favorite: !favorite })}
                 />
@@ -274,26 +231,26 @@ export const Shop = feature("shop", {
           {savedCart.status === "failed" && !s.loaded && (
             <Problem text={savedCart.error} correction="Load cart again" onPress={() => a.reloadCart()} />
           )}
-          {s.saveFailed && <Problem text="Couldn't save the cart" correction="Save again" disabled={s.placing} onPress={() => a.saveNow()} />}
+          {saveCart.error !== null && <Problem text="Couldn't save the cart" correction="Save again" disabled={checkout.running} onPress={() => a.saveNow()} />}
           {lines.map((l) => (
-            <CartLine key={l.id} line={l} locked={s.placing} onLess={() => a.less({ id: l.id })} onMore={() => a.add({ id: l.id })} />
+            <CartLine key={l.id} line={l} locked={checkout.running} onLess={() => a.less({ id: l.id })} onMore={() => a.add({ id: l.id })} />
           ))}
           {s.someNotAdded && <Text role="alert" color="danger">Some items weren't added</Text>}
           {removed && (
             <Stack direction="row">
               <Text role="status">{`${removed.name} removed`}</Text>
-              <Press label="Undo" disabled={s.placing || removed.stock < 1} onPress={() => a.undo()} />
+              <Press label="Undo" disabled={checkout.running || removed.stock < 1} onPress={() => a.undo()} />
             </Stack>
           )}
           <Coupons />
           {coupons.discount && <Text>{`Discount: -${money(discount)}`}</Text>}
-          <Choice label="Delivery" value={s.delivery} options={[...deliveries]} disabled={s.placing} onChange={(delivery) => a.chooseDelivery({ delivery })} />
+          <Choice label="Delivery" value={s.delivery} options={[...deliveries]} disabled={checkout.running} onChange={(delivery) => a.chooseDelivery({ delivery })} />
           <Text>{`Delivery: ${money(delivery)}`}</Text>
           <Text>{`Total: ${money(subtotal - discount + delivery)}`}</Text>
-          <Press label="Check out" disabled={s.placing || lines.length === 0} onPress={() => a.checkOut()} />
+          <Press label="Check out" disabled={checkout.running || lines.length === 0} onPress={() => a.checkOut()} />
         </Surface>
-        {s.placed !== null && <Text role="status" color="success">{`Order ${s.placed} placed`}</Text>}
-        {s.orderError && <Text role="alert" color="danger">{s.orderError}</Text>}
+        {checkout.result && <Text role="status" color="success">{`Order ${checkout.result.order} placed`}</Text>}
+        {checkout.error !== null && <Text role="alert" color="danger">{checkout.error}</Text>}
       </Stack>
     );
   },
