@@ -49,15 +49,23 @@ export function selector(name: string): ObjectPointer {
   return found;
 }
 
+const msgCache = new Map<string, any>();
+
 /**
  * `objc_msgSend` must be called with the exact signature of the method, so
- * each signature gets its own binding.
+ * each unique signature gets one cached binding.
  *
  * An NSSize or NSPoint is passed as two f64 arguments. Larger structs, such
  * as NSRect, are passed differently on Intel and Apple silicon: avoid them.
  */
 export function message<const F extends FFIFunction>(signature: F) {
-  return dlopen(LIBOBJC, { objc_msgSend: signature }).symbols.objc_msgSend;
+  const key = `${(signature.args ?? []).join(",")}->${signature.returns ?? "void"}`;
+  let fn = msgCache.get(key);
+  if (!fn) {
+    fn = dlopen(LIBOBJC, { objc_msgSend: signature }).symbols.objc_msgSend;
+    msgCache.set(key, fn);
+  }
+  return fn as ReturnType<typeof dlopen<{ objc_msgSend: F }>>["symbols"]["objc_msgSend"];
 }
 
 /** Releases the temporary objects that macOS creates while `body` runs. */
@@ -88,22 +96,22 @@ export function kept<Key extends string | number>(make: (key: Key) => ObjectPoin
 }
 
 export interface Method {
-  returns: "void" | "bool" | "u64";
-  call: () => number | boolean | void;
+  returns: "void" | "bool" | "u64" | "ptr";
+  call: (self?: ObjectPointer) => ObjectPointer | number | boolean | null | void;
 }
 
 // The type codes that Objective-C uses to describe a method.
-const TYPE_CODES = { void: "v", bool: "B", u64: "Q" };
+const TYPE_CODES = { void: "v", bool: "B", u64: "Q", ptr: "@" };
 
 // The runtime calls these for as long as the program runs, so keep them alive.
 const callbacks: JSCallback[] = [];
 
-/** Defines a class whose methods are JavaScript functions. Arguments are not passed on. */
+/** Defines a class whose methods are JavaScript functions. Receives `self` as its first argument. */
 export function defineClass(name: string, superclass: string, methods: Record<string, Method>): ObjectPointer {
   const defined = runtime.objc_allocateClassPair(getClass(superclass), cstring(name), 0);
   if (!defined) throw new Error(`Objective-C class already exists: ${name}`);
   for (const [methodName, { returns, call }] of Object.entries(methods)) {
-    const callback = new JSCallback(call, { args: [], returns });
+    const callback = new JSCallback((self: ObjectPointer) => call(self), { args: ["ptr", "ptr"], returns });
     callbacks.push(callback);
     const encoding = `${TYPE_CODES[returns]}@:${methodName.endsWith(":") ? "@" : ""}`;
     runtime.class_addMethod(defined, selector(methodName), callback.ptr, cstring(encoding));

@@ -1,11 +1,12 @@
 // The commands that an agent uses to run, test and investigate an app without its window.
-import { readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
 import { AppTest, cases } from "../../src/test";
 import { short } from "../../src/ui/engine";
-import { describeAll, outline, stateText, step, valueAt } from "../../src/ui/inspect";
+import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
 import { recordingPath } from "../../src/ui/recording";
-import { toText, type Where } from "../../src/ui/screen";
+import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { unreadable } from "../../src/ui/tokens";
 import type { Project } from "../project";
 import { explore } from "./explore";
@@ -13,9 +14,10 @@ import { loadApp, type LoadedApp } from "./load";
 import { linesOf } from "./path";
 import { brokenRules } from "./rules";
 import { Session } from "./session";
-import { saveScreenshot } from "./screenshot";
+import { saveClip, saveScreenshot } from "./screenshot";
 
 export const AGENT_USAGE = `  outline                        The app's features: state, actions, reads, writes, timers, checks
+  map [--at N]                   Semantic Markdown UI map: screen controls, live state, and actions
   screen [--at N]                The screen as text
   state [path] [--at N]          State and fetched data, such as: state shop.cart
   do feature.action '{"a":1}'    Run an action
@@ -26,6 +28,8 @@ export const AGENT_USAGE = `  outline                        The app's features:
   draw "Label" "M10 10 L90 40"   Draw in a canvas, with the path of an SVG
   wait 5s                        Let time pass. Timers run
   sleep 60s                      Let time pass while the computer is asleep. Each timer then runs once, late
+  assert "text" [--in "Group"]   Verify text is on screen and record the assertion for save-test
+  save-test file.test.ts ["name"] Export the session's semantic steps as a deterministic test file
   log [--last N]                 What happened, what changed, and requests
   rewind N                       Go back to just after step N and continue from there. 0 is the start
   set feature '{"a":1}'          Put values into the state, to look at a situation
@@ -35,7 +39,8 @@ export const AGENT_USAGE = `  outline                        The app's features:
   fail feature.name "message"    Make replies fail
   succeed feature.name           End hold and fail
   open [file]                    Load the recording of the app's last run on this computer, or another recording
-  shot file.png [--theme dark]   A picture of the screen (macOS). Also takes --at N
+  shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
+  clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
   explore [--runs 300]           Use the app at random, and look for failed checks
   test ["part of a name"]        Run the tests in files that end in .test.ts
   check                          Types, rules, tests and explore. Run this after each change
@@ -43,6 +48,9 @@ export const AGENT_USAGE = `  outline                        The app's features:
 
 export interface AgentOptions {
   at?: number;
+  from?: number;
+  to?: number;
+  fps?: number;
   nth?: number;
   in?: string;
   last?: number;
@@ -61,6 +69,13 @@ interface Context {
 const UNITS: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
 
 const where = ({ in: within, nth }: AgentOptions): Where => ({ within, nth });
+
+function whereArg({ in: within, nth }: AgentOptions): string {
+  const parts: string[] = [];
+  if (within !== undefined) parts.push(`in: ${JSON.stringify(within)}`);
+  if (nth !== undefined) parts.push(`nth: ${nth}`);
+  return parts.length > 0 ? `, { ${parts.join(", ")} }` : "";
+}
 
 function duration(text = ""): number {
   const [, amount, unit = "s"] = /^([\d.]+)(ms|s|m|h)?$/.exec(text) ?? [];
@@ -138,6 +153,7 @@ function checkRules({ loaded, project }: Context): boolean {
 /** Each returns false if it found a problem. */
 export const agentCommands: Record<string, (context: Context) => Promise<boolean | void> | boolean | void> = {
   outline: ({ loaded }) => console.log(outline(loaded.app)),
+  map: ({ session, options }) => console.log(toMarkdown(session.replay(options.at))),
   screen: ({ session, options }) => console.log(toText(session.replay(options.at).render(() => {})) || "(empty)"),
   state: showState,
   log: ({ session, options }) => console.log(describeAll(session.replay().log.slice(options.last ? -options.last : 0)) || "Empty"),
@@ -149,32 +165,76 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   },
   press({ session, args, options }) {
     const [label] = required(args, 1, `press "Label"`);
-    return session.run((app) => app.use(label!, "Press", (props) => props.onPress(), where(options)));
+    return session.run((app) => app.use(label!, "Press", (props) => props.onPress(), where(options)), {
+      step: `t.press(${JSON.stringify(label)}${whereArg(options)});`,
+    });
   },
   type({ session, args, options }) {
     const [label, text] = required(args, 2, `type "Label" "text"`);
-    return session.run((app) => app.use(label!, "Input", (props) => props.onChange(text), where(options)));
+    return session.run((app) => app.use(label!, "Input", (props) => props.onChange(text), where(options)), {
+      step: `t.type(${JSON.stringify(label)}, ${JSON.stringify(text)}${whereArg(options)});`,
+    });
   },
   submit({ session, args, options }) {
     const [label] = required(args, 1, `submit "Label"`);
-    return session.run((app) => app.use(label!, "Input", (props) => props.onSubmit?.(), where(options)));
+    return session.run((app) => app.use(label!, "Input", (props) => props.onSubmit?.(), where(options)), {
+      step: `t.submit(${JSON.stringify(label)}${whereArg(options)});`,
+    });
   },
   choose({ session, args, options }) {
     const [label, value] = required(args, 2, `choose "Label" "value"`);
-    return session.run((app) => app.choose(label!, value!, where(options)));
+    return session.run((app) => app.choose(label!, value!, where(options)), {
+      step: `t.choose(${JSON.stringify(label)}, ${JSON.stringify(value)}${whereArg(options)});`,
+    });
   },
   draw({ session, args, options }) {
     const [label, path] = required(args, 2, `draw "Label" "M10 10 L90 40"`);
     const lines = linesOf(path!);
-    return session.run((app) => app.draw(label!, lines, where(options)));
+    const drawSteps = lines.map((pts) => `t.draw(${JSON.stringify(label)}, ${JSON.stringify(pts)}${whereArg(options)});`).join("\n  ");
+    return session.run((app) => app.draw(label!, lines, where(options)), { step: drawSteps });
   },
   wait({ session, args }) {
     const ms = duration(args[0]);
-    return session.run((app) => app.wait(ms));
+    return session.run((app) => app.wait(ms), { step: `t.wait(${ms / 1000});` });
   },
   sleep({ session, args }) {
     const ms = duration(args[0]);
-    return session.run((app) => app.sleep(ms));
+    return session.run((app) => app.sleep(ms), { step: `t.sleep(${ms / 1000});` });
+  },
+  async assert({ session, args, options }) {
+    const [text] = required(args, 1, `assert "text"`);
+    const elements = session.replay().render(() => {});
+    const rendered = options.in ? toText(findGroup(elements, options.in).props.children) : toText(elements);
+    if (!rendered.includes(text!)) {
+      console.log(`Assertion failed: expected ${JSON.stringify(text)}${options.in ? ` in "${options.in}"` : ""} on screen`);
+      return false;
+    }
+    const call = options.in ? `t.sees(${JSON.stringify(text)}, ${JSON.stringify(options.in)});` : `t.sees(${JSON.stringify(text)});`;
+    await session.recordStep(call);
+    console.log(`ok: ${call}`);
+  },
+  async "save-test"({ project, session, args }) {
+    const [file, name = "recorded flow"] = required(args, 1, `save-test flow.test.ts "Adding a mug updates the cart"`);
+    const target = resolve(project.directory, file!);
+    const recorded = session.steps.map((s) => s.code);
+    if (recorded.length === 0) throw new Error("No semantic steps in this session yet. Run press, type, choose, or assert first");
+    const hasAssertion = recorded.some((line) => line.startsWith("t.sees") || line.startsWith("t.equal") || line.startsWith("t.disabled") || line.startsWith("t.enabled"));
+    if (!hasAssertion) {
+      const visible = toText(session.replay().render(() => {}))
+        .split("\n")
+        .map((l) => l.trim().replace(/^#\s*/, ""))
+        .filter((l) => l.length > 0 && !l.startsWith("["));
+      if (visible[0]) recorded.push(`t.sees(${JSON.stringify(visible[0])});`);
+    }
+    const block = `\ntest(${JSON.stringify(name)}, (t) => {\n${recorded.map((line) => `  ${line}`).join("\n")}\n});\n`;
+    await mkdir(dirname(target), { recursive: true });
+    if (existsSync(target)) {
+      const existing = readFileSync(target, "utf8");
+      await Bun.write(target, `${existing.trimEnd()}\n${block}`);
+    } else {
+      await Bun.write(target, `import { test } from "doomed/test";\n${block}`);
+    }
+    console.log(`Saved ${recorded.length} steps to ${file}`);
   },
   set({ session, args }) {
     const [name, value] = required(args, 2, `set feature '{"a":1}'`);
@@ -190,22 +250,31 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
 
   hold({ session, args }) {
     const [name] = required(args, 1, "hold feature.name");
-    return session.run((app) => void app.held.add(name!), { quiet: true });
+    return session.run((app) => void app.held.add(name!), { quiet: true, step: `t.hold(${JSON.stringify(name)});` });
   },
   release({ session, args, options }) {
     const [name] = required(args, 1, "release feature.name");
-    return session.run((app) => app.release(name!, (options.nth ?? 1) - 1));
+    const which = (options.nth ?? 1) - 1;
+    return session.run((app) => app.release(name!, which), {
+      step: which > 0 ? `t.release(${JSON.stringify(name)}, ${which});` : `t.release(${JSON.stringify(name)});`,
+    });
   },
   fail({ session, args }) {
     const [name, message = "Server error"] = required(args, 1, `fail feature.name "message"`);
-    return session.run((app) => void app.failing.set(name!, message), { quiet: true });
+    return session.run((app) => void app.failing.set(name!, message), {
+      quiet: true,
+      step: `t.fail(${JSON.stringify(name)}, ${JSON.stringify(message)});`,
+    });
   },
   succeed({ session, args }) {
     const [name] = required(args, 1, "succeed feature.name");
-    return session.run((app) => {
-      app.held.delete(name!);
-      app.failing.delete(name!);
-    });
+    return session.run(
+      (app) => {
+        app.held.delete(name!);
+        app.failing.delete(name!);
+      },
+      { step: `t.succeed(${JSON.stringify(name)});` },
+    );
   },
 
   rewind: ({ session, args }) => session.rewind(Number(required(args, 1, "rewind N")[0])),
@@ -219,6 +288,15 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   async shot({ project, session, args, options }) {
     const [file] = required(args, 1, "shot file.png");
     await saveScreenshot(session.replay(options.at), project.config, file!, options.theme === "dark");
+  },
+  async clip({ project, session, args, options }) {
+    const [file] = required(args, 1, "clip file.gif");
+    await saveClip(session, project.config, file!, {
+      from: options.from,
+      to: options.to,
+      fps: options.fps,
+      isDark: options.theme === "dark",
+    });
   },
 
   explore: runExplore,

@@ -29,9 +29,12 @@ const SPACE = { xs: 4, sm: 8, md: 16, lg: 24, xl: 36 };
 const TEXT = { sm: 13, md: 15, lg: 20, xl: 34 };
 /** Of controls, and of the boxes around them. */
 const RADIUS = { sm: 8, md: 12 };
+/** Animation durations in milliseconds. */
+const MOTION = { fast: 150, slow: 300 };
 
 export type ColorName = keyof typeof COLORS;
 export type Signal = "accent" | "danger" | "success";
+export type MotionName = keyof typeof MOTION;
 
 /** The names of the values, without the values. */
 export const spaceNames = Object.keys(SPACE);
@@ -45,6 +48,7 @@ export interface Design {
   space?: Partial<typeof SPACE>;
   text?: Partial<typeof TEXT>;
   radius?: Partial<typeof RADIUS>;
+  motion?: Partial<typeof MOTION>;
 }
 
 export const mix = (from: number, to: number, amount: number): number =>
@@ -99,6 +103,7 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
     space,
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
+    motion: { ...MOTION, ...design.motion },
     /** Around the whole screen. */
     page: space.lg,
   };

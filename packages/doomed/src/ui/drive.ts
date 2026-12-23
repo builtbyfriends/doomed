@@ -2,7 +2,7 @@
 import type { Page, Shape, Size } from "../window";
 import type { Engine, Outcome } from "./engine";
 import type { Element } from "./feature";
-import { describeAll, outline, stateText } from "./inspect";
+import { describeAll, outline, stateText, toMarkdown } from "./inspect";
 import { allIn, findGroup, findLabeled, search, toShortText, type Where } from "./screen";
 import type { Surface } from "./surface";
 import { optionValue, pointsOf, usable } from "./use";
@@ -83,6 +83,7 @@ export class Drive {
     outline: () => outline(this.engine.app),
     state: ({ args: [path] }) => stateText(this.engine, path),
     screen: ({ within }) => this.screen(within),
+    map: () => toMarkdown(this.engine, this.elements),
     find: (command) => this.find(command),
     shot: () => {
       this.surface.draw();

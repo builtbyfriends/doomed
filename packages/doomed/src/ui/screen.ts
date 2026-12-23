@@ -217,6 +217,8 @@ export function toText(elements: Element[], depth = 0): string {
       const { type, props } = element;
       const after = (props.disabled ? " (disabled)" : "") + styleText(element);
       switch (type) {
+        case "Divider":
+          return "";
         case "text":
           return indent + props.value;
         case "Text":

@@ -1,5 +1,6 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
 import { macosIsDark } from "./appearance";
+import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos-a11y";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos-wait";
@@ -166,6 +167,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         used();
         current = readSize();
         viewport.resize(current.height);
+        a11yTree.dirty();
         viewport.tell({ type: "resize", ...current });
         if (viewport.drawn) pace.request();
       },
@@ -261,7 +263,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     run(app, selector("finishLaunching"));
 
     const window = create(getClass("NSWindow"));
-    const contentView = create(getClass("NSView"));
+    const contentView = create(doomedViewClass());
     const layer = create(getClass("CALayer"));
     // In this order, the layer is ours and AppKit doesn't draw in it.
     setObject(contentView, selector("setLayer:"), layer);
@@ -289,6 +291,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   });
 
   const pictures = new Pictures(layer, background, undefined, undefined, shm);
+  const a11yTree = new AccessibilityTree(contentView);
+  const detachA11y = attachAccessibility(contentView, () =>
+    a11yTree.children(viewport.a11y(size().height), size().height, (node) => {
+      const cx = node.x + node.width / 2;
+      const cy = node.y + node.height / 2;
+      viewport.tell({ type: "down", x: cx, y: cy, clicks: 1, shift: false });
+      viewport.tell({ type: "up", x: cx, y: cy });
+    }),
+  );
   const scaleOf = () => getNumber(window, selector("backingScaleFactor"));
   viewport.scale = scaleOf();
   const now = () => animation.CACurrentMediaTime() * 1000;
@@ -346,7 +357,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   function moveBy(by: number): boolean {
     if (by === 0) return false;
     lastUse = performance.now();
-    return viewport.scrollBy(by, size().height);
+    const moved = viewport.scrollBy(by, size().height);
+    if (moved) a11yTree.dirty();
+    return moved;
   }
   /** Scrolls once for each refresh. */
   function step(refreshStart?: number): boolean {
@@ -422,6 +435,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       }
       framePending = false;
       viewport.draw(shapes, page, size().height);
+      if (page?.a11y !== undefined) a11yTree.dirty();
       lastUse = performance.now();
       // When driven by CADisplayLink, draw right away once per refresh instead of waiting for a JS timer.
       if (animating && drawnRefresh !== refreshId && !scrolling.moving && now() - refreshes.at < refreshes.every * 0.85) {
@@ -517,6 +531,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         const time = now();
         await Bun.sleep(inUse ? Math.min(animating ? 2 : CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
+      detachA11y();
+      a11yTree.destroy();
     },
   };
 }

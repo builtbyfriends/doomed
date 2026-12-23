@@ -37,6 +37,27 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetFillColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
 });
 
+let imageIOSymbols:
+  | {
+      CGImageDestinationCreateWithData: (data: any, type: any, count: bigint, options: any) => Pointer | null;
+      CGImageDestinationSetProperties: (dest: any, props: any) => void;
+      CGImageDestinationAddImage: (dest: any, image: any, props: any) => void;
+      CGImageDestinationFinalize: (dest: any) => boolean;
+    }
+  | undefined;
+
+function getImageIO() {
+  if (!imageIOSymbols) {
+    imageIOSymbols = dlopen("/System/Library/Frameworks/ImageIO.framework/ImageIO", {
+      CGImageDestinationCreateWithData: { args: ["ptr", "ptr", "u64", "ptr"], returns: "ptr" },
+      CGImageDestinationSetProperties: { args: ["ptr", "ptr"], returns: "void" },
+      CGImageDestinationAddImage: { args: ["ptr", "ptr", "ptr"], returns: "void" },
+      CGImageDestinationFinalize: { args: ["ptr"], returns: "bool" },
+    }).symbols as unknown as NonNullable<typeof imageIOSymbols>;
+  }
+  return imageIOSymbols;
+}
+
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
 const getColor = message({ args: ["ptr", "ptr", "f64", "f64", "f64", "f64"], returns: "ptr" });
@@ -48,6 +69,7 @@ const ALPHA_NONE_SKIP_FIRST = 6;
 const BYTE_ORDER_32_LITTLE = 2 << 12;
 const ROUND = 1;
 const FILL_AND_STROKE = 3;
+const FILE_TYPE_JPEG = 3n;
 const FILE_TYPE_PNG = 4n;
 const SCREENSHOT_SCALE = 2;
 const TWO_PI = Math.PI * 2;
@@ -285,20 +307,72 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
   graphics.CGContextRestoreGState(context);
 }
 
-/** A picture of shapes, without a window. */
-export function shapesToPng(shapes: Shape[], size: Size, background: number): Uint8Array {
+/** Renders shapes headlessly to PNG or JPEG bytes without opening a window. */
+export function shapesToImage(shapes: Shape[], size: Size, background: number, format: "png" | "jpeg" = "png"): Uint8Array {
+  const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
+  const numberFrom = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
   return withAutoreleasePool(() => {
-    const [width, height] = [Math.ceil(size.width * SCREENSHOT_SCALE), Math.ceil(size.height * SCREENSHOT_SCALE)];
+    const [width, height] = [Math.max(1, Math.ceil(size.width * SCREENSHOT_SCALE)), Math.max(1, Math.ceil(size.height * SCREENSHOT_SCALE))];
     const pixels = new Uint8Array(width * height * 4);
     const context = bitmapContext(pixels, width, height, width * 4, SCREENSHOT_SCALE);
     drawArea(context, shapes, { x: 0, y: 0, ...size }, background, SCREENSHOT_SCALE);
     const image = graphics.CGBitmapContextCreateImage(context);
     const bitmap = getObject(get(getClass("NSBitmapImageRep"), selector("alloc")), selector("initWithCGImage:"), image);
-    const png = imageData(bitmap, selector("representationUsingType:properties:"), FILE_TYPE_PNG, get(getClass("NSDictionary"), selector("dictionary")));
-    const bytes = new Uint8Array(toArrayBuffer(get(png, selector("bytes")) as Pointer, 0, Number(getLength(png, selector("length")))).slice(0));
+    const props =
+      format === "jpeg"
+        ? getPair(
+            getClass("NSDictionary"),
+            selector("dictionaryWithObject:forKey:"),
+            numberFrom(getClass("NSNumber"), selector("numberWithDouble:"), 0.9),
+            nsString("NSImageCompressionFactor"),
+          )
+        : get(getClass("NSDictionary"), selector("dictionary"));
+    const encoded = imageData(bitmap, selector("representationUsingType:properties:"), format === "jpeg" ? FILE_TYPE_JPEG : FILE_TYPE_PNG, props);
+    const bytes = new Uint8Array(toArrayBuffer(get(encoded, selector("bytes")) as Pointer, 0, Number(getLength(encoded, selector("length")))).slice(0));
     get(bitmap, selector("autorelease"));
     graphics.CGImageRelease(image);
     releaseContext(context);
     return bytes;
+  });
+}
+
+/** A picture of shapes as PNG bytes, without a window. */
+export function shapesToPng(shapes: Shape[], size: Size, background: number): Uint8Array {
+  return shapesToImage(shapes, size, background, "png");
+}
+
+/** Renders a sequence of frames headlessly into a looping animated GIF using native macOS ImageIO. */
+export function framesToGif(frames: { shapes: Shape[]; background: number }[], size: Size, delaySeconds = 0.15): Uint8Array {
+  if (frames.length === 0) throw new Error("At least one frame is required to create a GIF");
+  const imageIO = getImageIO();
+  const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
+  const numberFrom = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
+  const runObj = message({ args: ["ptr", "ptr"], returns: "void" });
+  return withAutoreleasePool(() => {
+    const [width, height] = [Math.max(1, Math.ceil(size.width * SCREENSHOT_SCALE)), Math.max(1, Math.ceil(size.height * SCREENSHOT_SCALE))];
+    const data = get(getClass("NSMutableData"), selector("data"))!;
+    const dest = imageIO.CGImageDestinationCreateWithData(data, nsString("com.compuserve.gif"), BigInt(frames.length), null);
+    if (!dest) throw new Error("macOS ImageIO could not create a GIF encoder");
+    const dict = (key: string, value: ObjectPointer) =>
+      getPair(getClass("NSDictionary"), selector("dictionaryWithObject:forKey:"), value, nsString(key))!;
+    const gifHeader = dict("{GIF}", dict("LoopCount", numberFrom(getClass("NSNumber"), selector("numberWithDouble:"), 0)!));
+    const frameProps = dict("{GIF}", dict("DelayTime", numberFrom(getClass("NSNumber"), selector("numberWithDouble:"), delaySeconds)!));
+    imageIO.CGImageDestinationSetProperties(dest, gifHeader);
+
+    const pixels = new Uint8Array(width * height * 4);
+    const context = bitmapContext(pixels, width, height, width * 4, SCREENSHOT_SCALE);
+    try {
+      for (const frame of frames) {
+        drawArea(context, frame.shapes, { x: 0, y: 0, ...size }, frame.background, SCREENSHOT_SCALE);
+        const image = graphics.CGBitmapContextCreateImage(context);
+        imageIO.CGImageDestinationAddImage(dest, image, frameProps);
+        graphics.CGImageRelease(image);
+      }
+      if (!imageIO.CGImageDestinationFinalize(dest)) throw new Error("macOS ImageIO failed to finalize GIF");
+    } finally {
+      releaseContext(context);
+      runObj(dest, selector("release"));
+    }
+    return new Uint8Array(toArrayBuffer(get(data, selector("bytes")) as Pointer, 0, Number(getLength(data, selector("length")))).slice(0));
   });
 }

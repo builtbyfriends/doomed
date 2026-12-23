@@ -1,7 +1,8 @@
-// What an agent reads about an app: its parts, its state and what happened. The text is short, because an agent pays for all of it.
+// What an agent reads about an app: its parts, its state, semantic markdown map, and what happened.
 import { requestText, short, type Engine, type Outcome } from "./engine";
-import type { App, Feature } from "./feature";
+import { isPackedBatch, type App, type Drawing, type Element, type Feature } from "./feature";
 import { describe as describeField, describeShape } from "./fields";
+import { optionsOf, textOf } from "./screen";
 
 /** One action can change thousands of values. Then a few are enough to see what it did. */
 const MAX_CHANGES = 12;
@@ -69,6 +70,107 @@ const describe = ({ number, label, changes, ignored, started, error, failedCheck
     ...(error ? [`    ERROR ${error}`] : []),
     ...failedChecks.map((check) => `    CHECK FAILED ${check}`),
   ].join("\n");
+
+/**
+ * Semantic Markdown UI map combining rendered hierarchy, interactive control states,
+ * live feature state, and available actions in one agent-readable document.
+ */
+export function toMarkdown(engine: Engine, elements: Element[] = engine.render(() => {})): string {
+  const sections: string[] = [`# ${engine.app.title}`];
+
+  const uiLines = markdownElements(elements, 0);
+  sections.push(`## Screen\n${uiLines.length > 0 ? uiLines.join("\n") : "_empty_"}`);
+
+  const stateLines: string[] = [];
+  for (const feature of engine.app.features) {
+    const isWrite = (name: string) => name in (feature.definition.writes ?? {});
+    const data = engine.data(feature);
+    const pairs: string[] = [];
+    for (const [k, v] of Object.entries(engine.state[feature.feature] ?? {})) pairs.push(`\`${k}=${short(v, 80)}\``);
+    for (const [k, v] of Object.entries(data)) {
+      if (isWrite(k)) {
+        if (v.running || v.error) pairs.push(`\`${k}=${v.running ? "running" : `error(${short(v.error, 40)})`}\``);
+      } else {
+        pairs.push(`\`${k}=${v.ready ? short(v.value, 80) : v.status}\``);
+      }
+    }
+    if (pairs.length > 0) stateLines.push(`- **${feature.feature}**: ${pairs.join(", ")}`);
+  }
+  if (stateLines.length > 0) sections.push(`## State\n${stateLines.join("\n")}`);
+
+  const actionLines: string[] = [];
+  for (const { feature, definition } of engine.app.features) {
+    for (const [name, action] of Object.entries<any>(definition.actions ?? {})) {
+      const sig = describeShape(action.input);
+      actionLines.push(`- \`${feature}.${name}(${sig})\``);
+    }
+  }
+  if (actionLines.length > 0) sections.push(`## Actions\n${actionLines.join("\n")}`);
+
+  return sections.join("\n\n");
+}
+
+function shapeCountMd(shapes: readonly Drawing[]): number {
+  let total = 0;
+  for (const s of shapes) total += isPackedBatch(s) ? s.count : 1;
+  return total;
+}
+
+function markdownElements(elements: Element[], depth: number): string[] {
+  const indent = "  ".repeat(depth);
+  const out: string[] = [];
+  for (const element of elements) {
+    const { type, props } = element;
+    const flags: string[] = [];
+    if (props.disabled) flags.push("disabled");
+    if (props.selected) flags.push("selected");
+    const suffix = flags.length > 0 ? ` *(${flags.join(", ")})*` : "";
+    switch (type) {
+      case "Divider":
+        break;
+      case "text":
+        if (String(props.value).trim()) out.push(`${indent}- ${props.value}`);
+        break;
+      case "Text": {
+        const text = textOf(element);
+        if (!text.trim()) break;
+        const prefix = props.role === "heading" ? "Heading: " : props.role ? `[${props.role}] ` : "";
+        out.push(`${indent}- ${prefix}${text}${suffix}`);
+        break;
+      }
+      case "Press": {
+        const body = props.children?.length ? textOf(element) : "";
+        const extra = body && body !== props.label ? ` — ${body}` : "";
+        out.push(`${indent}- Button **${props.label}**${extra}${suffix}`);
+        break;
+      }
+      case "Input": {
+        const val = props.value ? `\`${JSON.stringify(props.value)}\`` : "*empty*";
+        out.push(`${indent}- Input **${props.label}**: ${val}${suffix}`);
+        break;
+      }
+      case "Choice": {
+        const opts = optionsOf(element);
+        const current = opts.find((o) => o.value === props.value)?.label ?? props.value;
+        out.push(`${indent}- Choice **${props.label}**: \`${current}\` *(options: ${opts.map((o) => o.label).join(", ")})*${suffix}`);
+        break;
+      }
+      case "Canvas":
+        out.push(`${indent}- Canvas **${props.label}** *(${props.width}×${props.height}, ${shapeCountMd(props.shapes)} shapes)*${suffix}`);
+        break;
+      default: {
+        const children = markdownElements(props.children ?? [], props.label ? depth + 1 : depth);
+        if (props.label) {
+          out.push(`${indent}- **${props.label}**${suffix}`);
+          out.push(...children);
+        } else {
+          out.push(...children);
+        }
+      }
+    }
+  }
+  return out;
+}
 
 /** One line for many ticks of the same timer, unless something came of them. */
 export function describeAll(outcomes: Outcome[]): string {

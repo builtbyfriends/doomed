@@ -9,9 +9,15 @@ import { Simulation, START } from "../../src/ui/simulation";
 import { outputPath, type Project } from "../project";
 import type { LoadedApp } from "./load";
 
+export interface RecordedStep {
+  entryCount: number;
+  code: string;
+}
+
 interface Saved {
   from?: Snapshot;
   entries: Entry[];
+  steps?: RecordedStep[];
   /** What the server had after this many entries. */
   servers: [entries: number, data: any][];
   held: string[];
@@ -51,8 +57,19 @@ export class Session {
     return engine;
   }
 
+  /** Semantic test steps recorded during this session for `doomed save-test`. */
+  get steps(): RecordedStep[] {
+    return this.saved.steps ?? [];
+  }
+
+  /** Appends a semantic step line (e.g. `t.sees("Mug")`) to the recorded test script. */
+  async recordStep(code: string): Promise<void> {
+    this.saved = { ...this.saved, steps: [...(this.saved.steps ?? []), { entryCount: this.count, code }] };
+    await this.save();
+  }
+
   /** Lets something happen, and prints what it did. */
-  async run(body: (simulation: Simulation) => void, { quiet = false } = {}): Promise<void> {
+  async run(body: (simulation: Simulation) => void, { quiet = false, step }: { quiet?: boolean; step?: string } = {}): Promise<void> {
     const server = this.loaded.createServer();
     server.data = structuredClone(this.saved.servers.at(-1)![1]);
     const entries = [...this.saved.entries];
@@ -75,9 +92,12 @@ export class Session {
     simulation.settle();
 
     const before = this.count;
+    const steps = [...(this.saved.steps ?? [])];
+    if (step) steps.push({ entryCount: entries.length, code: step });
     this.saved = {
       ...this.saved,
       entries,
+      steps,
       servers: [...this.saved.servers, [entries.length, server.data]],
       held: [...simulation.held],
       failing: Object.fromEntries(simulation.failing),
@@ -108,6 +128,7 @@ export class Session {
     this.saved = {
       ...this.saved,
       entries,
+      steps: (this.saved.steps ?? []).filter(({ entryCount }) => entryCount <= count),
       // A command can add several entries, and the server is only known after each command.
       servers: servers.length > 0 ? servers : [[0, this.loaded.createServer().data]],
       now: entries.at(-1)?.at ?? START,
@@ -136,6 +157,7 @@ export class Session {
 
 const fresh = ({ createServer }: LoadedApp): Saved => ({
   entries: [],
+  steps: [],
   servers: [[0, createServer().data]],
   held: [],
   failing: {},

@@ -136,11 +136,14 @@ function drawnByDoomed(): never {
   throw new Error("Doomed draws elements. Return them from a view, and don't call them");
 }
 
+declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
+
 export function feature<State extends Shape, Reads = {}, WriteInputs = {}, WriteResults = {}, Inputs = {}, Used = {}, Names extends PropertyKey = never>(
   name: string,
   definition: FeatureDefinition<State, Reads, WriteInputs, WriteResults, Inputs, Used, Names>,
 ): Feature<State, Reads, AllInputs<Inputs, Names>, WriteResults> {
-  return Object.assign(() => drawnByDoomed(), { feature: name, definition: definition as FeatureDefinition<any, any, any, any, any, any, any> });
+  const stripped = typeof __DOOMED_STRIP_CHECKS__ !== "undefined" && __DOOMED_STRIP_CHECKS__ && definition.checks ? { ...definition, checks: undefined } : definition;
+  return Object.assign(() => drawnByDoomed(), { feature: name, definition: stripped as FeatureDefinition<any, any, any, any, any, any, any> });
 }
 
 export interface App {
@@ -220,18 +223,21 @@ class PackedBatch {
     return new Uint8Array(this.buffer.slice(this.byteOffset, this.byteOffset + length));
   }
 
+  /** Direct typed-array views over the packed shape records (for zero-copy rendering in browsers and tests). */
+  view(): { floats: Float32Array; uints: Uint32Array; count: number; stride: number } {
+    return { floats: this.floats, uints: this.uints, count: this.count, stride: this.stride };
+  }
+
   equals(other: PackedBatch): boolean {
     if (this.kind !== other.kind || this.count !== other.count) return false;
     if (this.count === 0) return true;
-    // Fast reject when the first item differs (common during animations), avoiding two Uint8Array allocations.
+    // Fast reject when the first item differs (common during animations).
     if (this.floats[0] !== other.floats[0] || this.floats[1] !== other.floats[1]) return false;
-    const length = this.count * this.stride * 4;
-    return (
-      Buffer.compare(
-        new Uint8Array(this.buffer, this.byteOffset, length),
-        new Uint8Array(other.buffer, other.byteOffset, length),
-      ) === 0
-    );
+    const words = this.count * this.stride;
+    const a = this.uints;
+    const b = other.uints;
+    for (let i = 0; i < words; i++) if (a[i] !== b[i]) return false;
+    return true;
   }
 
   protected grow(): void {
@@ -345,9 +351,17 @@ export const Text = foundation<
     role?: "heading" | "status" | "alert";
   }
 >("Text");
+export type Align = "start" | "center" | "end";
+
 export const Stack = foundation<
   WithChildren & {
     gap?: Space;
+    /** Cross-axis alignment: horizontal in a column, vertical in a row. */
+    align?: Align;
+    /** Content pinned to the start of the stack (left in a row, top in a column). */
+    start?: Node;
+    /** Content pinned to the end of the stack (right in a row, bottom in a column). */
+    end?: Node;
     /** Names the group for agents and screen readers. */
     label?: string;
   } & (
@@ -363,6 +377,7 @@ export const Stack = foundation<
         }
     )
 >("Stack");
+export const Divider = foundation<{ key?: string | number }>("Divider");
 export const Surface = foundation<WithChildren & { color?: "surface" | "accent" | "danger" | "success"; label?: string }>("Surface");
 export const Press = foundation<
   WithChildren & {

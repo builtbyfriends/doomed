@@ -104,6 +104,29 @@ const noActions = (what: string) => () => {
   throw new Error(`${what} can't run actions`);
 };
 
+function deepEqualFallback(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqualFallback(a[i], b[i])) return false;
+    return true;
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (!deepEqualFallback((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  }
+  return true;
+}
+
+export function deepEquals(a: unknown, b: unknown): boolean {
+  return typeof Bun !== "undefined" ? Bun.deepEquals(a, b) : deepEqualFallback(a, b);
+}
+
 function mustNotWait(result: any, name: string): void {
   if (typeof result?.then === "function") throw new Error(`${name} is async. App code can't wait. Use a read or a write for requests`);
 }
@@ -115,6 +138,7 @@ export class Engine {
   /** Requests that have no reply yet. */
   pending: Pending[] = [];
   private readonly features = new Map<string, Feature>();
+  private readonly checkedFeatures: Feature[] = [];
   /** The replies to reads. A slot is the read's name and the request. */
   private readonly replies = new Map<string, any>();
   private readonly newest = new Map<string, number>();
@@ -150,6 +174,7 @@ export class Engine {
     for (const feature of app.features) {
       if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);
       this.features.set(feature.feature, feature);
+      if (feature.definition.checks && Object.keys(feature.definition.checks).length > 0) this.checkedFeatures.push(feature);
       this.state[feature.feature] = firstValues(feature.definition.state);
     }
     for (const { feature, definition } of app.features) {
@@ -557,7 +582,7 @@ export class Engine {
           const last = this.shown.get(name);
           if (!data.ready || last === data.value) continue;
           this.shown.set(name, data.value);
-          if (!definition.changed || Bun.deepEquals(last, data.value)) continue;
+          if (!definition.changed || deepEquals(last, data.value)) continue;
           run(feature, name, definition.changed, data.value);
           again = true;
         }
@@ -567,16 +592,20 @@ export class Engine {
   }
 
   private failedChecks(): string[] {
-    return [...this.features.values()].flatMap((feature) =>
-      Object.entries<any>(feature.definition.checks ?? {}).flatMap(([name, check]) => {
+    if (this.checkedFeatures.length === 0) return [];
+    const failed: string[] = [];
+    for (const feature of this.checkedFeatures) {
+      for (const [name, check] of Object.entries<any>(feature.definition.checks!)) {
         try {
-          if (check(this.readableState(feature), this.readableData(feature), this.uses(feature, noActions("A check")))) return [];
-          return [`${feature.feature}: ${name}`];
+          if (!check(this.readableState(feature), this.readableData(feature), this.uses(feature, noActions("A check")))) {
+            failed.push(`${feature.feature}: ${name}`);
+          }
         } catch (error) {
-          return [`${feature.feature}: ${name}: ${error instanceof Error ? error.message : error}`];
+          failed.push(`${feature.feature}: ${name}: ${error instanceof Error ? error.message : error}`);
         }
-      }),
-    );
+      }
+    }
+    return failed;
   }
 
   /** The timers that run now, and the writes that wait. Two with the same name but another key are not the same one. */
@@ -673,8 +702,22 @@ function expand(node: Node, components: Components, by: object = components, ele
   const { type, props } = node;
   if (type === "fragment") return expand(props.children, components, by, elements);
   if (type.feature) elements.push({ type, props: {}, by });
-  else if (type.foundation) elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by) }, by });
-  else if (typeof type === "function") {
+  else if (type.foundation) {
+    if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined)) {
+      const { start, end, children, ...rest } = props;
+      const startItems = expand(start, components, by);
+      const bodyItems = expand(children, components, by);
+      const endItems = expand(end, components, by);
+      const combined = [...startItems, ...bodyItems, ...endItems];
+      elements.push({
+        type: type.foundation,
+        props: { ...rest, children: combined, ...(endItems.length > 0 && { endCount: endItems.length }) },
+        by,
+      });
+    } else {
+      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by) }, by });
+    }
+  } else if (typeof type === "function") {
     const shown = components.elements(type, props, (props, before, by) => reuse(before, expand(type(props), components, by)));
     for (const element of shown) elements.push(element);
   } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice, Canvas`);

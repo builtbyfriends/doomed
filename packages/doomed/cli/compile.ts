@@ -8,6 +8,7 @@ import { backgroundOf } from "../src/ui/tokens";
 import { exportPublicKey, readOrCreatePrivateKey } from "./keys";
 import { outputPath, type Project } from "./project";
 import { signExecutable } from "./sign";
+import { stripChecksPlugin } from "./strip-checks";
 
 const SOURCE = join(import.meta.dir, "..", "src");
 
@@ -26,12 +27,19 @@ const UNUSED: Partial<Record<Bun.Build.TrimFeature, RegExp>> = {
   s3: /s3/i,
   redis: /redis/i,
   sql: /sql/i,
+  sqlite: /sqlite/i,
   image: /Image/,
   archive: /Archive/,
   "html-rewriter": /HTMLRewriter/,
   password: /\bpassword\b/,
   "web-crypto": /subtle|CryptoKey/i,
   brotli: /brotli/i,
+  webview: /webview/i,
+  webassembly: /WebAssembly/,
+  udp: /\bdgram\b|udpSocket/i,
+  temporal: /\bTemporal\b/,
+  websocket: /\bWebSocket\b/,
+  "source-maps": /sourceMap/i,
 };
 
 async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
@@ -49,7 +57,7 @@ export async function windowContract(): Promise<string> {
 }
 
 /** Compiles the framework and the app's code into one executable, and returns its path. */
-export async function compile(project: Project, version: number): Promise<string> {
+export async function compile(project: Project, version: number, { stripChecks = true }: { stripChecks?: boolean } = {}): Promise<string> {
   const { config, directory } = project;
   const { background, ...size } = config.window;
   const options: RuntimeOptions = {
@@ -92,6 +100,10 @@ export {};
     tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
     check: true,
     throw: false,
+    define: {
+      __DOOMED_STRIP_CHECKS__: JSON.stringify(stripChecks),
+    },
+    plugins: stripChecks ? [stripChecksPlugin(directory)] : [],
     compile: {
       aot: true,
       outfile,

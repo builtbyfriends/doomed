@@ -95,17 +95,22 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
   - `wait: 1000` sends a write that long after its last call. A new call replaces the one that waits. `writes.name(input, { wait: 0 })` sends it without the wait.
   - A write can't have the name of a read in the same feature.
 - **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Return `"frame"` to run once on each display refresh, or null to stop the timer. Ticks can be late.
-- **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code.
+- **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code. Checks run in `start`, `test`, `explore`, and `check`, and are stripped automatically from production `build`, `dmg`, `publish`, and `web` bundles.
 - **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
 - **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements. It runs again only when its props change, so make each row of a long list a component with a `key`, and give it only what it shows: `<Row key={c.id} contact={c} selected={c.id === s.selected} onSelect={() => a.select({ id: c.id })} />`. A component must show the same for the same props.
 
-## Elements
+## Elements & UI kit
 
-`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`, `divided`, `spread`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+Foundations: `Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `align`: start, center, end; `start`, `end` composable slots; `label`, `divided`, `spread`), `Divider`, `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other foundations or arbitrary CSS styles.
+
+Built-in token-constrained components (composed from foundations, zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, and `FieldRow`.
+
+Deterministic motion helpers: `clamp`, `lerp`, `ease` (`linear`, `in`, `out`, `inOut`), `tween`, and closed-form `spring` (paired with `motion` design tokens `fast` / `slow` and `"frame"` timers).
 
 - **Buttons:** Give the main action of a screen `color="accent"`, and only that one. Give one that destroys something `color="danger"`. A button is as wide as its text. In a list, name the row in the `label` and keep the text short: `<Press label="Add Mug" onPress={…}>Add</Press>`. A `Press` with elements in it, such as `<Press label={c.name} …><Text>{c.name}</Text></Press>`, takes the whole width.
-- **Lists:** Put `<Stack divided>` in a `<Surface>`. It has a line between its children. Make each row a `<Stack direction="row" spread>`: the first child is at the start, and the others are at the end.
-- **Colors and sizes:** `design` in `doomed.config.ts` has the app's own values: `theme` ("system", "light" or "dark"), `color` with a light and a dark value for each name, `space`, `text` and `radius`. You can't add names. `check` finds colors that people can't read.
+- **Lists & alignment:** Put `<Stack divided>` in a `<Surface>` for a line between rows, or `<Divider />` between sections. Make each row a `<Stack direction="row" spread>` or use `start={...}` / `end={...}` slots to pin controls to opposite ends of a row. Use `align="start" | "center" | "end"` for cross-axis alignment.
+- **Colors and sizes:** `design` in `doomed.config.ts` has the app's own values: `theme` ("system", "light" or "dark"), `color` with a light and a dark value for each name, `space`, `text`, `radius`, and `motion` (`fast`, `slow`). You can't add names. `check` finds colors that people can't read.
+- **Accessibility:** Every label and role (`heading`, `status`, `alert`, button, input, choice option, canvas) maps automatically to native macOS VoiceOver (`NSAccessibility`) and browser ARIA attributes on `doomed web`.
 
 A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], stroke, color, fill }`, text, `{ x, y, text, size, color }`, and packed batches for many shapes: `rects(count)` (`batch.add(x, y, width, height, color)`), `circles(count)` (`batch.add(x, y, radius, color)`), and `lines(count)` (`batch.add(x1, y1, x2, y2, stroke, color)`), from the top left of the canvas. `onStart` and `onMove` get the points when someone draws a line in it.
 
@@ -164,8 +169,11 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | Command | |
 | --- | --- |
 | `outline` | The features: state, actions, reads, writes, timers and checks |
+| `map` | Semantic Markdown UI map combining screen, state, and available actions (`--at 12` for a past step) |
 | `screen`, `state shop.cart` | What the app shows and has. `--at 12` is after step 12 |
 | `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"`, `draw "Sketch" "M10 10 L90 40"` | Use the app as a person does. `--in "Mug"` picks the control in that group, and `--nth 2` the second one. Part of a group's label is enough if no other group has it. `draw` takes the path of an SVG |
+| `assert "Mug" --in "Cart"` | Assert visible text (optionally inside a group) and record the check in the session |
+| `save-test cart.test.ts "Add mug"` | Export the recorded semantic session steps and assertions into a deterministic `.test.ts` file |
 | `do shop.add '{"id":"p1"}'` | Run an action |
 | `wait 5s`, `sleep 60s` | Let time pass. After `sleep`, timers run late |
 | `log`, `rewind 12` | Each step with what changed and what was sent. Go back to a step and continue from there |
@@ -173,7 +181,10 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | `data products.Mug.stock 0` | Change what the test server has, as another person or device could |
 | `hold shop.save`, `release shop.save`, `fail shop.save "Down"`, `succeed shop.save` | Make replies wait, arrive or fail |
 | `open` | Load the recording of the app's last run on this computer, and replay it |
-| `shot screen.png` | A picture of the screen. `--theme dark` shows it in the dark theme |
+| `shot screen.jpg` | Render a PNG or JPEG snapshot at any tick (`--at 12 --theme dark`) without launching the app |
+| `clip flow.gif --from 0 --to 8 --fps 6` | Render an animated GIF across recorded ticks (`--theme dark`) |
+| `mcp` | Start a Model Context Protocol (MCP) stdio server exposing map, actions, assertions, test export, inline JPEG/PNG snapshots, and GIF clips |
+| `web` | Bundle the same app for browsers (`--out dist/web --serve --port 3000`) |
 | `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
 
 ### The open app
@@ -182,6 +193,7 @@ The commands above work on a copy without a window. With `drive` in front, a com
 
 | Command | |
 | --- | --- |
+| `drive map` | Semantic Markdown map of the running window |
 | `drive screen` | What the window shows. With `--in "Results"`, all of that group |
 | `drive find "ann"` | What has this text anywhere on the screen |
 | `drive goto "Ann Lee"` | Scroll to it at once, however long the list is, and flash it |

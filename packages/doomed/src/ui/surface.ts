@@ -1,6 +1,6 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { TextMetrics } from "../text";
-import type { Area, InputEvent, Page, Shape, Size } from "../window";
+import type { A11yNode, Area, InputEvent, Page, Shape, Size } from "../window";
 import { getShmWriter } from "../window/shm";
 import type { Element, Point } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
@@ -69,6 +69,30 @@ const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
   y: Math.max(0, Math.min(height, at.y - y)),
 });
 
+function sameA11y(a: A11yNode[], b: A11yNode[] | undefined): boolean {
+  if (!b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.role !== y.role ||
+      x.label !== y.label ||
+      x.value !== y.value ||
+      x.group !== y.group ||
+      x.selected !== y.selected ||
+      x.disabled !== y.disabled ||
+      x.focused !== y.focused ||
+      x.x !== y.x ||
+      x.y !== y.y ||
+      x.width !== y.width ||
+      x.height !== y.height
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export class Surface {
   private readonly attention: Attention;
   private layout: Layout;
@@ -88,6 +112,7 @@ export class Surface {
   /** The elements that `block` is made of. */
   private laidOut: Element[] | undefined;
   private shown: { shapes: Shape[]; page: Page } | undefined;
+  private lastA11y: A11yNode[] | undefined;
   private names: { focused?: Name; pressed?: Name; typing?: Name; drawnIn?: Name };
   private stale = true;
   private drawing = false;
@@ -167,12 +192,16 @@ export class Surface {
     const to = Math.min(height, position + (1 + EXTRA) * this.height);
     const shapes = this.layout.draw(this.block, page, page, from, to);
     shapes.push(...this.marks.shapes((path) => this.areaOf(path), this.look));
+    const a11y = this.layout.a11y(this.block, page, page, from, to);
+    const a11yChanged = !sameA11y(a11y, this.lastA11y);
     this.jump = false;
     // The window has the same content already.
     const known = this.shown?.page;
-    if (!jump && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(shapes, this.shown!.shapes)) return;
-    this.shown = { shapes, page: { height, from, to, position, jump, background } };
-    this.options.draw(shapes, this.shown.page);
+    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(shapes, this.shown!.shapes)) return;
+    if (a11yChanged) this.lastA11y = a11y;
+    const nextPage: Page = a11yChanged ? { height, from, to, position, jump, background, a11y } : { height, from, to, position, jump, background };
+    this.shown = { shapes, page: nextPage };
+    this.options.draw(shapes, nextPage);
   }
 
   /** The app can change or remove what someone was using. */
@@ -286,6 +315,14 @@ export class Surface {
   get visible(): { elements: Element[]; from: number; to: number; height: number } {
     const [from, to] = [this.scroll, Math.min(this.contentHeight, this.scroll + this.height)];
     return { elements: this.layout.visible(this.block!, this.look.page, from, to), from, to, height: this.contentHeight };
+  }
+
+  /** Accessible elements currently visible in the window, in window coordinates. */
+  get a11y(): A11yNode[] {
+    if (!this.block) return [];
+    const from = this.scroll;
+    const to = Math.min(this.contentHeight, this.scroll + this.height);
+    return this.layout.a11y(this.block, this.look.page, this.look.page, from, to).map((node) => ({ ...node, y: node.y - this.scroll }));
   }
 
   /** The shapes in the window, for a picture of it. */

@@ -79,6 +79,7 @@ Doomed enforces this contract. An element can't use a style that isn't in the ap
 | `space` | `xs`, `sm`, `md`, `lg`, `xl` |
 | `text` | `sm`, `md`, `lg`, `xl` |
 | `radius` | `sm`, `md` |
+| `motion` | `fast` (150 ms), `slow` (300 ms) |
 
 Each color has a value for the light theme and a value for the dark theme. The app follows the theme of the computer, or always uses one theme.
 
@@ -124,13 +125,16 @@ reads: {
 },
 ```
 
-- A feature can have checks, which are rules that must always be true.
+- A feature can have checks, which are rules that must always be true. Checks run during development, tests, and exploration, and are stripped automatically from production `build`, `dmg`, `publish`, and `web` bundles.
 
 [AGENTS.md](../packages/doomed/AGENTS.md) describes all parts of a feature.
 
 ### Agent and screen reader access
 
-An agent and a screen reader get the UI as text. Both use the same labels.
+An agent and a screen reader get the UI from the same semantic intent tree and labels:
+
+- **Agents** read a live Markdown map (`doomed map`, `doomed drive map`, or `doomed_map` via `doomed mcp`) showing the screen, state, and available actions, record verified sessions into deterministic tests (`doomed assert` + `doomed save-test`), and capture headless PNG/JPEG snapshots (`doomed shot`) or animated GIF clips (`doomed clip`) at any tick.
+- **Screen readers** read the same labels directly via native macOS VoiceOver (`NSAccessibility` elements created lazily when assistive tech queries the view) and accessible HTML/ARIA attributes in `doomed web` browser bundles.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/views-dark.svg">

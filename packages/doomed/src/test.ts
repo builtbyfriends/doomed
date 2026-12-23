@@ -59,22 +59,22 @@ export class AppTest {
     this.simulation.settle();
   }
 
-  press(label: string): void {
-    this.simulation.use(label, "Press", (props) => props.onPress());
+  press(label: string, where?: { in?: string; nth?: number }): void {
+    this.simulation.use(label, "Press", (props) => props.onPress(), where && { within: where.in, nth: where.nth });
   }
-  type(label: string, text: string): void {
-    this.simulation.use(label, "Input", (props) => props.onChange(text));
+  type(label: string, text: string, where?: { in?: string; nth?: number }): void {
+    this.simulation.use(label, "Input", (props) => props.onChange(text), where && { within: where.in, nth: where.nth });
   }
   /** Draws one line in a `Canvas`. Each x is followed by its y. */
-  draw(label: string, points: number[]): void {
-    this.simulation.draw(label, [points]);
+  draw(label: string, points: number[], where?: { in?: string; nth?: number }): void {
+    this.simulation.draw(label, [points], where && { within: where.in, nth: where.nth });
   }
   /** Presses Enter in an input. */
-  submit(label: string): void {
-    this.simulation.use(label, "Input", (props) => props.onSubmit?.());
+  submit(label: string, where?: { in?: string; nth?: number }): void {
+    this.simulation.use(label, "Input", (props) => props.onSubmit?.(), where && { within: where.in, nth: where.nth });
   }
-  choose(label: string, value: string): void {
-    this.simulation.choose(label, value);
+  choose(label: string, value: string, where?: { in?: string; nth?: number }): void {
+    this.simulation.choose(label, value, where && { within: where.in, nth: where.nth });
   }
 
   /** Lets time pass, and runs timers. */

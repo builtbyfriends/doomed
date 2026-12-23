@@ -76,8 +76,20 @@ export interface BatchShape extends Area {
 
 export type Shape = Box | TextLine | Line | BatchShape;
 
-/** Linux and Windows only draw boxes for now. */
 export const isBox = (shape: Shape): shape is Box => !("text" in shape) && !("points" in shape) && !("batch" in shape);
+
+export type A11yRole = "heading" | "text" | "status" | "alert" | "button" | "input" | "choice" | "option" | "canvas" | "group";
+
+/** One accessible element derived from the semantic UI tree, positioned in page coordinates. */
+export interface A11yNode extends Area {
+  role: A11yRole;
+  label: string;
+  value?: string;
+  group?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  focused?: boolean;
+}
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
 export interface Page {
@@ -91,6 +103,8 @@ export interface Page {
   jump: boolean;
   /** The color behind the shapes. */
   background?: number;
+  /** Accessible elements in `[from, to]`. Omitted when unchanged from the previous frame. */
+  a11y?: A11yNode[];
 }
 
 export type InputEvent =

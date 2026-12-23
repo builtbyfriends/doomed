@@ -7,13 +7,14 @@ import type { Project } from "../project";
 import { linesOf } from "./path";
 
 export const DRIVE_USAGE = `  drive screen                   What the window shows. With --in "Group", all of that group
+  drive map                      Semantic Markdown UI map of the running app
   drive find "text"              What has this text anywhere on the screen, also outside of the window
   drive goto "Name"              Scroll to an element at once, and flash it
   drive flash "Name"             Point out an element
   drive style "Name" color=danger  Change how an element looks: color, size, gap or direction, or none
   drive press|type|submit|choose|draw|do|state|outline   As above, but the person sees it happen
   drive wait 500                 Milliseconds
-  drive shot file.png            A picture of the window (macOS)
+  drive shot file.png|jpg        A picture of the window (macOS)
               --in "Group"  --nth 2  --pace 30 (milliseconds between characters or points, 0 for at once)
   drive                          Without a command: does each line of the input as soon as it arrives`;
 
@@ -105,10 +106,11 @@ export async function drive(project: Project, args: string[], options: DriveOpti
 
 async function savePicture({ shapes, page, size }: NonNullable<DriveReply["picture"]>, file = "screen.png"): Promise<void> {
   if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
-  const { shapesToPng } = await import("../../src/window/macos-draw");
+  const { shapesToImage } = await import("../../src/window/macos-draw");
   const viewport = new Viewport(() => {});
   viewport.draw(shapes, page, size.height);
-  await Bun.write(file, shapesToPng(viewport.shapes(size.height), size, page.background!));
+  const format = /\.jpe?g$/i.test(file) ? "jpeg" : "png";
+  await Bun.write(file, shapesToImage(viewport.shapes(size.height), size, page.background!, format));
   console.log(file);
 }
 

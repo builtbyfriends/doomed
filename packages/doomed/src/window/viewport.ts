@@ -1,9 +1,10 @@
 // The part of the app's content that the window shows. Scrolling only moves this, so it doesn't wait for the app's code.
-import type { InputEvent, Page, Shape } from ".";
+import type { A11yNode, InputEvent, Page, Shape } from ".";
 
 export class Viewport {
   private content: Shape[] | undefined;
   private page: Page | undefined;
+  private accessible: A11yNode[] = [];
   /** Where the person scrolled to. The rows for it can still be on their way. */
   private wanted = 0;
   /** The last position that the app knows. */
@@ -27,6 +28,7 @@ export class Viewport {
     if (page) this.told = page.position;
     this.content = content;
     this.page = page;
+    if (page?.a11y !== undefined) this.accessible = page.a11y;
     this.place(height);
   }
 
@@ -65,6 +67,19 @@ export class Viewport {
       const y = shape.y - position;
       if (y >= height || y + ("text" in shape ? shape.size * 2 : shape.height) <= 0) continue;
       shown.push("clip" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
+    }
+    return shown;
+  }
+
+  /** Accessible elements currently inside the window, translated to window coordinates. */
+  a11y(height: number): A11yNode[] {
+    const { accessible, page, position } = this;
+    if (!page) return accessible;
+    const shown: A11yNode[] = [];
+    for (const node of accessible) {
+      const y = node.y - position;
+      if (y >= height || y + node.height <= 0) continue;
+      shown.push({ ...node, y });
     }
     return shown;
   }

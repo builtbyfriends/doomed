@@ -5,10 +5,13 @@ import type { HttpRequest, Reply } from "./requests";
 import type { AppWindow, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, text, was } from "./ui/fields";
-export { app, Canvas, Choice, Circles, circles, feature, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
-export type { App, Data, Drawing, Element, Feature, Ink, Node, Point, WriteStatus } from "./ui/feature";
+export { app, Canvas, Choice, Circles, circles, Divider, feature, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
+export { Badge, Banner, Card, EmptyState, FieldRow, Progress, Section, Toggle } from "./ui/kit";
+export { clamp, ease, lerp, spring, tween } from "./ui/motion";
+export type { Align, App, Data, Drawing, Element, Feature, Ink, Node, Point, WriteStatus } from "./ui/feature";
 export type { Field, Infer } from "./ui/fields";
-export type { Color, Design } from "./ui/tokens";
+export type { Easing } from "./ui/motion";
+export type { Color, Design, MotionName } from "./ui/tokens";
 export type { InputEvent, Shape } from "./window";
 
 /** What an entry module without features works with. */

@@ -40,6 +40,8 @@
 - App code is machine code
 - One executable for each app
 - Installs from a disk image
+- Standalone browser web bundle (`doomed web`)
+- Production builds strip invariant `checks` automatically
 - Unused Bun parts left out
 - Source text left out
 - Can't load other code
@@ -119,23 +121,29 @@
 | | |
 | --- | --- |
 | `Text` | Text, headings, statuses and alerts |
-| `Stack` | Rows and columns with gaps |
+| `Stack` | Rows and columns with gaps, `align`, `divided`, `spread`, and `start`/`end` slots |
+| `Divider` | 1px horizontal rule between sections |
 | `Surface` | Box with background and border |
 | `Press` | Button with a label |
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
-| `Canvas` | Lines, shapes and text freely |
+| `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
 
-- Fixed colors, spacing and sizes
+Built-in UI kit: `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).
+
+- Fixed colors, spacing, sizes, and motion tokens
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
 - Unreadable colors fail the check
 - Lists with lines between rows
-- Rows that reach both ends
+- Rows with `spread` or `start`/`end` slots
+- Cross-axis alignment (`start`, `center`, `end`)
 - One button for the main action
 - Elements accept no custom styles
 - Controls must have labels
+- Built-in accessibility (native macOS VoiceOver `NSAccessibility` + web ARIA)
 - Text and rows wrap automatically
 - Disabled, selected and pressed looks
 - Keyboard focus with Tab
@@ -151,9 +159,13 @@
 ## Window
 
 - Real macOS window, no webview
-- Text drawn with system font
-- One picture for each refresh
-- Scrolling moves the finished picture
+- Unified Metal GPU renderer + CoreText glyph atlas (120 FPS through 128k packed shapes)
+- Zero-copy shared memory (`mmap`) for dense canvas batches
+- Native macOS VoiceOver (`NSAccessibility`) tree generated lazily from semantic elements
+- Direct2D/DirectWrite GPU rendering + full Win32 input on Windows (with GDI fallback)
+- Hardware-composited Cairo rendering + full X11 input on Linux (with Xlib fallback)
+- One picture for each refresh (`CADisplayLink` pacing)
+- Scrolling moves the finished picture on the GPU
 - Scrolls while the app's busy
 - Sleeps when nothing happens
 - Each refresh scrolls equally far
@@ -162,7 +174,6 @@
 - Hidden windows for tests
 - Requests sent from window process
 - Frozen app code gets stopped
-- Draws boxes on Linux, Windows
 - Custom drawing without features
 
 ## Agent tools
@@ -178,6 +189,7 @@
 | Command | |
 | --- | --- |
 | `outline` | Lists everything in each feature |
+| `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
 | `log` | Shows steps and their changes |
@@ -187,6 +199,8 @@
 | `submit` | Presses Enter in an input |
 | `draw` | Draws an SVG path |
 | `choose` | Picks an option by value |
+| `assert` | Checks visible text and records it in the session |
+| `save-test` | Exports recorded session steps into a replayable `.test.ts` |
 | `wait` | Lets simulated time pass |
 | `sleep` | Simulates a sleeping computer |
 | `rewind` | Goes back to a step |
@@ -198,7 +212,9 @@
 | `fail` | Makes server replies fail |
 | `succeed` | Ends holds and failures |
 | `open` | Replays the app's last run |
-| `shot` | Saves a screen picture (macOS) |
+| `shot` | Saves a PNG or JPEG snapshot at any tick (macOS) |
+| `clip` | Saves an animated GIF across recorded ticks (macOS) |
+| `mcp` | Runs a zero-dependency MCP stdio server for agents |
 | `explore` | Uses the app at random |
 | `test` | Runs the app's tests |
 | `check` | Types, rules, tests and explore |
@@ -217,19 +233,22 @@
 
 | Command | |
 | --- | --- |
+| `drive map` | Semantic Markdown map of the running window |
 | `drive screen` | Shows what the window shows |
 | `drive find` | Finds text in long lists |
 | `drive goto` | Jumps to any item instantly |
 | `drive flash` | Points out one element |
 | `drive style` | Changes how one element looks |
-| `drive shot` | Pictures the open window (macOS) |
+| `drive shot` | Pictures the open window as PNG or JPEG (macOS) |
 
 ### Tests and checks
 
 - Tests use labels like people
 - Tests run in milliseconds
+- Recorded agent sessions export straight to `.test.ts`
 - Tests simulate slow, failed replies
 - Failed checks fail the test
+- Invariant `checks` strip cleanly out of production builds
 - `explore` finds shortest failing steps
 - `check` finds unreplayable code
 - `check` limits file length
@@ -240,6 +259,8 @@
 | --- | --- |
 | `start` | Builds and opens the app |
 | `build` | Makes the app's executable |
+| `web` | Bundles (and optionally serves) the app for browsers |
 | `dmg` | Makes the macOS disk image |
 | `publish` | Sends changes to installed apps |
 | `server` | Runs the update server |
+| `mcp` | Runs the MCP stdio server for AI agents |

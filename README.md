@@ -4,7 +4,7 @@
 
 [Watch with audio](docs/media/doomed-ink.mp4)
 
-A native desktop app framework written in TypeScript for Bun. Apps compile ahead of time to native machine code (no webview, no Rust, Swift, or C toolchain), ship as a standard `.dmg`, and apply signed live updates in place without restarting.
+A native desktop app framework written in TypeScript for Bun. Apps compile ahead of time to native machine code (no webview, no Rust, Swift, or C toolchain), ship as a standard `.dmg` or standalone web bundle (`doomed web`), and apply signed live updates in place without restarting.
 
 Requires Bun 1.5 or later (`bun upgrade`).
 
@@ -80,14 +80,16 @@ Configure `tsconfig.json` with `"jsx": "react-jsx"` and `"jsxImportSource": "doo
 
 ```sh
 doomed start    # compile and launch the app
-doomed build    # compile a standalone executable into dist/
+doomed build    # compile a standalone executable into dist/ (strips invariant checks)
+doomed web      # bundle the same app for browsers (--out dist/web --serve --port 3000)
 doomed dmg      # package a macOS .dmg installer into dist/
 doomed server   # run the update server
 doomed publish  # build, sign, and publish a binary delta update
+doomed mcp      # run the Model Context Protocol (MCP) stdio server for AI agents
 doomed check    # run type checking, lint rules, tests, and randomized exploration
 ```
 
-Run `doomed` with no arguments to see all headless inspection and driving commands. See [docs/features.md](docs/features.md) for the full feature list.
+Run `doomed` with no arguments to see all headless inspection, Markdown mapping (`doomed map`), session test export (`doomed assert`, `doomed save-test`), snapshot/GIF rendering (`doomed shot`, `doomed clip`), and live driving commands. See [docs/features.md](docs/features.md) for the full feature list.
 
 ## Examples & testing
 
@@ -117,7 +119,7 @@ Testing & benchmarks:
 
 A running Doomed app splits into two processes:
 
-- **Window host**: owns the native OS window, rendering (CoreGraphics + Metal on macOS), input handling, and HTTP requests. Runs unchanged until the app exits.
+- **Window host**: owns the native OS window, rendering (Metal + CoreText on macOS, Direct2D/DirectWrite on Windows, Cairo/X11 on Linux), native VoiceOver accessibility, input handling, and HTTP requests. Runs unchanged until the app exits.
 - **App process**: runs the AOT-compiled application code, state engine, and layout, sending draw lists and zero-copy shared memory batches to the window host.
 
 <picture>

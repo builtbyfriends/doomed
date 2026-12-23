@@ -1,6 +1,6 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
-import type { Area, Box, Shape, Size } from "../window";
+import type { A11yNode, A11yRole, Area, Box, Shape, Size } from "../window";
 import { INKS, isPackedBatch, type Circles, type Drawing, type Element, type Ink, type Lines, type Rects, type Space } from "./feature";
 import { findControl, optionsOf, textOf } from "./screen";
 import { mix, type Look, type Signal } from "./tokens";
@@ -235,6 +235,85 @@ export class Layout {
     return targets;
   }
 
+  /** Accessible nodes derived from the semantic UI tree, clipped to `[top, bottom]`. */
+  a11y(block: Block, x: number, y: number, top: number, bottom: number, nodes: A11yNode[] = [], group?: string): A11yNode[] {
+    if (y >= bottom || y + block.height <= top) return nodes;
+    const { element, width, height } = block;
+    if (element) {
+      const { type, props } = element;
+      switch (type) {
+        case "Divider":
+          return nodes;
+        case "text": {
+          const label = String(props.value ?? "").trim();
+          if (label) nodes.push({ role: "text", label, group, x, y, width, height });
+          return nodes;
+        }
+        case "Text": {
+          const label = textOf(element).trim();
+          if (label) {
+            const role: A11yRole = props.role === "heading" ? "heading" : props.role === "status" ? "status" : props.role === "alert" ? "alert" : "text";
+            nodes.push({ role, label, group, x, y, width, height });
+          }
+          return nodes;
+        }
+        case "Press": {
+          const label = props.label || buttonText(element) || "";
+          const node: A11yNode = { role: "button", label, x, y, width: this.ownWidth(block), height };
+          if (group) node.group = group;
+          if (props.selected) node.selected = true;
+          if (props.disabled) node.disabled = true;
+          if (this.attention.focused === element) node.focused = true;
+          nodes.push(node);
+          return nodes;
+        }
+        case "Input": {
+          const node: A11yNode = { role: "input", label: props.label || props.placeholder || "", value: props.value ?? "", x, y, width, height };
+          if (group) node.group = group;
+          if (props.disabled) node.disabled = true;
+          if (this.attention.focused === element) node.focused = true;
+          nodes.push(node);
+          return nodes;
+        }
+        case "Choice": {
+          const { options = [] } = this.contentOf(block);
+          const own = this.controlHeight();
+          const choiceGroup = props.label || group;
+          const focused = this.attention.focused === element;
+          for (const option of options) {
+            const oy = y + option.y;
+            if (oy >= bottom || oy + own <= top) continue;
+            const selected = option.value === props.value;
+            const node: A11yNode = { role: "option", label: option.label, x: x + option.x, y: oy, width: option.width, height: own };
+            if (choiceGroup) node.group = choiceGroup;
+            if (selected) node.selected = true;
+            if (props.disabled) node.disabled = true;
+            if (focused && selected) node.focused = true;
+            nodes.push(node);
+          }
+          return nodes;
+        }
+        case "Canvas": {
+          const node: A11yNode = { role: "canvas", label: props.label || "Canvas", x, y, width, height };
+          if (group) node.group = group;
+          if (props.disabled) node.disabled = true;
+          nodes.push(node);
+          return nodes;
+        }
+      }
+    }
+    const { inside: blocks, ordered } = this.contentOf(block);
+    if (!blocks) return nodes;
+    const nextGroup = element?.props.label || group;
+    const start = ordered && blocks.length > 32 ? firstVisible(blocks, y, top) : 0;
+    for (let i = start; i < blocks.length; i++) {
+      const placed = blocks[i]!;
+      if (ordered && y + placed.y >= bottom) break;
+      this.a11y(placed.block, x + placed.x, y + placed.y, top, bottom, nodes, nextGroup);
+    }
+    return nodes;
+  }
+
   private control(block: Block, element: Element): Shape[] {
     switch (element.type) {
       case "Press":
@@ -266,6 +345,8 @@ export class Layout {
         return this.wholeWidth(props.value, this.look.textSize.md, false);
       case "Text":
         return this.wholeWidth(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], props.role === "heading");
+      case "Divider":
+        return 0;
       case "Input":
         return INPUT_WIDTH;
       case "Canvas":
@@ -349,6 +430,8 @@ export class Layout {
         const { width, height } = this.oneLine(label, this.look.textSize.md, false);
         return { width: width + 2 * padding.x, height: height + 2 * padding.y };
       }
+      case "Divider":
+        return { width: 0, height: LINE };
       case "Input":
         return { width: INPUT_WIDTH, height: this.controlHeight() };
       case "Canvas":
@@ -385,19 +468,25 @@ export class Layout {
 
   private contents(element: Element, width: number, ink: number): Content {
     const { type, props } = element;
-    const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink, isDivided = false) => {
+    const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink, isDivided = false, align?: "start" | "center" | "end") => {
       const between = gapOf(gap, isDivided);
       let cursor = y;
       const inside = new Array<Placed>(children.length);
+      const customAlign = align === "center" || align === "end";
       for (let index = 0; index < children.length; index++) {
-        const block = this.place(children[index]!, inner, inherited);
+        const child = children[index]!;
+        const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+        const block = this.place(child, childWidth, inherited);
+        const cx = align === "center" ? x + Math.round((inner - block.width) / 2) : align === "end" ? x + (inner - block.width) : x;
         const line = isDivided && index > 0 ? cursor - gap - LINE : undefined;
-        inside[index] = { block, x, y: cursor, line };
+        inside[index] = { block, x: cx, y: cursor, line };
         cursor += block.height + between;
       }
       return { inside, height: Math.max(0, cursor - between - y), ordered: true as const };
     };
     switch (type) {
+      case "Divider":
+        return { height: LINE, shapes: [{ x: 0, y: 0, width, height: LINE, color: this.look.color.border }] };
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
@@ -425,13 +514,23 @@ export class Layout {
       }
       default: {
         const gap = this.look.space[(props.gap ?? "sm") as Space];
-        return props.direction === "row" ? this.row(props.children, width, gap, ink, props.spread) : below(props.children, width, gap, 0, 0, ink, props.divided);
+        return props.direction === "row"
+          ? this.row(props.children, width, gap, ink, props.spread, props.endCount, props.align)
+          : below(props.children, width, gap, 0, 0, ink, props.divided, props.align);
       }
     }
   }
 
   /** Next to each other, and on another line when there is no more room. */
-  private row(children: Element[], width: number, gap: number, ink: number, isSpread = false): { inside: Placed[]; height: number } {
+  private row(
+    children: Element[],
+    width: number,
+    gap: number,
+    ink: number,
+    isSpread = false,
+    endCount = 0,
+    align?: "start" | "center" | "end",
+  ): { inside: Placed[]; height: number } {
     const lines: Placed[][] = [];
     let x = Infinity;
     for (const child of children) {
@@ -443,13 +542,21 @@ export class Layout {
       lines.at(-1)!.push({ block: this.place(child, own, ink), x, y: 0 });
       x += own + gap;
     }
-    if (isSpread && lines.length === 1) {
+    if (lines.length === 1) {
       const free = width - (x - gap);
-      for (const placed of lines[0]!.slice(1)) placed.x += free;
+      if (free > 0) {
+        if (endCount > 0 && endCount < lines[0]!.length) {
+          for (const placed of lines[0]!.slice(lines[0]!.length - endCount)) placed.x += free;
+        } else if (endCount > 0 && endCount === lines[0]!.length) {
+          for (const placed of lines[0]!) placed.x += free;
+        } else if (isSpread) {
+          for (const placed of lines[0]!.slice(1)) placed.x += free;
+        }
+      }
     }
     let y = 0;
     const inside = lines.flatMap((line) => {
-      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block));
+      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block), align);
       const top = y;
       y += height + gap;
       return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
@@ -457,8 +564,16 @@ export class Layout {
     return { inside, height: Math.max(0, y - gap) };
   }
 
-  /** Where things on one line go. Single lines of text stand on the same line, whatever their size, and the rest is in the middle. */
-  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[]): { height: number; tops: number[] } {
+  /** Where things on one line go. Single lines of text stand on the same line, whatever their size, unless `align` overrides it. */
+  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[], align?: "start" | "center" | "end"): { height: number; tops: number[] } {
+    if (align) {
+      let height = 0;
+      for (const s of sizes) if (s.height > height) height = s.height;
+      return {
+        height,
+        tops: sizes.map(({ height: own }) => (align === "start" ? 0 : align === "center" ? Math.round((height - own) / 2) : height - own)),
+      };
+    }
     const baselines = elements.map((element, index) => this.baselineOf(element, sizes[index]!.height));
     let [above, below, height] = [0, 0, 0];
     for (const [index, baseline] of baselines.entries()) {
