@@ -236,7 +236,7 @@ function randomSteps(random: () => number, values: string[]): Next {
     const element = pick(usable);
     const { type } = element;
     const { label, onSubmit } = element.props;
-    if (type === "Press") return { kind: "use", type, label };
+    if (type === "Press" || type === "Link") return { kind: "use", type, label };
     if (type === "Choice") return { kind: "use", type, label, value: pick(optionsOf(element)).value };
     if (onSubmit && random() < 0.3) return { kind: "submit", label };
     return { kind: "use", type, label, value: pick(values) };
@@ -332,7 +332,8 @@ function doStep(simulation: Simulation, step: ExploreStep): boolean {
   if (!element) return false;
   if (step.kind === "submit") element.props.onSubmit?.();
   else if (type === "Press") element.props.onPress();
-  else element.props.onChange(step.value);
+  else if (type === "Link") element.props.onOpen?.(element.props.href);
+  else element.props.onChange?.(step.value);
   return true;
 }
 

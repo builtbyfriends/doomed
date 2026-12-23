@@ -10,7 +10,7 @@
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`)
 
-Built-in token-constrained components (zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Built-in token-constrained components (zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`, plus interactive Layer 3 primitives (`Tabs`, `Select`, `Combobox`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Checkbox`, `Switch`, `Slider`, `NumberInput`, `Calendar`, `DatePicker`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`, `Dialog`, `Drawer`, `Popover`, `Tooltip`, `Toaster`). See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.

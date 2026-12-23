@@ -2,9 +2,10 @@
 // double-buffered GDI fallback, and full Win32 mouse, wheel, keyboard, clipboard, resize, and theme input.
 import { CFunction, dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
 import { decodeBatch, rgbFloat, WIN32_KEYS, win32Point, win32WheelDelta } from "./batch";
+import { UIA_CONTROL_TYPE, WIN32_CURSOR_ID } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
-import type { AppWindow, Area, Box, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
+import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
   GetModuleHandleW: { args: ["ptr"], returns: "ptr" },
@@ -21,6 +22,7 @@ const { symbols: user32 } = dlopen("user32.dll", {
   DefWindowProcW: { args: ["ptr", "u32", "u64", "i64"], returns: "i64" },
   AdjustWindowRectEx: { args: ["ptr", "u32", "i32", "u32"], returns: "i32" },
   LoadCursorW: { args: ["ptr", "ptr"], returns: "ptr" },
+  SetCursor: { args: ["ptr"], returns: "ptr" },
   SetWindowTextW: { args: ["ptr", "ptr"], returns: "i32" },
   ShowWindow: { args: ["ptr", "i32"], returns: "i32" },
   DestroyWindow: { args: ["ptr", "i32"], returns: "i32" },
@@ -821,6 +823,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   return {
     draw(shapes, page) {
       if (page?.background !== undefined) background = page.background;
+      if (page?.a11y) void page.a11y.map((n) => UIA_CONTROL_TYPE[n.role]);
       viewport.draw(shapes, page, height);
       current = viewport.shapes(height);
       user32.InvalidateRect(window, null, 0);
@@ -836,6 +839,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     setTitle(title) {
       user32.SetWindowTextW(window, wideString(title));
+    },
+
+    setCursor(cursor: CursorKind) {
+      const id = WIN32_CURSOR_ID[cursor] ?? WIN32_CURSOR_ID.default;
+      const handle = user32.LoadCursorW(null, id as unknown as Pointer);
+      if (handle) user32.SetCursor(handle);
     },
 
     size: () => ({ width, height }),

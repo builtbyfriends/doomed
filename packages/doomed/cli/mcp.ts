@@ -35,7 +35,7 @@ interface ToolDef {
 const COMPACT_TOOLS: ToolDef[] = [
   {
     name: "doomed_guide",
-    description: "Read Doomed guides (list|sync|ui|testing|evolution|delivery|drive|cli|mcp|all).",
+    description: "Read Doomed guides (list|sync|ui|interactions|testing|evolution|delivery|drive|cli|mcp|all).",
     inputSchema: {
       type: "object",
       properties: { topic: { type: "string" }, json: { type: "boolean" } },
@@ -43,19 +43,19 @@ const COMPACT_TOOLS: ToolDef[] = [
   },
   {
     name: "doomed_inspect",
-    description: "Headless inspect/media (op: map|screen|state|outline|audit|log|sync|shot|clip|motion|motion_gallery; opts: path,at,from,to,fps,last,theme,format,file,deps,dead,motion,strict,includeImage,json).",
+    description: "Headless inspect/media (op: map|screen|state|query|outline|audit|log|sync|shot|clip|motion|motion_gallery; opts: path,text,role,id,at,from,to,fps,last,theme,format,file,deps,dead,motion,strict,includeImage,json).",
     inputSchema: {
       type: "object",
       required: ["op"],
       additionalProperties: true,
       properties: {
-        op: { type: "string", enum: ["map", "screen", "state", "outline", "audit", "log", "sync", "shot", "clip", "motion", "motion_gallery"] },
+        op: { type: "string", enum: ["map", "screen", "state", "query", "outline", "audit", "log", "sync", "shot", "clip", "motion", "motion_gallery"] },
       },
     },
   },
   {
     name: "doomed_act",
-    description: "Drive headless session (op: press|type|submit|choose|draw|do|set|wait|offline|online|push|pull|reject|data|open|rewind|reset|assert|save_test; opts: label,text,value,path,action,input,feature,values,duration,mutator,code,message,step,file,name,in,nth).",
+    description: "Drive headless session (op: press|type|submit|choose|draw|do|interact|navigate|set|wait|offline|online|push|pull|reject|data|open|rewind|reset|assert|save_test; opts: label,text,value,path,action,id,transition,replace,input,feature,values,duration,mutator,code,message,step,file,name,in,nth).",
     inputSchema: {
       type: "object",
       required: ["op"],
@@ -63,7 +63,7 @@ const COMPACT_TOOLS: ToolDef[] = [
       properties: {
         op: {
           type: "string",
-          enum: ["press", "type", "submit", "choose", "draw", "do", "set", "wait", "offline", "online", "push", "pull", "reject", "data", "open", "rewind", "reset", "assert", "save_test"],
+          enum: ["press", "type", "submit", "choose", "draw", "do", "interact", "navigate", "set", "wait", "offline", "online", "push", "pull", "reject", "data", "open", "rewind", "reset", "assert", "save_test"],
         },
       },
     },
@@ -117,6 +117,32 @@ const FULL_TOOLS: ToolDef[] = [
     name: "doomed_state",
     description: "Inspect app state and synced collections, optionally filtered by a dot path (e.g. 'shop.cart' or 'db.issues').",
     inputSchema: { type: "object", properties: { path: { type: "string" }, at: { type: "number" } } },
+  },
+  {
+    name: "doomed_query",
+    description: "Search visible controls, defineInteraction widgets, and options by text, role, or id.",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string" }, role: { type: "string" }, id: { type: "string" }, at: { type: "number" }, json: { type: "boolean" } },
+    },
+  },
+  {
+    name: "doomed_interact",
+    description: "Trigger a named transition on a defineInteraction widget instance (e.g. id='select:plan', transition='toggle').",
+    inputSchema: {
+      type: "object",
+      required: ["id", "transition"],
+      properties: { id: { type: "string" }, transition: { type: "string" }, input: { type: "object" } },
+    },
+  },
+  {
+    name: "doomed_navigate",
+    description: "Navigate a createRouter() screen route (e.g. path='/issues/42?tab=logs').",
+    inputSchema: {
+      type: "object",
+      required: ["path"],
+      properties: { path: { type: "string" }, replace: { type: "boolean" } },
+    },
   },
   {
     name: "doomed_audit",
@@ -644,6 +670,12 @@ async function invokeTool(
           return { cmd: "screen", args: [], options: { at: a.at } };
         case "doomed_state":
           return { cmd: "state", args: a.path ? [a.path] : [], options: { at: a.at } };
+        case "doomed_query":
+          return { cmd: "query", args: a.text ? [a.text] : [], options: { role: a.role, id: a.id, at: a.at, json: a.json } };
+        case "doomed_interact":
+          return { cmd: "interact", args: [a.id, a.transition, JSON.stringify(a.input ?? {})], options: {} };
+        case "doomed_navigate":
+          return { cmd: "navigate", args: [a.path], options: { replace: a.replace } };
         case "doomed_audit":
           return { cmd: "audit", args: [], options: { at: a.at, theme: a.theme, motion: a.motion, strict: a.strict, json: a.json } };
         case "doomed_log":

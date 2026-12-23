@@ -227,6 +227,9 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
     for (let j = i + 1; j < targets.length; j++) {
       const other = targets[j]!;
+      // Interactive wrapper containers (e.g. Tooltip hover Stack / ContextMenu Stack) intentionally enclose their child controls.
+      const isContainer = (el: Element) => el.type === "Stack" || el.type === "Surface" || el.type === "Scroll" || el.type === "Grid";
+      if (isContainer(t.element) || isContainer(other.element)) continue;
       const area = overlapArea(rect, other);
       if (area > overlapTol) {
         const otherRect: Area = { x: other.x, y: other.y, width: other.width, height: other.height };

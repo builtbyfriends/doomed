@@ -1,0 +1,13 @@
+{
+  "name": "playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "doomed start",
+    "dev": "doomed dev",
+    "web": "doomed web --serve",
+    "check": "doomed check",
+    "test": "doomed test"
+  },
+  "dependencies": { "doomed": "workspace:*" }
+}

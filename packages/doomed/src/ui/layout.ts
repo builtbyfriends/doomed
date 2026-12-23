@@ -30,11 +30,12 @@ function applyA11yProps(node: A11yNode, props: any): A11yNode {
 const isInteractiveContainer = (element: Element | undefined): boolean =>
   element !== undefined &&
   (element.type === "Surface" || element.type === "Stack" || element.type === "Scroll" || element.type === "Grid") &&
-  Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange);
+  Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
 
 /** Active scrollable container region recorded in page coordinates during draw. */
 export interface ScrollRegion {
   id: string;
+  element: Element;
   x: number;
   y: number;
   width: number;
@@ -366,7 +367,8 @@ export class Layout {
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
     if (el?.type === "Scroll" && blocks) {
-      const contentHeight = content.scrollContentHeight ?? block.height;
+      const offsetTop = el.props.contentOffset ?? 0;
+      const contentHeight = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
       const maxScroll = Math.max(0, contentHeight - block.height);
       const sid = scrollIdOf(el, group);
       const offsets = this.attention.scrollOffsets;
@@ -383,6 +385,7 @@ export class Layout {
       const scrollClip = outerClip ? intersectArea(outerClip, { x, y, width: block.width, height: block.height }) : { x, y, width: block.width, height: block.height };
       scrollRegions?.push({
         id: sid,
+        element: el,
         x,
         y,
         width: block.width,
@@ -395,7 +398,7 @@ export class Layout {
 
       const innerTop = Math.max(top, y);
       const innerBottom = Math.min(bottom, y + block.height);
-      const shiftedY = y - scrollTop;
+      const shiftedY = y - scrollTop + offsetTop;
       const start = ordered && blocks.length > 32 ? firstVisible(blocks, shiftedY, innerTop) : 0;
       for (let i = start; i < blocks.length; i++) {
         const { block: inner, x: left, y: down } = blocks[i]!;
@@ -609,11 +612,13 @@ export class Layout {
     } else if (element?.type === "Input" || element?.type === "TextArea") {
       targets.push({ element, x, y, width, height, textX: x + this.textX(element, width) });
     } else if (element?.type === "Scroll") {
-      const scrollTop = this.scrollOffsetFor(element, scrollPath, content.scrollContentHeight ?? height, height);
+      const offsetTop = element.props.contentOffset ?? 0;
+      const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
+      const scrollTop = this.scrollOffsetFor(element, scrollPath, vHeight, height);
       const scrollRange = range ? { top: Math.max(range.top, y), bottom: Math.min(range.bottom, y + height) } : undefined;
       if (scrollRange && scrollRange.top >= scrollRange.bottom) return targets;
       const nextPath = element.props?.label ? `${scrollPath}/${element.props.label}` : scrollPath;
-      const shiftedY = y - scrollTop;
+      const shiftedY = y - scrollTop + offsetTop;
       const start = ordered && blocks.length > 32 && scrollRange ? firstVisible(blocks, shiftedY, scrollRange.top) : 0;
       for (let i = start; i < blocks.length; i++) {
         const inside = blocks[i]!;
@@ -734,10 +739,12 @@ export class Layout {
     const nextGroup = element?.props.label || group;
     const nextPath = element?.props?.label ? `${scrollPath}/${element.props.label}` : scrollPath;
     if (element?.type === "Scroll") {
-      const scrollTop = this.scrollOffsetFor(element, scrollPath, content.scrollContentHeight ?? height, height);
+      const offsetTop = element.props.contentOffset ?? 0;
+      const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
+      const scrollTop = this.scrollOffsetFor(element, scrollPath, vHeight, height);
       const innerTop = Math.max(top, y);
       const innerBottom = Math.min(bottom, y + height);
-      const shiftedY = y - scrollTop;
+      const shiftedY = y - scrollTop + offsetTop;
       const start = ordered && blocks.length > 32 ? firstVisible(blocks, shiftedY, innerTop) : 0;
       for (let i = start; i < blocks.length; i++) {
         const placed = blocks[i]!;
@@ -968,7 +975,7 @@ export class Layout {
         return { width: props.width, height: props.height };
       case "Link": {
         const { width } = this.oneLine(textOf(element) || props.label || props.href || "", this.look.textSize.md, false);
-        return { width, height: lineHeight(this.look.textSize.md) };
+        return { width, height: Math.max(24, lineHeight(this.look.textSize.md)) };
       }
       case "TextArea":
         return { width: INPUT_WIDTH, height: this.textareaHeight(element) };
@@ -1109,7 +1116,7 @@ export class Layout {
         return { height: h, shapes: [imgShape] };
       }
       case "Link":
-        return { height: lineHeight(this.look.textSize.md) };
+        return { height: Math.max(24, lineHeight(this.look.textSize.md)) };
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {

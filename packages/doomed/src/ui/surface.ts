@@ -910,6 +910,7 @@ export class Surface {
       const next = Math.max(0, Math.min(r.maxScroll, prev + event.by));
       this.attention.scrollOffsets?.set(r.id, next);
       this.attention.scrollAtBottom?.set(r.id, next >= r.maxScroll - 4);
+      if (next !== prev) r.element.props.onScroll?.(next);
       if (next !== prev || this.contentHeight <= this.height) return true;
     }
     return false;

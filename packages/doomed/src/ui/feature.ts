@@ -610,12 +610,19 @@ export const Scroll = foundation<
   WithChildren &
     InteractiveProps & {
       label?: string;
+      gap?: "none" | Space;
       width?: WidthRole;
       height?: HeightRole;
       maxHeight?: number;
       roving?: RovingOrientation;
       /** Automatically keeps the scroll container pinned to the bottom as new content arrives. */
       stickToBottom?: boolean;
+      /** Optional virtual scrollable content height in px (used by `VirtualList`). */
+      contentHeight?: number;
+      /** Optional vertical offset in px applied to children inside a virtualized scroll area. */
+      contentOffset?: number;
+      /** Fires when the scroll container's vertical offset changes. */
+      onScroll?: (scrollTop: number) => void;
     }
 >("Scroll");
 /** Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). */

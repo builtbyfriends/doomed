@@ -14,6 +14,7 @@ export type RuleId =
   | "no-aot-dynamic"
   | "no-console-log"
   | "layer-pure-component"
+  | "layer-screen-composition"
   | "max-lines";
 
 export interface RuleViolation {
@@ -64,8 +65,12 @@ const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string 
     fixExample: "Remove console.log and inspect live/replay state with `doomed log` or `doomed state <feature>`.",
   },
   "layer-pure-component": {
-    guideTopic: "ui",
-    fixExample: "export function Row(props: { label: string; onPress: () => void }) { return <Press label={props.label} onPress={props.onPress} />; }",
+    guideTopic: "interactions",
+    fixExample: 'export const Picker = defineInteraction("picker", { state: { ...popupFields() }, transitions: { ... }, view: (s, send, p) => ... });',
+  },
+  "layer-screen-composition": {
+    guideTopic: "interactions",
+    fixExample: 'export const HomeScreen = screen("home", { path: "/", view: ({ navigate }) => <Stack><Tasks /></Stack> });',
   },
   "max-lines": {
     guideTopic: "ui",
@@ -201,7 +206,9 @@ export function tokenizeTs(source: string): Token[] {
 export function checkSourceRules(file: string, source: string): RuleViolation[] {
   const lines = source.trimEnd().split("\n");
   const isTest = /\.test\.tsx?$/.test(file);
-  const isComponentLayer = /(^|\/)components\//.test(file.replaceAll("\\", "/"));
+  const normFile = file.replaceAll("\\", "/");
+  const isComponentLayer = /(^|\/)components\//.test(normFile);
+  const isScreenLayer = /(^|\/)screens\//.test(normFile);
   const tokens = tokenizeTs(source);
   const violations: RuleViolation[] = [];
   const seen = new Set<string>();
@@ -294,9 +301,21 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
       report("no-console-log", tok.line, "Remove debug `console." + next2.value + "` from app code; inspect state with `doomed log` or `doomed state`");
     }
 
-    // 9. Layer contract: pure components cannot declare features or sync schemas
+    // 9. Layer contract: components/ allows pure views & defineInteraction, not feature()/defineSync();
+    // screens/ composes features via screen() without declaring defineSync() directly.
     if (isComponentLayer && !isMemberProp && (tok.value === "feature" || tok.value === "defineSync") && next?.value === "(") {
-      report("layer-pure-component", tok.line, "Components under `components/` must be pure views without `feature()` or `defineSync()`");
+      report(
+        "layer-pure-component",
+        tok.line,
+        "Components under `components/` must be pure views or `defineInteraction()` primitives without `feature()` or `defineSync()`",
+      );
+    }
+    if (isScreenLayer && !isMemberProp && tok.value === "defineSync" && next?.value === "(") {
+      report(
+        "layer-screen-composition",
+        tok.line,
+        "Screens under `screens/` compose features via `screen()`; declare `defineSync()` in `sync.ts` or feature modules instead",
+      );
     }
   }
 

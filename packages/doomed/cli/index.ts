@@ -94,6 +94,8 @@ const { positionals, values } = parseArgs({
     force: { type: "boolean" },
     open: { type: "boolean" },
     id: { type: "string" },
+    role: { type: "string" },
+    replace: { type: "boolean" },
     save: { type: "string" },
     resolve: { type: "string" },
     ssh: { type: "boolean" },
@@ -269,6 +271,9 @@ try {
       treeSha: values["tree-sha"],
       testSuiteSha: values["test-suite-sha"],
       runnerId: values["runner-id"],
+      role: values.role,
+      id: values.id,
+      replace: values.replace,
     };
     process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
   }

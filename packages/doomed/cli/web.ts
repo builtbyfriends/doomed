@@ -78,12 +78,25 @@ mountWebApp(appModule, {
   server: ${JSON.stringify(config.server)},
   sync: ${JSON.stringify(config.sync)},
   storageKey: ${JSON.stringify(config.id)},
+  syncUrl: true,
+  ${config.webMcp ? "webMcp: true," : ""}
 });
 `,
   );
 
   const tsconfig = join(directory, "tsconfig.json");
   const plugins: Bun.BunPlugin[] = [webShmStubPlugin];
+  if (!config.webMcp) {
+    plugins.push({
+      name: "doomed-web-no-mcp-stub",
+      setup(build) {
+        build.onLoad({ filter: /[/\\]ui[/\\]agent-bridge\.ts$/ }, () => ({
+          contents: "export const createAgent = () => undefined; export const registerWebMcpTools = () => () => {};\n",
+          loader: "ts",
+        }));
+      },
+    });
+  }
   if (stripChecks) plugins.push(stripChecksPlugin(directory));
 
   const result = await Bun.build({

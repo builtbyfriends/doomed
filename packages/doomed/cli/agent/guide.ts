@@ -45,8 +45,18 @@ export const GUIDE_TOPICS: GuideTopicMeta[] = [
     summary: "Foundations, built-in components, design tokens, spring/tween helpers, VoiceOver/ARIA, Canvas batches",
     file: "docs/guide/ui.md",
     nextActions: [
+      { command: "doomed guide interactions --json", description: "Compose pure behaviors, defineInteraction primitives, and routed screens" },
       { command: "doomed audit --motion --json", description: "Audit layout overlaps, contrast, a11y labels, and motion stability" },
-      { command: "doomed guide drive --json", description: "Inspect and drive a live running window" },
+    ],
+  },
+  {
+    id: "interactions",
+    title: "Behaviors, Primitives, Screens, Router & Agent Bridge",
+    summary: "Layer 2 pure behaviors, defineInteraction/definePrimitive, Layer 3 UI kit, screen()/createRouter(), createAgent & WebMCP",
+    file: "docs/guide/interactions.md",
+    nextActions: [
+      { command: "doomed audit --json", description: "Run WAI-ARIA pattern, focus, overlap, and contrast audits" },
+      { command: "doomed query --json", description: "Search rendered controls, interactions, and options" },
     ],
   },
   {
@@ -142,6 +152,9 @@ export const CLI_COMMAND_SCHEMA: CommandSchemaEntry[] = [
   { name: "choose", category: "agent", summary: "Pick a Choice option", flags: ["--in", "--nth"] },
   { name: "draw", category: "agent", summary: "Draw an SVG path on a Canvas", flags: ["--in", "--nth"] },
   { name: "do", category: "agent", summary: "Invoke a feature action directly", flags: [] },
+  { name: "interact", category: "agent", summary: "Invoke a transition on a defineInteraction widget instance", flags: [] },
+  { name: "navigate", category: "agent", summary: "Navigate a createRouter() route path", flags: ["--replace"] },
+  { name: "query", category: "agent", summary: "Search visible controls, interactions, and options by text, role, or id", flags: ["--role", "--id", "--at", "--json"] },
   { name: "set", category: "agent", summary: "Inject feature state values", flags: [] },
   { name: "wait", category: "agent", summary: "Advance simulated time and fire timers", flags: [] },
   { name: "sleep", category: "agent", summary: "Simulate computer sleep; timers fire once late", flags: [] },

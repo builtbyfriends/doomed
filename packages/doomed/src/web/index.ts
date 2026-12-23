@@ -15,6 +15,7 @@ import { INKS, isPackedBatch, type App, type DragEvent, type Drawing, type Eleme
 import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
 import { computeAnchoredPosition } from "../ui/positioning";
+import type { RouterFeature } from "../ui/router";
 import { optionsOf, textOf } from "../ui/screen";
 import { isSafeUrl } from "../ui/surface";
 import { lookOf, type Design, type Look } from "../ui/tokens";
@@ -128,6 +129,8 @@ interface DomDocument {
 }
 interface DomWindow {
   document: DomDocument;
+  location?: { pathname: string; search: string };
+  history?: { pushState(state: any, title: string, url: string): void; replaceState(state: any, title: string, url: string): void };
   devicePixelRatio?: number;
   innerWidth?: number;
   innerHeight?: number;
@@ -144,7 +147,7 @@ interface DomWindow {
     state(): Snapshot;
     hotSwap(nextDefinition: App<any>, nextDesign?: Design): void;
     engine: Engine;
-    agent: DoomedAgent;
+    agent?: DoomedAgent;
   };
 }
 
@@ -168,6 +171,8 @@ export interface WebMountOptions {
   webMcp?: boolean;
   /** Optional safety policy gate for WebMCP / runtime `agent.act()` calls. */
   agentAllow?: (step: AgentStep) => boolean;
+  /** Syncs a mounted `createRouter()` feature with `window.location` and `history.pushState`/`popstate`. */
+  syncUrl?: boolean;
 }
 
 const hex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
@@ -622,6 +627,15 @@ function syncInteractiveAttrs(node: DomElement, props: any): void {
     node.__dmHandlers.pointerleave = undefined;
   }
 
+  if (props.onContextMenu) {
+    setHandler(node, "contextmenu", (e) => {
+      e.preventDefault?.();
+      props.onContextMenu({ x: e.clientX ?? 0, y: e.clientY ?? 0 });
+    });
+  } else if (node.__dmHandlers) {
+    node.__dmHandlers.contextmenu = undefined;
+  }
+
   const draggable = Boolean(props.onDragStart || props.onDragMove || props.onDragEnd);
   if (!draggable && node.__dmDrag?.active) {
     const prev = node.__dmDrag;
@@ -938,10 +952,17 @@ function syncElement(
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
+      node.style.paddingTop = props.contentOffset ? `${props.contentOffset}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props);
+      if (props.onScroll) {
+        setHandler(node, "scroll", () => props.onScroll(node.scrollTop ?? 0));
+      } else if (node.__dmHandlers) {
+        node.__dmHandlers.scroll = undefined;
+      }
       patchChildren(doc, node, props.children, look, dpr, -1, false);
+      if (props.roving) syncRovingTabIndex(node, doc);
       if (props.stickToBottom && node.scrollHeight !== undefined) {
         node.scrollTop = node.scrollHeight;
       }
@@ -961,6 +982,7 @@ function syncElement(
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
+      if (props.roving) syncRovingTabIndex(node, doc);
       return;
     }
     case "Overlay": {
@@ -1091,6 +1113,7 @@ function syncElement(
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
+      if (props.roving) syncRovingTabIndex(node, doc);
       return;
     }
     default: {
@@ -1123,7 +1146,31 @@ function syncElement(
           ? props.children.length - props.endCount
           : -1;
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
+      if (props.roving) syncRovingTabIndex(node, doc);
     }
+  }
+}
+
+function syncRovingTabIndex(container: DomElement, doc: DomDocument): void {
+  const focusables: DomElement[] = [];
+  const collect = (n: DomElement) => {
+    for (let i = 0; i < n.children.length; i++) {
+      const c = n.children[i]!;
+      if (c.tagName === "BUTTON" || c.tagName === "INPUT" || c.tagName === "TEXTAREA" || c.tagName === "A") {
+        focusables.push(c);
+      } else {
+        collect(c);
+      }
+    }
+  };
+  collect(container);
+  if (focusables.length === 0) return;
+  const active =
+    focusables.find((c) => !c.disabled && c === doc.activeElement) ??
+    focusables.find((c) => !c.disabled && (c.getAttribute("aria-pressed") === "true" || c.className.includes("dm-selected"))) ??
+    focusables.find((c) => !c.disabled);
+  for (const c of focusables) {
+    c.setAttribute("tabindex", c === active ? "0" : "-1");
   }
 }
 
@@ -1302,13 +1349,50 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }, 150);
   }
 
+  let hadBlockingOverlay = false;
+  let savedFocusBeforeOverlay: DomElement | null = null;
+  const routerFeat = (): RouterFeature | undefined =>
+    currentDefinition.features.find((f): f is RouterFeature => Boolean((f as any).router));
+  const locationPath = (): string => `${win.location?.pathname ?? "/"}${win.location?.search ?? ""}`;
+  let lastSyncedUrl = "";
+  let syncingFromPopstate = false;
+
+  if (options.syncUrl && win.location?.pathname) {
+    const rf = routerFeat();
+    if (rf) {
+      const initialUrl = locationPath();
+      lastSyncedUrl = initialUrl;
+      if (engine.state[rf.router.name]?.path !== initialUrl) {
+        engine.apply({ type: "action", name: `${rf.router.name}.replace`, input: { path: initialUrl }, by: "person", at: Date.now(), seed: 1 });
+      }
+    }
+  }
+
   function renderNow(): void {
     renderQueued = false;
     if (disposed) return;
     elements = engine.render(act, widgetAct);
+    const hasBlocking = Boolean(findTopDismissOverlay(elements));
+    if (!hadBlockingOverlay && hasBlocking) savedFocusBeforeOverlay = doc.activeElement;
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     patchChildren(doc, options.root, elements, look, dpr, -1, false);
-    doc.title = currentDefinition.title;
+    if (hadBlockingOverlay && !hasBlocking) {
+      savedFocusBeforeOverlay?.focus?.();
+      savedFocusBeforeOverlay = null;
+    }
+    hadBlockingOverlay = hasBlocking;
+    const rf = routerFeat();
+    if (rf) {
+      const curPath = String(engine.state[rf.router.name]?.path ?? rf.router.initial);
+      const resolved = rf.router.resolve(curPath, engine.state);
+      doc.title = resolved.title ?? currentDefinition.title;
+      if (options.syncUrl && !syncingFromPopstate && curPath !== lastSyncedUrl) {
+        lastSyncedUrl = curPath;
+        win.history?.pushState?.({ path: curPath }, "", curPath);
+      }
+    } else {
+      doc.title = currentDefinition.title;
+    }
   }
 
   function scheduleRender(): void {
@@ -1640,7 +1724,21 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const onPageHide = () => {
     storage.saveFeatureState(1, engine.savedState());
   };
+  const onPopState = () => {
+    const rf = routerFeat();
+    if (!options.syncUrl || !rf || !win.location) return;
+    const nextPath = locationPath();
+    if (nextPath === engine.state[rf.router.name]?.path) return;
+    lastSyncedUrl = nextPath;
+    syncingFromPopstate = true;
+    try {
+      apply({ type: "action", name: `${rf.router.name}.replace`, input: { path: nextPath }, by: "person" });
+    } finally {
+      syncingFromPopstate = false;
+    }
+  };
   win.addEventListener?.("keydown", onKeyDown);
+  win.addEventListener?.("popstate", onPopState);
   win.addEventListener?.("online", onOnline);
   win.addEventListener?.("offline", onOffline);
   win.addEventListener?.("pagehide", onPageHide);
@@ -1703,9 +1801,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       scheduleSave();
     },
   });
-  const disposeWebMcp = options.webMcp
-    ? registerWebMcpTools(agent, (doc as any).modelContext ?? (win as any).navigator?.modelContext)
-    : () => {};
+  const disposeWebMcp =
+    options.webMcp && agent
+      ? registerWebMcpTools(agent, (doc as any).modelContext ?? (win as any).navigator?.modelContext)
+      : () => {};
 
   const exposeDebug = () => {
     win.__doomed = {
@@ -1713,7 +1812,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       state: () => engine.snapshot(),
       hotSwap: update,
       engine,
-      agent,
+      ...(agent && { agent }),
     };
   };
   exposeDebug();
@@ -1759,6 +1858,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     disposeWebMcp();
     media?.removeEventListener?.("change", onTheme);
     win.removeEventListener?.("keydown", onKeyDown);
+    win.removeEventListener?.("popstate", onPopState);
     win.removeEventListener?.("online", onOnline);
     win.removeEventListener?.("offline", onOffline);
     win.removeEventListener?.("pagehide", onPageHide);

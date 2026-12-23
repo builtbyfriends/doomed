@@ -103,6 +103,7 @@ Pull exact docs on demand via `doomed guide <topic>` (or `doomed guide --schema 
 | :--- | :--- | :--- |
 | `sync` | `docs/guide/sync.md` | `defineSync`, collections, indexes, mutators, CRDT `richText`, rejections, presence |
 | `ui` | `docs/guide/ui.md` | Foundations, UI kit, design tokens, contrast, a11y, motion helpers, `Canvas` batches |
+| `interactions` | `docs/guide/interactions.md` | Pure behaviors, `defineInteraction`, Layer 3 primitives, `screen()`/`createRouter()`, `createAgent`/WebMCP |
 | `testing` | `docs/guide/testing.md` | `AppTest`, `api.ts`, `explore` `dm1_` replay tokens, `chaos`, `open`/`rewind`, `save-test` |
 | `evolution` | `docs/guide/evolution.md` | SQLite/IndexedDB durability, hot-swap live updates, `was(...)`, `dropped` |
 | `delivery` | `docs/guide/delivery.md` | `keys --ssh`, `check --sign-receipt`, `publish`, `promote`, `incidents`, Vein landing |
@@ -110,4 +111,4 @@ Pull exact docs on demand via `doomed guide <topic>` (or `doomed guide --schema 
 | `cli` | `docs/guide/cli.md` | Full command matrix, exit codes, HATEOAS `--json` `next_actions` envelopes |
 | `mcp` | `docs/guide/mcp.md` | Compact 5-tool MCP (`doomed_guide`, `doomed_inspect`, `doomed_act`, `doomed_verify`, `doomed_drive`) |
 
-Multi-step playbooks: `skills/doomed-feature-loop/SKILL.md` | `skills/vein-delivery-loop/SKILL.md` | `skills/doomed-incident-triage/SKILL.md`.
+Multi-step playbooks: `skills/doomed-feature-loop/SKILL.md` | `skills/doomed-interactions/SKILL.md` | `skills/vein-delivery-loop/SKILL.md` | `skills/doomed-incident-triage/SKILL.md`.

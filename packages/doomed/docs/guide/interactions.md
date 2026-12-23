@@ -1,0 +1,59 @@
+# Behaviors, Primitives, Screens, Router & Agent Bridge
+
+Doomed organizes UIs into four deterministic layers with zero hooks and full replay:
+**Foundations → Behaviors & Primitives (`src/components/`) → Features (`src/features/`) → Screens (`src/screens/`)**.
+
+## 1. Pure Composable Behaviors (Layer 2)
+Combine pure, zero-DOM behavior kernels without polluting feature state:
+- `selectionFields` / `selectItem` / `toggleItem` / `selectRange` / `selectAll` / `clearSelection`
+- `rovingFields` / `rovingKey` / `rovingMove` / `spatialMove` (horizontal, vertical, 2D grid & geometric focus)
+- `typeaheadFields` / `typeaheadKey` (deterministic `ctx.now` prefix matching)
+- `popupFields` / `openPopup` / `closePopup` / `togglePopup` + `computeAnchoredPosition`
+- `disclosureFields` / `toggleDisclosure` / `expandDisclosure` / `collapseDisclosure`
+- `treeFields` / `flattenTree` / `treeKey` / `toggleTreeNode`
+- `rangeFields` / `rangeKey` / `rangeFromRatio` / `ratioFromRange` / `clampRange`
+- `reorderList` / `reorderKey` / `transferItem`
+- `resizeFields` / `resizeByDelta` / `resizeKey`
+- `computeVirtualWindow` / `computeVariableVirtualWindow`
+- `createChange(value, reason, previous?)`
+
+## 2. Custom Interactive Primitives (`defineInteraction` / `definePrimitive`)
+Use `defineInteraction` (aliased as `definePrimitive`) under `src/components/` for reusable stateful widgets backed by `Engine`'s serializable `widgets` session bucket:
+```tsx
+export const Picker = defineInteraction("picker", {
+  state: { ...popupFields(), ...rovingFields(), ...typeaheadFields() },
+  transitions: {
+    toggle: (s, { initialId }: { initialId?: string }) => {
+      s.open = !s.open;
+      if (s.open && initialId) s.activeId = initialId;
+    },
+    close: (s) => { s.open = false; },
+  },
+  view: (s, send, props: { id: string; label: string; onChange: (v: string) => void }) => (
+    <Stack>
+      <Press id={`${props.id}-trigger`} label={props.label} a11y={{ role: "combobox", expanded: s.open, controls: `${props.id}-list` }} onPress={() => send.toggle({})} />
+      <Overlay open={s.open} kind="popover" anchor={`${props.id}-trigger`} onDismiss={() => send.close({})}>
+        <Surface id={`${props.id}-list`} a11y={{ role: "listbox" }} roving="vertical">...</Surface>
+      </Overlay>
+    </Stack>
+  ),
+});
+```
+- Parent features store **only domain state**, never popup/hover/roving bookkeeping.
+- Test and drive widgets via `t.interact("picker:my-id", "toggle")` or `doomed interact`.
+
+## 3. Built-In Primitive Component Kit (Layer 3)
+All primitives ship tree-shakeable, token-styled, and ARIA-audited for Native and Web:
+- Navigation & overlays: `Tabs`, `Select`, `Combobox`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `Drawer`, `Popover`, `Tooltip`, `Toaster`
+- Controls & data: `Checkbox`, `Switch`, `Toggle`, `Slider`, `NumberInput`, `Calendar`, `DatePicker`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`
+
+## 4. Screens & Router (`screen()` + `createRouter()`)
+Compose features into routeable screens under `src/screens/` (never declare `defineSync()` in `src/screens/`):
+- `screen(name, { path, title, guard, layout, view })` supports `:param`, `?query`, `*` fallback, and pure reactive route guards returning redirect paths.
+- `createRouter({ screens, initial, fallback })` returns a standard Doomed `Feature` (`router.push`, `router.replace`, `router.back`, `router.forward`), replayable in `Engine.snapshot()` and synced with browser history via `mountWebApp(app, { root, syncUrl: true })`.
+- Navigate headlessly with `doomed navigate "/issues/42"` or MCP `doomed_act(op="navigate")`.
+
+## 5. Runtime Agent Bridge & WebMCP (`createAgent` / `registerWebMcpTools`)
+- `createAgent(engine, { allow })` exposes `snapshot()`, `query({ text, role, id })`, and policy-gated `act(steps)` (`press`, `type`, `choose`, `interact`, `action`, `navigate`, `key`).
+- `mountWebApp(def, { root, webMcp: true, agentAllow })` (or `registerWebMcpTools(agent)`) registers `doomed_snapshot`, `doomed_query`, and `doomed_act` on `document.modelContext` / `navigator.modelContext`.
+- Verify ARIA pattern invariants (`aria-duplicate-id`, `aria-missing-controls`, `aria-invalid-range`, `aria-orphaned-role`) with `doomed audit --json` and search controls with `doomed query --json`.

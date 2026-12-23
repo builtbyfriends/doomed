@@ -3,7 +3,7 @@
 // replayable in Engine.snapshot(), testable in AppTest, and inspectable by createAgent().
 import { jsx } from "../jsx-runtime";
 import { feature, Text, type Feature, type Node } from "./feature";
-import { list, number, text } from "./fields";
+import { list, number, text, type Field } from "./fields";
 
 export interface RouteMatch {
   params: Record<string, string>;
@@ -138,7 +138,20 @@ export interface ResolvedRoute {
   title?: string;
 }
 
-export interface RouterFeature extends Feature<any> {
+export type RouterStateShape = {
+  path: Field<string>;
+  history: Field<string[]>;
+  index: Field<number>;
+};
+
+export type RouterActionInputs = {
+  push: { path: Field<string> };
+  replace: { path: Field<string> };
+  back: {};
+  forward: {};
+};
+
+export interface RouterFeature extends Feature<RouterStateShape, undefined, RouterActionInputs> {
   router: {
     name: string;
     screens: readonly Screen<any>[];

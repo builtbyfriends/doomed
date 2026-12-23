@@ -172,6 +172,7 @@ export class Engine {
   private readonly complete = new WeakSet<Element>();
   private lastCall: Call | undefined;
   private lastWidgetCall: WidgetCall | undefined;
+  private readonly noopCall: Call = () => {};
   private readonly defaultWidgetCall: WidgetCall = (id, transition, input) => {
     this.apply({ type: "widget", id, transition, input, at: Date.now(), seed: 1 });
   };
@@ -509,6 +510,9 @@ export class Engine {
       case "widget": {
         const input = entry.input ?? {};
         outcome.label = `widget ${entry.id}.${entry.transition}`;
+        if (!this.widgetDefs.has(entry.id)) {
+          this.render(this.lastCall ?? this.noopCall, this.lastWidgetCall);
+        }
         const def = this.widgetDefs.get(entry.id);
         if (!def) {
           outcome.ignored = `no interaction widget "${entry.id}"`;

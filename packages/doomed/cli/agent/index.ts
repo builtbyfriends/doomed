@@ -4,10 +4,12 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { AppTest, cases } from "../../src/test";
 import { estimatedMetrics } from "../../src/text";
+import { createAgent } from "../../src/ui/agent-bridge";
 import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "../../src/ui/audit";
 import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
 import { recordingPath } from "../../src/ui/recording";
+import type { RouterFeature } from "../../src/ui/router";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { Surface } from "../../src/ui/surface";
 import { unreadable } from "../../src/ui/tokens";
@@ -37,6 +39,9 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   state [path] [--at N]          State and synced collections, such as: state db.issues
   audit [--at N] [--theme dark] [--motion] [--json]  Audit layout, a11y, contrast, hover shift, and motion stability
   do feature.action '{"a":1}'    Run an action
+  interact widgetId trans '{}'   Run a transition on a defineInteraction widget
+  navigate "/path" [--replace]   Navigate a createRouter() screen route
+  query [text] [--role R] [--id] Search visible controls, interactions, and options
   press "Label" [--nth 2]        Press a button. With --in "Group", the one in that group
   type "Label" "text"            Change an input
   submit "Label"                 Press Enter in an input
@@ -97,6 +102,9 @@ export interface AgentOptions {
   treeSha?: string;
   testSuiteSha?: string;
   runnerId?: string;
+  role?: string;
+  id?: string;
+  replace?: boolean;
 }
 
 interface Context {
@@ -306,6 +314,43 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const [name, input = "{}"] = required(args, 1, `do feature.action '{"a":1}'`);
     const value = json(input);
     return session.run((app) => void app.apply({ type: "action", name: name!, input: value, by: "agent" }));
+  },
+  interact({ session, args }) {
+    const [id, transition, input = "{}"] = required(args, 2, `interact "select:plan" "toggle" '{}'`);
+    const value = json(input);
+    return session.run((app) => app.interact(id!, transition!, value), {
+      step: `t.interact(${JSON.stringify(id)}, ${JSON.stringify(transition)}, ${JSON.stringify(value)});`,
+    });
+  },
+  navigate({ loaded, session, args, options }) {
+    const [path] = required(args, 1, `navigate "/settings"`);
+    const routerFeat = loaded.app.features.find((f): f is RouterFeature => Boolean((f as any).router));
+    const routerName = routerFeat?.router.name ?? "router";
+    const action = `${routerName}.${options.replace ? "replace" : "push"}`;
+    return session.run((app) => void app.apply({ type: "action", name: action, input: { path: path! }, by: "agent" }), {
+      step: `t.do(${JSON.stringify(action)}, { path: ${JSON.stringify(path)} });`,
+    });
+  },
+  query({ session, args: [text], options }) {
+    const engine = session.replay(options.at);
+    const matches = createAgent(engine).query({
+      ...(text && { text }),
+      ...(options.role && { role: options.role }),
+      ...(options.id && { id: options.id }),
+    });
+    if (options.json) {
+      console.log(JSON.stringify({ ok: true, matches }, null, 2));
+      return;
+    }
+    if (matches.length === 0) {
+      console.log("No matches");
+      return;
+    }
+    console.log(
+      matches
+        .map((m) => `${m.kind}${m.role ? `[${m.role}]` : ""} ${m.id ? `#${m.id} ` : ""}${JSON.stringify(m.label)}${m.value !== undefined ? ` = ${JSON.stringify(m.value)}` : ""}`)
+        .join("\n"),
+    );
   },
   press({ session, args, options }) {
     const [label] = required(args, 1, `press "Label"`);

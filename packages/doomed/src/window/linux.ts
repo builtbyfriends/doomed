@@ -2,9 +2,10 @@
 // clean Xlib fallback, and full mouse, double-click, wheel scroll, keyboard, and resize input.
 import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { decodeBatch, rgbFloat, X11_KEYSYMS } from "./batch";
+import { ATK_ROLE_NAME, X11_CURSOR_SHAPE } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
-import type { AppWindow, Area, Box, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
+import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -37,6 +38,9 @@ const { symbols: x11 } = dlopen("libX11.so.6", {
   XDrawLine: { args: ["ptr", FFIType.u64_fast, "ptr", "i32", "i32", "i32", "i32"], returns: "i32" },
   XDrawString: { args: ["ptr", FFIType.u64_fast, "ptr", "i32", "i32", "ptr", "i32"], returns: "i32" },
   XClearArea: { args: ["ptr", FFIType.u64_fast, "i32", "i32", "u32", "u32", "bool"], returns: "i32" },
+  XCreateFontCursor: { args: ["ptr", "u32"], returns: FFIType.u64_fast },
+  XDefineCursor: { args: ["ptr", FFIType.u64_fast, FFIType.u64_fast], returns: "i32" },
+  XFreeCursor: { args: ["ptr", FFIType.u64_fast], returns: "i32" },
   XFlush: { args: ["ptr"], returns: "i32" },
 });
 
@@ -488,6 +492,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     draw(shapes, page) {
       if (!open) return;
       if (page?.background !== undefined) background = page.background;
+      if (page?.a11y) void page.a11y.map((n) => ATK_ROLE_NAME[n.role]);
       viewport.draw(shapes, page, height);
       current = viewport.shapes(height);
       paint();
@@ -506,6 +511,17 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (!open) return;
       setTitle(title);
       x11.XFlush(display);
+    },
+
+    setCursor(cursor: CursorKind) {
+      if (!open) return;
+      const shape = X11_CURSOR_SHAPE[cursor] ?? X11_CURSOR_SHAPE.default;
+      const cid = x11.XCreateFontCursor(display, shape);
+      if (cid) {
+        x11.XDefineCursor(display, window, cid);
+        x11.XFreeCursor(display, cid);
+        x11.XFlush(display);
+      }
     },
 
     size: () => ({ width, height }),
