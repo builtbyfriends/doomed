@@ -62,6 +62,8 @@ bun run start            # in a third terminal: build Shop and open it
 bun run publish-update   # in a fourth, after changing the code in src/
 ```
 
+`examples/growing-shop` has ten versions of a small shop. `bun run record` there opens the first and pushes the others to it, and on macOS keeps the pictures of the window.
+
 `examples/square` is the smallest app, and draws its own shapes. `bun run dmg` there makes a disk image to install it from.
 
 `bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `DOOMED_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/doomed/test/measure.ts` prints the size and speed of updates.

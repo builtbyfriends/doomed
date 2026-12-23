@@ -1,0 +1,10 @@
+{
+  "name": "growing-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "doomed check",
+    "record": "bun record.ts recording"
+  },
+  "dependencies": { "doomed": "workspace:*" }
+}

@@ -11,6 +11,12 @@
         "doomed": "workspace:*",
       },
     },
+    "examples/growing-shop": {
+      "name": "growing-shop",
+      "dependencies": {
+        "doomed": "workspace:*",
+      },
+    },
     "examples/shop": {
       "name": "shop",
       "dependencies": {
@@ -87,6 +93,8 @@
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
     "doomed": ["doomed@workspace:packages/doomed"],
+
+    "growing-shop": ["growing-shop@workspace:examples/growing-shop"],
 
     "shop": ["shop@workspace:examples/shop"],
 
