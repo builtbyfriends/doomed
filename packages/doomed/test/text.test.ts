@@ -35,3 +35,15 @@ test.if(process.platform === "darwin")("text gets the sizes that AppKit gives it
     }
   });
 });
+
+test.if(process.platform === "darwin")("a position in a text is where its letter is drawn", async () => {
+  const { textWidth, widthBefore } = await import("../src/window/macos-text");
+  const text = "AVATAR To. Wave";
+  const places = Array.from({ length: text.length + 1 }, (_, index) => widthBefore(text, index, lookOf().textSize.md, false));
+  expect(places[0]).toBe(0);
+  expect(places.at(-1)).toBeCloseTo(textWidth(text, lookOf().textSize.md, false), 3);
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  // The V moves under the A.
+  expect(places[1]).toBeLessThan(textWidth("A", lookOf().textSize.md, false));
+  expect(widthBefore("one\ntwo", 4, lookOf().textSize.md, false)).toBe(0);
+});

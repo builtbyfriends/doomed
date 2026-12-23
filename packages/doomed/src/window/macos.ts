@@ -241,9 +241,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   });
 
   const pictures = new Pictures(layer, background);
+  const scaleOf = () => getNumber(window, selector("backingScaleFactor"));
+  viewport.scale = scaleOf();
   const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
-    () => pictures.show(viewport.shapes(size().height), size(), getNumber(window, selector("backingScaleFactor"))),
+    () => {
+      // The window can be on another display now.
+      viewport.scale = scaleOf();
+      return pictures.show(viewport.shapes(size().height), size(), viewport.scale);
+    },
     () => refreshes,
     now,
   );

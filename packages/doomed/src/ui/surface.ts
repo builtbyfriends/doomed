@@ -104,9 +104,9 @@ export class Surface {
     return { width: this.width, height: this.height };
   }
 
-  /** Where the screen starts in the window, which only shows it at whole pixels. */
+  /** Where the screen starts in the window. Before a click, the window tells which position it really shows. */
   private get top(): number {
-    return this.look.page - Math.round(this.scroll * 2) / 2;
+    return this.look.page - this.scroll;
   }
 
   /** Draws soon. Several changes in a row are drawn once. */
@@ -364,7 +364,7 @@ export class Surface {
   /** The position in an input's text that is closest to a click. */
   private indexAt({ element, textX = 0 }: Target, x: number): number {
     const { value } = element.props;
-    const distance = (index: number) => Math.abs(textX + this.options.metrics.width(value.slice(0, index), this.look.textSize.md, false) - x);
+    const distance = (index: number) => Math.abs(textX + this.options.metrics.widthBefore(value, index, this.look.textSize.md, false) - x);
     return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
   }
 

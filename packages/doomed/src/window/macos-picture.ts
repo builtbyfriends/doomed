@@ -86,7 +86,7 @@ export class Pictures {
     withAutoreleasePool(() => {
       surfaces.IOSurfaceLock(picture.surface, 0, null);
       if (moved !== 0) move(picture, Math.round(moved * scale));
-      for (const area of areas) drawArea(picture.context, shapes, area, this.background);
+      for (const area of areas) drawArea(picture.context, shapes, area, this.background, scale);
       surfaces.IOSurfaceUnlock(picture.surface, 0, null);
       picture.shapes = shapes;
       this.shown = picture;
