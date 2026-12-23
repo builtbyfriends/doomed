@@ -38,8 +38,9 @@ interface Report {
 
 const sorted = (values: number[]) => [...values].sort((a, b) => a - b);
 const percentile = (values: number[], share: number) => sorted(values)[Math.min(values.length - 1, Math.floor(values.length * share))] ?? NaN;
-const median = (values: number[]) => percentile(values, 0.5);
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+/** With an even number of values, the average of the two in the middle. Each app often only has two rounds. */
+const median = (values: number[]) => sum(sorted(values).slice(Math.ceil(values.length / 2) - 1, Math.floor(values.length / 2) + 1)) / (values.length % 2 === 0 ? 2 : 1);
 
 /** `noise` is how much a result can differ between runs without meaning anything. */
 const METRICS = {

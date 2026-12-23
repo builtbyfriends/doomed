@@ -22,6 +22,6 @@ The app has two inputs and a list of 5,000 rows. One input changes the heading. 
 | Memory, CPU | All processes of the app together, with its web views and GPU helpers |
 | Download | The app in a `.dmg`, packed in the same way for each framework |
 
-- `control` is a bare AppKit app that does almost nothing. It shows the best result that this Mac and this method can give.
+- `control` is a bare AppKit app that does almost nothing. It shows how much comes from macOS and from this method.
 - Electron, Tauri and Electrobun show the same React page, which only renders the rows in view.
 - Each run is saved in `results/`. The end of the output compares Doomed with the run before, and leaves out differences that are smaller than the usual noise.
