@@ -155,8 +155,11 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip 
   graphics.CGContextRestoreGState(context);
 }
 
+/** Draws lines that are next to each other in the order of a picture. Returns false if it doesn't, and then the CPU does. */
+export type DrawLines = (lines: Line[], area: Area) => boolean;
+
 /** Draws one part of a picture again, from the background up. `scale` is how many pixels of the display one of ours has. */
-export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number): void {
+export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number, drawMany?: DrawLines): void {
   // To whole pixels, because half a pixel would mix with what was there.
   const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
   const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
@@ -164,12 +167,23 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
   addPath(context, whole.x, whole.y, whole.width, whole.height, 0);
   graphics.CGContextClip(context);
   fill(context, whole.x, whole.y, whole.width, whole.height, 0, background);
+  let lines: Line[] = [];
+  const finishLines = () => {
+    if (lines.length === 0) return;
+    if (!drawMany?.(lines, whole)) for (const line of lines) drawLine(context, line);
+    lines = [];
+  };
   for (const shape of shapes) {
     if (!reaches(shape, whole)) continue;
+    if ("points" in shape) {
+      lines.push(shape);
+      continue;
+    }
+    finishLines();
     if ("text" in shape) drawText(context, shape);
-    else if ("points" in shape) drawLine(context, shape);
     else drawBox(context, shape, scale);
   }
+  finishLines();
   graphics.CGContextRestoreGState(context);
 }
 
