@@ -126,6 +126,14 @@ export function toMarkdown(engine: Engine, elements: Element[] = engine.render((
   }
   if (stateLines.length > 0) sections.push(`## State\n${stateLines.join("\n")}`);
 
+  const interactions = engine.interactions();
+  if (interactions.length > 0) {
+    const interLines = interactions.map(
+      (w) => `- **${w.id}** (${w.name}): state=${short(w.state, 80)}, transitions=[${w.transitions.join(", ")}]`,
+    );
+    sections.push(`## Interactions\n${interLines.join("\n")}`);
+  }
+
   const actionLines: string[] = [];
   for (const { feature, definition } of engine.app.features) {
     for (const [name, action] of Object.entries<any>(definition.actions ?? {})) {
@@ -152,6 +160,11 @@ function markdownElements(elements: Element[], depth: number): string[] {
     const flags: string[] = [];
     if (props.disabled) flags.push("disabled");
     if (props.selected) flags.push("selected");
+    const a11y = props.a11y;
+    if (a11y?.role) flags.push(`role=${a11y.role}`);
+    if (a11y?.expanded !== undefined) flags.push(`expanded=${a11y.expanded}`);
+    if (a11y?.checked !== undefined) flags.push(`checked=${a11y.checked}`);
+    if (a11y?.valueNow !== undefined) flags.push(`value=${a11y.valueNow}`);
     const suffix = flags.length > 0 ? ` *(${flags.join(", ")})*` : "";
     switch (type) {
       case "Divider":

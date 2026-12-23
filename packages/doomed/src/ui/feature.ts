@@ -8,6 +8,7 @@ import type {
   SyncPresenceStateOf,
   SyncSchema,
 } from "../sync/schema";
+import type { A11yRole, CursorKind } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { Field, Infer, Shape } from "./fields";
 import type { IconName } from "./icons";
@@ -388,6 +389,85 @@ export const Text = foundation<
 export type Align = "start" | "center" | "end";
 export type WidthRole = "sidebar" | "fill";
 export type HeightRole = "fill";
+export type RovingOrientation = "horizontal" | "vertical" | "both";
+export type Placement =
+  | "bottom-start"
+  | "bottom"
+  | "bottom-end"
+  | "top-start"
+  | "top"
+  | "top-end"
+  | "right-start"
+  | "right"
+  | "left-start"
+  | "left";
+
+/** Keyboard event delivered to scoped `onKey` handlers (return `true` to consume and stop propagation). */
+export interface KeyEvent {
+  key: string;
+  text: string;
+  shift: boolean;
+  /** `Cmd` on macOS, `Ctrl` on Windows/Linux. */
+  mod: boolean;
+  alt: boolean;
+  control: boolean;
+  repeat?: boolean;
+}
+
+/** Pointer modifier state passed to `Press.onPress(event)`. */
+export interface PressEvent {
+  shift: boolean;
+  mod: boolean;
+  alt: boolean;
+}
+
+/** Deterministic pointer drag coordinates & normalized `[0..1]` track ratios for sliders, splitters, and reorderables. */
+export interface DragEvent {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  ratioX: number;
+  ratioY: number;
+  shift: boolean;
+  mod: boolean;
+  alt: boolean;
+}
+
+/** Semantic WAI-ARIA / VoiceOver role and state metadata attached by composable behaviors. */
+export interface A11yProps {
+  role?: A11yRole;
+  expanded?: boolean;
+  checked?: boolean | "mixed";
+  level?: number;
+  valueMin?: number;
+  valueMax?: number;
+  valueNow?: number;
+  activeDescendant?: string;
+  controls?: string;
+}
+
+interface InteractiveProps {
+  /** Stable semantic ID used by anchored overlays (`anchor`), focus recovery, and ARIA references. */
+  id?: string;
+  /** Semantic WAI-ARIA / native accessibility metadata. */
+  a11y?: A11yProps;
+  /** Scoped keydown handler dispatched bottom-up from the focused element; return `true` to consume. */
+  onKey?: (event: KeyEvent) => boolean | void;
+  /** Fires on pointer hover enter (`true`) and leave (`false`). */
+  onHoverChange?: (hovered: boolean) => void;
+  /** Optional cursor shape override when hovered. */
+  cursor?: CursorKind;
+  /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
+  dragSlop?: number;
+  onDragStart?: (event: DragEvent) => void;
+  onDragMove?: (event: DragEvent) => void;
+  onDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
+}
 
 export const Icon = foundation<{
   key?: string | number;
@@ -399,7 +479,8 @@ export const Icon = foundation<{
 }>("Icon");
 
 export const Stack = foundation<
-  WithChildren & {
+  WithChildren &
+    InteractiveProps & {
     gap?: "none" | Space;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
@@ -413,6 +494,8 @@ export const Stack = foundation<
     indent?: "sm" | "md";
     /** Draws a subtle 1px vertical tree connector along the left of an indented column. */
     guide?: boolean;
+    /** Collapses descendant controls into a single `Tab` stop for roving arrow-key navigation. */
+    roving?: RovingOrientation;
     /** Token-locked spring animation preset for layout moves, enter, and exit transitions. */
     motion?: MotionPreset;
     /** Content pinned to the start of the stack (left in a row, top in a column). */
@@ -440,7 +523,8 @@ export const Stack = foundation<
 >("Stack");
 export const Divider = foundation<{ key?: string | number }>("Divider");
 export const Surface = foundation<
-  WithChildren & {
+  WithChildren &
+    InteractiveProps & {
     color?: SurfaceTone | Signal | "control" | "contrast";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
@@ -454,6 +538,8 @@ export const Surface = foundation<
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
     border?: "default" | "strong" | "none";
+    /** Collapses descendant controls into a single `Tab` stop for roving arrow-key navigation. */
+    roving?: RovingOrientation;
     /** Token-locked spring animation preset for layout moves, size morphs, enter, and exit transitions. */
     motion?: MotionPreset;
     /** Optional secondary-click (right-click) handler. */
@@ -462,10 +548,11 @@ export const Surface = foundation<
   }
 >("Surface");
 export const Press = foundation<
-  WithChildren & {
+  WithChildren &
+    InteractiveProps & {
     /** Names it for agents and screen readers. It's also what it says, unless it has children. */
     label: string;
-    onPress: () => void;
+    onPress: (event?: PressEvent) => void;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
     disabled?: boolean;
@@ -482,68 +569,85 @@ export const Press = foundation<
     color?: Signal;
   }
 >("Press");
-export const Input = foundation<{
-  key?: string | number;
-  label: string;
-  value: string;
-  /** Optional visible placeholder text (defaults to `label`). */
-  placeholder?: string;
-  width?: WidthRole;
-  /** `plain` removes the inner box/border so the field sits seamlessly inside a pill composer. */
-  variant?: "default" | "plain";
-  /** Masks typed characters on screen, in VoiceOver, on web (`type="password"`), and in agent outputs. */
-  secure?: boolean;
-  /** Enables multi-line wrapped input (`Shift+Enter` inserts newline when `onSubmit` is set). */
-  multiline?: boolean;
-  /** Visible line count when `multiline` is true (default 3). */
-  rows?: number;
-  onChange: (value: string) => void;
-  onSubmit?: () => void;
-  disabled?: boolean;
-}>("Input");
+export const Input = foundation<
+  InteractiveProps & {
+    key?: string | number;
+    label: string;
+    value: string;
+    /** Optional visible placeholder text (defaults to `label`). */
+    placeholder?: string;
+    width?: WidthRole;
+    /** `plain` removes the inner box/border so the field sits seamlessly inside a pill composer. */
+    variant?: "default" | "plain";
+    /** Masks typed characters on screen, in VoiceOver, on web (`type="password"`), and in agent outputs. */
+    secure?: boolean;
+    /** Enables multi-line wrapped input (`Shift+Enter` inserts newline when `onSubmit` is set). */
+    multiline?: boolean;
+    /** Visible line count when `multiline` is true (default 3). */
+    rows?: number;
+    onChange: (value: string) => void;
+    onSubmit?: () => void;
+    disabled?: boolean;
+  }
+>("Input");
 /** Multi-line text field supporting wrapped lines, Shift+Enter newlines, IME composition, and Cmd+Z undo/redo. */
-export const TextArea = foundation<{
-  key?: string | number;
-  label: string;
-  value: string;
-  placeholder?: string;
-  rows?: number;
-  width?: WidthRole;
-  variant?: "default" | "plain";
-  onChange: (value: string) => void;
-  onSubmit?: () => void;
-  disabled?: boolean;
-}>("TextArea");
+export const TextArea = foundation<
+  InteractiveProps & {
+    key?: string | number;
+    label: string;
+    value: string;
+    placeholder?: string;
+    rows?: number;
+    width?: WidthRole;
+    variant?: "default" | "plain";
+    onChange: (value: string) => void;
+    onSubmit?: () => void;
+    disabled?: boolean;
+  }
+>("TextArea");
 /** Independent scrollable container with strict overflow clipping and optional `stickToBottom` for feeds/chats. */
 export const Scroll = foundation<
-  WithChildren & {
-    label?: string;
-    width?: WidthRole;
-    height?: HeightRole;
-    maxHeight?: number;
-    /** Automatically keeps the scroll container pinned to the bottom as new content arrives. */
-    stickToBottom?: boolean;
-  }
+  WithChildren &
+    InteractiveProps & {
+      label?: string;
+      width?: WidthRole;
+      height?: HeightRole;
+      maxHeight?: number;
+      roving?: RovingOrientation;
+      /** Automatically keeps the scroll container pinned to the bottom as new content arrives. */
+      stickToBottom?: boolean;
+    }
 >("Scroll");
 /** Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). */
 export const Grid = foundation<
-  WithChildren & {
-    columns?: number | "auto";
-    /** Minimum track width in logical pixels when `columns="auto"` (default 220). */
-    minColumnWidth?: number;
-    gap?: "none" | Space;
-    width?: WidthRole;
-    label?: string;
-  }
+  WithChildren &
+    InteractiveProps & {
+      columns?: number | "auto";
+      /** Minimum track width in logical pixels when `columns="auto"` (default 220). */
+      minColumnWidth?: number;
+      gap?: "none" | Space;
+      width?: WidthRole;
+      roving?: RovingOrientation;
+      label?: string;
+    }
 >("Grid");
-/** Floating z-layer for modals (backdrop + focus trap), popovers, and non-blocking toasts. */
+/** Floating z-layer for modals (backdrop + focus trap), anchored popovers, and non-blocking toasts. */
 export const Overlay = foundation<
-  WithChildren & {
-    label: string;
-    open: boolean;
-    kind?: "modal" | "popover" | "toast";
-    onDismiss?: () => void;
-  }
+  WithChildren &
+    InteractiveProps & {
+      label: string;
+      open: boolean;
+      kind?: "modal" | "popover" | "toast";
+      /** Element `id` to anchor a popover next to with automatic viewport flip/shift. */
+      anchor?: string;
+      /** Explicit viewport-relative point to anchor a popover or context menu at. */
+      anchorPoint?: Point;
+      /** Preferred popover placement relative to `anchor` (defaults to `"bottom-start"`). */
+      placement?: Placement;
+      /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
+      offset?: number;
+      onDismiss?: () => void;
+    }
 >("Overlay");
 /** Bitmap image rendered from a file path, `data:` URI, or URL. */
 export const Image = foundation<{

@@ -111,12 +111,36 @@ export type A11yRole =
   | "image"
   | "link"
   | "dialog"
-  | "group";
+  | "group"
+  | "tab"
+  | "tablist"
+  | "tabpanel"
+  | "listbox"
+  | "combobox"
+  | "menu"
+  | "menuitem"
+  | "tree"
+  | "treeitem"
+  | "checkbox"
+  | "switch"
+  | "slider"
+  | "grid"
+  | "gridcell";
 
-export type CursorKind = "default" | "pointer" | "text" | "crosshair" | "grab" | "grabbing" | "not-allowed";
+export type CursorKind =
+  | "default"
+  | "pointer"
+  | "text"
+  | "crosshair"
+  | "grab"
+  | "grabbing"
+  | "ew-resize"
+  | "ns-resize"
+  | "not-allowed";
 
 /** One accessible element derived from the semantic UI tree, positioned in page coordinates. */
 export interface A11yNode extends Area {
+  id?: string;
   role: A11yRole;
   label: string;
   value?: string;
@@ -124,6 +148,14 @@ export interface A11yNode extends Area {
   selected?: boolean;
   disabled?: boolean;
   focused?: boolean;
+  expanded?: boolean;
+  checked?: boolean | "mixed";
+  level?: number;
+  valueMin?: number;
+  valueMax?: number;
+  valueNow?: number;
+  activeDescendant?: string;
+  controls?: string;
 }
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */

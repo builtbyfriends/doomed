@@ -4,7 +4,7 @@ import type { CursorPoint } from "./sync/protocol";
 import type { SyncServer } from "./sync/server";
 import { estimatedMetrics } from "./text";
 import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/audit";
-import type { Outcome, Snapshot } from "./ui/engine";
+import type { Engine, Outcome, Snapshot } from "./ui/engine";
 import type { App, Element } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation } from "./ui/simulation";
@@ -92,6 +92,11 @@ export class AppTest {
   private verify({ failedChecks, error }: Outcome): void {
     if (failedChecks[0]) throw new Error(`Check failed: ${failedChecks[0]}`);
     if (error) throw new Error(error);
+  }
+
+  /** Underlying deterministic Engine instance (for state, snapshot, and replay assertions). */
+  get engine(): Engine {
+    return this.simulation.engine;
   }
 
   /** Effective (optimistic) synced collections, sync status, and live presence view. */
@@ -220,6 +225,18 @@ export class AppTest {
   /** Fires a feature-registered keyboard shortcut (e.g. `"mod+n"`, `"mod+k"`). */
   shortcut(combo: string): boolean {
     return this.simulation.shortcut(combo);
+  }
+  /** Fires a feature action directly by name (e.g. `t.do("router.push", { path: "/admin" })`). */
+  do(name: string, input: any = {}): void {
+    this.simulation.act(name, input);
+  }
+  /** Fires a transition on a `defineInteraction` widget instance (e.g. `t.interact("combo-picker:fruit", "toggle")`). */
+  interact(id: string, transition: string, input: any = {}): void {
+    this.simulation.interact(id, transition, input);
+  }
+  /** Reads the serializable state snapshot of a `defineInteraction` widget instance. */
+  widgetState(id: string): Record<string, any> | undefined {
+    return this.simulation.engine.widgetState(id);
   }
 
   /** Lets time pass, and runs timers. */

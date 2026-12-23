@@ -31,7 +31,11 @@ export type AuditRule =
   | "motion-excessive-overshoot"
   | "motion-sluggish-utility"
   | "motion-interruption-kink"
-  | "motion-reduced-motion-violation";
+  | "motion-reduced-motion-violation"
+  | "aria-duplicate-id"
+  | "aria-missing-controls"
+  | "aria-invalid-range"
+  | "aria-orphaned-role";
 
 export type AuditSeverity = "error" | "warning";
 
@@ -291,7 +295,101 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
   }
 
-  // 5. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
+  // 5. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
+  const idCounts = new Map<string, number>();
+  const collectIds = (list: Element[]) => {
+    for (const el of list) {
+      if (el.props?.id !== undefined && String(el.props.id).trim() !== "") {
+        const id = String(el.props.id);
+        idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      }
+      if (Array.isArray(el.props?.children)) collectIds(el.props.children);
+    }
+  };
+  collectIds(surface.elements);
+  for (const [id, count] of idCounts) {
+    if (count > 1) {
+      push({
+        rule: "aria-duplicate-id",
+        severity: "error",
+        label: id,
+        detail: `${count} elements share duplicate id "${id}"`,
+      });
+    }
+  }
+
+  const REQUIRED_PARENT_ROLE: Record<string, string> = {
+    tab: "tablist",
+    option: "listbox",
+    menuitem: "menu",
+    treeitem: "tree",
+    gridcell: "grid",
+  };
+  const walkAria = (list: Element[], ancestorRoles: Set<string>) => {
+    for (const el of list) {
+      const a11y = el.props?.a11y;
+      const label = String(el.props?.label ?? el.props?.id ?? el.type);
+      if (a11y) {
+        if (a11y.controls && (a11y.expanded === true || a11y.role === "tab") && !idCounts.has(String(a11y.controls))) {
+          push({
+            rule: "aria-missing-controls",
+            severity: "error",
+            label,
+            detail: `Element "${label}" references aria-controls="${a11y.controls}", which is not mounted`,
+          });
+        }
+        if (a11y.activeDescendant && a11y.expanded !== false && !idCounts.has(String(a11y.activeDescendant))) {
+          push({
+            rule: "aria-missing-controls",
+            severity: "error",
+            label,
+            detail: `Element "${label}" references aria-activedescendant="${a11y.activeDescendant}", which is not mounted`,
+          });
+        }
+        if (a11y.role === "slider") {
+          const min = a11y.valueMin;
+          const max = a11y.valueMax;
+          const now = a11y.valueNow;
+          if (
+            typeof min !== "number" ||
+            typeof max !== "number" ||
+            typeof now !== "number" ||
+            !Number.isFinite(min) ||
+            !Number.isFinite(max) ||
+            !Number.isFinite(now) ||
+            min > max ||
+            now < min ||
+            now > max
+          ) {
+            push({
+              rule: "aria-invalid-range",
+              severity: "error",
+              label,
+              detail: `Slider "${label}" has invalid range (valueNow=${now}, min=${min}, max=${max})`,
+            });
+          }
+        }
+        if (a11y.role && a11y.role in REQUIRED_PARENT_ROLE) {
+          const need = REQUIRED_PARENT_ROLE[a11y.role]!;
+          if (!ancestorRoles.has(need)) {
+            push({
+              rule: "aria-orphaned-role",
+              severity: "error",
+              label,
+              detail: `Element "${label}" with role="${a11y.role}" must be enclosed inside role="${need}"`,
+            });
+          }
+        }
+      }
+      if (Array.isArray(el.props?.children) && el.props.children.length > 0) {
+        const nextAncestors = a11y?.role ? new Set([...ancestorRoles, a11y.role]) : ancestorRoles;
+        walkAria(el.props.children, nextAncestors);
+      }
+    }
+  };
+  walkAria(surface.elements, new Set());
+
+  // 6. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
   if ((options.checkLayoutShift ?? true) && targets.length > 0) {
     const tol = options.shiftTolerancePx ?? 0.5;
     const limit = options.maxShiftProbes ?? 16;

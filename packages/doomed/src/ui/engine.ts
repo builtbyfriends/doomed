@@ -12,6 +12,7 @@ import type {
 } from "../sync/protocol";
 import { deterministicUid, type SyncSchema } from "../sync/schema";
 import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot } from "../sync/store";
+import type { InteractionDefinition, InteractionInfo } from "./behaviors";
 import { Components } from "./components";
 import type { App, Element, Feature, Node, UiControls } from "./feature";
 import { carryShape, deepEquals, firstValues, shapeProblem, type Shape } from "./fields";
@@ -22,6 +23,7 @@ export { deepEquals };
 
 export type Entry = (
   | { type: "action"; name: string; input?: any; by: string }
+  | { type: "widget"; id: string; transition: string; input?: any }
   | { type: "timer"; name: string }
   | { type: "set"; name: string; value: any }
   | { type: "sync:pushed"; response: PushResponse }
@@ -63,11 +65,22 @@ export interface Outcome {
 /** Everything that the engine knows, as plain data. Live updates and replays continue from it. */
 export interface Snapshot {
   state: Record<string, any>;
+  widgets?: Record<string, Record<string, any>>;
   sync?: StoreSnapshot;
   presence?: PresenceSnapshot;
 }
 
 type Call = (name: string, input: any) => void;
+type WidgetCall = (id: string, transition: string, input: any) => void;
+
+interface WidgetExpandHost {
+  prepare(
+    id: string,
+    name: string,
+    definition: InteractionDefinition<any, any, any>,
+    label?: string,
+  ): { state: any; send: Record<string, (input?: any) => void>; version: number };
+}
 
 /** What the view of a feature returned, and what it was made from. */
 interface View {
@@ -158,6 +171,16 @@ export class Engine {
   /** Elements without a feature in them. */
   private readonly complete = new WeakSet<Element>();
   private lastCall: Call | undefined;
+  private lastWidgetCall: WidgetCall | undefined;
+  private readonly defaultWidgetCall: WidgetCall = (id, transition, input) => {
+    this.apply({ type: "widget", id, transition, input, at: Date.now(), seed: 1 });
+  };
+  /** Serializable keyed session state for `defineInteraction` widgets (zero hooks, instant replay). */
+  private readonly widgets: Record<string, Record<string, any>> = {};
+  private readonly widgetDefs = new Map<string, InteractionDefinition<any, any, any>>();
+  private readonly widgetMeta = new Map<string, { id: string; name: string; label?: string; description?: string }>();
+  private readonly widgetChanges = new Map<string, number>();
+  private widgetVersion = 0;
   /** Cached `db` facade combining collections + `sync` + `presence`. */
   private cachedDb: Record<string, any> | undefined;
   private cachedDbStamp = "";
@@ -185,7 +208,10 @@ export class Engine {
       }
     }
 
-    if (from) this.continueStateFrom(structuredClone(from.state));
+    if (from) {
+      this.continueStateFrom(structuredClone(from.state));
+      if (from.widgets) Object.assign(this.widgets, structuredClone(from.widgets));
+    }
 
     this.syncSchema = resolveSyncSchema(app);
     if (this.syncSchema) {
@@ -201,11 +227,37 @@ export class Engine {
 
   /** Complete engine snapshot for hot-swapping an open app or time-traveling in replay. */
   snapshot(): Snapshot {
+    const hasWidgets = Object.keys(this.widgets).length > 0;
     return {
       state: structuredClone(this.state),
+      ...(hasWidgets && { widgets: structuredClone(this.widgets) }),
       ...(this.syncStore && { sync: this.syncStore.snapshot() }),
       ...(this.presenceStore && { presence: this.presenceStore.snapshot() }),
     };
+  }
+
+  /** Serializable state snapshot for a `defineInteraction` widget instance (e.g. `"combo-picker:fruit-select"`). */
+  widgetState(id: string): Record<string, any> | undefined {
+    const raw = this.widgets[id];
+    return raw ? structuredClone(raw) : undefined;
+  }
+
+  /** Semantic ⟨S, T, M⟩ descriptors for every active `defineInteraction` widget on the screen. */
+  interactions(): InteractionInfo[] {
+    const out: InteractionInfo[] = [];
+    for (const [id, meta] of this.widgetMeta) {
+      const def = this.widgetDefs.get(id);
+      if (!def) continue;
+      out.push({
+        id,
+        name: meta.name,
+        ...(meta.label && { label: meta.label }),
+        ...(meta.description && { description: meta.description }),
+        state: structuredClone(this.widgets[id] ?? {}),
+        transitions: Object.keys(def.transitions),
+      });
+    }
+    return out;
   }
 
   /** Lightweight feature-state snapshot persisted alongside SQLite/IDB sync tables. */
@@ -286,7 +338,7 @@ export class Engine {
   }
 
   private uses(feature: Feature, call: Call): any {
-    return Object.fromEntries(
+    const map: Record<string, any> = Object.fromEntries(
       Object.entries<Feature>(feature.definition.uses ?? {}).map(([as, used]) => [
         as,
         {
@@ -295,6 +347,12 @@ export class Engine {
         },
       ]),
     );
+    if ((feature.definition as any).__readsAllState) {
+      map.__allState = Object.fromEntries(
+        [...this.features.entries()].map(([name, f]) => [name, this.readableState(f)]),
+      );
+    }
+    return map;
   }
 
   private computeScope(): Record<string, unknown> | null {
@@ -446,6 +504,35 @@ export class Engine {
         const shownInput = redactShapeValues(inputShape, input);
         outcome.label = [entry.name, Object.keys(shownInput).length > 0 && short(shownInput, 100), entry.by !== "person" && `(${entry.by})`].filter(Boolean).join(" ");
         attempt(() => run(entry.name, input));
+        break;
+      }
+      case "widget": {
+        const input = entry.input ?? {};
+        outcome.label = `widget ${entry.id}.${entry.transition}`;
+        const def = this.widgetDefs.get(entry.id);
+        if (!def) {
+          outcome.ignored = `no interaction widget "${entry.id}"`;
+          break;
+        }
+        const fn = def.transitions[entry.transition];
+        if (!fn) {
+          outcome.error = `Interaction "${entry.id}" has no transition "${entry.transition}". Transitions: ${Object.keys(def.transitions).join(", ")}`;
+          break;
+        }
+        const current = (this.widgets[entry.id] ??= firstValues(def.state));
+        const prevClone = structuredClone(current);
+        try {
+          mustNotWait(fn(current, unwrap(input), { now: entry.at, random, ui: this.uiControls }), `${entry.id}.${entry.transition}`);
+          const wrong = shapeProblem(def.state, current, entry.id);
+          if (wrong) throw new Error(wrong);
+          this.readable.delete(current);
+          this.widgetVersion++;
+          this.widgetChanges.set(entry.id, (this.widgetChanges.get(entry.id) ?? 0) + 1);
+          if (this.describes) outcome.changes.push(`${entry.id}.${entry.transition}`);
+        } catch (error) {
+          this.widgets[entry.id] = prevClone;
+          outcome.error = `${error instanceof Error ? error.message : error} (state unchanged)`;
+        }
         break;
       }
       case "timer": {
@@ -621,14 +708,35 @@ export class Engine {
 
   /** Everything that a view of this feature can show. Identity/version stamps avoid unnecessary re-renders. */
   private shownBy({ feature, definition }: Feature): any[] {
-    const base: any[] = [this.stateChanges.get(feature)];
+    const base: any[] = [this.stateChanges.get(feature), this.widgetVersion];
+    if ((definition as any).__readsAllState) {
+      for (const name of this.features.keys()) base.push(this.stateChanges.get(name));
+    }
     if (definition.sync && this.syncStore && this.presenceStore) {
       base.push(...this.syncStore.versionStamp(), this.presenceStore.stateVersion);
     }
     return base;
   }
 
-  private view(feature: Feature, call: Call): Element[] {
+  private widgetHost(widgetCall: WidgetCall): WidgetExpandHost {
+    return {
+      prepare: (id, name, definition, label) => {
+        this.widgetDefs.set(id, definition);
+        this.widgetMeta.set(id, { id, name, ...(label && { label }), ...(definition.description && { description: definition.description }) });
+        if (!(id in this.widgets)) {
+          this.widgets[id] = firstValues(definition.state);
+        }
+        const raw = this.widgets[id]!;
+        const state = readOnly(raw, "WidgetState", this.readable);
+        const send = Object.fromEntries(
+          Object.keys(definition.transitions).map((t) => [t, (input?: any) => widgetCall(id, t, input ?? {})]),
+        );
+        return { state, send, version: this.widgetChanges.get(id) ?? 0 };
+      },
+    };
+  }
+
+  private view(feature: Feature, call: Call, host: WidgetExpandHost): Element[] {
     if (this.features.get(feature.feature) !== feature) throw new Error(`Add ${feature.feature} to the app's features list`);
     const { definition } = feature;
     const from = [feature, ...Object.values<Feature>(definition.uses ?? {})].flatMap((used) => this.shownBy(used));
@@ -639,7 +747,7 @@ export class Engine {
     let made: Element[];
     try {
       made = components.update(() =>
-        expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components),
+        expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components, components, [], host),
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -673,14 +781,17 @@ export class Engine {
    * The screen, made only of foundations and plain text. `call` runs when someone uses it. Only the views that show
    * something that changed run again, and an element that is the same as last time is the same object.
    */
-  render(call: Call): Element[] {
-    if (call !== this.lastCall) this.views.clear();
+  render(call: Call, widgetCall?: WidgetCall): Element[] {
+    const resolvedWidgetCall: WidgetCall = widgetCall ?? this.defaultWidgetCall;
+    if (call !== this.lastCall || resolvedWidgetCall !== this.lastWidgetCall) this.views.clear();
     this.lastCall = call;
+    this.lastWidgetCall = resolvedWidgetCall;
+    const host = this.widgetHost(resolvedWidgetCall);
     const placed = new Set<Feature>();
     const fillOne = (element: Element): Element | Element[] => {
       const feature: Feature = element.type;
       if (feature.feature) {
-        const view = this.view(feature, call);
+        const view = this.view(feature, call, host);
         const inside = fill(placed.has(feature) ? copy(view) : view);
         placed.add(feature);
         return inside;
@@ -702,15 +813,15 @@ export class Engine {
       });
       return filled ?? elements;
     };
-    return (this.screen = reuse(this.screen, fill(this.components.update(() => expand(this.app.view(), this.components)))));
+    return (this.screen = reuse(this.screen, fill(this.components.update(() => expand(this.app.view(), this.components, this.components, [], host)))));
   }
 }
 
 /** Runs components, and leaves foundations, plain text and features. */
-function expand(node: Node, components: Components, by: object = components, elements: Element[] = []): Element[] {
+function expand(node: Node, components: Components, by: object = components, elements: Element[] = [], host?: WidgetExpandHost): Element[] {
   if (node === null || node === undefined || typeof node === "boolean" || node === "") return elements;
   if (Array.isArray(node)) {
-    for (const item of node) expand(item, components, by, elements);
+    for (const item of node) expand(item, components, by, elements, host);
     return elements;
   }
   if (typeof node !== "object") {
@@ -718,7 +829,7 @@ function expand(node: Node, components: Components, by: object = components, ele
     return elements;
   }
   const { type, props } = node;
-  if (type === "fragment") return expand(props.children, components, by, elements);
+  if (type === "fragment") return expand(props.children, components, by, elements, host);
   if (type.feature) elements.push({ type, props: {}, by });
   else if (type.foundation) {
     if (type.foundation === "Overlay" && !props.open) {
@@ -726,9 +837,9 @@ function expand(node: Node, components: Components, by: object = components, ele
     }
     if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined)) {
       const { start, end, children, ...rest } = props;
-      const startItems = expand(start, components, by);
-      const bodyItems = expand(children, components, by);
-      const endItems = expand(end, components, by);
+      const startItems = expand(start, components, by, [], host);
+      const bodyItems = expand(children, components, by, [], host);
+      const endItems = expand(end, components, by, [], host);
       const combined = [...startItems, ...bodyItems, ...endItems];
       elements.push({
         type: type.foundation,
@@ -736,10 +847,19 @@ function expand(node: Node, components: Components, by: object = components, ele
         by,
       });
     } else {
-      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by) }, by });
+      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by, [], host) }, by });
     }
+  } else if (type.interaction && host) {
+    const { name, definition } = type.interaction;
+    const instanceId = `${name}:${String(props.id ?? props.key ?? "default")}`;
+    const { state, send, version } = host.prepare(instanceId, name, definition, props.label);
+    const cacheProps = { ...props, __dmWidgetVersion: version };
+    const shown = components.elements(type, cacheProps, (p, before, b) =>
+      reuse(before, expand(definition.view(state, send, p), components, b, [], host)),
+    );
+    for (const element of shown) elements.push(element);
   } else if (typeof type === "function") {
-    const shown = components.elements(type, props, (props, before, by) => reuse(before, expand(type(props), components, by)));
+    const shown = components.elements(type, props, (p, before, b) => reuse(before, expand(type(p), components, b, [], host)));
     for (const element of shown) elements.push(element);
   } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Canvas`);
   return elements;

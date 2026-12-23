@@ -8,11 +8,13 @@ import type { CursorPoint } from "../sync/protocol";
 import type { SyncStorage } from "../sync/storage";
 import { IdbSyncStorage, WebAuthStorage, WebTabCoordinator, type TabMessage } from "../sync/storage-idb";
 import { SyncTransport } from "../sync/transport";
+import { createAgent, registerWebMcpTools, type AgentStep, type DoomedAgent } from "../ui/agent-bridge";
 import { CursorOverlay } from "../ui/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
-import { INKS, isPackedBatch, type App, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
 import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
+import { computeAnchoredPosition } from "../ui/positioning";
 import { optionsOf, textOf } from "../ui/screen";
 import { isSafeUrl } from "../ui/surface";
 import { lookOf, type Design, type Look } from "../ui/tokens";
@@ -33,11 +35,13 @@ interface DomEvent {
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
+  repeat?: boolean;
   clientX?: number;
   clientY?: number;
   buttons?: number;
   pointerId?: number;
   preventDefault?(): void;
+  stopPropagation?(): void;
 }
 interface DomStyle {
   [key: string]: string;
@@ -72,6 +76,20 @@ interface DomElement extends DomNode {
   __dmKey?: string | number;
   __dmCtx?: DomCtx2D | null;
   __dmDrawing?: boolean;
+  __dmDrag?: {
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    slop: number;
+    active: boolean;
+    pointerId?: number;
+    shift: boolean;
+    mod: boolean;
+    alt: boolean;
+  };
+  __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
+  __dmSuppressClick?: boolean;
 }
 interface DomCanvas extends DomElement {
   width: number;
@@ -111,6 +129,8 @@ interface DomDocument {
 interface DomWindow {
   document: DomDocument;
   devicePixelRatio?: number;
+  innerWidth?: number;
+  innerHeight?: number;
   scrollX?: number;
   scrollY?: number;
   matchMedia?(query: string): { matches: boolean; addEventListener?(type: string, fn: () => void): void; removeEventListener?(type: string, fn: () => void): void };
@@ -124,6 +144,7 @@ interface DomWindow {
     state(): Snapshot;
     hotSwap(nextDefinition: App<any>, nextDesign?: Design): void;
     engine: Engine;
+    agent: DoomedAgent;
   };
 }
 
@@ -143,6 +164,10 @@ export interface WebMountOptions {
   storageKey?: string;
   /** Optional custom `SyncStorage` (e.g., `new OpfsSqliteSyncStorage(executor)` for >50k-row web apps); defaults to IndexedDB. */
   storage?: SyncStorage;
+  /** When true, registers coarse WebMCP tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) on `document.modelContext` / `navigator.modelContext`. */
+  webMcp?: boolean;
+  /** Optional safety policy gate for WebMCP / runtime `agent.act()` calls. */
+  agentAllow?: (step: AgentStep) => boolean;
 }
 
 const hex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
@@ -521,6 +546,148 @@ function setHandler(el: DomElement, event: string, fn: ((e: DomEvent) => void) |
   el.__dmHandlers[event] = fn;
 }
 
+const ARIA_PAIRS: readonly [string, string][] = [
+  ["expanded", "aria-expanded"],
+  ["checked", "aria-checked"],
+  ["level", "aria-level"],
+  ["valueMin", "aria-valuemin"],
+  ["valueMax", "aria-valuemax"],
+  ["valueNow", "aria-valuenow"],
+  ["activeDescendant", "aria-activedescendant"],
+  ["controls", "aria-controls"],
+];
+
+function buildDomDragEvent(node: DomElement, state: NonNullable<DomElement["__dmDrag"]>): DragEvent {
+  const rect = node.getBoundingClientRect();
+  const lx = state.lastX - rect.left;
+  const ly = state.lastY - rect.top;
+  return {
+    x: state.lastX,
+    y: state.lastY,
+    startX: state.startX,
+    startY: state.startY,
+    dx: state.lastX - state.startX,
+    dy: state.lastY - state.startY,
+    width: rect.width,
+    height: rect.height,
+    ratioX: rect.width > 0 ? Math.max(0, Math.min(1, lx / rect.width)) : 0,
+    ratioY: rect.height > 0 ? Math.max(0, Math.min(1, ly / rect.height)) : 0,
+    shift: state.shift,
+    mod: state.mod,
+    alt: state.alt,
+  };
+}
+
+function syncInteractiveAttrs(node: DomElement, props: any): void {
+  if (props.id !== undefined) node.setAttribute("id", String(props.id));
+  else node.removeAttribute("id");
+
+  const a11y = props.a11y;
+  if (a11y?.role !== undefined) node.setAttribute("role", String(a11y.role));
+  for (const [key, attr] of ARIA_PAIRS) {
+    const val = a11y?.[key];
+    if (val !== undefined) node.setAttribute(attr, String(key === "expanded" ? Boolean(val) : val));
+    else node.removeAttribute(attr);
+  }
+
+  if (props.cursor) node.style.cursor = String(props.cursor);
+  else if (node.style.cursor) node.style.cursor = "";
+
+  if (props.onKey) {
+    setHandler(node, "keydown", (e) => {
+      if (!e.key) return;
+      const consumed = props.onKey({
+        key: e.key,
+        text: e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : "",
+        shift: Boolean(e.shiftKey),
+        mod: Boolean(e.metaKey || e.ctrlKey),
+        alt: Boolean(e.altKey),
+        control: Boolean(e.ctrlKey),
+        repeat: Boolean(e.repeat),
+      });
+      if (consumed === true) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+      }
+    });
+  } else if (node.__dmHandlers?.keydown && node.tagName !== "INPUT" && node.tagName !== "TEXTAREA") {
+    node.__dmHandlers.keydown = undefined;
+  }
+
+  if (props.onHoverChange) {
+    setHandler(node, "pointerenter", () => props.onHoverChange(true));
+    setHandler(node, "pointerleave", () => props.onHoverChange(false));
+  } else if (node.__dmHandlers) {
+    node.__dmHandlers.pointerenter = undefined;
+    node.__dmHandlers.pointerleave = undefined;
+  }
+
+  const draggable = Boolean(props.onDragStart || props.onDragMove || props.onDragEnd);
+  if (!draggable && node.__dmDrag?.active) {
+    const prev = node.__dmDrag;
+    node.__dmDrag = undefined;
+    node.__dmDragEnd?.({ ...buildDomDragEvent(node, prev), cancelled: true });
+  }
+  node.__dmDragEnd = props.onDragEnd;
+  if (draggable) {
+    setHandler(node, "pointerdown", (e) => {
+      if (props.disabled) return;
+      const slop = props.dragSlop ?? 4;
+      const sx = e.clientX ?? 0;
+      const sy = e.clientY ?? 0;
+      const state: NonNullable<DomElement["__dmDrag"]> = {
+        startX: sx,
+        startY: sy,
+        lastX: sx,
+        lastY: sy,
+        slop,
+        active: slop <= 0,
+        pointerId: e.pointerId,
+        shift: Boolean(e.shiftKey),
+        mod: Boolean(e.metaKey || e.ctrlKey),
+        alt: Boolean(e.altKey),
+      };
+      node.__dmDrag = state;
+      node.__dmSuppressClick = state.active;
+      if (e.pointerId !== undefined) node.setPointerCapture?.(e.pointerId);
+      if (state.active) {
+        if (props.cursor === "grab") node.style.cursor = "grabbing";
+        props.onDragStart?.(buildDomDragEvent(node, state));
+      }
+    });
+    setHandler(node, "pointermove", (e) => {
+      const state = node.__dmDrag;
+      if (!state || props.disabled) return;
+      state.lastX = e.clientX ?? state.lastX;
+      state.lastY = e.clientY ?? state.lastY;
+      if (!state.active) {
+        if (Math.hypot(state.lastX - state.startX, state.lastY - state.startY) < state.slop) return;
+        state.active = true;
+        node.__dmSuppressClick = true;
+        if (props.cursor === "grab") node.style.cursor = "grabbing";
+        props.onDragStart?.(buildDomDragEvent(node, state));
+      }
+      props.onDragMove?.(buildDomDragEvent(node, state));
+    });
+    const finishDrag = (e: DomEvent, cancelled: boolean) => {
+      const state = node.__dmDrag;
+      if (!state) return;
+      node.__dmDrag = undefined;
+      if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
+      node.style.cursor = props.cursor ? String(props.cursor) : node.style.cursor === "grabbing" ? "" : (node.style.cursor ?? "");
+      if (state.active) {
+        state.lastX = e.clientX ?? state.lastX;
+        state.lastY = e.clientY ?? state.lastY;
+        props.onDragEnd?.({ ...buildDomDragEvent(node, state), cancelled });
+      }
+    };
+    setHandler(node, "pointerup", (e) => finishDrag(e, false));
+    setHandler(node, "pointercancel", (e) => finishDrag(e, true));
+  } else if (node.__dmHandlers && node.tagName !== "CANVAS") {
+    node.__dmHandlers.pointerdown = node.__dmHandlers.pointermove = node.__dmHandlers.pointerup = node.__dmHandlers.pointercancel = undefined;
+  }
+}
+
 function tagFor(element: Element): string {
   switch (element.type) {
     case "text":
@@ -692,9 +859,20 @@ function syncElement(
       if (props.selected !== undefined) node.setAttribute("aria-pressed", String(Boolean(props.selected)));
       else node.removeAttribute("aria-pressed");
       node.disabled = Boolean(props.disabled);
-      setHandler(node, "click", () => {
-        if (!props.disabled) props.onPress();
+      setHandler(node, "click", (e) => {
+        if (node.__dmSuppressClick) {
+          node.__dmSuppressClick = false;
+          return;
+        }
+        if (!props.disabled) {
+          props.onPress({
+            shift: Boolean(e.shiftKey),
+            mod: Boolean(e.metaKey || e.ctrlKey),
+            alt: Boolean(e.altKey),
+          });
+        }
       });
+      syncInteractiveAttrs(node, props);
       if (props.children.length === 0) {
         if (node.childNodes.length !== 1 || node.firstChild?.nodeType !== 3 || node.textContent !== props.label) {
           node.textContent = props.label;
@@ -726,11 +904,29 @@ function syncElement(
       if (node.value !== nextVal) node.value = nextVal;
       setHandler(node, "input", (e) => props.onChange(String(e.target?.value ?? "")));
       setHandler(node, "keydown", (e) => {
+        if (props.onKey && e.key) {
+          const consumed = props.onKey({
+            key: e.key,
+            text: e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : "",
+            shift: Boolean(e.shiftKey),
+            mod: Boolean(e.metaKey || e.ctrlKey),
+            alt: Boolean(e.altKey),
+            control: Boolean(e.ctrlKey),
+            repeat: Boolean(e.repeat),
+          });
+          if (consumed === true) {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            return;
+          }
+        }
         if (e.key === "Enter" && (!multiline || (!e.shiftKey && props.onSubmit))) {
           if (multiline) e.preventDefault?.();
           props.onSubmit?.();
         }
       });
+      // Apply ARIA/id attributes after base input setup (without clobbering input keydown handler)
+      syncInteractiveAttrs(node, { ...props, onKey: undefined });
       return;
     }
     case "Scroll": {
@@ -744,6 +940,7 @@ function syncElement(
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
+      syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
       if (props.stickToBottom && node.scrollHeight !== undefined) {
         node.scrollTop = node.scrollHeight;
@@ -762,6 +959,7 @@ function syncElement(
           : `repeat(${Math.max(1, Math.floor(props.columns ?? 2))}, minmax(0, 1fr))`;
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
+      syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
       return;
     }
@@ -786,11 +984,35 @@ function syncElement(
       } else if (kind === "popover") {
         node.setAttribute("role", "dialog");
         if (props.label) node.setAttribute("aria-label", props.label);
+        syncInteractiveAttrs(node, props);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
+        const win = globalThis as unknown as DomWindow;
+        let anchorRect: { x: number; y: number; width: number; height: number } | undefined;
+        if (props.anchor) {
+          const anchorEl = doc.getElementById(String(props.anchor));
+          if (anchorEl) {
+            const r = anchorEl.getBoundingClientRect();
+            anchorRect = { x: r.left, y: r.top, width: r.width, height: r.height };
+          }
+        } else if (props.anchorPoint) {
+          anchorRect = { x: props.anchorPoint.x, y: props.anchorPoint.y, width: 0, height: 0 };
+        }
+        if (anchorRect) {
+          const popRect = node.getBoundingClientRect();
+          const pos = computeAnchoredPosition(
+            anchorRect,
+            { width: popRect.width || 200, height: popRect.height || 120 },
+            { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
+            { placement: props.placement ?? "bottom-start", offset: props.offset ?? 6 },
+          );
+          node.style.left = `${Math.round(pos.x)}px`;
+          node.style.top = `${Math.round(pos.y)}px`;
+        }
       } else {
         node.setAttribute("role", "status");
         node.setAttribute("aria-live", "polite");
         if (props.label) node.setAttribute("aria-label", props.label);
+        syncInteractiveAttrs(node, props);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
       }
       return;
@@ -867,6 +1089,7 @@ function syncElement(
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
+      syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
       return;
     }
@@ -889,6 +1112,7 @@ function syncElement(
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
+      syncInteractiveAttrs(node, props);
       const endStart = isRow
         ? props.endCount > 0
           ? props.children.length - props.endCount
@@ -906,6 +1130,7 @@ function syncElement(
 function reconcileKeyOf(element: Element): string | undefined {
   const { type, props } = element;
   if (props?.key !== undefined) return `k:${String(props.key)}`;
+  if (props?.id !== undefined) return `id:${String(props.id)}`;
   if ((type === "Input" || type === "TextArea" || type === "Canvas") && props?.label) {
     return `c:${type}:${String(props.label)}`;
   }
@@ -963,7 +1188,14 @@ function patchChildren(
   }
 
   for (const old of oldNodes) {
-    if (!used.has(old)) parent.removeChild(old);
+    if (!used.has(old)) {
+      if (old.__dmDrag?.active) {
+        const s = old.__dmDrag;
+        old.__dmDrag = undefined;
+        old.__dmDragEnd?.({ ...buildDomDragEvent(old, s), cancelled: true });
+      }
+      parent.removeChild(old);
+    }
   }
   for (let i = 0; i < nextNodes.length; i++) {
     const want = nextNodes[i]!;
@@ -1003,7 +1235,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let disposed = false;
 
   const findDomByLabel = (root: DomElement, label: string): DomElement | undefined => {
-    if (root.getAttribute("aria-label") === label && (root.tagName === "INPUT" || root.tagName === "TEXTAREA" || root.tagName === "BUTTON" || root.tagName === "A")) {
+    if (
+      (root.getAttribute("id") === label || root.getAttribute("aria-label") === label) &&
+      (root.tagName === "INPUT" || root.tagName === "TEXTAREA" || root.tagName === "BUTTON" || root.tagName === "A")
+    ) {
       return root;
     }
     for (let i = 0; i < root.children.length; i++) {
@@ -1057,6 +1292,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const earlyEntries: Entry[] = [];
 
   const act = (name: string, input: any) => void apply({ type: "action", name, input, by: "person" });
+  const widgetAct = (id: string, transition: string, input: any) => void apply({ type: "widget", id, transition, input });
 
   function scheduleSave(): void {
     if (saveTimer !== undefined || disposed) return;
@@ -1069,7 +1305,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   function renderNow(): void {
     renderQueued = false;
     if (disposed) return;
-    elements = engine.render(act);
+    elements = engine.render(act, widgetAct);
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     patchChildren(doc, options.root, elements, look, dpr, -1, false);
     doc.title = currentDefinition.title;
@@ -1459,12 +1695,25 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     paintCursorOverlay();
   }
 
+  const agent = createAgent(() => engine, {
+    allow: options.agentAllow,
+    onChange: () => {
+      updateTimers();
+      renderNow();
+      scheduleSave();
+    },
+  });
+  const disposeWebMcp = options.webMcp
+    ? registerWebMcpTools(agent, (doc as any).modelContext ?? (win as any).navigator?.modelContext)
+    : () => {};
+
   const exposeDebug = () => {
     win.__doomed = {
       map: () => toMarkdown(engine, elements),
       state: () => engine.snapshot(),
       hotSwap: update,
       engine,
+      agent,
     };
   };
   exposeDebug();
@@ -1507,6 +1756,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    disposeWebMcp();
     media?.removeEventListener?.("change", onTheme);
     win.removeEventListener?.("keydown", onKeyDown);
     win.removeEventListener?.("online", onOnline);

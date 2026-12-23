@@ -84,7 +84,7 @@ export class Components {
 }
 
 /** Not an element that is given as a prop, such as `icon={Star}`. */
-const isCallback = (value: any): boolean => typeof value === "function" && !value.foundation && !value.feature;
+const isCallback = (value: any): boolean => typeof value === "function" && !value.foundation && !value.feature && !value.interaction;
 
 /** State and data are the same object only if nothing in them changed. */
 function same(before: any, props: any): boolean {

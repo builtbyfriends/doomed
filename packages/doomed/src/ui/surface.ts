@@ -6,7 +6,7 @@ import { getShmWriter } from "../window/shm";
 import { Animator, type AnimatedSegment, type AnimatorSegmentState } from "./animator";
 import { captureCursorPoint, CursorOverlay } from "./cursors";
 import { normalizeShortcut } from "./engine";
-import type { Element, Point } from "./feature";
+import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
 import { Layout, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./perf";
@@ -38,12 +38,61 @@ function collectOverlays(elements: Element[], out: Element[] = []): Element[] {
   return out;
 }
 
-/** Finds a control again after a change or an update: keyed identity first, else the `nth` one of its type with its label. */
+/** Finds a control or interactive element again after a change or an update: id, key, or `nth` with its label. */
 interface Name {
   type: string;
   label: string;
   nth: number;
   key?: string | number;
+  id?: string;
+}
+
+interface DragSession {
+  name: Name;
+  element: Element;
+  target: Target;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  slop: number;
+  active: boolean;
+  mods: PressEvent;
+}
+
+function findAnyElement(elements: Element[], fits: (element: Element) => boolean): Element | undefined {
+  for (const element of elements) {
+    if (fits(element)) return element;
+    const children = element.props?.children;
+    if (Array.isArray(children)) {
+      const found = findAnyElement(children, fits);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function makeDragEvent(session: DragSession): DragEvent {
+  const { target, startX, startY, lastX, lastY, mods } = session;
+  const w = Math.max(1, target.width);
+  const h = Math.max(1, target.height);
+  const localX = lastX - target.x;
+  const localY = lastY - target.y;
+  return {
+    x: lastX,
+    y: lastY,
+    startX,
+    startY,
+    dx: lastX - startX,
+    dy: lastY - startY,
+    width: target.width,
+    height: target.height,
+    ratioX: Math.max(0, Math.min(1, localX / w)),
+    ratioY: Math.max(0, Math.min(1, localY / h)),
+    shift: mods.shift,
+    mod: mods.mod,
+    alt: mods.alt,
+  };
 }
 
 interface EditSnapshot {
@@ -138,6 +187,7 @@ function sameA11y(a: A11yNode[], b: A11yNode[] | undefined): boolean {
     const x = a[i]!;
     const y = b[i]!;
     if (
+      x.id !== y.id ||
       x.role !== y.role ||
       x.label !== y.label ||
       x.value !== y.value ||
@@ -145,6 +195,14 @@ function sameA11y(a: A11yNode[], b: A11yNode[] | undefined): boolean {
       x.selected !== y.selected ||
       x.disabled !== y.disabled ||
       x.focused !== y.focused ||
+      x.expanded !== y.expanded ||
+      x.checked !== y.checked ||
+      x.level !== y.level ||
+      x.valueMin !== y.valueMin ||
+      x.valueMax !== y.valueMax ||
+      x.valueNow !== y.valueNow ||
+      x.activeDescendant !== y.activeDescendant ||
+      x.controls !== y.controls ||
       x.x !== y.x ||
       x.y !== y.y ||
       x.width !== y.width ||
@@ -192,6 +250,10 @@ export class Surface {
   private lastA11y: A11yNode[] | undefined;
   private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
   private savedFocusBeforeOverlay: Name | undefined;
+  private hadBlockingOverlay = false;
+  private hoverCallbackEl: Element | undefined;
+  private downMods: PressEvent = { shift: false, mod: false, alt: false };
+  private dragSession: DragSession | undefined;
   private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
   private themeOverride: "system" | "light" | "dark";
   private systemIsDark: boolean;
@@ -267,10 +329,10 @@ export class Surface {
     this.changed();
   }
 
-  /** Programmatically moves keyboard focus to the first enabled control with `label`. */
+  /** Programmatically moves keyboard focus to the first enabled control with `id` or `label`. */
   focusByLabel(label: string): void {
     if (this.stale) this.draw();
-    const target = controls(this.elements).find((el) => !el.props.disabled && el.props.label === label);
+    const target = controls(this.elements).find((el) => !el.props.disabled && (el.props.id === label || el.props.label === label));
     if (!target) return;
     this.focus(target, true);
     if (isTextInput(target)) {
@@ -373,12 +435,24 @@ export class Surface {
     const markShapes = this.marks.shapes((path) => this.areaOf(path), this.look);
 
     const openOverlays = collectOverlays(elements);
+    const hasBlocking = openOverlays.some((ov) => (ov.props.kind ?? "modal") !== "toast");
+    if (hasBlocking && !this.hadBlockingOverlay) {
+      if (this.names.focused) this.savedFocusBeforeOverlay = this.names.focused;
+    } else if (!hasBlocking && this.hadBlockingOverlay) {
+      if (this.savedFocusBeforeOverlay && !this.attention.focused) {
+        const restored = this.find(this.savedFocusBeforeOverlay);
+        if (restored && !restored.props.disabled) this.focus(restored, true);
+      }
+      this.savedFocusBeforeOverlay = undefined;
+    }
+    this.hadBlockingOverlay = hasBlocking;
+
     const overlayLayers: OverlayLayer[] = [];
     const overlayShapes: Shape[] = [];
     const overlayA11y: A11yNode[] = [];
     const vpH = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 600);
     for (const ov of openOverlays) {
-      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions);
+      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page);
       overlayLayers.push(layer);
       overlayShapes.push(...layer.shapes);
       overlayA11y.push(...layer.a11y);
@@ -692,10 +766,25 @@ export class Surface {
         this.attention.anchor = Math.min(this.attention.anchor, length);
       }
     }
+    // Auto-cancel active drag if its element unmounted mid-gesture (zero leaked pointer captures!).
+    if (this.dragSession) {
+      const stillThere = this.findAny(this.dragSession.name);
+      if (!stillThere) {
+        const prev = this.dragSession;
+        this.dragSession = undefined;
+        if (prev.active) prev.element.props.onDragEnd?.({ ...makeDragEvent(prev), cancelled: true });
+      } else {
+        this.dragSession.element = stillThere;
+      }
+    }
   }
 
   private find(name: Name | undefined): Element | undefined {
     if (!name) return undefined;
+    if (name.id !== undefined) {
+      const byId = findControl(this.elements, ({ type, props }) => type === name.type && props.id === name.id);
+      if (byId) return byId;
+    }
     if (name.key !== undefined) {
       const byKey = findControl(this.elements, ({ type, props }) => type === name.type && props.key === name.key);
       if (byKey) return byKey;
@@ -704,11 +793,31 @@ export class Surface {
     return findControl(this.elements, ({ type, props }) => type === name.type && props.label === name.label && nth++ === name.nth);
   }
 
+  private findAny(name: Name | undefined): Element | undefined {
+    if (!name) return undefined;
+    if (name.id !== undefined) {
+      const byId = findAnyElement(this.elements, ({ type, props }) => type === name.type && props.id === name.id);
+      if (byId) return byId;
+    }
+    if (name.key !== undefined) {
+      const byKey = findAnyElement(this.elements, ({ type, props }) => type === name.type && props.key === name.key);
+      if (byKey) return byKey;
+    }
+    let nth = 0;
+    return findAnyElement(this.elements, ({ type, props }) => type === name.type && props.label === name.label && nth++ === name.nth);
+  }
+
   private nameOf(element: Element): Name {
     const { type, props } = element;
     let nth = 0;
-    findControl(this.elements, (other) => other === element || (other.type === type && other.props.label === props.label && nth++ < 0));
-    return { type, label: props.label, nth, ...(props.key !== undefined && { key: props.key }) };
+    findAnyElement(this.elements, (other) => other === element || (other.type === type && other.props.label === props.label && nth++ < 0));
+    return {
+      type,
+      label: props.label ?? "",
+      nth,
+      ...(props.key !== undefined && { key: props.key }),
+      ...(props.id !== undefined && { id: String(props.id) }),
+    };
   }
 
   handle(event: InputEvent): void {
@@ -745,17 +854,20 @@ export class Surface {
         this.emitPointer(event.x, event.y, true);
         break;
       case "move":
-        if (this.names.drawnIn) this.drawTo(event);
+        if (this.dragSession) this.dragMove(event);
+        else if (this.names.drawnIn) this.drawTo(event);
         else this.dragTo(event.x, event.y);
         this.emitPointer(event.x, event.y, true);
         break;
       case "pointer":
         this.emitPointer(event.x, event.y, false);
         this.updateCursor(event);
+        this.updateHoverCallbacks(event);
         if (!this.updateHover(event)) return;
         break;
       case "pointerLeave":
         this.emitPointerLeave();
+        this.clearHoverCallbacks();
         if (this.lastCursor !== "default") {
           this.lastCursor = "default";
           this.options.onCursor?.("default");
@@ -958,11 +1070,20 @@ export class Surface {
 
   private updateCursor(at: Point): void {
     if (!this.options.onCursor || !this.block) return;
+    if (this.dragSession?.active) {
+      const c: CursorKind = this.dragSession.element.props.cursor === "grab" ? "grabbing" : (this.dragSession.element.props.cursor ?? "grabbing");
+      if (c !== this.lastCursor) {
+        this.lastCursor = c;
+        this.options.onCursor(c);
+      }
+      return;
+    }
     const target = this.targetAt(at);
     let next: CursorKind = "default";
     if (target) {
       const { type, props } = target.element;
       if (props.disabled) next = "not-allowed";
+      else if (props.cursor) next = props.cursor;
       else if (type === "Press" || type === "Choice" || type === "Link") next = "pointer";
       else if (type === "Input" || type === "TextArea") next = "text";
       else if (type === "Canvas") next = "crosshair";
@@ -971,6 +1092,34 @@ export class Surface {
       this.lastCursor = next;
       this.options.onCursor(next);
     }
+  }
+
+  private updateHoverCallbacks(at: Point): void {
+    if (!this.block) return;
+    const target = this.targetAt(at);
+    let next: Element | undefined;
+    if (target && !target.element.props.disabled) {
+      const path = pathTo(this.elements, target.element) ?? [target.element];
+      for (let i = path.length - 1; i >= 0; i--) {
+        const el = path[i]!;
+        if (!el.props?.disabled && el.props?.onHoverChange) {
+          next = el;
+          break;
+        }
+      }
+    }
+    if (next === this.hoverCallbackEl) return;
+    const prev = this.hoverCallbackEl;
+    this.hoverCallbackEl = next;
+    prev?.props.onHoverChange?.(false);
+    next?.props.onHoverChange?.(true);
+  }
+
+  private clearHoverCallbacks(): void {
+    if (!this.hoverCallbackEl) return;
+    const prev = this.hoverCallbackEl;
+    this.hoverCallbackEl = undefined;
+    prev.props.onHoverChange?.(false);
   }
 
   private updateHover(at: Point): boolean {
@@ -1033,11 +1182,47 @@ export class Surface {
       return;
     }
     const { element } = target;
+    const mods: PressEvent = {
+      shift: Boolean(event.shift),
+      mod: Boolean(event.command),
+      alt: Boolean(event.option),
+    };
+    this.downMods = mods;
+
     if (element.type === "Canvas") {
       this.focus(undefined, false);
       this.names.drawnIn = this.nameOf(element);
       return element.props.onStart?.(pointIn(target, event));
     }
+
+    const draggable = Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd);
+    if (draggable) {
+      const slop = element.props.dragSlop ?? 4;
+      const session: DragSession = {
+        name: this.nameOf(element),
+        element,
+        target,
+        startX: event.x,
+        startY: event.y,
+        lastX: event.x,
+        lastY: event.y,
+        slop,
+        active: slop <= 0,
+        mods,
+      };
+      this.dragSession = session;
+      if (session.active) {
+        if (element.type === "Press") this.focus(element, false);
+        element.props.onDragStart?.(makeDragEvent(session));
+        return;
+      }
+    }
+
+    if (element.type !== "Press" && element.type !== "Choice" && element.type !== "Link" && !isTextInput(element)) {
+      this.focus(undefined, false);
+      return;
+    }
+
     // Before the focus changes, because the text can move when it does.
     const [index, word] = isTextInput(element) ? [this.indexAt(target, event.x, event.y), this.wordUnder(target, event.x, event.y)] : [0];
     const wasFocused = this.attention.focused === element;
@@ -1051,6 +1236,27 @@ export class Surface {
     if (event.clicks === 2) this.select(word!.from, word!.to);
     else if (event.clicks > 2) this.select(0, text.length);
     else this.select(event.shift && wasFocused ? this.attention.anchor : index, index);
+  }
+
+  private dragMove(event: Point): void {
+    const session = this.dragSession;
+    if (!session) return;
+    session.lastX = event.x;
+    session.lastY = event.y;
+    const latestEl = this.findAny(session.name);
+    if (latestEl) {
+      session.element = latestEl;
+      const latestTarget = this.locate(latestEl);
+      if (latestTarget) session.target = latestTarget;
+    }
+    if (!session.active) {
+      if (Math.hypot(event.x - session.startX, event.y - session.startY) < session.slop) return;
+      // Drag wins the per-pointer gesture arena: cancel Press click!
+      session.active = true;
+      this.press(undefined);
+      session.element.props.onDragStart?.(makeDragEvent(session));
+    }
+    session.element.props.onDragMove?.(makeDragEvent(session));
   }
 
   private drawTo(event: Point): void {
@@ -1075,12 +1281,20 @@ export class Surface {
 
   private up(event: Extract<InputEvent, { type: "up" }>): void {
     const { pressed } = this.attention;
+    const drag = this.dragSession;
+    this.dragSession = undefined;
     this.press(undefined);
     this.selecting = undefined;
     this.names.drawnIn = undefined;
+    if (drag?.active) {
+      drag.lastX = event.x;
+      drag.lastY = event.y;
+      drag.element.props.onDragEnd?.({ ...makeDragEvent(drag), cancelled: false });
+      return;
+    }
     const target = this.targetAt(event);
     // Moving away before letting go is how a person changes their mind.
-    if (target && target.element === pressed) this.use(target);
+    if (target && target.element === pressed) this.use(target, this.downMods);
   }
 
   private locate(control: Element): Target | undefined {
@@ -1092,9 +1306,9 @@ export class Surface {
     return this.layout.locate(control, this.block!, this.look.page, this.top);
   }
 
-  private use({ element: { type, props }, option }: Pick<Target, "element" | "option">): void {
+  private use({ element: { type, props }, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
     if (props.disabled) return;
-    if (type === "Press") props.onPress();
+    if (type === "Press") props.onPress(mods);
     if (type === "Choice" && option !== props.value) props.onChange(option);
     if (type === "Link") {
       if (props.onOpen) props.onOpen(props.href);
@@ -1149,6 +1363,18 @@ export class Surface {
     return normalizeShortcut(parts.join("+"));
   }
 
+  private buildKeyEvent(event: Extract<InputEvent, { type: "key" }>): KeyEvent {
+    return {
+      key: event.key,
+      text: event.text,
+      shift: event.shift,
+      mod: Boolean(event.command),
+      alt: Boolean(event.option),
+      control: Boolean(event.control),
+      ...(event.repeat !== undefined && { repeat: event.repeat }),
+    };
+  }
+
   private key(event: Extract<InputEvent, { type: "key" }>): void {
     if (event.key === "Escape") {
       const blocking = this.topBlockingOverlay();
@@ -1163,17 +1389,35 @@ export class Surface {
     }
     if (event.key === "Tab") return this.focusNext(event.shift ? -1 : 1);
     const element = this.focused;
+    const keyEv = this.buildKeyEvent(event);
     if (element) {
       const { type, props } = element;
+      // 1. Focused element's own scoped onKey handler runs first.
+      if (props.onKey?.(keyEv) === true) return;
       if (isTextInput(element)) {
         if (this.edit(event, element)) return;
-        // Let command/control/alt shortcuts (e.g. Cmd+K, Cmd+N, or Cmd+Z on empty undo stack) fall through to global shortcuts.
+        // Bubble unhandled keys (e.g. ArrowDown in combobox or Cmd shortcuts) up ancestors.
+        const path = pathTo(this.elements, element);
+        if (path) {
+          for (let i = path.length - 2; i >= 0; i--) {
+            if (path[i]!.props?.onKey?.(keyEv) === true) return;
+          }
+        }
         if (event.command || event.control || event.option) {
           this.options.onShortcut?.(this.shortcutCombo(event));
         }
         return;
       }
-      if ((type === "Press" || type === "Link") && (event.key === "Enter" || event.key === " ")) return this.use({ element });
+      // 2. For non-text controls, bubble scoped onKey bottom-up before default activation (mirrors DOM preventDefault).
+      const path = pathTo(this.elements, element);
+      if (path) {
+        for (let i = path.length - 2; i >= 0; i--) {
+          if (path[i]!.props?.onKey?.(keyEv) === true) return;
+        }
+      }
+      if ((type === "Press" || type === "Link") && (event.key === "Enter" || event.key === " ")) {
+        return this.use({ element }, { shift: event.shift, mod: Boolean(event.command), alt: Boolean(event.option) });
+      }
       if (type === "Choice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         const values = optionsOf(element).map(({ value }) => value);
         const next = values[values.indexOf(props.value) + (event.key === "ArrowLeft" ? -1 : 1)];
@@ -1196,7 +1440,27 @@ export class Surface {
       this.savedFocusBeforeOverlay = this.names.focused;
     }
     const scope = topModal ? [topModal.overlay] : this.elements;
-    const stops = controls(scope).filter(({ props }) => !props.disabled);
+    const rawStops = controls(scope).filter(({ props }) => !props.disabled);
+    // Collapse each `roving` ancestor into a single logical Tab stop (focused child -> selected child -> first child).
+    const stops: Element[] = [];
+    const seenGroups = new Set<Element>();
+    for (const stop of rawStops) {
+      const path = pathTo(scope, stop);
+      const rovingAncestor = path?.find((el) => el !== stop && Boolean(el.props?.roving));
+      if (!rovingAncestor) {
+        stops.push(stop);
+        continue;
+      }
+      if (seenGroups.has(rovingAncestor)) continue;
+      seenGroups.add(rovingAncestor);
+      const members = controls([rovingAncestor]).filter(({ props }) => !props.disabled);
+      const rep =
+        members.find((m) => m === this.attention.focused) ??
+        members.find((m) => Boolean(m.props.selected)) ??
+        members[0];
+      if (rep) stops.push(rep);
+    }
+
     const current = stops.indexOf(this.attention.focused!);
     const element = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
     if (!element) return;

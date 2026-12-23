@@ -306,6 +306,7 @@ function run(
 
   /** Always the same function, so that what a view returned can be used again. */
   const act = (name: string, input: any) => void apply({ type: "action", name, input, by: drive.isActing ? "agent" : "person" });
+  const widgetAct = (widgetId: string, transition: string, input: any) => void apply({ type: "widget", id: widgetId, transition, input });
   const tidy = new Tidy();
   const surface = new Surface({
     metrics,
@@ -317,7 +318,7 @@ function run(
     reducedMotion: macosReduceMotion(),
     onAnimating: () => updateAnimation(),
     state: state.surface as SurfaceState | undefined,
-    render: () => engine.render(act),
+    render: () => engine.render(act, widgetAct),
     draw(shapes, page) {
       window.draw(shapes, page);
       tidy.soon();

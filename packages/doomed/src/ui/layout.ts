@@ -2,11 +2,35 @@
 import type { TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
 import type { ActivePreset, AnimatedSegment } from "./animator";
-import { INKS, isPackedBatch, type Align, type Circles, type Drawing, type Element, type Ink, type Lines, type Rects, type Space } from "./feature";
+import { INKS, isPackedBatch, type Align, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./icons";
 import type { MotionPreset } from "./motion";
-import { findControl, optionsOf, textOf } from "./screen";
+import { computeAnchoredPosition } from "./positioning";
+import { optionsOf, pathTo, textOf } from "./screen";
 import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
+
+export { computeAnchoredPosition };
+
+function applyA11yProps(node: A11yNode, props: any): A11yNode {
+  if (props.id !== undefined) node.id = String(props.id);
+  const a11y = props.a11y;
+  if (!a11y) return node;
+  if (a11y.role !== undefined) node.role = a11y.role;
+  if (a11y.expanded !== undefined) node.expanded = a11y.expanded;
+  if (a11y.checked !== undefined) node.checked = a11y.checked;
+  if (a11y.level !== undefined) node.level = a11y.level;
+  if (a11y.valueMin !== undefined) node.valueMin = a11y.valueMin;
+  if (a11y.valueMax !== undefined) node.valueMax = a11y.valueMax;
+  if (a11y.valueNow !== undefined) node.valueNow = a11y.valueNow;
+  if (a11y.activeDescendant !== undefined) node.activeDescendant = a11y.activeDescendant;
+  if (a11y.controls !== undefined) node.controls = a11y.controls;
+  return node;
+}
+
+const isInteractiveContainer = (element: Element | undefined): boolean =>
+  element !== undefined &&
+  (element.type === "Surface" || element.type === "Stack" || element.type === "Scroll" || element.type === "Grid") &&
+  Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange);
 
 /** Active scrollable container region recorded in page coordinates during draw. */
 export interface ScrollRegion {
@@ -412,8 +436,35 @@ export class Layout {
     return shapes;
   }
 
+  /** Finds the laid-out page-space `Area` of an element by its `id` prop (used for anchored popovers & tooltips). */
+  findAreaById(id: string, block: Block, x: number, y: number, scrollPath = ""): Area | undefined {
+    const el = block.element;
+    if (el?.props?.id === id) return { x, y, width: this.ownWidth(block), height: block.height };
+    const content = this.contentOf(block);
+    const blocks = content.inside;
+    if (!blocks) return undefined;
+    const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
+    const scrollShift =
+      el?.type === "Scroll"
+        ? this.scrollOffsetFor(el, scrollPath, content.scrollContentHeight ?? block.height, block.height)
+        : 0;
+    for (const placed of blocks) {
+      const found = this.findAreaById(id, placed.block, x + placed.x, y - scrollShift + placed.y, nextPath);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
-  layoutOverlay(overlay: Element, viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[]): OverlayLayer {
+  layoutOverlay(
+    overlay: Element,
+    viewportWidth: number,
+    viewportHeight: number,
+    scroll: number,
+    scrollRegions?: ScrollRegion[],
+    rootBlock?: Block,
+    pagePadding = this.look.page,
+  ): OverlayLayer {
     const kind: "modal" | "popover" | "toast" = overlay.props.kind ?? "modal";
     const margin = Math.max(16, this.look.page);
     const maxW =
@@ -426,18 +477,37 @@ export class Layout {
     const wrapper: Element = innerChildren.length === 1 ? innerChildren[0]! : { type: "Stack", props: { gap: "sm", children: innerChildren } };
     const cardW = kind === "modal" ? maxW : Math.min(maxW, Math.max(160, this.naturalWidth(wrapper)));
     const block = this.place(wrapper, cardW, this.look.color.text, 0);
-    const cardX =
+    let cardX =
       kind === "modal"
         ? Math.max(margin, Math.round((viewportWidth - cardW) / 2))
         : kind === "toast"
           ? Math.max(margin, viewportWidth - cardW - margin)
           : Math.max(margin, Math.min(viewportWidth - cardW - margin, margin));
-    const cardY =
+    let cardY =
       kind === "modal"
         ? scroll + Math.max(margin, Math.round((viewportHeight - block.height) / 2))
         : kind === "toast"
           ? scroll + Math.max(margin, viewportHeight - block.height - margin)
           : scroll + margin;
+
+    if (kind === "popover" || (kind === "toast" && (overlay.props.anchor || overlay.props.anchorPoint))) {
+      const anchorArea: Area | undefined = overlay.props.anchorPoint
+        ? { x: overlay.props.anchorPoint.x, y: overlay.props.anchorPoint.y + scroll, width: 0, height: 0 }
+        : overlay.props.anchor && rootBlock
+          ? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding)
+          : undefined;
+      if (anchorArea) {
+        const placed = computeAnchoredPosition(
+          anchorArea,
+          { width: cardW, height: block.height },
+          { x: 0, y: scroll, width: viewportWidth, height: viewportHeight },
+          { placement: overlay.props.placement ?? "bottom-start", offset: overlay.props.offset ?? 6, padding: 8 },
+        );
+        cardX = placed.x;
+        cardY = placed.y;
+      }
+    }
+
     const cardArea: Area = { x: cardX, y: cardY, width: cardW, height: block.height };
     const shapes: Shape[] = [];
     if (kind === "modal") {
@@ -462,10 +532,10 @@ export class Layout {
     return Math.max(0, Math.min(scrollTop ?? 0, maxScroll));
   }
 
-  /** Where a control is in a block at a position. A `Choice` gives its first option. */
+  /** Where a control or interactive surface is in a block at a position. A `Choice` gives its first option. */
   locate(control: Element, block: Block, x: number, y: number): Target | undefined {
-    const isAround = ({ element }: Block) => !element || findControl([element], (other) => other === control) !== undefined;
-    return this.targets(block, x, y, isAround)[0];
+    const isAround = ({ element }: Block) => !element || pathTo([element], control) !== undefined;
+    return this.targets(block, x, y, isAround).find((t) => t.element === control);
   }
 
   /** Where an element is. `path` has everything that it's in. */
@@ -558,6 +628,9 @@ export class Layout {
         if (ordered && range && y + inside.y >= range.bottom) break;
         this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range);
       }
+      if (isInteractiveContainer(element)) {
+        targets.push({ element: element!, x, y, width, height });
+      }
     }
     return targets;
   }
@@ -600,7 +673,7 @@ export class Layout {
           if (props.selected) node.selected = true;
           if (props.disabled) node.disabled = true;
           if (this.attention.focused === element) node.focused = true;
-          nodes.push(node);
+          nodes.push(applyA11yProps(node, props));
           return nodes;
         }
         case "Link": {
@@ -609,7 +682,7 @@ export class Layout {
           if (group) node.group = group;
           if (props.disabled) node.disabled = true;
           if (this.attention.focused === element) node.focused = true;
-          nodes.push(node);
+          nodes.push(applyA11yProps(node, props));
           return nodes;
         }
         case "Input":
@@ -620,7 +693,7 @@ export class Layout {
           if (group) node.group = group;
           if (props.disabled) node.disabled = true;
           if (this.attention.focused === element) node.focused = true;
-          nodes.push(node);
+          nodes.push(applyA11yProps(node, props));
           return nodes;
         }
         case "Choice": {
@@ -645,10 +718,15 @@ export class Layout {
           const node: A11yNode = { role: "canvas", label: props.label || "Canvas", x, y, width, height };
           if (group) node.group = group;
           if (props.disabled) node.disabled = true;
-          nodes.push(node);
+          nodes.push(applyA11yProps(node, props));
           return nodes;
         }
       }
+    }
+    if (element?.props?.a11y?.role) {
+      const containerNode: A11yNode = { role: element.props.a11y.role, label: element.props.label || "", x, y, width, height };
+      if (group) containerNode.group = group;
+      nodes.push(applyA11yProps(containerNode, element.props));
     }
     const content = this.contentOf(block);
     const { inside: blocks, ordered } = content;

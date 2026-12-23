@@ -20,6 +20,20 @@ const AX_ROLE: Record<A11yRole, string> = {
   image: "AXImage",
   dialog: "AXSheet",
   group: "AXGroup",
+  tab: "AXRadioButton",
+  tablist: "AXTabGroup",
+  tabpanel: "AXGroup",
+  listbox: "AXList",
+  combobox: "AXComboBox",
+  menu: "AXMenu",
+  menuitem: "AXMenuItem",
+  tree: "AXOutline",
+  treeitem: "AXRow",
+  checkbox: "AXCheckBox",
+  switch: "AXCheckBox",
+  slider: "AXSlider",
+  grid: "AXGrid",
+  gridcell: "AXCell",
 };
 
 const AX_ROLE_DESCRIPTION: Partial<Record<A11yRole, string>> = {
@@ -134,17 +148,36 @@ export function createA11yElement(parent: ObjectPointer | null, node: A11yNode, 
   setObj(element, selector("setAccessibilityLabel:"), nsString(node.label));
   if (node.group) setObj(element, selector("setAccessibilityHelp:"), nsString(node.group));
   if (node.value !== undefined) setObj(element, selector("setAccessibilityValue:"), nsString(node.value));
-  else if (node.role === "option") {
+  else if (node.valueNow !== undefined) {
+    const num = numberWithInt(getClass("NSNumber"), selector("numberWithInt:"), Math.round(node.valueNow));
+    setObj(element, selector("setAccessibilityValue:"), num);
+  } else if (node.checked !== undefined) {
+    const num = numberWithInt(getClass("NSNumber"), selector("numberWithInt:"), node.checked === true ? 1 : node.checked === "mixed" ? 2 : 0);
+    setObj(element, selector("setAccessibilityValue:"), num);
+  } else if (node.role === "option") {
     const num = numberWithInt(getClass("NSNumber"), selector("numberWithInt:"), node.selected ? 1 : 0);
     setObj(element, selector("setAccessibilityValue:"), num);
   }
+  if (node.expanded !== undefined) setBool(element, selector("setAccessibilityDisclosed:"), node.expanded);
   setBool(element, selector("setAccessibilityEnabled:"), !node.disabled);
   if (node.selected !== undefined) setBool(element, selector("setAccessibilitySelected:"), node.selected);
   if (node.focused !== undefined) setBool(element, selector("setAccessibilityFocused:"), node.focused);
   // AppKit view coordinates have their origin at the bottom-left; Doomed coordinates have origin at the top-left.
   const appKitY = viewHeight - node.y - node.height;
   setFrameInParentSpace(element, node.x, appKitY, node.width, node.height);
-  if (onPress && !node.disabled && (node.role === "button" || node.role === "link" || node.role === "option" || node.role === "input")) {
+  if (
+    onPress &&
+    !node.disabled &&
+    (node.role === "button" ||
+      node.role === "link" ||
+      node.role === "option" ||
+      node.role === "input" ||
+      node.role === "tab" ||
+      node.role === "menuitem" ||
+      node.role === "treeitem" ||
+      node.role === "checkbox" ||
+      node.role === "switch")
+  ) {
     pressHandlers.set(ptrKey(element), onPress);
   }
   return element;

@@ -158,6 +158,8 @@ const CURSOR_SELECTOR: Record<CursorKind, string> = {
   crosshair: "crosshairCursor",
   grab: "openHandCursor",
   grabbing: "closedHandCursor",
+  "ew-resize": "resizeLeftRightCursor",
+  "ns-resize": "resizeUpDownCursor",
   "not-allowed": "operationNotAllowedCursor",
 };
 

@@ -1,7 +1,8 @@
 // Built-in token-constrained UI kit composed purely from Doomed foundations.
 // Written as plain .ts using jsx() directly so apps without JSX tsconfig (e.g. custom Canvas apps) build cleanly.
 import { jsx } from "../jsx-runtime";
-import { Canvas, Divider, Overlay, Press, rects, Stack, Surface, Text, type Node } from "./feature";
+import { defineInteraction, popupFields } from "./behaviors";
+import { Canvas, Divider, Overlay, Press, rects, Stack, Surface, Text, type Node, type Placement, type Point } from "./feature";
 import { clamp } from "./motion";
 import type { Signal, SurfaceTone } from "./tokens";
 
@@ -126,20 +127,24 @@ export function Section({
 
 /** Accessible boolean switch built on Press so keyboard, VoiceOver, and agents drive it uniformly. */
 export function Toggle({
+  id,
   label,
   checked,
   onChange,
   disabled,
 }: {
+  id?: string;
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
   return jsx(Press, {
+    id,
     label,
     selected: checked,
     disabled,
+    a11y: { role: "switch", checked },
     onPress: () => onChange(!checked),
     children: jsx(Stack, {
       direction: "row",
@@ -256,30 +261,99 @@ export function Modal({
   });
 }
 
-/** Floating popover menu or panel dismissed by clicking outside or pressing Escape. */
-export function Popover({
-  open,
-  label,
-  onDismiss,
-  children,
-}: {
-  open: boolean;
+export interface PopoverProps {
+  id?: string;
+  key?: string | number;
+  open?: boolean;
+  trigger?: string;
   label: string;
+  anchor?: string;
+  anchorPoint?: Point;
+  placement?: Placement;
+  offset?: number;
   onDismiss?: () => void;
+  onOpenChange?: (open: boolean) => void;
   children?: Node;
-}) {
+}
+
+const ManagedPopover = /* @__PURE__ */ (() =>
+  defineInteraction("popover", {
+  description: "Anchored popover with trigger toggle and Escape dismissal.",
+  state: {
+    ...popupFields(),
+  },
+  transitions: {
+    toggle: (s) => { s.open = !s.open; },
+    close: (s) => { s.open = false; },
+  },
+  view: (s, send, props: PopoverProps & { id: string; trigger: string }) =>
+    jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Press, {
+          id: `${props.id}-trigger`,
+          label: props.trigger,
+          a11y: { role: "button", expanded: s.open, ...(s.open && { controls: `${props.id}-content` }) },
+          onPress: () => {
+            const next = !s.open;
+            send.toggle({});
+            props.onOpenChange?.(next);
+          },
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-overlay`,
+          open: s.open,
+          label: props.label,
+          kind: "popover",
+          anchor: props.anchor ?? `${props.id}-trigger`,
+          anchorPoint: props.anchorPoint,
+          placement: props.placement ?? "bottom-start",
+          offset: props.offset,
+          onDismiss: () => {
+            send.close({});
+            props.onDismiss?.();
+            props.onOpenChange?.(false);
+          },
+          children: jsx(Surface, {
+            id: `${props.id}-content`,
+            color: "surfaceHigh",
+            border: "strong",
+            radius: "md",
+            padding: "sm",
+            label: props.label,
+            children: props.children,
+          }),
+        }),
+      ],
+    }),
+}))();
+
+/** Floating popover menu or panel dismissed by clicking outside or pressing Escape. Supports controlled or self-triggered anchored usage. */
+export function Popover(props: PopoverProps) {
+  if (props.trigger !== undefined && props.open === undefined) {
+    return jsx(ManagedPopover, { ...props, id: props.id ?? props.label, trigger: props.trigger });
+  }
   return jsx(Overlay, {
-    open,
-    label,
+    id: props.id,
+    open: Boolean(props.open),
+    label: props.label,
     kind: "popover",
-    onDismiss,
+    anchor: props.anchor,
+    anchorPoint: props.anchorPoint,
+    placement: props.placement,
+    offset: props.offset,
+    onDismiss: () => {
+      props.onDismiss?.();
+      props.onOpenChange?.(false);
+    },
     children: jsx(Surface, {
       color: "surfaceHigh",
       border: "strong",
       radius: "md",
       padding: "sm",
-      label,
-      children,
+      label: props.label,
+      children: props.children,
     }),
   });
 }
@@ -325,3 +399,42 @@ export function Toast({
 }
 
 export { Divider };
+export {
+  Accordion,
+  Checkbox,
+  Collapsible,
+  Combobox,
+  Dialog,
+  Listbox,
+  Menu,
+  ReorderList,
+  Select,
+  Slider,
+  SplitPane,
+  Switch,
+  Tabs,
+  Tooltip,
+  TreeView,
+  VirtualList,
+} from "./primitives";
+export type {
+  AccordionItem,
+  AccordionProps,
+  CollapsibleProps,
+  ComboboxProps,
+  DialogProps,
+  ListboxOption,
+  ListboxProps,
+  MenuItem,
+  MenuProps,
+  ReorderItem,
+  ReorderListProps,
+  SelectOption,
+  SelectProps,
+  SplitPaneProps,
+  TabItem,
+  TabsProps,
+  TooltipProps,
+  TreeViewProps,
+  VirtualListProps,
+} from "./primitives";

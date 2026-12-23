@@ -156,9 +156,17 @@ export class Simulation {
   }
 
   readonly act = (name: string, input: any): void => void this.apply({ type: "action", name, input, by: "person" });
+  readonly widgetAct = (id: string, transition: string, input: any): void => void this.apply({ type: "widget", id, transition, input });
 
   screen(): Element[] {
-    return this.engine.render(this.act);
+    return this.engine.render(this.act, this.widgetAct);
+  }
+
+  /** Fires a transition on a `defineInteraction` widget instance by its full ID (e.g. `"combo-picker:fruit-select"`). */
+  interact(id: string, transition: string, input: any = {}): void {
+    this.screen();
+    this.apply({ type: "widget", id, transition, input });
+    this.settle();
   }
 
   /** Pushes pending outbox mutations to the simulated sync server. Returns true if a push ran. */
