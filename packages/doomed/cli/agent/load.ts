@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createSyncServer, type SyncServer } from "../../src/sync/server";
 import type { App } from "../../src/ui/feature";
 import type { Project } from "../project";
@@ -13,15 +14,47 @@ export interface LoadedApp {
   entry?: string;
 }
 
-export const loadApp = ({ directory, config }: Project): Promise<LoadedApp> => loadEntry(resolve(directory, config.entry), config.entry);
+let freshCounter = 0;
+
+/** Content fingerprint of all non-test `.ts`/`.tsx` source files under `dir` so live MCP sessions reload edits reliably. */
+export function sourceFingerprint(dir: string): string {
+  if (!existsSync(dir)) return "";
+  const files = readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules") && !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"))
+    .sort();
+  const parts: string[] = [];
+  for (const file of files) {
+    try {
+      parts.push(`${file}:${Bun.hash(readFileSync(join(dir, file))).toString(36)}`);
+    } catch {}
+  }
+  return parts.join("|");
+}
+
+function importFreshUrl(filePath: string): string {
+  const mtime = (() => {
+    try {
+      return statSync(filePath).mtimeMs;
+    } catch {
+      return Date.now();
+    }
+  })();
+  const url = pathToFileURL(filePath);
+  url.searchParams.set("doomed_reload", `${mtime}-${++freshCounter}`);
+  return url.href;
+}
+
+export const loadApp = ({ directory, config }: Project, options?: { fresh?: boolean }): Promise<LoadedApp> =>
+  loadEntry(resolve(directory, config.entry), config.entry, options?.fresh);
 
 /** Loads an app and its optional sync server (`api.ts`, or an automatic in-memory `SyncServer` if `app.sync` is set). */
-export async function loadEntry(entry: string, name = entry): Promise<LoadedApp> {
-  const { default: app } = await import(entry);
+export async function loadEntry(entry: string, name = entry, fresh = false): Promise<LoadedApp> {
+  const { default: app } = await import(fresh ? importFreshUrl(entry) : entry);
   if (!app?.features) throw new Error(`${name} must have an app as its default export`);
   const api = resolve(dirname(entry), "api.ts");
   const createServer = existsSync(api)
-    ? (await import(api)).createServer
+    ? (await import(fresh ? importFreshUrl(api) : api)).createServer
     : () => (app.sync ? createSyncServer(app.sync) : undefined);
   return { app, createServer, directory: dirname(entry), entry };
 }

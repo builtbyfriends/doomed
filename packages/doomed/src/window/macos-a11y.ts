@@ -12,10 +12,13 @@ const AX_ROLE: Record<A11yRole, string> = {
   status: "AXStaticText",
   alert: "AXStaticText",
   button: "AXButton",
+  link: "AXLink",
   input: "AXTextField",
   choice: "AXRadioGroup",
   option: "AXRadioButton",
   canvas: "AXImage",
+  image: "AXImage",
+  dialog: "AXSheet",
   group: "AXGroup",
 };
 
@@ -141,7 +144,7 @@ export function createA11yElement(parent: ObjectPointer | null, node: A11yNode, 
   // AppKit view coordinates have their origin at the bottom-left; Doomed coordinates have origin at the top-left.
   const appKitY = viewHeight - node.y - node.height;
   setFrameInParentSpace(element, node.x, appKitY, node.width, node.height);
-  if (onPress && !node.disabled && (node.role === "button" || node.role === "option" || node.role === "input")) {
+  if (onPress && !node.disabled && (node.role === "button" || node.role === "link" || node.role === "option" || node.role === "input")) {
     pressHandlers.set(ptrKey(element), onPress);
   }
   return element;

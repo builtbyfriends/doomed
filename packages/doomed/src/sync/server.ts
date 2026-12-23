@@ -213,6 +213,7 @@ export function memorySyncBackend(options: { seed?: Record<string, Record<string
 export function sqliteSyncBackend(path: string, options: { seed?: Record<string, Record<string, any>[]> } = {}): SyncBackend {
   const db = new Database(path, { create: true });
   db.run("PRAGMA journal_mode = WAL;");
+  db.run("PRAGMA busy_timeout = 5000;");
   db.run("PRAGMA synchronous = NORMAL;");
   db.run(`
     CREATE TABLE IF NOT EXISTS _server_meta (
@@ -413,6 +414,8 @@ export interface SyncServerOptions<S extends SyncSchema<any, any, any>> {
    * (default `65_536`). Durable `poke`, `presence:snapshot`, `presence:leave`, and `auth_required` frames are never dropped.
    */
   maxPresenceBackpressureBytes?: number;
+  /** Maximum mutations accepted in a single `POST /sync/push` request (default `500`). */
+  maxMutationsPerPush?: number;
   /** URL prefix for sync routes (default `"/sync"`). */
   basePath?: string;
   /** Idle TTL in ms for HTTP-fallback presence entries (default `8000`). */
@@ -488,6 +491,17 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   const maxConcurrentBootstraps = Math.max(0, options.maxConcurrentBootstraps ?? 64);
   const bootstrapRetryAfterSec = Math.max(1, options.bootstrapRetryAfterSec ?? 1);
   const maxPresenceBackpressureBytes = Math.max(0, options.maxPresenceBackpressureBytes ?? 65_536);
+  const maxMutationsPerPush = Math.max(1, options.maxMutationsPerPush ?? 500);
+
+  const scopedClientId = (clientId: string, actor: string | null) => (actor ? `${actor}\0${clientId}` : clientId);
+  const scopedGroupId = (groupId: string, actor: string | null) => (actor ? `${actor}\0${groupId}` : groupId);
+  const unwrapLastMutationIds = (raw: Record<string, number>, actor: string | null): Record<string, number> => {
+    if (!actor) return raw;
+    const prefix = `${actor}\0`;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw)) out[k.startsWith(prefix) ? k.slice(prefix.length) : k] = v;
+    return out;
+  };
 
   // Per-clientGroup token-bucket rate limiter (bounded map to avoid memory growth from arbitrary client IDs).
   const rateBuckets = new Map<string, { tokens: number; lastRefillMs: number }>();
@@ -585,11 +599,45 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   for (const [key, col] of Object.entries<CollectionSchema>(schema.collections)) {
     wireToKey.set(col.collection, key);
     wireToKey.set(key, key);
+    for (const alias of col.was ?? []) wireToKey.set(alias, key);
     if (shapeHasRichText(col.fields)) richTextCollections.add(key);
+  }
+
+  function migrateRow(key: string, row: Record<string, any>): Record<string, any> {
+    const col = schema.collections[key];
+    if (!col) return row;
+    if (!shapeProblem(col.fields, row, "")) return row;
+    try {
+      return carryShape(col.fields, row, key);
+    } catch {
+      return row;
+    }
+  }
+
+  // Migrate any pre-upgrade records stored under renamed (`was`) collection keys into their canonical key.
+  for (const [key, col] of Object.entries<CollectionSchema>(schema.collections)) {
+    const aliases = [...new Set([...(col.was ?? []), ...(col.collection !== key ? [col.collection] : [])])].filter((a) => a !== key);
+    for (const alias of aliases) {
+      const legacyRows = backend.getAllRecords(alias);
+      if (legacyRows.length === 0) continue;
+      backend.transaction(() => {
+        const writeVersion = backend.nextVersion();
+        for (const row of legacyRows) {
+          if (typeof row?.id !== "string") continue;
+          if (!backend.getRecord(key, row.id)) {
+            backend.putRecord(key, migrateRow(key, row), writeVersion);
+          }
+          backend.deleteRecord(alias, row.id, writeVersion);
+        }
+      });
+    }
   }
 
   /** Scope-partitioned ephemeral presence rooms: scopeKey -> clientId -> PeerPresence. */
   const presenceRooms = new Map<string, Map<string, PeerPresence>>();
+  /** Tracks owning authenticated actor for each active `${scopeKey}\0${clientId}` presence entry. */
+  const presenceOwners = new Map<string, string>();
+  const presenceOwnerKey = (scopeKey: string, clientId: string) => `${scopeKey}\0${clientId}`;
   /** Scope-partitioned subscribers: scopeKey -> Set<{ clientId, listener }>. */
   const subscribers = new Map<string, Set<{ clientId: string; listener: LiveSubscriber }>>();
 
@@ -620,29 +668,34 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   function createServerTx(writeVersion: number): SyncTx<S["collections"]> {
     const out: Record<string, CollectionTx<any, any>> = {};
     for (const [key, col] of Object.entries<CollectionSchema>(schema.collections)) {
+      const readRow = (id: string) => {
+        const raw = backend.getRecord(key, id);
+        return raw ? migrateRow(key, raw) : undefined;
+      };
+      const readAll = () => backend.getAllRecords(key).map((row) => migrateRow(key, row));
       out[key] = {
-        get: (id) => backend.getRecord(key, id),
+        get: readRow,
         has: (id) => backend.getRecord(key, id) !== undefined,
-        all: () => backend.getAllRecords(key),
+        all: readAll,
         count: () => backend.getAllRecords(key).length,
         by: (indexName, ...values) => {
           const fields = (col.indexes as Record<string, readonly string[]>)[indexName];
           if (!fields) throw new Error(`Collection "${key}" has no index "${indexName}"`);
           const target = indexKeyOf(values);
-          return backend.getAllRecords(key).filter((row) => indexKeyOf(fields.map((f) => row[f])) === target);
+          return readAll().filter((row) => indexKeyOf(fields.map((f) => row[f])) === target);
         },
         put: (rawRow) => {
           let normalized = normalize({ kind: "record", of: col.fields, first: {} }, unwrap(rawRow));
           const err = shapeProblem(col.fields, normalized, `${key}.put`);
           if (err) throw reject("validation", err);
           if (richTextCollections.has(key)) {
-            const existing = backend.getRecord(key, normalized.id);
+            const existing = readRow(normalized.id);
             if (existing) normalized = mergeRichTextShape(col.fields, existing, normalized);
           }
           backend.putRecord(key, normalized, writeVersion);
         },
         patch: (id, rawFields) => {
-          const existing = backend.getRecord(key, id);
+          const existing = readRow(id);
           if (!existing) return;
           let merged = normalize({ kind: "record", of: col.fields, first: {} }, { ...existing, ...unwrap(rawFields), id });
           const err = shapeProblem(col.fields, merged, `${key}.patch`);
@@ -659,9 +712,12 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   }
 
   function push(req: PushRequest, opts: { actor?: string | null; now?: number } = {}): PushResponse {
+    const actor = opts.actor ?? null;
     const { clientGroupId, clientId, mutations } = req;
+    const internalGroupId = scopedGroupId(clientGroupId, actor);
+    const internalClientId = scopedClientId(clientId, actor);
     const results: MutationResult[] = [];
-    let lastMutationId = backend.getLastMutationId(clientId);
+    let lastMutationId = backend.getLastMutationId(internalClientId);
     let anyCommitted = false;
 
     for (const m of mutations) {
@@ -673,7 +729,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       const def = schema.mutators[m.name];
       const handler = (options.mutators as Record<string, any> | undefined)?.[m.name] ?? def?.run;
       if (!def || !handler) {
-        backend.recordClientMutation(clientGroupId, clientId, m.id);
+        backend.recordClientMutation(internalGroupId, internalClientId, m.id);
         lastMutationId = m.id;
         results.push({ id: m.id, status: "rejected", code: "unknown_mutator", error: `Unknown mutator "${m.name}"` });
         continue;
@@ -681,7 +737,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       const input = normalize({ kind: "record", of: def.input ?? {}, first: {} }, m.input ?? {});
       const inputErr = shapeProblem(def.input ?? {}, input, `mutators.${m.name} input`);
       if (inputErr) {
-        backend.recordClientMutation(clientGroupId, clientId, m.id);
+        backend.recordClientMutation(internalGroupId, internalClientId, m.id);
         lastMutationId = m.id;
         results.push({ id: m.id, status: "rejected", code: "validation", error: inputErr });
         continue;
@@ -693,12 +749,12 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           const tx = createServerTx(writeVersion);
           const ctx: ServerMutatorContext = {
             now: opts.now ?? nowFn(),
-            actor: opts.actor ?? null,
+            actor,
             clientId,
             clientGroupId,
           };
           handler(tx, input, ctx);
-          backend.recordClientMutation(clientGroupId, clientId, m.id);
+          backend.recordClientMutation(internalGroupId, internalClientId, m.id);
         });
         lastMutationId = m.id;
         anyCommitted = true;
@@ -706,7 +762,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       } catch (err) {
         if (err instanceof SyncRejectError) {
           // Permanent rejection: advance lastMutationId without mutating collections so the outbox never wedges.
-          backend.recordClientMutation(clientGroupId, clientId, m.id);
+          backend.recordClientMutation(internalGroupId, internalClientId, m.id);
           lastMutationId = m.id;
           results.push({ id: m.id, status: "rejected", code: err.code, error: err.message });
         } else {
@@ -739,6 +795,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
 
   function pull(req: PullRequest, opts: { actor?: string | null } = {}): PullResponse {
     const actor = opts.actor ?? null;
+    const internalGroupId = scopedGroupId(req.clientGroupId, actor);
     const rawCookie = req.cookie;
     const cookieObj =
       typeof rawCookie === "object" && rawCookie !== null
@@ -750,14 +807,14 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
 
     if (useCvr && backend.getAllVersionedRecords) {
       const prevCvr = typeof cookieObj?.cvrId === "string" ? cvrById.get(cookieObj.cvrId) : undefined;
-      const canDiffCvr = Boolean(prevCvr && prevCvr.clientKey === req.clientGroupId && prevCvr.schemaHash === req.schemaHash);
+      const canDiffCvr = Boolean(prevCvr && prevCvr.clientKey === internalGroupId && prevCvr.schemaHash === req.schemaHash);
       const currentVersion = backend.getVersion();
 
       if (canDiffCvr && !options.scopeFilter && prevCvr!.version === currentVersion && prevCvr!.scopesHash === reqScopesHash) {
-        touchClientCvr(req.clientGroupId);
+        touchClientCvr(internalGroupId);
         return {
           cookie: { version: prevCvr!.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash, cvrId: prevCvr!.id },
-          lastMutationIds: backend.getLastMutationIds(req.clientGroupId),
+          lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
           patch: [],
         };
       }
@@ -765,14 +822,16 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       const visibleRows = new Map<string, Map<string, { row: Record<string, any>; version: number }>>();
       const visibleVersions = new Map<string, Map<string, number>>();
       for (const rec of backend.getAllVersionedRecords()) {
-        if (options.scopeFilter && !options.scopeFilter(rec.collection, rec.row, req.scopes, actor)) continue;
-        let rowMap = visibleRows.get(rec.collection);
-        let verMap = visibleVersions.get(rec.collection);
+        const colKey = wireToKey.get(rec.collection) ?? rec.collection;
+        const row = migrateRow(colKey, rec.row);
+        if (options.scopeFilter && !options.scopeFilter(colKey, row, req.scopes, actor)) continue;
+        let rowMap = visibleRows.get(colKey);
+        let verMap = visibleVersions.get(colKey);
         if (!rowMap) {
-          visibleRows.set(rec.collection, (rowMap = new Map()));
-          visibleVersions.set(rec.collection, (verMap = new Map()));
+          visibleRows.set(colKey, (rowMap = new Map()));
+          visibleVersions.set(colKey, (verMap = new Map()));
         }
-        rowMap.set(rec.id, { row: rec.row, version: rec.version });
+        rowMap.set(rec.id, { row, version: rec.version });
         verMap!.set(rec.id, rec.version);
       }
 
@@ -797,15 +856,15 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         }
 
         if (patch.length === 0 && currentVersion === prevCvr!.version && reqScopesHash === prevCvr!.scopesHash) {
-          touchClientCvr(req.clientGroupId);
+          touchClientCvr(internalGroupId);
           return {
             cookie: { version: prevCvr!.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash, cvrId: prevCvr!.id },
-            lastMutationIds: backend.getLastMutationIds(req.clientGroupId),
+            lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
             patch: [],
           };
         }
 
-        const cvrId = storeCvr(req.clientGroupId, prevCvr!.id, {
+        const cvrId = storeCvr(internalGroupId, prevCvr!.id, {
           version: currentVersion,
           scopesHash: reqScopesHash,
           schemaHash: req.schemaHash,
@@ -813,7 +872,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         });
         return {
           cookie: { version: currentVersion, scopesHash: reqScopesHash, schemaHash: req.schemaHash, ...(cvrId && { cvrId }) },
-          lastMutationIds: backend.getLastMutationIds(req.clientGroupId),
+          lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
           patch,
         };
       }
@@ -823,7 +882,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       for (const [col, curCol] of visibleRows) {
         for (const entry of curCol.values()) patch.push({ op: "put", collection: col, value: entry.row });
       }
-      const cvrId = storeCvr(req.clientGroupId, undefined, {
+      const cvrId = storeCvr(internalGroupId, undefined, {
         version: currentVersion,
         scopesHash: reqScopesHash,
         schemaHash: req.schemaHash,
@@ -831,7 +890,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       });
       return {
         cookie: { version: currentVersion, scopesHash: reqScopesHash, schemaHash: req.schemaHash, ...(cvrId && { cvrId }) },
-        lastMutationIds: backend.getLastMutationIds(req.clientGroupId),
+        lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
         patch,
       };
     }
@@ -843,7 +902,17 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       (cookieObj.schemaHash !== undefined && cookieObj.schemaHash !== req.schemaHash);
 
     const delta = needsFull ? backend.getAllAsPatch() : backend.getChangesSince(cookieObj.version!);
-    let patch = delta.patch;
+    let patch: PatchOp[] = delta.patch.map((op) => {
+      if (op.op === "put") {
+        const colKey = wireToKey.get(op.collection) ?? op.collection;
+        return { op: "put", collection: colKey, value: migrateRow(colKey, op.value) };
+      }
+      if (op.op === "del") {
+        const colKey = wireToKey.get(op.collection) ?? op.collection;
+        return { op: "del", collection: colKey, id: op.id };
+      }
+      return op;
+    });
     if (options.scopeFilter) {
       patch = patch.filter((op) => {
         if (op.op === "put") return options.scopeFilter!(op.collection, op.value, req.scopes, actor);
@@ -853,7 +922,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
 
     return {
       cookie: { version: delta.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash },
-      lastMutationIds: backend.getLastMutationIds(req.clientGroupId),
+      lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
       patch,
     };
   }
@@ -897,11 +966,27 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   }
 
   function removePresence(scopeKey: string, clientId: string): boolean {
+    presenceOwners.delete(presenceOwnerKey(scopeKey, clientId));
     const room = presenceRooms.get(scopeKey);
     if (!room || !room.delete(clientId)) return false;
     if (room.size === 0) presenceRooms.delete(scopeKey);
     broadcast(scopeKey, { type: "presence:leave", clientId }, clientId);
     return true;
+  }
+
+  function claimPresenceOwner(scopeKey: string, clientId: string, actor: string | null): boolean {
+    if (!actor || !clientId) return true;
+    const key = presenceOwnerKey(scopeKey, clientId);
+    const existing = presenceOwners.get(key);
+    if (existing !== undefined && existing !== actor) return false;
+    presenceOwners.set(key, actor);
+    return true;
+  }
+
+  function canModifyPresence(scopeKey: string, clientId: string, actor: string | null): boolean {
+    if (!actor || !clientId) return true;
+    const existing = presenceOwners.get(presenceOwnerKey(scopeKey, clientId));
+    return existing === undefined || existing === actor;
   }
 
   function getPresenceSnapshot(scopeKey: string, excludeClientId?: string): PeerPresence[] {
@@ -926,7 +1011,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   }
 
   // Sweep stale HTTP-fallback presence entries & send SSE keepalives.
-  const sseStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const sseStreams = new Set<{ controller: ReadableStreamDefaultController<Uint8Array>; cleanup: () => void }>();
   const sweepTimer = setInterval(() => {
     const cutoff = nowFn() - presenceTtlMs;
     for (const [scopeKey, room] of presenceRooms) {
@@ -941,11 +1026,11 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   (sweepTimer as any).unref?.();
 
   const heartbeatTimer = setInterval(() => {
-    for (const controller of sseStreams) {
+    for (const entry of [...sseStreams]) {
       try {
-        controller.enqueue(sseKeepalive);
+        entry.controller.enqueue(sseKeepalive);
       } catch {
-        sseStreams.delete(controller);
+        entry.cleanup();
       }
     }
   }, 15_000);
@@ -968,6 +1053,81 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     scopeKey?: string;
     clientId?: string;
     unsubscribe?: () => void;
+    queue?: Promise<void>;
+    closed?: boolean;
+  }
+
+  async function handleWsMessage(ws: any, data: WsState, raw: string | Uint8Array): Promise<void> {
+    if (data.closed) return;
+    let frame: LiveClientFrame;
+    try {
+      frame = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
+    } catch {
+      return;
+    }
+    if (frame.type === "auth") {
+      const res = await checkAuth(data.request, frame.token);
+      if (data.closed) return;
+      if (!res.ok) {
+        ws.send(JSON.stringify({ type: "auth_required", error: "Unauthorized" } satisfies LiveServerFrame));
+        ws.close(4401, "Unauthorized");
+        return;
+      }
+      data.authenticated = true;
+      data.actor = res.actor;
+      return;
+    }
+    if (!data.authenticated) {
+      const res = await checkAuth(data.request);
+      if (data.closed) return;
+      if (!res.ok) {
+        ws.send(JSON.stringify({ type: "auth_required", error: "Unauthorized" } satisfies LiveServerFrame));
+        ws.close(4401, "Unauthorized");
+        return;
+      }
+      data.authenticated = true;
+      data.actor = res.actor;
+    }
+    if (frame.type === "ping") {
+      ws.send(JSON.stringify({ type: "pong" } satisfies LiveServerFrame));
+      return;
+    }
+    if (frame.type === "join") {
+      const scopeKey = scopeKeyOf(frame.scopes);
+      if (!claimPresenceOwner(scopeKey, frame.clientId, data.actor)) {
+        ws.close(4403, "Forbidden");
+        return;
+      }
+      if (data.unsubscribe) {
+        data.unsubscribe();
+        if (data.scopeKey && data.clientId) removePresence(data.scopeKey, data.clientId);
+      }
+      data.scopeKey = scopeKey;
+      data.clientId = frame.clientId;
+      data.unsubscribe = subscribe(scopeKey, frame.clientId, (out) => {
+        // Shed high-frequency ephemeral cursor frames when a slow client's WS send buffer backs up.
+        // Durable `poke`, `presence:snapshot`, `presence:leave`, and `auth_required` frames are NEVER shed.
+        if (out.type === "presence:update") {
+          const buffered = typeof ws.getBufferedAmount === "function" ? ws.getBufferedAmount() : (ws.bufferedAmount ?? 0);
+          if (buffered > maxPresenceBackpressureBytes) {
+            droppedPresenceFrames++;
+            return;
+          }
+        }
+        try {
+          ws.send(JSON.stringify(out));
+        } catch {}
+      });
+      ws.send(JSON.stringify({ type: "presence:snapshot", peers: getPresenceSnapshot(scopeKey, frame.clientId) } satisfies LiveServerFrame));
+      if (frame.presence) {
+        updatePresence(scopeKey, frame.clientId, 1, frame.presence.cursor, frame.presence.state);
+      }
+      return;
+    }
+    if (frame.type === "presence" && data.scopeKey && data.clientId) {
+      if (!canModifyPresence(data.scopeKey, data.clientId, data.actor)) return;
+      updatePresence(data.scopeKey, data.clientId, frame.seq, frame.cursor, frame.state);
+    }
   }
 
   const websocket = {
@@ -975,74 +1135,15 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       const data = ws.data as WsState;
       if (!options.authenticate) data.authenticated = true;
     },
-    async message(ws: any, raw: string | Uint8Array) {
+    message(ws: any, raw: string | Uint8Array) {
       const data = ws.data as WsState;
-      let frame: LiveClientFrame;
-      try {
-        frame = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
-      } catch {
-        return;
-      }
-      if (frame.type === "auth") {
-        const res = await checkAuth(data.request, frame.token);
-        if (!res.ok) {
-          ws.send(JSON.stringify({ type: "auth_required", error: "Unauthorized" } satisfies LiveServerFrame));
-          ws.close(4401, "Unauthorized");
-          return;
-        }
-        data.authenticated = true;
-        data.actor = res.actor;
-        return;
-      }
-      if (!data.authenticated) {
-        const res = await checkAuth(data.request);
-        if (!res.ok) {
-          ws.send(JSON.stringify({ type: "auth_required", error: "Unauthorized" } satisfies LiveServerFrame));
-          ws.close(4401, "Unauthorized");
-          return;
-        }
-        data.authenticated = true;
-        data.actor = res.actor;
-      }
-      if (frame.type === "ping") {
-        ws.send(JSON.stringify({ type: "pong" } satisfies LiveServerFrame));
-        return;
-      }
-      if (frame.type === "join") {
-        if (data.unsubscribe) {
-          data.unsubscribe();
-          if (data.scopeKey && data.clientId) removePresence(data.scopeKey, data.clientId);
-        }
-        const scopeKey = scopeKeyOf(frame.scopes);
-        data.scopeKey = scopeKey;
-        data.clientId = frame.clientId;
-        data.unsubscribe = subscribe(scopeKey, frame.clientId, (out) => {
-          // Shed high-frequency ephemeral cursor frames when a slow client's WS send buffer backs up.
-          // Durable `poke`, `presence:snapshot`, `presence:leave`, and `auth_required` frames are NEVER shed.
-          if (out.type === "presence:update") {
-            const buffered = typeof ws.getBufferedAmount === "function" ? ws.getBufferedAmount() : (ws.bufferedAmount ?? 0);
-            if (buffered > maxPresenceBackpressureBytes) {
-              droppedPresenceFrames++;
-              return;
-            }
-          }
-          try {
-            ws.send(JSON.stringify(out));
-          } catch {}
-        });
-        ws.send(JSON.stringify({ type: "presence:snapshot", peers: getPresenceSnapshot(scopeKey, frame.clientId) } satisfies LiveServerFrame));
-        if (frame.presence) {
-          updatePresence(scopeKey, frame.clientId, 1, frame.presence.cursor, frame.presence.state);
-        }
-        return;
-      }
-      if (frame.type === "presence" && data.scopeKey && data.clientId) {
-        updatePresence(data.scopeKey, data.clientId, frame.seq, frame.cursor, frame.state);
-      }
+      // Serialize frames per socket so `auth` completes before an immediately following `join`.
+      data.queue = (data.queue ?? Promise.resolve()).then(() => handleWsMessage(ws, data, raw));
     },
     close(ws: any) {
       const data = ws.data as WsState | undefined;
       if (!data) return;
+      data.closed = true;
       data.unsubscribe?.();
       if (data.scopeKey && data.clientId) removePresence(data.scopeKey, data.clientId);
     },
@@ -1064,9 +1165,20 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     if (!auth.ok) return jsonResponse({ error: "Unauthorized" }, 401);
 
     if (request.method === "POST" && path === `${basePath}/push`) {
+      let body: PushRequest;
       try {
-        const body = (await request.json()) as PushRequest;
-        const rl = consumeRateLimit("push", body.clientGroupId);
+        body = (await request.json()) as PushRequest;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body" }, 400);
+      }
+      if (!body || !Array.isArray(body.mutations)) {
+        return jsonResponse({ error: "Invalid push request" }, 400);
+      }
+      if (body.mutations.length > maxMutationsPerPush) {
+        return jsonResponse({ error: `Batch exceeds maximum of ${maxMutationsPerPush} mutations` }, 413);
+      }
+      try {
+        const rl = consumeRateLimit("push", scopedGroupId(body.clientGroupId, auth.actor));
         if (!rl.allowed) {
           return jsonResponse({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
         }
@@ -1077,10 +1189,15 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     }
 
     if (request.method === "POST" && path === `${basePath}/pull`) {
+      let body: PullRequest;
+      try {
+        body = (await request.json()) as PullRequest;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body" }, 400);
+      }
       let isBootstrap = false;
       try {
-        const body = (await request.json()) as PullRequest;
-        const rl = consumeRateLimit("pull", body.clientGroupId);
+        const rl = consumeRateLimit("pull", scopedGroupId(body.clientGroupId, auth.actor));
         if (!rl.allowed) {
           return jsonResponse({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
         }
@@ -1107,27 +1224,37 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       if (scopesRaw) {
         try {
           scopes = JSON.parse(scopesRaw);
-        } catch {}
+        } catch {
+          return jsonResponse({ error: "Invalid scopes JSON" }, 400);
+        }
       }
       const scopeKey = scopeKeyOf(scopes);
+      if (clientId && !claimPresenceOwner(scopeKey, clientId, auth.actor)) {
+        return jsonResponse({ error: "Forbidden" }, 403);
+      }
       let cleanup: (() => void) | undefined;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          sseStreams.add(controller);
+          let cleaned = false;
+          let streamEntry: { controller: ReadableStreamDefaultController<Uint8Array>; cleanup: () => void } | undefined;
+          let unsub: (() => void) | undefined;
+          cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            unsub?.();
+            if (streamEntry) sseStreams.delete(streamEntry);
+            if (clientId) removePresence(scopeKey, clientId);
+          };
+          streamEntry = { controller, cleanup };
+          sseStreams.add(streamEntry);
           controller.enqueue(sseFrame("presence:snapshot", { peers: getPresenceSnapshot(scopeKey, clientId) }));
-          const unsub = subscribe(scopeKey, clientId, (frame) => {
+          unsub = subscribe(scopeKey, clientId, (frame) => {
             try {
               controller.enqueue(sseFrame(frame.type, frame));
             } catch {
-              unsub();
-              sseStreams.delete(controller);
+              cleanup?.();
             }
           });
-          cleanup = () => {
-            unsub();
-            sseStreams.delete(controller);
-            if (clientId) removePresence(scopeKey, clientId);
-          };
         },
         cancel() {
           cleanup?.();
@@ -1145,14 +1272,25 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     }
 
     if (request.method === "POST" && path === `${basePath}/presence`) {
-      const body = (await request.json()) as {
+      let body: {
         clientId: string;
         seq: number;
         scopes?: Record<string, unknown> | null;
         cursor?: CursorPoint | null;
         state?: Record<string, any>;
       };
+      try {
+        body = (await request.json()) as any;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body" }, 400);
+      }
+      if (!body || typeof body !== "object" || typeof body.clientId !== "string" || typeof body.seq !== "number") {
+        return jsonResponse({ error: "Invalid presence payload" }, 400);
+      }
       const scopeKey = scopeKeyOf(body.scopes);
+      if (!claimPresenceOwner(scopeKey, body.clientId, auth.actor)) {
+        return jsonResponse({ error: "Forbidden" }, 403);
+      }
       updatePresence(scopeKey, body.clientId, body.seq, body.cursor, body.state);
       return jsonResponse({ ok: true });
     }
@@ -1160,7 +1298,18 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     if (request.method === "DELETE" && path === `${basePath}/presence`) {
       const clientId = url.searchParams.get("clientId") ?? "";
       const scopesRaw = url.searchParams.get("scopes");
-      const scopeKey = scopeKeyOf(scopesRaw ? JSON.parse(scopesRaw) : null);
+      let scopes: Record<string, unknown> | null = null;
+      if (scopesRaw) {
+        try {
+          scopes = JSON.parse(scopesRaw);
+        } catch {
+          return jsonResponse({ error: "Invalid scopes JSON" }, 400);
+        }
+      }
+      const scopeKey = scopeKeyOf(scopes);
+      if (clientId && !canModifyPresence(scopeKey, clientId, auth.actor)) {
+        return jsonResponse({ error: "Forbidden" }, 403);
+      }
       if (clientId) removePresence(scopeKey, clientId);
       return jsonResponse({ ok: true });
     }
@@ -1197,10 +1346,11 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     stop() {
       clearInterval(sweepTimer);
       clearInterval(heartbeatTimer);
-      for (const c of sseStreams) {
+      for (const entry of [...sseStreams]) {
         try {
-          c.close();
+          entry.controller.close();
         } catch {}
+        entry.cleanup();
       }
       sseStreams.clear();
       backend.close?.();

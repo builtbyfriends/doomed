@@ -1,7 +1,7 @@
 // Post-layout inertialized spring compositor: 120 FPS layout moves, analytic SDF box morphs,
 // OKLab hover/selection color glides, non-interactive exit ghosts, and WCAG 2.3.3 reduced-motion support.
 // Runs strictly after Layout on cached Shape[] with zero JSX/layout re-runs and auto-sleeps at 0% idle CPU.
-import type { Area, Box, Line, Shape, TextLine } from "../window";
+import type { Area, Box, ImageShape, Line, Shape, TextLine } from "../window";
 import { clamp, lerpColor, stepSpring, type MotionPreset } from "./motion";
 import type { Look } from "./tokens";
 
@@ -62,6 +62,8 @@ interface ExitGhost {
   alpha: SpringScalar;
   dy: SpringScalar;
   preset: ActivePreset;
+  /** Optional segment ID whose start index this ghost should paint behind (e.g. ghost Press hover-out box). */
+  behindId?: string;
 }
 
 const MAX_GHOSTS = 24;
@@ -107,6 +109,19 @@ function applyShapeTransform(
     const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
     const nextAlpha = (shape.alpha ?? 1) * alpha;
     const out: TextLine = {
+      ...shape,
+      x: shape.x + dx,
+      y: shape.y + dy,
+      ...(nextAlpha < 0.999 && { alpha: nextAlpha }),
+      ...(nextClip && { clip: nextClip }),
+    };
+    return out;
+  }
+  if ("image" in shape) {
+    const baseClip = shape.clip ? (moved ? shiftArea(shape.clip, dx, dy) : shape.clip) : undefined;
+    const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
+    const nextAlpha = (shape.alpha ?? 1) * alpha;
+    const out: ImageShape = {
       ...shape,
       x: shape.x + dx,
       y: shape.y + dy,
@@ -259,8 +274,8 @@ export class Animator {
             existing.toBorder = box.border;
             existing.colorT = zero(1);
           } else if (!box && prevBox && allowMotion) {
-            // Ghost button lost its hover/selected fill -> spawn a quick non-interactive fade-out box ghost
-            this.pushGhost([prevBox], "effects", false);
+            // Ghost button lost its hover/selected fill -> spawn a quick non-interactive fade-out box behind the button label
+            this.pushGhost([prevBox], "effects", false, seg.id);
             existing.alpha = zero(1);
             existing.fromColor = existing.toColor = undefined;
             existing.fromBorder = existing.toBorder = undefined;
@@ -311,13 +326,14 @@ export class Animator {
     return this.compose();
   }
 
-  private pushGhost(shapes: Shape[], preset: ActivePreset, lift: boolean): void {
+  private pushGhost(shapes: Shape[], preset: ActivePreset, lift: boolean, behindId?: string): void {
     if (this.ghosts.length >= MAX_GHOSTS) this.ghosts.shift();
     this.ghosts.push({
       shapes,
       alpha: zero(1),
       dy: { value: 0, velocity: lift ? -24 : 0 },
       preset,
+      ...(behindId !== undefined && { behindId }),
     });
   }
 
@@ -508,7 +524,33 @@ export class Animator {
       }
     }
 
+    // Group background fade-out ghosts by the exact shape index they belong behind (e.g. ghost Press label).
+    const behindAt = new Map<number, ExitGhost[]>();
+    const overlayGhosts: ExitGhost[] = [];
+    if (this.ghosts.length > 0) {
+      const segStartById = new Map<string, number>();
+      for (const seg of this.segments) segStartById.set(seg.id, seg.start);
+      for (const ghost of this.ghosts) {
+        const at = ghost.behindId !== undefined ? segStartById.get(ghost.behindId) : undefined;
+        if (at !== undefined) {
+          const list = behindAt.get(at) ?? [];
+          list.push(ghost);
+          behindAt.set(at, list);
+        } else {
+          overlayGhosts.push(ghost);
+        }
+      }
+    }
+
     for (let i = 0; i < n; i++) {
+      const behind = behindAt.get(i);
+      if (behind) {
+        for (const ghost of behind) {
+          for (const s of ghost.shapes) {
+            out.push(applyShapeTransform(s, 0, ghost.dy.value, ghost.alpha.value));
+          }
+        }
+      }
       if (elevatedIndices.has(i)) continue;
       out.push(applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i)));
     }
@@ -526,8 +568,8 @@ export class Animator {
     }
 
     // Append inert fading exit ghosts
-    if (this.ghosts.length > 0) {
-      for (const ghost of this.ghosts) {
+    if (overlayGhosts.length > 0) {
+      for (const ghost of overlayGhosts) {
         for (const s of ghost.shapes) {
           out.push(applyShapeTransform(s, 0, ghost.dy.value, ghost.alpha.value));
         }

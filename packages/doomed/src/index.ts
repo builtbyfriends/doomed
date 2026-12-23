@@ -2,11 +2,38 @@
 // What an app imports from the framework.
 import type { SyncCommand, SyncEvent } from "./messages";
 import type { Design } from "./ui/tokens";
-import type { AppWindow, InputEvent } from "./window";
+import type { AppWindow, CursorKind, InputEvent } from "./window";
 
-export { choice, flag, list, map, number, optional, record, richText, text, was } from "./ui/fields";
-export { app, Canvas, Choice, Circles, circles, Divider, feature, Icon, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
-export { Badge, Banner, Card, EmptyState, FieldRow, Progress, Section, Toggle } from "./ui/kit";
+export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "./ui/fields";
+export {
+  app,
+  Canvas,
+  Choice,
+  Circles,
+  circles,
+  Divider,
+  feature,
+  Grid,
+  Icon,
+  Image,
+  Input,
+  Lines,
+  lines,
+  Link,
+  Overlay,
+  Press,
+  Rects,
+  rects,
+  Scroll,
+  Stack,
+  Surface,
+  Text,
+  TextArea,
+} from "./ui/feature";
+export { registerIcon } from "./ui/icons";
+export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/audit";
+export { formatPerf, PerfTracker } from "./ui/perf";
+export { Badge, Banner, Card, EmptyState, FieldRow, Modal, Popover, Progress, Section, Toast, Toggle } from "./ui/kit";
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
 export { oklch, oklchOver } from "./ui/tokens";
 export { collection, defineSync, deterministicUid } from "./sync/schema";
@@ -23,12 +50,14 @@ export {
 export type { RichTextDoc, RichTextId, RichTextOp } from "./sync/richtext";
 export { OpfsSqliteSyncStorage, requestPersistentStorage } from "./sync/storage-idb";
 export type { WebSqlExecutor } from "./sync/storage-idb";
-export type { Align, App, Drawing, Element, Feature, HeightRole, Ink, Node, Point, WidthRole } from "./ui/feature";
-export type { IconName } from "./ui/icons";
+export type { Align, App, Drawing, Element, Feature, HeightRole, Ink, Node, Point, TextWeight, UiControls, WidthRole } from "./ui/feature";
+export type { AuditFinding, AuditOptions, AuditRule, AuditSeverity, MotionAuditOptions } from "./ui/audit";
+export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/perf";
+export type { IconName, IconPart } from "./ui/icons";
 export type { Field, Infer } from "./ui/fields";
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
 export type { Color, Design, MotionName, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
-export type { InputEvent, Shape } from "./window";
+export type { CursorKind, ImageShape, InputEvent, Shape } from "./window";
 export type {
   AuthCredentials,
   CursorAnchor,
@@ -74,6 +103,10 @@ export interface AppContext {
     onFrame?(handler: () => void): void;
     /** Enables or disables passive mouse hover tracking (`pointer` / `pointerLeave`) for live cursors. */
     trackPointer?(active: boolean): void;
+    /** Updates the native OS pointer cursor shape. */
+    setCursor?(cursor: CursorKind): void;
+    /** Opens a safe external URL in the OS default browser/handler. */
+    openUrl?(url: string): void;
   };
   sync: {
     /** Sends a sync/presence command to the long-lived window-process transport. */

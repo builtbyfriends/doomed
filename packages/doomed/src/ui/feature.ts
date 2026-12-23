@@ -38,6 +38,20 @@ type Uses<Used> = {
     : never;
 };
 
+/** Imperative, deterministic UI & OS helpers exposed on action contexts (`context.ui`). */
+export interface UiControls {
+  /** Copies plain text to the system or browser clipboard. */
+  copy(text: string): void;
+  /** Opens a safe external URL (`https:`, `http:`, `mailto:`) in the OS/browser default handler. */
+  openUrl(url: string): void;
+  /** Overrides the active appearance theme at runtime (`"system" | "light" | "dark"`). */
+  setTheme(theme: "system" | "light" | "dark"): void;
+  /** Current theme mode (`"system" | "light" | "dark"`). */
+  readonly theme: "system" | "light" | "dark";
+  /** Programmatically moves keyboard focus to the first enabled control with this label. */
+  focus(label: string): void;
+}
+
 export interface Context<S, Used> {
   /** The time of this action, in milliseconds. */
   now: number;
@@ -53,6 +67,8 @@ export interface Context<S, Used> {
   sync: SyncActionControls;
   /** Controls for ephemeral real-time presence (selections, typing, custom cursor metadata). */
   presence: PresenceActionControls<MaybePresenceState<S>>;
+  /** Runtime UI & OS helpers (theme toggle, clipboard copy, safe external links, programmatic focus). */
+  ui: UiControls;
   /** Access to other features declared in `uses`. */
   uses: Uses<Used>;
 }
@@ -87,6 +103,11 @@ export interface FeatureDefinition<
       every: (state: Infer<State>, db: MaybeSyncDb<S>) => number | "frame" | null;
       run: (state: Infer<State>, context: Context<S, Used>) => void;
     }
+  >;
+  /** Global keyboard shortcuts (e.g. `"mod+k"`, `"mod+n"`, `"mod+shift+z"`). `"mod"` maps to Cmd on macOS and Ctrl elsewhere. */
+  shortcuts?: Record<
+    string,
+    (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, db: MaybeSyncDb<S>, uses: Uses<Used>) => void
   >;
   /** Optional hook called deterministically when the server permanently rejects a mutation. */
   onRejected?: (state: Infer<State>, rejection: MutationRejection, context: Context<S, Used>) => void;
@@ -174,8 +195,11 @@ export const CIRCLE_BYTES = CIRCLE_STRIDE * 4;
 export const LINE_STRIDE = 6;
 export const LINE_BYTES = LINE_STRIDE * 4;
 
+const PACKED_BATCH_TAG = Symbol.for("doomed.packedBatch");
+
 /** Base packed binary drawing batch backed by zero-copy shared memory when available, or a heap ArrayBuffer. */
 class PackedBatch {
+  readonly [PACKED_BATCH_TAG] = true;
   protected buffer: ArrayBuffer;
   protected byteOffset: number;
   protected capacityBytes: number;
@@ -317,7 +341,8 @@ export class Lines extends PackedBatch {
   }
 }
 
-export const isPackedBatch = (value: unknown): value is PackedBatch => value instanceof PackedBatch;
+export const isPackedBatch = (value: unknown): value is PackedBatch =>
+  value instanceof PackedBatch || (typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[PACKED_BATCH_TAG] === true);
 
 /** Creates a batch of filled rectangles for a `Canvas`. */
 export const rects = (capacity?: number): Rects => new Rects(capacity);
@@ -341,11 +366,23 @@ export type Drawing =
 
 const foundation = <Props>(name: string): ((props: Props) => Element) => Object.assign(() => drawnByDoomed(), { foundation: name });
 
+export type TextWeight = "regular" | "medium" | "bold";
+
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
     color?: "text" | "muted" | Signal;
     role?: "heading" | "status" | "alert";
+    /** Explicit font weight without misusing `role="heading"`. */
+    weight?: TextWeight;
+    /** Uses a monospace system font for code, diffs, IDs, and tabular data. */
+    mono?: boolean;
+    /** Horizontal text alignment within the available width. */
+    align?: Align;
+    /** Clamps wrapped output to at most `maxLines` lines, adding an ellipsis when truncated. */
+    maxLines?: number;
+    /** Convenience shorthand for `maxLines={1}`. */
+    truncate?: boolean;
   }
 >("Text");
 export type Align = "start" | "center" | "end";
@@ -354,7 +391,7 @@ export type HeightRole = "fill";
 
 export const Icon = foundation<{
   key?: string | number;
-  name: IconName;
+  name: IconName | (string & {});
   size?: 12 | 16 | 20;
   color?: Ink;
   /** Optional accessible label when the icon stands alone. */
@@ -368,6 +405,8 @@ export const Stack = foundation<
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
+    /** Maximum content width in logical pixels (centers/clamps wide prose columns). */
+    maxWidth?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;
     /** Left indentation token for nested tree items (`sm` = 16px, `md` = 28px). */
@@ -380,6 +419,8 @@ export const Stack = foundation<
     start?: Node;
     /** Content pinned to the end of the stack (right in a row, bottom in a column). */
     end?: Node;
+    /** Optional secondary-click (right-click) handler. */
+    onContextMenu?: () => void;
     /** Names the group for agents and screen readers. */
     label?: string;
   } & (
@@ -403,6 +444,8 @@ export const Surface = foundation<
     color?: SurfaceTone | Signal | "control" | "contrast";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
+    /** Maximum content width in logical pixels. */
+    maxWidth?: number;
     /** Stretches the surface to fill available vertical height. */
     height?: HeightRole;
     /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
@@ -413,6 +456,8 @@ export const Surface = foundation<
     border?: "default" | "strong" | "none";
     /** Token-locked spring animation preset for layout moves, size morphs, enter, and exit transitions. */
     motion?: MotionPreset;
+    /** Optional secondary-click (right-click) handler. */
+    onContextMenu?: () => void;
     label?: string;
   }
 >("Surface");
@@ -421,6 +466,8 @@ export const Press = foundation<
     /** Names it for agents and screen readers. It's also what it says, unless it has children. */
     label: string;
     onPress: () => void;
+    /** Optional secondary-click (right-click) handler. */
+    onContextMenu?: () => void;
     disabled?: boolean;
     selected?: boolean;
     /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border. */
@@ -439,13 +486,84 @@ export const Input = foundation<{
   key?: string | number;
   label: string;
   value: string;
+  /** Optional visible placeholder text (defaults to `label`). */
+  placeholder?: string;
   width?: WidthRole;
   /** `plain` removes the inner box/border so the field sits seamlessly inside a pill composer. */
   variant?: "default" | "plain";
+  /** Masks typed characters on screen, in VoiceOver, on web (`type="password"`), and in agent outputs. */
+  secure?: boolean;
+  /** Enables multi-line wrapped input (`Shift+Enter` inserts newline when `onSubmit` is set). */
+  multiline?: boolean;
+  /** Visible line count when `multiline` is true (default 3). */
+  rows?: number;
   onChange: (value: string) => void;
   onSubmit?: () => void;
   disabled?: boolean;
 }>("Input");
+/** Multi-line text field supporting wrapped lines, Shift+Enter newlines, IME composition, and Cmd+Z undo/redo. */
+export const TextArea = foundation<{
+  key?: string | number;
+  label: string;
+  value: string;
+  placeholder?: string;
+  rows?: number;
+  width?: WidthRole;
+  variant?: "default" | "plain";
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  disabled?: boolean;
+}>("TextArea");
+/** Independent scrollable container with strict overflow clipping and optional `stickToBottom` for feeds/chats. */
+export const Scroll = foundation<
+  WithChildren & {
+    label?: string;
+    width?: WidthRole;
+    height?: HeightRole;
+    maxHeight?: number;
+    /** Automatically keeps the scroll container pinned to the bottom as new content arrives. */
+    stickToBottom?: boolean;
+  }
+>("Scroll");
+/** Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). */
+export const Grid = foundation<
+  WithChildren & {
+    columns?: number | "auto";
+    /** Minimum track width in logical pixels when `columns="auto"` (default 220). */
+    minColumnWidth?: number;
+    gap?: "none" | Space;
+    width?: WidthRole;
+    label?: string;
+  }
+>("Grid");
+/** Floating z-layer for modals (backdrop + focus trap), popovers, and non-blocking toasts. */
+export const Overlay = foundation<
+  WithChildren & {
+    label: string;
+    open: boolean;
+    kind?: "modal" | "popover" | "toast";
+    onDismiss?: () => void;
+  }
+>("Overlay");
+/** Bitmap image rendered from a file path, `data:` URI, or URL. */
+export const Image = foundation<{
+  key?: string | number;
+  label: string;
+  src: string;
+  width: number;
+  height: number;
+  fit?: "cover" | "contain";
+  radius?: "none" | RadiusName;
+}>("Image");
+/** Interactive external link opening safe `https:` / `http:` / `mailto:` URLs. */
+export const Link = foundation<
+  WithChildren & {
+    label: string;
+    href: string;
+    onOpen?: (href: string) => void;
+    disabled?: boolean;
+  }
+>("Link");
 export const Choice = foundation<{
   key?: string | number;
   label: string;

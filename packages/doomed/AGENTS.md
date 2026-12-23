@@ -88,7 +88,7 @@ export default app({ title: "Contacts", sync, features: [Contacts], view: () => 
 
 ## Parts of a feature & sync engine
 
-- **state** holds device-local UI state (`query`, `selected`, `draft`) using field types: `text()`, `number()`, `flag()`, `choice(["a", "b"])`, `optional(...)`, `list(...)`, `map(...)`, `record({ ... })`, and collaborative `richText()` (opt-in Eg-walker + FugueMax CRDT with `richTextFrom`, `richTextDiff`, `richTextInsert`, `richTextDelete`, `richTextSplice`, and `mergeRichText`, tree-shaken when unused). Compute what you can in the view rather than storing it.
+- **state** holds device-local UI state (`query`, `selected`, `draft`) using field types: `text()`, `secret()` (redacted in logs, recordings, and agent inspection), `number()`, `flag()`, `choice(["a", "b"])`, `optional(...)`, `list(...)`, `map(...)`, `record({ ... })`, and collaborative `richText()` (opt-in Eg-walker + FugueMax CRDT with `richTextFrom`, `richTextDiff`, `richTextInsert`, `richTextDelete`, `richTextSplice`, and `mergeRichText`, tree-shaken when unused). Compute what you can in the view rather than storing it.
 - **sync (`defineSync`)** holds normalized, server-synced domain `collections`, deterministic optimistic `mutators`, and optional ephemeral real-time `presence`:
   - **collections**: `collection("issues", { title: text(), status: choice(...) }, { indexes: { byStatus: ["status"] } })`. Every record automatically has a string primary key `id: text()`. Read in views/actions/checks via `db.<col>.get(id)`, `.has(id)`, `.all()`, `.count()`, `.by(index, ...keys)` (O(1) indexed), and `.hasPending(id)`. Fields declared with `richText()` auto-merge concurrent offline edits via Eg-walker + FugueMax on both client rebase and server commit without character interleaving.
   - **mutators**: Pure synchronous functions `(tx, input, { now, actor }) => void` that apply optimistically on the client in 0 ms via a copy-on-write overlay, persist immediately to SQLite WAL (desktop) or IndexedDB / optional `OpfsSqliteSyncStorage` (web), push idempotently over `POST /sync/push`, and rebase cleanly when confirmed deltas arrive from `POST /sync/pull` (zero flicker!). Optional `coalesceKey` coalesces consecutive unsent mutations; optional `inverse: (tx, input, ctx) => ({ name, input }) | null` enables origin-scoped selective collaborative `sync.undo()` / `sync.redo()` (`db.sync.canUndo`, `db.sync.canRedo`) without clobbering peers' concurrent edits.
@@ -102,7 +102,7 @@ export default app({ title: "Contacts", sync, features: [Contacts], view: () => 
 
 ## Elements & UI kit
 
-Foundations: `Text` (`size`: xs, sm, md, lg, xl; `color`: text, muted, accent, info, warning, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `align`: start, center, end; `start`, `end` composable slots; `label`, `divided`, `spread`), `Divider`, `Surface` (`color`: surface, surfaceLow, surfaceHigh, accent, info, warning, danger, success; `padding`: xs, sm, md; `radius`: sm, md, lg, full; `label`), `Press` (`label`, `onPress`, `disabled`, `selected`, `color`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). A `Stack` or `Surface` with a `label` is a group with that name. There are no other foundations or arbitrary CSS styles.
+Foundations: `Text` (`size`: xs, sm, md, lg, xl; `color`: text, muted, accent, info, warning, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `align`: start, center, end; `start`, `end` composable slots; `label`, `divided`, `spread`), `Divider`, `Surface` (`color`: surface, surfaceLow, surfaceHigh, accent, info, warning, danger, success; `padding`: xs, sm, md; `radius`: sm, md, lg, full; `label`), `Press` (`label`, `onPress`, `disabled`, `selected`, `color`), `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). A `Stack` or `Surface` with a `label` is a group with that name. There are no other foundations or arbitrary CSS styles.
 
 Built-in token-constrained components (composed from foundations, zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, and `FieldRow`.
 
@@ -137,7 +137,7 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 });
 ```
 
-`t` has `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)`, `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`, `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)` (spawn additional simulated clients on the same server!), `open()`, `relaunch()` (preserves SQLite/outbox & feature state across offline restarts), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)`, `db`, `server`, and `pushed`.
+`t` has `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)`, `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`, `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)` (spawn additional simulated clients on the same server!), `open()`, `relaunch()` (preserves SQLite/outbox & feature state across offline restarts), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `audit()`, `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, and `pushed`.
 
 ## Durable state & schema evolution
 
@@ -169,8 +169,9 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 
 | Command | |
 | --- | --- |
-| `outline` | The features: state, actions, reads, writes, timers and checks |
+| `outline [--deps] [--dead] [--json]` | The features: state, actions, timers, checks, dependency graph, and unused-item report |
 | `map` | Semantic Markdown UI map combining screen, state, and available actions (`--at 12` for a past step) |
+| `audit [--at N] [--theme dark] [--motion] [--json]` | Audit layout overlaps, overflow, tiny targets, contrast, hover/focus shift, and motion stability |
 | `screen`, `state shop.cart` | What the app shows and has. `--at 12` is after step 12 |
 | `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"`, `draw "Sketch" "M10 10 L90 40"` | Use the app as a person does. `--in "Mug"` picks the control in that group, and `--nth 2` the second one. Part of a group's label is enough if no other group has it. `draw` takes the path of an SVG |
 | `assert "Mug" --in "Cart"` | Assert visible text (optionally inside a group) and record the check in the session |
@@ -185,17 +186,23 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | `shot screen.jpg` | Render a PNG or JPEG snapshot at any tick (`--at 12 --theme dark`) without launching the app |
 | `clip flow.gif --from 0 --to 8 --fps 6` | Render an animated GIF across recorded ticks (`--theme dark`) |
 | `mcp` | Start a Model Context Protocol (MCP) stdio server exposing map, actions, assertions, test export, inline JPEG/PNG snapshots, and GIF clips |
-| `web` | Bundle the same app for browsers (`--out dist/web --serve --port 3000`) |
+| `dev [--web]` | Run desktop or browser app with instant state-preserving HMR (`--port 3000 --host 127.0.0.1`) |
+| `web` | Bundle the same app for browsers (`--out dist/web --serve --watch --port 3000`) |
 | `chaos` | Multi-client deterministic chaos fuzzer (`--clients 4 --steps 150 --seed 1`), live HTTP/WS load simulator (`--http --profile flaky-wifi`), or dev chaos proxy (`--proxy --port 4100`) |
-| `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
+| `test`, `explore [--replay TOKEN]`, `check [--strict] [--json]` | Tests, fuzzing with copy-pasteable `dm1_` replay tokens, and full check (types, AST rules, frame audit, tests, explore) |
 
 ### The open app
 
-The commands above work on a copy without a window. With `drive` in front, a command works on the app that `doomed start` opened, next to the person who uses it. They see text come in character by character, lines grow, and a ring around what you use. The answer has what changed since your last command, also through the person.
+The commands above work on a copy without a window. With `drive` in front, a command works on the app that `doomed dev` or `doomed start` opened, next to the person who uses it. They see text come in character by character, lines grow, and a ring around what you use. The answer has what changed since your last command, also through the person.
 
 | Command | |
 | --- | --- |
 | `drive map` | Semantic Markdown map of the running window |
+| `drive diff [--since N]` | Incremental semantic diff since the last map/diff or revision `N` |
+| `drive rev` | Current semantic UI revision number (pass `--revision N` on mutating commands to reject stale UI) |
+| `drive audit` | Audit the live window for overlaps, overflow, contrast, and hover/focus layout shift |
+| `drive perf` | Live frame timings (`p50`/`p95`/`p99`), redraw counts, memory, and perf warnings |
+| `drive wait` | Wait for ms or conditions (`--text`, `--no-text`, `--idle`, `--synced`, `--timeout`) |
 | `drive screen` | What the window shows. With `--in "Results"`, all of that group |
 | `drive find "ann"` | What has this text anywhere on the screen |
 | `drive goto "Ann Lee"` | Scroll to it at once, however long the list is, and flash it |

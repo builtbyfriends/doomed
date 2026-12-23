@@ -384,6 +384,13 @@ class Direct2DRenderer {
             drawLine(target, p1, p2, brush, shape.stroke, null);
           }
         });
+      } else if ("image" in shape) {
+        this.setBrushColor(0xe5e7eb);
+        this.rectBuf[0] = shape.x;
+        this.rectBuf[1] = shape.y;
+        this.rectBuf[2] = shape.x + shape.width;
+        this.rectBuf[3] = shape.y + shape.height;
+        fillRect(target, ptr(this.rectBuf), brush);
       } else {
         const box = shape as Box;
         this.setBrushColor(box.color);
@@ -577,6 +584,15 @@ function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, 
           gdi32.DeleteObject(pen);
         }
       });
+    } else if ("image" in shape) {
+      const brush = createBrush(0xe5e7eb);
+      const oldBrush = gdi32.SelectObject(memDc, brush);
+      const oldPen = gdi32.SelectObject(memDc, nullPen);
+      const r = Math.round((shape.radius ?? 0) * 2);
+      gdi32.RoundRect(memDc, Math.round(shape.x), Math.round(shape.y), Math.round(shape.x + shape.width), Math.round(shape.y + shape.height), r, r);
+      gdi32.SelectObject(memDc, oldPen);
+      gdi32.SelectObject(memDc, oldBrush);
+      gdi32.DeleteObject(brush);
     } else {
       const box = shape as Box;
       const brush = createBrush(box.color);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { handleMcpRequest } from "../cli/mcp";
@@ -9,7 +9,8 @@ const SHOP_DIR = resolve(import.meta.dir, "../../../examples/shop");
 
 test.if(process.platform === "darwin")("MCP server exposes semantic markdown map, actions, JPEG/PNG tick shots, animated GIF clips, and save-test", async () => {
   const project = await loadProject(SHOP_DIR);
-  const outDir = mkdtempSync(join(tmpdir(), "doomed-mcp-test-"));
+  const outDir = join(SHOP_DIR, "dist", "mcp-test");
+  mkdirSync(outDir, { recursive: true });
   try {
     const init = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} })) as any;
     expect(init.result.serverInfo.name).toBe("doomed");
@@ -90,5 +91,64 @@ test.if(process.platform === "darwin")("MCP server exposes semantic markdown map
   } finally {
     rmSync(outDir, { recursive: true, force: true });
     rmSync(join(SHOP_DIR, "dist"), { recursive: true, force: true });
+  }
+});
+
+test("MCP file-writing tools reject paths outside project.directory and reload edited app code", async () => {
+  const base = mkdtempSync(join(tmpdir(), "doomed-mcp-sec-"));
+  const projDir = join(base, "proj");
+  const outsideFile = join(base, "escaped.test.ts");
+  try {
+    mkdirSync(join(projDir, "src"), { recursive: true });
+    mkdirSync(join(projDir, "node_modules"), { recursive: true });
+    symlinkSync(resolve(import.meta.dir, ".."), join(projDir, "node_modules/doomed"), "dir");
+    writeFileSync(
+      join(projDir, "doomed.config.ts"),
+      `export default { id: "com.test.mcp", name: "McpTest", version: "1.0.0", entry: "src/app.tsx", window: { width: 400, height: 300 } };\n`,
+    );
+    const appPath = join(projDir, "src/app.tsx");
+    const renderApp = (heading: string) =>
+      `/** @jsxImportSource doomed */\nimport { app, feature, Text } from "doomed";\nconst Main = feature("main", { state: {}, actions: {}, view: () => <Text>${heading}</Text> });\nexport default app({ title: "McpTest", features: [Main], view: () => <Main /> });\n`;
+    writeFileSync(appPath, renderApp("VERSION_ONE"));
+
+    const project = await loadProject(projDir);
+    await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "doomed_reset", arguments: {} } });
+
+    const firstMap = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "doomed_map", arguments: {} } })) as any;
+    expect(firstMap.result.content[0].text).toContain("VERSION_ONE");
+
+    // Record a real step so doomed_save_test actually attempts to write the file!
+    await handleMcpRequest(project, {
+      jsonrpc: "2.0",
+      id: 21,
+      method: "tools/call",
+      params: { name: "doomed_assert", arguments: { text: "VERSION_ONE" } },
+    });
+
+    // 1. Path traversal / outside-project writes must be blocked!
+    const badSave = (await handleMcpRequest(project, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "doomed_save_test", arguments: { file: "../escaped.test.ts", name: "evil" } },
+    })) as any;
+    expect(badSave.result.isError).toBe(true);
+    expect(existsSync(outsideFile)).toBe(false);
+
+    const absSave = (await handleMcpRequest(project, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "doomed_save_test", arguments: { file: outsideFile, name: "evil" } },
+    })) as any;
+    expect(absSave.result.isError).toBe(true);
+    expect(existsSync(outsideFile)).toBe(false);
+
+    // 2. Editing the app source must be reflected on the next MCP call (no stale ESM module cache)
+    writeFileSync(appPath, renderApp("VERSION_TWO"));
+    const secondMap = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "doomed_map", arguments: {} } })) as any;
+    expect(secondMap.result.content[0].text).toContain("VERSION_TWO");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });

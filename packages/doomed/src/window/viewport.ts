@@ -37,6 +37,11 @@ export class Viewport {
     this.place(height);
   }
 
+  /** Whether the outer page itself overflows the window and can scroll vertically. */
+  canScroll(height: number): boolean {
+    return this.page !== undefined && this.page.height > height + 0.5;
+  }
+
   /** Returns whether the window has to show something else. */
   scrollBy(by: number, height: number): boolean {
     if (!this.page) {

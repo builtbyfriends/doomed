@@ -74,6 +74,8 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
         window?.trackPointer?.(active);
       },
       onCopy: (text) => window?.copy(text),
+      onCursor: (cursor) => window?.setCursor?.(cursor),
+      onOpenUrl: (url) => window?.openUrl?.(url),
       onSync: (command) => syncTransport.handle(command),
       onTitle: (changed) => {
         title = changed;

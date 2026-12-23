@@ -24,6 +24,7 @@ const numberFrom = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
 
 // Values from the CoreText and AppKit headers.
 const SYSTEM_FONT = 2;
+const FIXED_PITCH_FONT = 15;
 export const FONT_WEIGHT_SEMIBOLD = 0.3;
 /** Where macOS starts another line. "\r\n" gives an empty line too, which doesn't make the text wider. */
 const LINE_BREAK = /[\n\f\r\u0085\u2028\u2029]/;
@@ -34,8 +35,8 @@ const released = (object: ObjectPointer | null): ObjectPointer => get(object, se
 const dictionary = (key: string, value: ObjectPointer) => getPair(getClass("NSDictionary"), selector("dictionaryWithObject:forKey:"), value, nsString(key))!;
 
 const fonts = kept((key: string) => {
-  const [size, bold] = key.split(" ").map(Number) as [number, number];
-  const regular = released(coreText.CTFontCreateUIFontForLanguage(SYSTEM_FONT, size, null));
+  const [size, bold, mono] = key.split(" ").map(Number) as [number, number, number];
+  const regular = released(coreText.CTFontCreateUIFontForLanguage(mono ? FIXED_PITCH_FONT : SYSTEM_FONT, size, null));
   if (!bold) return regular;
   const weight = numberFrom(getClass("NSNumber"), selector("numberWithDouble:"), FONT_WEIGHT_SEMIBOLD)!;
   // The values of kCTFontTraitsAttribute and kCTFontWeightTrait.
@@ -43,7 +44,7 @@ const fonts = kept((key: string) => {
   const descriptor = released(coreText.CTFontDescriptorCreateCopyWithAttributes(released(coreText.CTFontCopyFontDescriptor(regular)), traits));
   return released(coreText.CTFontCreateWithFontDescriptor(descriptor, size, null));
 });
-const keyOf = (size: number, bold: boolean) => `${size} ${bold ? 1 : 0}`;
+const keyOf = (size: number, bold: boolean, mono = false) => `${size} ${bold ? 1 : 0} ${mono ? 1 : 0}`;
 
 const attributes = kept((key: string) => {
   const both = get(getClass("NSMutableDictionary"), selector("dictionary"))!;
@@ -63,16 +64,16 @@ const lineWidth = (line: string, attributes: ObjectPointer): number =>
   coreText.CTLineGetTypographicBounds(released(createLine(line, attributes)), null, null, null);
 
 /** The width of the widest line. */
-export const textWidth = (text: string, size: number, bold: boolean): number =>
-  withAutoreleasePool(() => Math.max(...text.split(LINE_BREAK).map((line) => lineWidth(line, attributes(keyOf(size, bold))))));
+export const textWidth = (text: string, size: number, bold: boolean, mono = false): number =>
+  withAutoreleasePool(() => Math.max(...text.split(LINE_BREAK).map((line) => lineWidth(line, attributes(keyOf(size, bold, mono))))));
 
-export function textHeight(size: number, bold: boolean): number {
-  const font = fonts(keyOf(size, bold));
+export function textHeight(size: number, bold: boolean, mono = false): number {
+  const font = fonts(keyOf(size, bold, mono));
   return coreText.CTFontGetAscent(font) + coreText.CTFontGetDescent(font) + coreText.CTFontGetLeading(font);
 }
 
 /** AppKit rounds it too, so text is sharp. */
-export const textAscent = (size: number, bold: boolean): number => Math.round(coreText.CTFontGetAscent(fonts(keyOf(size, bold))));
+export const textAscent = (size: number, bold: boolean, mono = false): number => Math.round(coreText.CTFontGetAscent(fonts(keyOf(size, bold, mono))));
 
 /** More than one window shows. */
 const MAX_LINES = 2_000;
@@ -80,8 +81,8 @@ let lines = new Map<string, ObjectPointer[]>();
 let older = new Map<string, ObjectPointer[]>();
 
 /** The same text mostly shows again in the next picture, and finding its letters takes longer than drawing them. */
-export function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
-  const font = keyOf(size, bold);
+export function linesOf(text: string, size: number, bold: boolean, mono = false): ObjectPointer[] {
+  const font = keyOf(size, bold, mono);
   const key = `${font} ${text}`;
   let found = lines.get(key);
   if (found) return found;
@@ -106,25 +107,25 @@ export function trimTextCache(all = false): void {
 }
 
 /** The line-to-line step used when drawing multiline text. */
-export function textLineHeight(size: number, bold: boolean): number {
-  const font = fonts(keyOf(size, bold));
-  return textAscent(size, bold) + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
+export function textLineHeight(size: number, bold: boolean, mono = false): number {
+  const font = fonts(keyOf(size, bold, mono));
+  return textAscent(size, bold, mono) + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
 }
 
 /** Where a position in a text is, from the start of its line. */
-export function widthBefore(text: string, index: number, size: number, bold: boolean): number {
+export function widthBefore(text: string, index: number, size: number, bold: boolean, mono = false): number {
   return withAutoreleasePool(() => {
     const before = text.slice(0, index).split(LINE_BREAK);
-    const line = linesOf(text, size, bold)[before.length - 1]!;
+    const line = linesOf(text, size, bold, mono)[before.length - 1]!;
     return coreText.CTLineGetOffsetForStringIndex(line, before.at(-1)!.length, null);
   });
 }
 
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
-export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void): void {
-  const ascent = textAscent(size, bold);
-  const height = textLineHeight(size, bold);
-  linesOf(text, size, bold).forEach((line, index) => {
+export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void, mono = false): void {
+  const ascent = textAscent(size, bold, mono);
+  const height = textLineHeight(size, bold, mono);
+  linesOf(text, size, bold, mono).forEach((line, index) => {
     moveTo(ascent + index * height, () => coreText.CTLineDraw(line, context));
   });
 }

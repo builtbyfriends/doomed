@@ -1,7 +1,8 @@
 // Zero-copy shared memory between the window process and the app process, backed by a sparse
 // file in tmpdir() and mapped with MAP_SHARED. Because mmap returns page-aligned memory, Metal
 // wraps it directly with newBufferWithBytesNoCopy (zero IPC copy, zero GPU memcpy, zero GC).
-import { closeSync, ftruncateSync, openSync, truncateSync, unlinkSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, ftruncateSync, openSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
@@ -41,12 +42,15 @@ const sys =
       }).symbols
     : undefined;
 
-const MAP_FAILED = -1n;
+const MAP_FAILED_SIGNED = -1n;
+const MAP_FAILED_UNSIGNED = 0xffff_ffff_ffff_ffffn;
 
 function mapFile(fd: number, totalBytes: number): { base: Pointer; buffer: ArrayBuffer } | undefined {
   if (!sys) return undefined;
   const ptr = sys.mmap(null, totalBytes, PROT_RW, MAP_SHARED, fd, 0);
-  if (!ptr || BigInt(ptr) === MAP_FAILED) return undefined;
+  if (!ptr) return undefined;
+  const addr = BigInt(ptr);
+  if (addr === MAP_FAILED_SIGNED || addr === MAP_FAILED_UNSIGNED) return undefined;
   return { base: ptr as Pointer, buffer: toArrayBuffer(ptr as Pointer, 0, totalBytes) };
 }
 
@@ -69,10 +73,10 @@ export class ShmHost {
   static create(): ShmHost | undefined {
     if (!sys) return undefined;
     const totalBytes = SLOTS * SLOT_BYTES;
-    const path = join(tmpdir(), `doomed-shm-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+    const path = join(tmpdir(), `doomed-shm-${process.pid}-${randomBytes(8).toString("hex")}`);
     let fd = -1;
     try {
-      fd = openSync(path, "w+", 0o600);
+      fd = openSync(path, "wx+", 0o600);
       ftruncateSync(fd, totalBytes);
       const mapped = mapFile(fd, totalBytes);
       closeSync(fd);
@@ -93,13 +97,9 @@ export class ShmHost {
     return new Uint8Array(this.buffer, offset, length);
   }
 
-  /** Drops the sparse file's backing physical RAM pages back to 0 when idle and no shm batches are visible. */
+  /** Advises the OS that unused physical RAM pages may be reclaimed on idle without truncating the live mmap file. */
   adviseFree(): void {
     if (this.closed) return;
-    try {
-      truncateSync(this.info.path, 0);
-      truncateSync(this.info.path, this.totalBytes);
-    } catch {}
     if (sys) sys.madvise(this.base, this.totalBytes, MADV_FREE);
   }
 

@@ -37,6 +37,8 @@ export interface TextLine {
   text: string;
   size: number;
   bold: boolean;
+  /** Uses a monospace system font when true. */
+  mono?: boolean;
   color: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
@@ -82,11 +84,36 @@ export interface BatchShape extends Area {
   clip?: Area;
 }
 
-export type Shape = Box | TextLine | Line | BatchShape;
+/** A bitmap image rendered from a file path, `data:` URI, or URL. */
+export interface ImageShape extends Area {
+  image: string;
+  fit: "cover" | "contain";
+  radius?: number;
+  alpha?: number;
+  clip?: Area;
+}
 
-export const isBox = (shape: Shape): shape is Box => !("text" in shape) && !("points" in shape) && !("batch" in shape);
+export type Shape = Box | TextLine | Line | BatchShape | ImageShape;
 
-export type A11yRole = "heading" | "text" | "status" | "alert" | "button" | "input" | "choice" | "option" | "canvas" | "group";
+export const isBox = (shape: Shape): shape is Box =>
+  !("text" in shape) && !("points" in shape) && !("batch" in shape) && !("image" in shape);
+
+export type A11yRole =
+  | "heading"
+  | "text"
+  | "status"
+  | "alert"
+  | "button"
+  | "input"
+  | "choice"
+  | "option"
+  | "canvas"
+  | "image"
+  | "link"
+  | "dialog"
+  | "group";
+
+export type CursorKind = "default" | "pointer" | "text" | "crosshair" | "grab" | "grabbing" | "not-allowed";
 
 /** One accessible element derived from the semantic UI tree, positioned in page coordinates. */
 export interface A11yNode extends Area {
@@ -117,7 +144,7 @@ export interface Page {
 
 export type InputEvent =
   /** `clicks` is 2 for the second press of a double click. */
-  | { type: "down"; x: number; y: number; clicks: number; shift: boolean }
+  | { type: "down"; x: number; y: number; clicks: number; shift: boolean; button?: "left" | "right" | "middle"; command?: boolean; option?: boolean }
   /** Only while the mouse button is down. */
   | { type: "move"; x: number; y: number }
   /** Passive pointer hover movement (emitted when `trackPointer(true)` is active for live cursors). */
@@ -125,8 +152,8 @@ export type InputEvent =
   /** Emitted when the pointer leaves the window content area while `trackPointer(true)` is active. */
   | { type: "pointerLeave" }
   | { type: "up"; x: number; y: number }
-  /** `by` is how far the content moves up. */
-  | { type: "scroll"; by: number }
+  /** `by` is how far the content moves up. Optional `(x, y)` identifies a nested `<Scroll>` container under the pointer. */
+  | { type: "scroll"; by: number; x?: number; y?: number }
   /** The window scrolled to this position of a `Page`. */
   | { type: "scrolled"; to: number }
   | {
@@ -138,10 +165,15 @@ export type InputEvent =
       shift: boolean;
       option: boolean;
       command: boolean;
+      control?: boolean;
+      repeat?: boolean;
     }
+  | { type: "composition"; phase: "start" | "update" | "end"; text: string }
   | { type: "paste"; text: string }
   /** Someone changed the computer to its light or dark theme. */
   | { type: "theme"; isDark: boolean }
+  /** Someone toggled the OS Reduce Motion accessibility preference. */
+  | { type: "reducedMotion"; enabled: boolean }
   | ({ type: "resize" } & Size);
 
 export interface AppWindow {
@@ -151,6 +183,10 @@ export interface AppWindow {
   animate(active: boolean): void;
   /** Enables or disables passive hover pointer tracking (`pointer` / `pointerLeave`) for live multiplayer cursors. */
   trackPointer?(active: boolean): void;
+  /** Updates the OS pointer cursor shape. */
+  setCursor?(cursor: CursorKind): void;
+  /** Opens a safe external URL (`https:`, `http:`, `mailto:`) in the OS default handler. */
+  openUrl?(url: string): void;
   setTitle(title: string): void;
   size(): Size;
   /** Puts text on the clipboard. */

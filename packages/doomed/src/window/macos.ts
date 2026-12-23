@@ -9,7 +9,7 @@ import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
-import type { AppWindow, InputEvent, Size, WindowOptions } from ".";
+import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
@@ -51,7 +51,7 @@ const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
-const EVENT = { mouseDown: 1, mouseUp: 2, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22 };
+const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22 };
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
 const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
@@ -71,9 +71,23 @@ const KEYS: Record<string, string> = {
   "\uf703": "ArrowRight",
   "\uf729": "Home",
   "\uf72b": "End",
+  "\uf72c": "PageUp",
+  "\uf72d": "PageDown",
+  "\uf704": "F1",
+  "\uf705": "F2",
+  "\uf706": "F3",
+  "\uf707": "F4",
+  "\uf708": "F5",
+  "\uf709": "F6",
+  "\uf70a": "F7",
+  "\uf70b": "F8",
+  "\uf70c": "F9",
+  "\uf70d": "F10",
+  "\uf70e": "F11",
+  "\uf70f": "F12",
 };
-/** Keys that the app gets together with Cmd. The menu gets the others. */
-const COMMAND_KEYS = new Set(["a", "c", "x", "Backspace", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+/** System menu Cmd shortcuts reserved for macOS; all other Cmd+<key> combos flow directly to the app. */
+const MENU_KEYS = new Set(["q", "h", "m", "w"]);
 /** How far one step of a mouse wheel moves the content. */
 const WHEEL_STEP = 16;
 
@@ -115,22 +129,45 @@ function setBackground(window: ObjectPointer, color: number): void {
   setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), appearance));
 }
 
-/** Adds the application menu, which is what makes Cmd-Q work. */
+/** Adds the application menu (Hide/Minimize/Close/Quit) so Cmd-H/M/W/Q work natively. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
-  const quit = initMenuItem(
-    get(getClass("NSMenuItem"), selector("alloc")),
-    selector("initWithTitle:action:keyEquivalent:"),
-    nsString(`Quit ${title}`),
-    selector("terminate:"),
-    nsString("q"),
-  );
+  const makeItem = (label: string, action: string, key: string) =>
+    initMenuItem(
+      get(getClass("NSMenuItem"), selector("alloc")),
+      selector("initWithTitle:action:keyEquivalent:"),
+      nsString(label),
+      selector(action),
+      nsString(key),
+    );
   const appMenu = create(getClass("NSMenu"));
+  setObject(appMenu, selector("addItem:"), makeItem(`Hide ${title}`, "hide:", "h"));
+  setObject(appMenu, selector("addItem:"), makeItem("Minimize", "performMiniaturize:", "m"));
+  setObject(appMenu, selector("addItem:"), makeItem("Close Window", "performClose:", "w"));
+  setObject(appMenu, selector("addItem:"), makeItem(`Quit ${title}`, "terminate:", "q"));
   const appMenuItem = create(getClass("NSMenuItem"));
   const menuBar = create(getClass("NSMenu"));
-  setObject(appMenu, selector("addItem:"), quit);
   setObject(appMenuItem, selector("setSubmenu:"), appMenu);
   setObject(menuBar, selector("addItem:"), appMenuItem);
   setObject(app, selector("setMainMenu:"), menuBar);
+}
+
+const CURSOR_SELECTOR: Record<CursorKind, string> = {
+  default: "arrowCursor",
+  pointer: "pointingHandCursor",
+  text: "IBeamCursor",
+  crosshair: "crosshairCursor",
+  grab: "openHandCursor",
+  grabbing: "closedHandCursor",
+  "not-allowed": "operationNotAllowedCursor",
+};
+
+function isSafeExternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:";
+  } catch {
+    return false;
+  }
 }
 
 /** Opens the window. */
@@ -391,17 +428,33 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         viewport.tell({ type: "paste", text: textOf(getObject(pasteboard, selector("stringForType:"), nsString(PASTEBOARD_TEXT))) });
         return true;
       }
-      if (has(MODIFIER.command) && !COMMAND_KEYS.has(key)) return false;
+      if (has(MODIFIER.command) && MENU_KEYS.has(key) && !has(MODIFIER.shift) && !has(MODIFIER.option)) return false;
       // Control characters, and the keys that AppKit gives private characters, don't type anything.
       const types = !KEYS[text] && !has(MODIFIER.command) && !has(MODIFIER.control) && !/[\u0000-\u001f\uf700-\uf8ff]/.test(text);
-      viewport.tell({ type: "key", key, text: types ? text : "", shift: has(MODIFIER.shift), option: has(MODIFIER.option), command: has(MODIFIER.command) });
+      viewport.tell({
+        type: "key",
+        key,
+        text: types ? text : "",
+        shift: has(MODIFIER.shift),
+        option: has(MODIFIER.option),
+        command: has(MODIFIER.command),
+        control: has(MODIFIER.control),
+        repeat: getBool(event, selector("isARepeat")),
+      });
       // AppKit beeps for a key that no native control takes.
       return true;
     }
     if (type === EVENT.scrollWheel) {
       const by = getNumber(event, selector("scrollingDeltaY"));
       const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
-      if (by !== 0) scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
+      if (by !== 0) {
+        if (!viewport.canScroll(size().height)) {
+          const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+          viewport.tell({ type: "scroll", by: points, x, y: size().height - fromBottom });
+        } else {
+          scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
+        }
+      }
       return false;
     }
     if (type === EVENT.mouseExited) {
@@ -425,13 +478,36 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       }
       return false;
     }
-    if (type !== EVENT.mouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
+    if (type !== EVENT.mouseDown && type !== EVENT.rightMouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
     const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
     const y = size().height - fromBottom;
     if (type === EVENT.mouseUp) viewport.tell({ type: "up", x, y });
     else if (type === EVENT.mouseDragged) viewport.tell({ type: "move", x, y });
+    else if (type === EVENT.rightMouseDown && y >= 0) {
+      viewport.tell({
+        type: "down",
+        x,
+        y,
+        clicks: 1,
+        shift: has(MODIFIER.shift),
+        button: "right",
+        command: has(MODIFIER.command),
+        option: has(MODIFIER.option),
+      });
+    }
     // The title bar is above 0.
-    else if (y >= 0) viewport.tell({ type: "down", x, y, clicks: Number(getInteger(event, selector("clickCount"))), shift: has(MODIFIER.shift) });
+    else if (y >= 0) {
+      viewport.tell({
+        type: "down",
+        x,
+        y,
+        clicks: Number(getInteger(event, selector("clickCount"))),
+        shift: has(MODIFIER.shift),
+        button: "left",
+        command: has(MODIFIER.command),
+        option: has(MODIFIER.option),
+      });
+    }
     return false;
   }
 
@@ -523,6 +599,24 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     setTitle(title) {
       withAutoreleasePool(() => setObject(window, selector("setTitle:"), nsString(title)));
+    },
+
+    setCursor(cursor) {
+      if (HIDDEN) return;
+      withAutoreleasePool(() => {
+        const sel = CURSOR_SELECTOR[cursor] ?? "arrowCursor";
+        const nsCursor = get(getClass("NSCursor"), selector(sel));
+        if (nsCursor) run(nsCursor, selector("set"));
+      });
+    },
+
+    openUrl(url) {
+      if (!isSafeExternalUrl(url)) return;
+      withAutoreleasePool(() => {
+        const nsUrl = getObject(getClass("NSURL"), selector("URLWithString:"), nsString(url));
+        const workspace = get(getClass("NSWorkspace"), selector("sharedWorkspace"));
+        if (nsUrl && workspace) getObject(workspace, selector("openURL:"), nsUrl);
+      });
     },
 
     async run() {

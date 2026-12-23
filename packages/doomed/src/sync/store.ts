@@ -294,6 +294,22 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     else for (const id of ids) this.inFlightIds.delete(id);
   }
 
+  /** Adopts an outbox mutation broadcast by another tab sharing the same local storage. */
+  adoptExternalMutation(mutation: OutboxMutation): boolean {
+    const idx = this.outbox.findIndex((m) => m.clientId === mutation.clientId && m.id === mutation.id);
+    if (idx >= 0) {
+      this.outbox[idx] = structuredClone(mutation);
+    } else {
+      this.outbox.push(structuredClone(mutation));
+      this.outbox.sort((a, b) => a.id - b.id);
+    }
+    this.nextMutationId = Math.max(this.nextMutationId, mutation.id + 1);
+    const affected = this.rebase(new Set());
+    for (const key of affected) this.bumpCollection(key);
+    this.bumpStatus();
+    return true;
+  }
+
   /** Starts an atomic savepoint around an action's optimistic mutations. */
   beginTransaction(): void {
     const overlayCopy = new Map<string, Map<string, OverlayValue>>();
@@ -608,10 +624,10 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
       if (!key) continue;
       const col = this.schema.collections[key]!;
       if (op.op === "put") {
-        const value = normalize(
-          { kind: "record", of: col.fields, first: {} },
-          op.value,
-        );
+        let value = normalize({ kind: "record", of: col.fields, first: {} }, op.value);
+        if (shapeProblem(col.fields, value, "")) {
+          value = carryShape(col.fields, op.value, `pull.${key}`);
+        }
         const err = shapeProblem(col.fields, value, `pull.${key}`);
         if (err) throw new Error(err);
         const existing = this.confirmed.get(key)!.get(value.id);
@@ -623,10 +639,10 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
       } else if (op.op === "patch") {
         const existing = this.confirmed.get(key)!.get(op.id);
         if (!existing) continue;
-        const merged = normalize(
-          { kind: "record", of: col.fields, first: {} },
-          { ...existing, ...op.fields, id: op.id },
-        );
+        let merged = normalize({ kind: "record", of: col.fields, first: {} }, { ...existing, ...op.fields, id: op.id });
+        if (shapeProblem(col.fields, merged, "")) {
+          merged = carryShape(col.fields, { ...existing, ...op.fields, id: op.id }, `pull.${key}`);
+        }
         const err = shapeProblem(col.fields, merged, `pull.${key}`);
         if (err) throw new Error(err);
         if (!deepEquals(existing, merged)) {

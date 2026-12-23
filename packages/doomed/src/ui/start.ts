@@ -9,10 +9,10 @@ import { macosReduceMotion } from "../window/appearance";
 import { loadTextMetrics } from "../text";
 import { systemIsDark } from "../window";
 import { Drive } from "./drive";
-import { Engine, type Entry, type Outcome, type Snapshot } from "./engine";
+import { Engine, redactEntry, redactShapeValues, type Entry, type Outcome, type Snapshot } from "./engine";
 import type { App } from "./feature";
 import { recordingPath, startRecording } from "./recording";
-import { Surface, type SurfaceState } from "./surface";
+import { isSafeUrl, Surface, type SurfaceState } from "./surface";
 import { Tidy } from "./tidy";
 import type { Design } from "./tokens";
 
@@ -27,6 +27,7 @@ export interface AppOptions {
 }
 
 const SAVE_STATE_DEBOUNCE_MS = 250;
+declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
 
 // Loaded before the previous app process stops, so this doesn't add to hot-swap latency.
 const metrics = await loadTextMetrics();
@@ -78,7 +79,8 @@ function run(
   persistedSync?: PersistedSyncData,
 ): () => void {
   const { id, version, design } = options;
-  const driving = Boolean(process.env[DRIVE]);
+  const isProdBuild = typeof __DOOMED_STRIP_CHECKS__ !== "undefined" && __DOOMED_STRIP_CHECKS__;
+  const driving = !isProdBuild && Boolean(process.env[DRIVE]);
   const engine = new Engine(app, from, false, driving, persistedSync);
   const syncUrl = resolveSyncUrl(options);
   const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
@@ -162,7 +164,10 @@ function run(
 
     // 4. Auth / sign-out.
     if (eff.authChanged !== undefined) {
-      if (eff.authChanged === null) storage.clearSyncData();
+      if (eff.authChanged === null) {
+        storage.clearSyncData();
+        record?.wipe();
+      }
       if (syncUrl) syncIpc.send({ type: "auth", credentials: eff.authChanged });
     }
 
@@ -190,7 +195,7 @@ function run(
     const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) } as Entry;
     const isCursorRemote =
       entry.type === "presence:update" && entry.state === undefined && entry.cursor !== undefined;
-    if (!isCursorRemote) record(complete);
+    if (!isCursorRemote) record?.(redactEntry(app, complete));
     const outcome = engine.apply(complete);
     if (driving && !outcome.syncEffect.cursorOnly) drive.saw(outcome);
     report(outcome);
@@ -219,7 +224,11 @@ function run(
   function tickFrame(): void {
     const hasTimers = frameTimers.length > 0;
     if (hasTimers) {
-      for (const name of [...frameTimers]) apply({ type: "timer", name });
+      for (const name of [...frameTimers]) {
+        const outcome = apply({ type: "timer", name });
+        const changed = outcome.changes.length > 0 || outcome.syncEffect.enqueued.length > 0;
+        surface.perf.noteFrameTimer(name, changed);
+      }
       surface.draw();
     }
     if (surface.animating) {
@@ -235,6 +244,9 @@ function run(
     for (const timer of all) {
       if (timer.every === "frame") frames.push(timer.name);
       else intervals.set(timer.key, { name: timer.name, every: timer.every });
+    }
+    for (const prev of frameTimers) {
+      if (!frames.includes(prev)) surface.perf.clearFrameTimer(prev);
     }
     for (const [key, { every, timer }] of timers) {
       if (intervals.get(key)?.every === every) continue;
@@ -311,18 +323,39 @@ function run(
       tidy.soon();
     },
     copy: window.copy,
+    onOpenUrl: (url) => {
+      if (isSafeUrl(url)) window.openUrl?.(url);
+    },
+    onCursor: (cursor) => window.setCursor?.(cursor),
+    onShortcut: (combo) => engine.handleShortcut(combo, act),
     ...(hasCursors && {
       onPointer: handleLocalPointer,
       cursorThrottleMs: engine.syncSchema!.presence.cursorThrottleMs,
     }),
   });
+  engine.setUi({
+    copy: window.copy,
+    openUrl: (url) => {
+      if (isSafeUrl(url)) window.openUrl?.(url);
+    },
+    setTheme: (theme) => surface.setTheme(theme),
+    get theme() {
+      return surface.theme;
+    },
+    focus: (label) => surface.focusByLabel(label),
+  });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 
   // First draw validates the state before subscribing to events or network.
+  let record: ReturnType<typeof startRecording> | undefined;
   surface.draw();
   if (engine.presenceStore) surface.syncPeers(engine.presenceStore.rawPeers());
 
-  const record = startRecording(recordingPath(id), from, () => engine.snapshot(), undefined, 100);
+  const redactSnap = (snap: Snapshot): Snapshot => ({
+    ...snap,
+    state: Object.fromEntries(app.features.map((f) => [f.feature, redactShapeValues(f.definition.state, snap.state[f.feature])])),
+  });
+  record = startRecording(recordingPath(id), from ? redactSnap(from) : undefined, () => redactSnap(engine.snapshot()), undefined, 100);
   window.setTitle(app.title);
   window.trackPointer?.(true);
   window.onEvent((event) => surface.handle(event));
@@ -360,7 +393,7 @@ function run(
     surface.close();
     for (const { timer } of timers.values()) clearInterval(timer);
     tidy.stop();
-    record.close();
+    record?.close();
     flushFeatureState();
     storage.close();
     state.engine = engine.snapshot();

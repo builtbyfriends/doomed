@@ -40,9 +40,15 @@ const UNUSED: Partial<Record<Bun.Build.TrimFeature, RegExp>> = {
   "source-maps": /sourceMap/i,
 };
 
-async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
-  const { outputs } = await Bun.build({ entrypoints: [entry], target: "bun", external: ["doomed", "doomed/*"], throw: false });
-  // The real build says what is wrong.
+async function unusedBy(entry: string, tsconfig?: string): Promise<Bun.Build.TrimFeature[]> {
+  const { success, outputs } = await Bun.build({
+    entrypoints: [entry],
+    target: "bun",
+    tsconfig,
+    external: ["doomed", "doomed/*"],
+    throw: false,
+  });
+  if (!success || outputs.length === 0) return [];
   const code = (await Promise.all(outputs.map((output) => output.text()))).join("\n");
   return (Object.keys(UNUSED) as (keyof typeof UNUSED)[]).filter((feature) => !UNUSED[feature]!.test(code));
 }
@@ -50,7 +56,7 @@ async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
 /** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
 export async function windowContract(): Promise<string> {
   const hash = createHash("sha256").update(Bun.revision);
-  for (const file of ["messages.ts", "sync/protocol.ts", "sync/transport.ts", "window/index.ts", "window/shm.ts"]) {
+  for (const file of ["messages.ts", "app-process.ts", "runtime.ts", "sync/protocol.ts", "sync/transport.ts", "window/index.ts", "window/batch.ts", "window/shm.ts"]) {
     hash.update(await Bun.file(join(SOURCE, file)).text());
   }
   return hash.digest("hex").slice(0, 16);
@@ -108,7 +114,7 @@ export {};
       aot: true,
       outfile,
       // Without `eval` and the like, there is nothing to interpret. The app can only run the code that was compiled into it.
-      trim: { remove: ["interpreter", ...(await unusedBy(resolve(directory, config.entry)))] },
+      trim: { remove: ["interpreter", ...(await unusedBy(resolve(directory, config.entry), existsSync(tsconfig) ? tsconfig : undefined))] },
       disallowCodeGenerationFromStrings: "strict",
       // Leaves out the text of functions. It also makes Bun refuse to load code that wasn't compiled into the app.
       functionSource: false,

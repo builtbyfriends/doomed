@@ -338,9 +338,16 @@ export class Simulation {
   }
 
   /** Does what a person can do, so not with something that is disabled. */
-  use(label: string, type: "Press" | "Input" | "Choice", run: (props: any) => void, where: Where = {}): void {
+  use(label: string, type: "Press" | "Input" | "TextArea" | "Choice" | "Link", run: (props: any) => void, where: Where = {}): void {
     usable(this.find(label, { ...where, type }), run);
     this.settle();
+  }
+
+  /** Fires a global keyboard shortcut (e.g. `"mod+k"`). Returns true if a feature handled it. */
+  shortcut(combo: string): boolean {
+    const handled = this.engine.handleShortcut(combo, this.act);
+    if (handled) this.settle();
+    return handled;
   }
 
   choose(label: string, option: string, where: Where = {}): void {

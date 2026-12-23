@@ -1,8 +1,8 @@
 // Keeps every update, and sends each app the ones that it doesn't have yet.
-import type { KeyObject } from "node:crypto";
+import { timingSafeEqual, type KeyObject } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { verifyRelease, type Release, type SignedRelease } from "./release";
+import { applyRelease, verifyRelease, type Release, type SignedRelease } from "./release";
 
 const HEARTBEAT_MS = 15_000;
 
@@ -14,6 +14,8 @@ export interface UpdateServerOptions {
   directory: string;
   port: number;
   hostname?: string;
+  /** Optional bearer token required on `POST /releases`. */
+  publishToken?: string;
 }
 
 interface Stored {
@@ -39,7 +41,14 @@ const heartbeat = encoder.encode(": still here\n\n");
  */
 const keyOf = ({ target, from }: Pick<Release, "target" | "from">) => (from === undefined ? `${target}-whole` : `${target}-from-${from}`);
 
-export async function startUpdateServer({ app, publicKey, directory, port, hostname = "localhost" }: UpdateServerOptions) {
+function tokenMatches(provided: string | null, expected: string): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function startUpdateServer({ app, publicKey, directory, port, hostname = "localhost", publishToken }: UpdateServerOptions) {
   const connections = new Set<Connection>();
   const releases = new Map<string, Stored>();
 
@@ -60,6 +69,16 @@ export async function startUpdateServer({ app, publicKey, directory, port, hostn
     return next ? [next, ...stepsFrom(target, next.version)] : [];
   }
 
+  function safeEnqueue(connection: Connection, chunk: Uint8Array): boolean {
+    try {
+      connection.stream.enqueue(chunk);
+      return true;
+    } catch {
+      connections.delete(connection);
+      return false;
+    }
+  }
+
   /** Sends the updates that lead from the app's version to the newest one, in order. */
   function catchUp(connection: Connection): void {
     const { target, version } = connection;
@@ -71,36 +90,68 @@ export async function startUpdateServer({ app, publicKey, directory, port, hostn
       if (isBehind || sizeOf(viaWhole) < sizeOf(steps)) steps = viaWhole;
     }
     for (const { signed, version } of steps) {
-      connection.stream.enqueue(event("release", signed));
+      if (!safeEnqueue(connection, event("release", signed))) return;
       connection.version = version;
     }
-    connection.stream.enqueue(event("newest", connection.version));
+    safeEnqueue(connection, event("newest", connection.version));
   }
 
-  async function add(signed: SignedRelease[]): Promise<Response> {
+  let writeLock = Promise.resolve();
+
+  async function add(signed: unknown): Promise<Response> {
+    if (!Array.isArray(signed) || signed.length === 0) {
+      return new Response("Release payload must be a non-empty array", { status: 400 });
+    }
     let added: { key: string; signed: SignedRelease; version: number }[];
+    const seenKeys = new Set<string>();
     try {
-      added = signed.map((one) => {
+      added = signed.map((one: SignedRelease) => {
+        if (!one || typeof one.payload !== "string" || typeof one.signature !== "string" || typeof one.content !== "string") {
+          throw new Error("Invalid release entry");
+        }
         const release = verifyRelease(one, app, publicKey);
-        return { key: keyOf(release), signed: one, version: release.version };
+        if (release.from !== undefined && release.version <= release.from) {
+          throw new Error(`Invalid release version ${release.version} <= from ${release.from}`);
+        }
+        if (release.from === undefined) {
+          // Verify whole-binary content integrity before storing so tampered content cannot poison the key.
+          applyRelease(release, one.content, undefined);
+        }
+        const key = keyOf(release);
+        if (seenKeys.has(key)) throw new Error(`Duplicate release key: ${key}`);
+        seenKeys.add(key);
+        return { key, signed: one, version: release.version };
       });
     } catch (error) {
-      return new Response(`${error}`, { status: 403 });
+      const msg = `${error}`;
+      const isSig = msg.includes("signature") || msg.includes("not ");
+      return new Response(msg, { status: isSig ? 403 : 400 });
     }
-    if (added.some(({ key, version }) => releases.has(key) && !(key.endsWith("-whole") && version > releases.get(key)!.version))) {
-      return new Response("Another update was already made from the same version", { status: 409 });
-    }
-    for (const { key, signed } of added) {
-      const file = join(directory, `${key}.json`);
-      await Bun.write(`${file}.partial`, JSON.stringify(signed));
-      await rename(`${file}.partial`, file);
-    }
-    for (const { key, ...release } of added) releases.set(key, release);
-    connections.forEach(catchUp);
-    return Response.json({ connected: connections.size });
+
+    let response!: Response;
+    const op = writeLock.then(async () => {
+      if (added.some(({ key, version }) => releases.has(key) && !(key.endsWith("-whole") && version > releases.get(key)!.version))) {
+        response = new Response("Another update was already made from the same version", { status: 409 });
+        return;
+      }
+      for (const { key, signed: item } of added) {
+        const file = join(directory, `${key}.json`);
+        const tmp = `${file}.${Date.now()}.${Math.random().toString(36).slice(2)}.partial`;
+        await Bun.write(tmp, JSON.stringify(item));
+        await rename(tmp, file);
+      }
+      for (const { key, ...release } of added) releases.set(key, release);
+      for (const conn of [...connections]) catchUp(conn);
+      response = Response.json({ connected: connections.size });
+    });
+    writeLock = op.catch(() => {});
+    await op;
+    return response;
   }
 
-  const timer = setInterval(() => connections.forEach(({ stream }) => stream.enqueue(heartbeat)), HEARTBEAT_MS);
+  const timer = setInterval(() => {
+    for (const conn of [...connections]) safeEnqueue(conn, heartbeat);
+  }, HEARTBEAT_MS);
 
   const server = Bun.serve({
     port,
@@ -122,11 +173,30 @@ export async function startUpdateServer({ app, publicKey, directory, port, hostn
               connections.delete(connection);
             },
           });
-          return new Response(body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
+          return new Response(body, {
+            headers: {
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-store",
+              "X-Accel-Buffering": "no",
+            },
+          });
         },
       },
       "/releases": {
-        POST: async (request) => add((await request.json()) as SignedRelease[]),
+        POST: async (request) => {
+          if (publishToken) {
+            const auth = request.headers.get("authorization");
+            const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
+            if (!tokenMatches(token, publishToken)) return new Response("Unauthorized", { status: 401 });
+          }
+          let body: unknown;
+          try {
+            body = await request.json();
+          } catch {
+            return new Response("Invalid JSON", { status: 400 });
+          }
+          return add(body);
+        },
       },
     },
   });

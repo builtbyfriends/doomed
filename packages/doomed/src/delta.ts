@@ -109,6 +109,7 @@ class NumberReader {
   read(): number {
     let value = 0;
     for (let scale = 1; ; scale *= 128) {
+      if (scale > 2 ** 49) throw new Error("The update is damaged");
       const byte = this.bytes[this.at++];
       if (byte === undefined) throw new Error("The update is damaged");
       value += (byte & 127) * scale;
@@ -163,8 +164,10 @@ export function applyDelta(old: Uint8Array, delta: Uint8Array, size: number): Ui
   const data = zstdDecompressSync(delta, { maxOutputLength: size * 2 + 1_000_000 });
   const parts = [];
   let start = 4 * Uint32Array.BYTES_PER_ELEMENT;
+  if (data.length < start) throw new Error("The update is damaged");
   for (let i = 0; i < 4; i++) {
     const length = data.readUInt32LE(i * Uint32Array.BYTES_PER_ELEMENT);
+    if (start + length > data.length) throw new Error("The update is damaged");
     parts.push(data.subarray(start, (start += length)));
   }
   const [matchBytes, distanceBytes, differences, added] = parts as [Buffer, Buffer, Buffer, Buffer];
@@ -180,6 +183,7 @@ export function applyDelta(old: Uint8Array, delta: Uint8Array, size: number): Ui
     // Whatever is left over comes after the last match.
     const isLast = nextEnd + added.length - addedEnd >= size;
     const gap = isLast ? size - nextEnd : matches.read();
+    if (gap < 0 || addedEnd + gap > added.length || nextEnd + gap > size) throw new Error("The update is damaged");
     next.set(added.subarray(addedEnd, (addedEnd += gap)), nextEnd);
     nextEnd += gap;
     if (isLast) return next;
@@ -187,11 +191,14 @@ export function applyDelta(old: Uint8Array, delta: Uint8Array, size: number): Ui
     const jump = matches.read();
     const from = oldEnd + (jump % 2 === 1 ? -(jump + 1) / 2 : jump / 2);
     const length = matches.read();
-    if (length > size - nextEnd) throw new Error("The update is damaged");
+    if (from < 0 || length < 0 || from + length > old.length || length > size - nextEnd) {
+      throw new Error("The update is damaged");
+    }
     next.set(old.subarray(from, from + length), nextEnd);
     let changed = nextEnd;
     for (let left = matches.read(); left > 0; left--) {
       changed += distances.read();
+      if (changed >= nextEnd + length || differencesEnd >= differences.length) throw new Error("The update is damaged");
       next[changed]! += differences[differencesEnd++]!;
     }
     oldEnd = from + length;

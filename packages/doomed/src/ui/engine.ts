@@ -13,8 +13,8 @@ import type {
 import { deterministicUid, type SyncSchema } from "../sync/schema";
 import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot } from "../sync/store";
 import { Components } from "./components";
-import type { App, Element, Feature, Node } from "./feature";
-import { carryShape, deepEquals, firstValues, shapeProblem } from "./fields";
+import type { App, Element, Feature, Node, UiControls } from "./feature";
+import { carryShape, deepEquals, firstValues, shapeProblem, type Shape } from "./fields";
 import { readOnly, Recorder, unwrap } from "./recorder";
 import { reuse } from "./reuse";
 
@@ -105,6 +105,37 @@ function resolveSyncSchema(app: App<any>): SyncSchema<any, any, any> | undefined
     }
   }
   return schema;
+}
+
+/** Redacts fields declared with `secret()` from a plain object before logging or writing to disk. */
+export function redactShapeValues(shape: Shape | undefined, value: any): any {
+  if (!shape || typeof value !== "object" || value === null) return value;
+  let changed = false;
+  const out: Record<string, any> = { ...value };
+  for (const [key, field] of Object.entries(shape)) {
+    if (field?.secure && out[key]) {
+      out[key] = "[redacted]";
+      changed = true;
+    }
+  }
+  return changed ? out : value;
+}
+
+/** Returns a privacy-safe copy of `entry` with any `secret()` action inputs or state values redacted. */
+export function redactEntry(app: App<any>, entry: Entry): Entry {
+  if (entry.type === "action") {
+    const [fname, aname] = entry.name.split(".");
+    const feature = app.features.find((f) => f.feature === fname);
+    const inputShape = aname ? feature?.definition.actions?.[aname]?.input : undefined;
+    const redacted = redactShapeValues(inputShape, entry.input);
+    return redacted === entry.input ? entry : { ...entry, input: redacted };
+  }
+  if (entry.type === "set") {
+    const feature = app.features.find((f) => f.feature === entry.name);
+    const redacted = redactShapeValues(feature?.definition.state, entry.value);
+    return redacted === entry.value ? entry : { ...entry, value: redacted };
+  }
+  return entry;
 }
 
 export class Engine {
@@ -218,6 +249,29 @@ export class Engine {
   /** What views get. An object is the same one until something in it changes, so that a component can tell from its props. */
   private readonly readable = new WeakMap<object, any>();
   private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State", this.readable);
+  private uiControls: UiControls = DEFAULT_UI_CONTROLS;
+
+  /** Connects platform runtime UI helpers (clipboard, safe URL opening, runtime theme toggle, programmatic focus). */
+  setUi(controls: UiControls): void {
+    this.uiControls = controls;
+  }
+
+  /** Dispatches a normalized keyboard shortcut (e.g. `"mod+k"`, `"mod+shift+z"`) across registered features. */
+  handleShortcut(combo: string, call: Call, _meta?: { at?: number; seed?: number }): boolean {
+    const target = normalizeShortcut(combo);
+    if (!target) return false;
+    for (const feature of this.features.values()) {
+      const shortcuts = feature.definition.shortcuts;
+      if (!shortcuts) continue;
+      for (const [spec, handler] of Object.entries<any>(shortcuts)) {
+        if (normalizeShortcut(spec) !== target) continue;
+        const db = feature.definition.sync ? this.db() : {};
+        handler(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call));
+        return true;
+      }
+    }
+    return false;
+  }
 
   private readonly callers = new WeakMap<Call, Map<string, Record<string, (input?: any) => void>>>();
   private calls({ feature, definition }: Feature, call: Call): Record<string, (input?: any) => void> {
@@ -332,6 +386,7 @@ export class Engine {
       mutate: feature.definition.sync ? mutateProxy : {},
       sync: syncControls,
       presence: presenceControls,
+      ui: this.uiControls,
       uses: this.uses(feature, run),
     });
 
@@ -386,7 +441,10 @@ export class Engine {
     switch (entry.type) {
       case "action": {
         const input = entry.input ?? {};
-        outcome.label = [entry.name, Object.keys(input).length > 0 && short(input, 100), entry.by !== "person" && `(${entry.by})`].filter(Boolean).join(" ");
+        const [fname, aname] = entry.name.split(".");
+        const inputShape = aname ? this.features.get(fname ?? "")?.definition.actions?.[aname]?.input : undefined;
+        const shownInput = redactShapeValues(inputShape, input);
+        outcome.label = [entry.name, Object.keys(shownInput).length > 0 && short(shownInput, 100), entry.by !== "person" && `(${entry.by})`].filter(Boolean).join(" ");
         attempt(() => run(entry.name, input));
         break;
       }
@@ -508,7 +566,24 @@ export class Engine {
 
     for (const object of changes.changedObjects()) this.readable.delete(object);
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
-    if (this.describes) outcome.changes.push(...changes.describe(short));
+    if (this.describes) {
+      const secretPaths = new Set<string>();
+      for (const [fname, feature] of this.features) {
+        for (const [key, field] of Object.entries<any>(feature.definition.state ?? {})) {
+          if (field?.secure) secretPaths.add(`${fname}.${key}`);
+        }
+      }
+      const rawChanges = changes.describe(short);
+      outcome.changes.push(
+        ...(secretPaths.size === 0
+          ? rawChanges
+          : rawChanges.map((line) => {
+              const colon = line.indexOf(":");
+              const p = colon > 0 ? line.slice(0, colon) : "";
+              return secretPaths.has(p) ? `${p}: [redacted]` : line;
+            })),
+      );
+    }
     outcome.failedChecks = syncEffect.cursorOnly ? [] : this.failedChecks();
     if (this.keepsLog) this.log.push(outcome);
     return outcome;
@@ -561,9 +636,34 @@ export class Engine {
     if (known && known.from.length === from.length && known.from.every((value, index) => value === from[index])) return known.elements;
     const components = known?.components ?? new Components();
     const db = definition.sync ? this.db() : {};
-    const made = components.update(() =>
-      expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components),
-    );
+    let made: Element[];
+    try {
+      made = components.update(() =>
+        expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components),
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`View error in feature "${feature.feature}":`, error);
+      made = [
+        {
+          type: "Surface",
+          props: {
+            color: "danger",
+            label: `${feature.feature} error`,
+            children: [
+              {
+                type: "Text",
+                props: {
+                  role: "alert",
+                  color: "danger",
+                  children: [{ type: "text", props: { value: `Render error in ${feature.feature}: ${msg}` } }],
+                },
+              },
+            ],
+          },
+        },
+      ];
+    }
     const elements = reuse(known?.elements ?? [], made);
     this.views.set(feature.feature, { from, elements, components });
     return elements;
@@ -621,6 +721,9 @@ function expand(node: Node, components: Components, by: object = components, ele
   if (type === "fragment") return expand(props.children, components, by, elements);
   if (type.feature) elements.push({ type, props: {}, by });
   else if (type.foundation) {
+    if (type.foundation === "Overlay" && !props.open) {
+      return elements;
+    }
     if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined)) {
       const { start, end, children, ...rest } = props;
       const startItems = expand(start, components, by);
@@ -638,7 +741,7 @@ function expand(node: Node, components: Components, by: object = components, ele
   } else if (typeof type === "function") {
     const shown = components.elements(type, props, (props, before, by) => reuse(before, expand(type(props), components, by)));
     for (const element of shown) elements.push(element);
-  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice, Canvas`);
+  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Canvas`);
   return elements;
 }
 
@@ -646,6 +749,41 @@ const copy = (elements: Element[]): Element[] =>
   elements.map(({ type, props, by }) => ({ type, by, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
 
 /** Always gives the same numbers for the same seed, so that a replay does what the app did. */
+
+/** Normalizes shortcut strings (e.g. `"Shift+Mod+Z"` -> `"mod+shift+z"`). */
+export function normalizeShortcut(combo: string): string {
+  const parts = combo
+    .toLowerCase()
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const mods: string[] = [];
+  let key = "";
+  for (const part of parts) {
+    if (part === "cmd" || part === "meta" || part === "command" || part === "mod") {
+      if (!mods.includes("mod")) mods.push("mod");
+    } else if (part === "ctrl" || part === "control") {
+      if (!mods.includes("ctrl")) mods.push("ctrl");
+    } else if (part === "alt" || part === "option") {
+      if (!mods.includes("alt")) mods.push("alt");
+    } else if (part === "shift") {
+      if (!mods.includes("shift")) mods.push("shift");
+    } else {
+      key = part === "esc" ? "escape" : part === "space" ? " " : part;
+    }
+  }
+  const order = ["mod", "ctrl", "alt", "shift"];
+  mods.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return [...mods, key].filter(Boolean).join("+");
+}
+
+const DEFAULT_UI_CONTROLS: UiControls = {
+  copy() {},
+  openUrl() {},
+  setTheme() {},
+  theme: "system",
+  focus() {},
+};
 function randomFrom(seed: number): () => number {
   let current = (seed % 2147483646) + 1;
   const next = () => ((current = (current * 48271) % 2147483647) - 1) / 2147483646;

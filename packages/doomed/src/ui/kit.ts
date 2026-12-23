@@ -1,7 +1,7 @@
 // Built-in token-constrained UI kit composed purely from Doomed foundations.
 // Written as plain .ts using jsx() directly so apps without JSX tsconfig (e.g. custom Canvas apps) build cleanly.
 import { jsx } from "../jsx-runtime";
-import { Canvas, Divider, Press, rects, Stack, Surface, Text, type Node } from "./feature";
+import { Canvas, Divider, Overlay, Press, rects, Stack, Surface, Text, type Node } from "./feature";
 import { clamp } from "./motion";
 import type { Signal, SurfaceTone } from "./tokens";
 
@@ -216,6 +216,111 @@ export function FieldRow({ label, value, muted = false }: { label: string; value
     direction: "row",
     start: jsx(Text, { color: "muted", children: label }),
     end: jsx(Text, { color: muted ? "muted" : "text", children: value }),
+  });
+}
+
+/** Centered modal dialog with backdrop scrim, Escape dismissal, and trapped keyboard focus. */
+export function Modal({
+  open,
+  title,
+  onDismiss,
+  footer,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onDismiss?: () => void;
+  footer?: Node;
+  children?: Node;
+}) {
+  return jsx(Overlay, {
+    open,
+    label: title,
+    kind: "modal",
+    onDismiss,
+    children: jsx(Surface, {
+      color: "surface",
+      border: "strong",
+      radius: "lg",
+      padding: "md",
+      label: title,
+      children: jsx(Stack, {
+        gap: "md",
+        children: [
+          jsx(Text, { size: "lg", role: "heading", children: title }),
+          children,
+          footer,
+        ],
+      }),
+    }),
+  });
+}
+
+/** Floating popover menu or panel dismissed by clicking outside or pressing Escape. */
+export function Popover({
+  open,
+  label,
+  onDismiss,
+  children,
+}: {
+  open: boolean;
+  label: string;
+  onDismiss?: () => void;
+  children?: Node;
+}) {
+  return jsx(Overlay, {
+    open,
+    label,
+    kind: "popover",
+    onDismiss,
+    children: jsx(Surface, {
+      color: "surfaceHigh",
+      border: "strong",
+      radius: "md",
+      padding: "sm",
+      label,
+      children,
+    }),
+  });
+}
+
+/** Non-blocking floating notification toast pinned to the corner of the viewport. */
+export function Toast({
+  open,
+  message,
+  color = "surfaceHigh",
+  action,
+  onDismiss,
+}: {
+  open: boolean;
+  message: string;
+  color?: SurfaceTone | Signal;
+  action?: { label: string; onPress: () => void };
+  onDismiss?: () => void;
+}) {
+  const role = color === "danger" ? "alert" : "status";
+  return jsx(Overlay, {
+    open,
+    label: message,
+    kind: "toast",
+    onDismiss,
+    children: jsx(Surface, {
+      color,
+      border: "strong",
+      radius: "md",
+      padding: "sm",
+      label: message,
+      children: jsx(Stack, {
+        direction: "row",
+        gap: "sm",
+        align: "center",
+        children: [
+          jsx(Text, { size: "sm", role, children: message }),
+          action ? jsx(Press, { label: action.label, compact: true, onPress: action.onPress }) : null,
+          onDismiss ? jsx(Press, { label: "Dismiss", variant: "ghost", compact: true, onPress: onDismiss }) : null,
+        ],
+      }),
+    }),
   });
 }
 

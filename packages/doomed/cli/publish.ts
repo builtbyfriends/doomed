@@ -32,7 +32,14 @@ export async function publish(project: Project): Promise<void> {
   // For apps with a version that isn't here any more.
   const compressed = await addLatest(project, { version, executable });
   const whole = createRelease(release, executable, compressed, privateKey);
-  const response = await fetch(`${updateServerOf(project)}/releases`, { method: "POST", body: JSON.stringify([...deltas, whole]) }).catch((error) => error as Error);
+  const serverUrl = updateServerOf(project).replace(/\/+$/, "");
+  const headers: Record<string, string> = {};
+  if (process.env.DOOMED_PUBLISH_TOKEN) headers.authorization = `Bearer ${process.env.DOOMED_PUBLISH_TOKEN}`;
+  const response = await fetch(`${serverUrl}/releases`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify([...deltas, whole]),
+  }).catch((error) => error as Error);
   if (response instanceof Error || !response.ok) {
     await removeLatest(project, [version]);
     throw new Error(`The update server refused the update: ${response instanceof Error ? response.message : await response.text()}`);

@@ -1,10 +1,11 @@
 // Draws text, boxes, lines, and packed batches with CoreGraphics.
+import { existsSync, readFileSync } from "node:fs";
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "./changes";
 import { drawLines } from "./macos-text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { ShmHost } from "./shm";
-import type { Area, BatchShape, Box, Line, Shape, Size, TextLine } from ".";
+import type { Area, BatchShape, Box, ImageShape, Line, Shape, Size, TextLine } from ".";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -38,6 +39,9 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetAlpha: { args: ["ptr", "f64"], returns: "void" },
   CGContextBeginTransparencyLayer: { args: ["ptr", "ptr"], returns: "void" },
   CGContextEndTransparencyLayer: { args: ["ptr"], returns: "void" },
+  CGContextDrawImage: { args: ["ptr", "f64", "f64", "f64", "f64", "ptr"], returns: "void" },
+  CGImageGetWidth: { args: ["ptr"], returns: "u64" },
+  CGImageGetHeight: { args: ["ptr"], returns: "u64" },
 });
 
 let imageIOSymbols:
@@ -46,6 +50,8 @@ let imageIOSymbols:
       CGImageDestinationSetProperties: (dest: any, props: any) => void;
       CGImageDestinationAddImage: (dest: any, image: any, props: any) => void;
       CGImageDestinationFinalize: (dest: any) => boolean;
+      CGImageSourceCreateWithData: (data: any, options: any) => Pointer | null;
+      CGImageSourceCreateImageAtIndex: (source: any, index: bigint, options: any) => Pointer | null;
     }
   | undefined;
 
@@ -56,6 +62,8 @@ function getImageIO() {
       CGImageDestinationSetProperties: { args: ["ptr", "ptr"], returns: "void" },
       CGImageDestinationAddImage: { args: ["ptr", "ptr", "ptr"], returns: "void" },
       CGImageDestinationFinalize: { args: ["ptr"], returns: "bool" },
+      CGImageSourceCreateWithData: { args: ["ptr", "ptr"], returns: "ptr" },
+      CGImageSourceCreateImageAtIndex: { args: ["ptr", "u64", "ptr"], returns: "ptr" },
     }).symbols as unknown as NonNullable<typeof imageIOSymbols>;
   }
   return imageIOSymbols;
@@ -185,7 +193,7 @@ function drawLine(context: ObjectPointer, line: Line): void {
   if (needState) graphics.CGContextRestoreGState(context);
 }
 
-function drawText(context: ObjectPointer, { x, y, text, size, bold, color, alpha = 1, clip }: TextLine): void {
+function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, color, alpha = 1, clip }: TextLine): void {
   if (alpha <= 0.001) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
@@ -194,14 +202,116 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, alpha
   }
   if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   graphics.CGContextSetFillColorWithColor(context, cgColor(color));
-  drawLines(context, text, size, bold, (down, draw) => {
-    graphics.CGContextSaveGState(context);
-    graphics.CGContextTranslateCTM(context, x, y + down);
-    graphics.CGContextScaleCTM(context, 1, -1);
-    graphics.CGContextSetTextPosition(context, 0, 0);
-    draw();
+  drawLines(
+    context,
+    text,
+    size,
+    bold,
+    (down, draw) => {
+      graphics.CGContextSaveGState(context);
+      graphics.CGContextTranslateCTM(context, x, y + down);
+      graphics.CGContextScaleCTM(context, 1, -1);
+      graphics.CGContextSetTextPosition(context, 0, 0);
+      draw();
+      graphics.CGContextRestoreGState(context);
+    },
+    Boolean(mono),
+  );
+  graphics.CGContextRestoreGState(context);
+}
+
+const dataWithBytes = message({ args: ["ptr", "ptr", "ptr", "u64"], returns: "ptr" });
+const releaseObj = message({ args: ["ptr", "ptr"], returns: "void" });
+const decodedImages = new Map<string, Pointer | null>();
+
+function loadCGImage(src: string): Pointer | null {
+  if (decodedImages.has(src)) return decodedImages.get(src)!;
+  let bytes: Uint8Array | undefined;
+  if (src.startsWith("data:")) {
+    const comma = src.indexOf(",");
+    if (comma > 0 && src.slice(0, comma).includes(";base64")) {
+      try {
+        bytes = Buffer.from(src.slice(comma + 1), "base64");
+      } catch {
+        bytes = undefined;
+      }
+    }
+  } else if (!src.includes("://") && existsSync(src)) {
+    try {
+      bytes = readFileSync(src);
+    } catch {
+      bytes = undefined;
+    }
+  }
+  let cgImage: Pointer | null = null;
+  if (bytes && bytes.byteLength > 0) {
+    const imageIO = getImageIO();
+    const nsData = dataWithBytes(getClass("NSData"), selector("dataWithBytes:length:"), bytes, bytes.byteLength);
+    if (nsData) {
+      const source = imageIO.CGImageSourceCreateWithData(nsData, null);
+      if (source) {
+        cgImage = imageIO.CGImageSourceCreateImageAtIndex(source, 0n, null);
+        releaseObj(source, selector("release"));
+      }
+    }
+  }
+  if (decodedImages.size >= 64) {
+    const firstKey = decodedImages.keys().next().value;
+    if (firstKey !== undefined) {
+      const prev = decodedImages.get(firstKey);
+      if (prev) graphics.CGImageRelease(prev);
+      decodedImages.delete(firstKey);
+    }
+  }
+  decodedImages.set(src, cgImage);
+  return cgImage;
+}
+
+function drawImage(context: ObjectPointer, shape: ImageShape): void {
+  const { x, y, width, height, image, fit = "cover", radius = 0, alpha = 1, clip } = shape;
+  if (alpha <= 0.001 || width <= 0 || height <= 0) return;
+  graphics.CGContextSaveGState(context);
+  if (clip) {
+    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+    graphics.CGContextClip(context);
+  }
+  if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
+  if (radius > 0) {
+    addPath(context, x, y, width, height, radius);
+    graphics.CGContextClip(context);
+  }
+  const cgImg = loadCGImage(image);
+  if (!cgImg) {
+    fill(context, x, y, width, height, radius, 0xe5e7eb);
     graphics.CGContextRestoreGState(context);
-  });
+    return;
+  }
+  const iw = Number(graphics.CGImageGetWidth(cgImg)) || width;
+  const ih = Number(graphics.CGImageGetHeight(cgImg)) || height;
+  let dw = width;
+  let dh = height;
+  let dx = x;
+  let dy = y;
+  if (fit === "contain") {
+    const s = Math.min(width / iw, height / ih);
+    dw = iw * s;
+    dh = ih * s;
+    dx = x + (width - dw) / 2;
+    dy = y + (height - dh) / 2;
+  } else if (fit === "cover") {
+    const s = Math.max(width / iw, height / ih);
+    dw = iw * s;
+    dh = ih * s;
+    dx = x + (width - dw) / 2;
+    dy = y + (height - dh) / 2;
+    if (radius <= 0) {
+      addPath(context, x, y, width, height, 0);
+      graphics.CGContextClip(context);
+    }
+  }
+  graphics.CGContextTranslateCTM(context, 0, dy * 2 + dh);
+  graphics.CGContextScaleCTM(context, 1, -1);
+  graphics.CGContextDrawImage(context, dx, dy, dw, dh, cgImg);
   graphics.CGContextRestoreGState(context);
 }
 
@@ -328,6 +438,7 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
     if ("batch" in shape) {
       if (!drawGpu?.batch(shape, whole)) drawBatch(context, shape, shm);
     } else if ("text" in shape) drawText(context, shape);
+    else if ("image" in shape) drawImage(context, shape);
     else drawBox(context, shape, scale);
   }
   finishLines();

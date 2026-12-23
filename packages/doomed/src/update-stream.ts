@@ -24,7 +24,8 @@ export async function listenForReleases(server: string, listener: ReleaseListene
     const hangUp = () => connection.abort(new Error("The update server went silent"));
     let silence = setTimeout(hangUp, LONGEST_SILENCE_MS);
     try {
-      const url = `${server}/updates?target=${encodeURIComponent(TARGET)}&after=${listener.version()}`;
+      const base = server.replace(/\/+$/, "");
+      const url = `${base}/updates?target=${encodeURIComponent(TARGET)}&after=${listener.version()}`;
       const response = await fetch(url, { signal: AbortSignal.any([signal, connection.signal]) });
       if (!response.ok || !response.body) throw new Error(`The update server answered ${response.status}`);
       const decoder = new TextDecoder();
@@ -37,7 +38,7 @@ export async function listenForReleases(server: string, listener: ReleaseListene
         const [first, ...rest] = decoder.decode(chunk, { stream: true }).split("\n");
         pieces.push(first!);
         for (const next of rest) {
-          const line = pieces.join("");
+          const line = pieces.join("").replace(/\r$/, "");
           pieces = [next];
           if (line.startsWith("event: ")) {
             event = line.slice("event: ".length);

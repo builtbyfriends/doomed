@@ -4,6 +4,7 @@ import { startUpdateServer } from "../src/server";
 import { AGENT_USAGE, agentCommands, runAgentCommand } from "./agent";
 import { DRIVE_USAGE, drive } from "./agent/drive";
 import { build, start } from "./build";
+import { devDesktop, devWeb } from "./dev";
 import { buildDmg } from "./dmg";
 import { readPublicKey } from "./keys";
 import { runMcpServer } from "./mcp";
@@ -13,9 +14,10 @@ import { webCommand } from "./web";
 
 const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
 
+  dev       Run with instant state-preserving HMR (--web  --port 3000  --host 127.0.0.1)
   start     Build the app and open it
   build     Build the app as one executable
-  web       Bundle the app for browsers (--out dist/web  --serve  --port 3000)
+  web       Bundle the app for browsers (--out dist/web  --serve  --watch  --port 3000)
   dmg       Package the app for macOS as a disk image
   publish   Push what changed in the app's code to every installed app
   server    Run the update server
@@ -38,6 +40,8 @@ const { positionals, values } = parseArgs({
     directory: { type: "string" },
     out: { type: "string" },
     serve: { type: "boolean" },
+    web: { type: "boolean" },
+    watch: { type: "boolean" },
     at: { type: "string" },
     from: { type: "string" },
     to: { type: "string" },
@@ -54,6 +58,19 @@ const { positionals, values } = parseArgs({
     in: { type: "string" },
     pace: { type: "string" },
     theme: { type: "string" },
+    json: { type: "boolean" },
+    deps: { type: "boolean" },
+    dead: { type: "boolean" },
+    motion: { type: "boolean" },
+    replay: { type: "string" },
+    strict: { type: "boolean" },
+    revision: { type: "string" },
+    since: { type: "string" },
+    timeout: { type: "string" },
+    text: { type: "string" },
+    "no-text": { type: "string" },
+    idle: { type: "boolean" },
+    synced: { type: "boolean" },
   },
 });
 const [name = "", ...args] = positionals;
@@ -71,9 +88,16 @@ async function serve(project: Project): Promise<void> {
 }
 
 const commands: Record<string, (project: Project) => Promise<unknown>> = {
+  dev: (project) =>
+    values.web
+      ? devWeb(project, { out: values.out, port: numberOf(values.port), host: values.host })
+      : devDesktop(project),
   start,
   build,
-  web: (project) => webCommand(project, { out: values.out, serve: values.serve, port: numberOf(values.port), host: values.host }),
+  web: (project) =>
+    values.watch
+      ? devWeb(project, { out: values.out, port: numberOf(values.port), host: values.host })
+      : webCommand(project, { out: values.out, serve: values.serve, port: numberOf(values.port), host: values.host }),
   dmg: buildDmg,
   publish,
   server: serve,
@@ -88,7 +112,25 @@ if (!isAgentCommand && name !== "drive" && !Object.hasOwn(commands, name)) {
 try {
   const project = await loadProject(".");
   const { at, from, to, fps, nth, last, runs, pace } = values;
-  if (name === "drive") process.exit((await drive(project, args, { in: values.in, nth: numberOf(nth), pace: numberOf(pace) })) ? 0 : 1);
+  if (name === "drive") {
+    process.exit(
+      (await drive(project, args, {
+        in: values.in,
+        nth: numberOf(nth),
+        pace: numberOf(pace),
+        revision: numberOf(values.revision),
+        since: numberOf(values.since),
+        timeout: numberOf(values.timeout),
+        text: values.text,
+        noText: values["no-text"],
+        idle: values.idle,
+        synced: values.synced,
+        json: values.json,
+      }))
+        ? 0
+        : 1,
+    );
+  }
   if (isAgentCommand) {
     const options = {
       in: values.in,
@@ -108,6 +150,12 @@ try {
       port: numberOf(values.port),
       host: values.host,
       theme: values.theme,
+      json: values.json,
+      deps: values.deps,
+      dead: values.dead,
+      motion: values.motion,
+      replay: values.replay,
+      strict: values.strict,
     };
     process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
   }

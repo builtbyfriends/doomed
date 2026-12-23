@@ -258,6 +258,10 @@ function paintCairo(cairo: CairoSymbols, cr: Pointer, shapes: Shape[], backgroun
           cairo.cairo_stroke(cr);
         }
       });
+    } else if ("image" in shape) {
+      setColor(0xe5e7eb);
+      roundedRectPath(cairo, cr, shape.x, shape.y, shape.width, shape.height, shape.radius ?? 0);
+      cairo.cairo_fill(cr);
     } else {
       const box = shape as Box;
       setColor(box.color);
@@ -320,6 +324,9 @@ function paintXlib(display: Pointer, window: number, graphics: Pointer, shapes: 
       for (let i = 0; i + 3 < pts.length; i += 2) {
         x11.XDrawLine(display, window, graphics, Math.round(shape.x + pts[i]!), Math.round(shape.y + pts[i + 1]!), Math.round(shape.x + pts[i + 2]!), Math.round(shape.y + pts[i + 3]!));
       }
+    } else if ("image" in shape) {
+      x11.XSetForeground(display, graphics, 0xe5e7eb);
+      x11.XFillRectangle(display, window, graphics, Math.round(shape.x), Math.round(shape.y), Math.round(shape.width), Math.round(shape.height));
     } else {
       x11.XSetForeground(display, graphics, shape.color);
       x11.XFillRectangle(display, window, graphics, Math.round(shape.x), Math.round(shape.y), Math.round(shape.width), Math.round(shape.height));

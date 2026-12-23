@@ -1,27 +1,63 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
-import type { A11yNode, Area, InputEvent, Page, Shape, Size } from "../window";
+import type { A11yNode, Area, CursorKind, InputEvent, Page, Shape, Size } from "../window";
 import { getShmWriter } from "../window/shm";
 import { Animator, type AnimatedSegment } from "./animator";
 import { captureCursorPoint, CursorOverlay } from "./cursors";
+import { normalizeShortcut } from "./engine";
 import type { Element, Point } from "./feature";
-import { Layout, type Attention, type Block, type Target } from "./layout";
+import { Layout, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
+import { PerfTracker, type PerfReport, type PerfThresholds } from "./perf";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
 import { lookOf, type Design, type Look } from "./tokens";
 
-/** Finds a control again after a change or an update: the `nth` one of its type with its label. */
+/** Allows only safe external link schemes (`https:`, `http:`, `mailto:`). Blocks `javascript:`, `file:`, `data:`, etc. */
+export function isSafeUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:";
+  } catch {
+    return false;
+  }
+}
+
+const isTextInput = (el: Element | undefined): el is Element => el !== undefined && (el.type === "Input" || el.type === "TextArea");
+const isMultiline = (el: Element): boolean => el.type === "TextArea" || Boolean(el.props.multiline);
+
+function collectOverlays(elements: Element[], out: Element[] = []): Element[] {
+  for (const el of elements) {
+    if (el.type === "Overlay") {
+      if (el.props.open === false) continue;
+      out.push(el);
+    }
+    const children = el.props?.children;
+    if (Array.isArray(children)) collectOverlays(children, out);
+  }
+  return out;
+}
+
+/** Finds a control again after a change or an update: keyed identity first, else the `nth` one of its type with its label. */
 interface Name {
   type: string;
   label: string;
   nth: number;
+  key?: string | number;
+}
+
+interface EditSnapshot {
+  value: string;
+  anchor: number;
+  caret: number;
 }
 
 /** What an update keeps, so that someone can go on typing. */
 export interface SurfaceState {
   attention: Pick<Attention, "ring" | "anchor" | "caret" | "offset"> & { focused?: Name };
   scroll: number;
+  /** Persistent scroll positions for nested `<Scroll>` containers. */
+  scrollOffsets?: Record<string, number>;
   /** Missing in what an earlier version of Doomed gives. */
   styles?: Style[];
 }
@@ -39,6 +75,12 @@ export interface SurfaceOptions {
   render(): Element[];
   draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
+  /** Opens a validated external URL (`https:`, `http:`, `mailto:`). */
+  onOpenUrl?(url: string): void;
+  /** Updates the OS pointer cursor shape on hover. */
+  onCursor?(cursor: CursorKind): void;
+  /** Dispatches global keyboard shortcuts (returns `true` if handled). */
+  onShortcut?(combo: string): boolean;
   /** Throttled local pointer callback for live multiplayer cursor presence. */
   onPointer?(cursor: CursorPoint | null): void;
   /** Minimum interval in ms between emitted local pointer frames (default 33 ms / ~30 Hz). */
@@ -51,6 +93,8 @@ export interface SurfaceOptions {
   now?: () => number;
   /** Fired whenever `surface.animating` transitions between active and idle (drives `window.animate`). */
   onAnimating?(active: boolean): void;
+  /** Optional overrides for development performance warning thresholds. */
+  perfThresholds?: PerfThresholds;
 }
 
 /** While someone uses the app, an agent that uses it too doesn't scroll away what they look at. */
@@ -131,9 +175,17 @@ export class Surface {
   private laidOutHeight = -1;
   private shown: { shapes: Shape[]; page: Page } | undefined;
   private baseShapes: Shape[] = [];
+  private overlayShapes: Shape[] = [];
+  private scrollRegions: ScrollRegion[] = [];
+  private overlayLayers: OverlayLayer[] = [];
   private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
   private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
+  private savedFocusBeforeOverlay: Name | undefined;
+  private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
+  private themeOverride: "system" | "light" | "dark";
+  private systemIsDark: boolean;
+  private lastCursor: CursorKind = "default";
   private stale = true;
   private drawing = false;
   /** The mouse is selecting text in the input that has the focus. After a double click it goes on by whole words, from this one. */
@@ -142,6 +194,7 @@ export class Surface {
   private readonly cursors = new CursorOverlay();
   private readonly animator: Animator;
   private readonly animationsEnabled: boolean;
+  readonly perf: PerfTracker;
   private virtualNowMs = 0;
   private lastAnimating = false;
   private lastPointerEmitAt = -Infinity;
@@ -154,16 +207,61 @@ export class Surface {
 
   constructor(private readonly options: SurfaceOptions) {
     const { focused, ...attention } = options.state?.attention ?? { anchor: 0, caret: 0 };
-    this.attention = attention;
+    this.attention = {
+      ...attention,
+      scrollOffsets: new Map(Object.entries(options.state?.scrollOffsets ?? {})),
+      scrollAtBottom: new Map(),
+    };
     this.names = { focused };
     this.scroll = options.state?.scroll ?? 0;
     this.width = options.width;
     this.height = options.height;
-    this.look = lookOf(options.design, options.isDark);
+    this.themeOverride = options.design?.theme ?? "system";
+    this.systemIsDark = Boolean(options.isDark);
+    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
     this.layout = new Layout(options.metrics, this.attention, this.look);
     this.marks = new Marks(() => this.changed(), options.state?.styles);
     this.animationsEnabled = Boolean(options.animate);
     this.animator = new Animator(Boolean(options.reducedMotion));
+    this.perf = new PerfTracker(options.perfThresholds);
+  }
+
+  private resolvedDesign(): Design | undefined {
+    if (!this.options.design && this.themeOverride === "system") return undefined;
+    return { ...this.options.design, theme: this.themeOverride };
+  }
+
+  private resolvedIsDark(): boolean {
+    return this.themeOverride === "system" ? this.systemIsDark : this.themeOverride === "dark";
+  }
+
+  /** Active theme preference (`"system"`, `"light"`, or `"dark"`). */
+  get theme(): "system" | "light" | "dark" {
+    return this.themeOverride;
+  }
+
+  /** Dynamically switches the runtime theme and repaints immediately. */
+  setTheme(theme: "system" | "light" | "dark"): void {
+    if (this.themeOverride === theme) return;
+    this.themeOverride = theme;
+    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
+    this.layout = new Layout(this.options.metrics, this.attention, this.look);
+    this.block = undefined;
+    this.animator.snapLayout();
+    this.changed();
+  }
+
+  /** Programmatically moves keyboard focus to the first enabled control with `label`. */
+  focusByLabel(label: string): void {
+    if (this.stale) this.draw();
+    const target = controls(this.elements).find((el) => !el.props.disabled && el.props.label === label);
+    if (!target) return;
+    this.focus(target, true);
+    if (isTextInput(target)) {
+      const len = String(target.props.value ?? "").length;
+      this.select(len, len);
+    }
+    this.changed();
   }
 
   private now(): number {
@@ -178,8 +276,14 @@ export class Surface {
   }
 
   get state(): SurfaceState {
-    const { ring, anchor, caret, offset } = this.attention;
-    return { attention: { ring, anchor, caret, offset, focused: this.names.focused }, scroll: this.scroll, styles: this.marks.state };
+    const { ring, anchor, caret, offset, scrollOffsets } = this.attention;
+    const savedScrolls = scrollOffsets && scrollOffsets.size > 0 ? Object.fromEntries(scrollOffsets) : undefined;
+    return {
+      attention: { ring, anchor, caret, offset, focused: this.names.focused },
+      scroll: this.scroll,
+      ...(savedScrolls && { scrollOffsets: savedScrolls }),
+      styles: this.marks.state,
+    };
   }
 
   get size(): Size {
@@ -203,6 +307,7 @@ export class Surface {
   }
 
   draw(): void {
+    const t0 = performance.now();
     const shm = getShmWriter();
     if (shm) {
       const pinned = new Set<number>();
@@ -217,6 +322,7 @@ export class Surface {
     } finally {
       shm?.endFrame();
     }
+    const tRender = performance.now();
     if (rendered !== this.rendered) {
       this.rendered = rendered;
       this.elements = this.marks.apply(rendered);
@@ -228,10 +334,13 @@ export class Surface {
     const width = this.width - 2 * page;
     const viewportHeight = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 0);
     const minHeight = Math.max(0, viewportHeight - 2 * page);
+    let layoutRebuilt = false;
     if (this.block?.width !== width || this.laidOut !== elements || this.laidOutHeight !== minHeight) {
       this.block = this.layout.screen(elements, width, minHeight);
       this.laidOutHeight = minHeight;
+      layoutRebuilt = true;
     }
+    const tLayout = performance.now();
     this.laidOut = elements;
     this.contentHeight = this.block.height + 2 * page;
     this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.height));
@@ -240,19 +349,49 @@ export class Surface {
     const from = Math.max(0, position - EXTRA * this.height);
     const to = Math.min(height, position + (1 + EXTRA) * this.height);
     const segments: AnimatedSegment[] | undefined = this.animationsEnabled ? [] : undefined;
-    const rawShapes = this.layout.draw(this.block, page, page, from, to, [], segments);
+    const scrollRegions: ScrollRegion[] = [];
+    const rawShapes = this.layout.draw(this.block, page, page, from, to, [], segments, "", undefined, scrollRegions);
     const shapes = this.animationsEnabled ? this.animator.commit(rawShapes, segments!, this.look, this.now()) : rawShapes;
     const markShapes = this.marks.shapes((path) => this.areaOf(path), this.look);
-    const sceneShapes = markShapes.length > 0 ? [...shapes, ...markShapes] : shapes;
+
+    const openOverlays = collectOverlays(elements);
+    const overlayLayers: OverlayLayer[] = [];
+    const overlayShapes: Shape[] = [];
+    const overlayA11y: A11yNode[] = [];
+    const vpH = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 600);
+    for (const ov of openOverlays) {
+      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions);
+      overlayLayers.push(layer);
+      overlayShapes.push(...layer.shapes);
+      overlayA11y.push(...layer.a11y);
+    }
+    this.scrollRegions = scrollRegions;
+    this.overlayLayers = overlayLayers;
+    this.overlayShapes = overlayShapes;
+
+    const sceneShapes =
+      markShapes.length > 0 || overlayShapes.length > 0 ? [...shapes, ...markShapes, ...overlayShapes] : shapes;
     this.baseShapes = sceneShapes;
     const cursorShapes = this.cursors.shapes(this.look, from, to);
     const fullShapes = cursorShapes.length > 0 ? [...sceneShapes, ...cursorShapes] : sceneShapes;
-    const a11y = this.layout.a11y(this.block, page, page, from, to);
+    const baseA11y = this.layout.a11y(this.block, page, page, from, to);
+    const a11y = overlayA11y.length > 0 ? [...baseA11y, ...overlayA11y] : baseA11y;
     const a11yChanged = !sameA11y(a11y, this.lastA11y);
     this.jump = false;
+    const tDraw = performance.now();
     // The window has the same content already.
     const known = this.shown?.page;
     if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
+      this.perf.recordFrame({
+        renderMs: tRender - t0,
+        layoutMs: tLayout - tRender,
+        drawMs: tDraw - tLayout,
+        totalMs: tDraw - t0,
+        shapes: fullShapes.length,
+        elements: elements.length,
+        layoutRebuilt,
+        skipped: true,
+      });
       this.notifyAnimating();
       return;
     }
@@ -261,6 +400,16 @@ export class Surface {
     this.basePage = { height, from, to, position, jump: false, background };
     this.shown = { shapes: fullShapes, page: nextPage };
     this.options.draw(fullShapes, nextPage);
+    this.perf.recordFrame({
+      renderMs: tRender - t0,
+      layoutMs: tLayout - tRender,
+      drawMs: tDraw - tLayout,
+      totalMs: tDraw - t0,
+      shapes: fullShapes.length,
+      elements: elements.length,
+      layoutRebuilt,
+      skipped: false,
+    });
     this.notifyAnimating();
   }
 
@@ -303,7 +452,10 @@ export class Surface {
     }
     if (animated) {
       const markShapes = this.marks.shapes((path) => this.areaOf(path), this.look);
-      this.baseShapes = markShapes.length > 0 ? [...animated, ...markShapes] : animated;
+      this.baseShapes =
+        markShapes.length > 0 || this.overlayShapes.length > 0
+          ? [...animated, ...markShapes, ...this.overlayShapes]
+          : animated;
     }
     this.drawOverlayOnly();
     this.notifyAnimating();
@@ -332,7 +484,8 @@ export class Surface {
   private emitPointer(x: number, y: number, pressed: boolean): void {
     if (!this.options.onPointer || !this.block) return;
     const dist = Math.hypot(x - this.lastPointerX, y - this.lastPointerY);
-    if (pressed === this.lastPointerPressed && dist < 1.5) return;
+    const pressedChanged = pressed !== this.lastPointerPressed;
+    if (!pressedChanged && dist < 1.5) return;
     this.lastPointerX = x;
     this.lastPointerY = y;
     this.lastPointerPressed = pressed;
@@ -340,7 +493,7 @@ export class Surface {
     const point = captureCursorPoint(x, y, this.scroll, pressed, this.elements, (path) => this.areaOf(path), target);
     const throttle = this.options.cursorThrottleMs ?? 33;
     const now = performance.now();
-    if (now - this.lastPointerEmitAt >= throttle || pressed !== this.lastPointerPressed) {
+    if (now - this.lastPointerEmitAt >= throttle || pressedChanged) {
       this.lastPointerEmitAt = now;
       clearTimeout(this.pointerFlushTimer);
       this.pointerFlushTimer = undefined;
@@ -377,16 +530,25 @@ export class Surface {
     this.attention.pressed = this.find(pressed);
     this.attention.hovered = this.find(hovered);
     const element = (this.attention.focused = this.find(focused));
-    if (!element) this.names.focused = undefined;
-    else if (element.type === "Input") {
-      const { length } = element.props.value;
-      this.attention.caret = Math.min(this.attention.caret, length);
-      this.attention.anchor = Math.min(this.attention.anchor, length);
+    if (!element) {
+      this.names.focused = undefined;
+      this.attention.composition = undefined;
+    } else {
+      this.names.focused = this.nameOf(element);
+      if (isTextInput(element)) {
+        const { length } = String(element.props.value ?? "");
+        this.attention.caret = Math.min(this.attention.caret, length);
+        this.attention.anchor = Math.min(this.attention.anchor, length);
+      }
     }
   }
 
   private find(name: Name | undefined): Element | undefined {
     if (!name) return undefined;
+    if (name.key !== undefined) {
+      const byKey = findControl(this.elements, ({ type, props }) => type === name.type && props.key === name.key);
+      if (byKey) return byKey;
+    }
     let nth = 0;
     return findControl(this.elements, ({ type, props }) => type === name.type && props.label === name.label && nth++ === name.nth);
   }
@@ -395,7 +557,7 @@ export class Surface {
     const { type, props } = element;
     let nth = 0;
     findControl(this.elements, (other) => other === element || (other.type === type && other.props.label === props.label && nth++ < 0));
-    return { type, label: props.label, nth };
+    return { type, label: props.label, nth, ...(props.key !== undefined && { key: props.key }) };
   }
 
   handle(event: InputEvent): void {
@@ -409,14 +571,18 @@ export class Surface {
         this.animator.snapLayout();
         break;
       case "theme":
-        this.look = lookOf(this.options.design, event.isDark);
+        this.systemIsDark = event.isDark;
+        this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
         // The one before it remembers colors.
         this.layout = new Layout(this.options.metrics, this.attention, this.look);
         this.block = undefined;
         this.animator.snapLayout();
         break;
+      case "reducedMotion":
+        this.animator.setReducedMotion(event.enabled);
+        break;
       case "scroll":
-        this.scrollTo(this.scroll + event.by);
+        if (!this.scrollNested(event)) this.scrollTo(this.scroll + event.by);
         this.animator.snapLayout();
         break;
       case "scrolled":
@@ -429,15 +595,20 @@ export class Surface {
         break;
       case "move":
         if (this.names.drawnIn) this.drawTo(event);
-        else this.dragTo(event.x);
+        else this.dragTo(event.x, event.y);
         this.emitPointer(event.x, event.y, true);
         break;
       case "pointer":
         this.emitPointer(event.x, event.y, false);
+        this.updateCursor(event);
         if (!this.updateHover(event)) return;
         break;
       case "pointerLeave":
         this.emitPointerLeave();
+        if (this.lastCursor !== "default") {
+          this.lastCursor = "default";
+          this.options.onCursor?.("default");
+        }
         if (!this.clearHover()) return;
         break;
       case "up":
@@ -447,11 +618,38 @@ export class Surface {
       case "key":
         this.key(event);
         break;
+      case "composition":
+        if (event.phase === "end") {
+          this.attention.composition = undefined;
+          if (event.text) this.insert(event.text);
+        } else {
+          this.attention.composition = event.text;
+        }
+        break;
       case "paste":
-        this.insert(event.text.replace(/\s*\n\s*/g, " "));
+        if (this.focused && isMultiline(this.focused)) this.insert(event.text);
+        else this.insert(event.text.replace(/\s*\n\s*/g, " "));
         break;
     }
     this.changed();
+  }
+
+  /** Routes wheel events with pointer coordinates to the innermost nested `<Scroll>` under the cursor. */
+  private scrollNested(event: Extract<InputEvent, { type: "scroll" }>): boolean {
+    if (event.x === undefined || event.y === undefined || this.scrollRegions.length === 0) return false;
+    const px = event.x;
+    const py = event.y + this.scroll;
+    for (let i = this.scrollRegions.length - 1; i >= 0; i--) {
+      const r = this.scrollRegions[i]!;
+      if (px < r.x || px >= r.x + r.width || py < r.y || py >= r.y + r.height) continue;
+      if (r.maxScroll <= 0) continue;
+      const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
+      const next = Math.max(0, Math.min(r.maxScroll, prev + event.by));
+      this.attention.scrollOffsets?.set(r.id, next);
+      this.attention.scrollAtBottom?.set(r.id, next >= r.maxScroll - 4);
+      if (next !== prev || this.contentHeight <= this.height) return true;
+    }
+    return false;
   }
 
   private scrollTo(position: number): void {
@@ -495,22 +693,63 @@ export class Surface {
 
   /** What the window shows, without the rest of a long screen. */
   get visible(): { elements: Element[]; from: number; to: number; height: number } {
+    if (this.stale) this.draw();
     const [from, to] = [this.scroll, Math.min(this.contentHeight, this.scroll + this.height)];
     return { elements: this.layout.visible(this.block!, this.look.page, from, to), from, to, height: this.contentHeight };
   }
 
   /** Accessible elements currently visible in the window, in window coordinates. */
   get a11y(): A11yNode[] {
+    if (this.stale) this.draw();
     if (!this.block) return [];
     const from = this.scroll;
     const to = Math.min(this.contentHeight, this.scroll + this.height);
-    return this.layout.a11y(this.block, this.look.page, this.look.page, from, to).map((node) => ({ ...node, y: node.y - this.scroll }));
+    const base = this.layout.a11y(this.block, this.look.page, this.look.page, from, to);
+    const over = this.overlayLayers.flatMap((layer) => layer.a11y);
+    return [...base, ...over].map((node) => ({ ...node, y: node.y - this.scroll }));
   }
 
   /** The shapes in the window, for a picture of it. */
   get picture(): { shapes: Shape[]; page: Page; size: Size } {
     const { shapes, page } = this.shown!;
     return { shapes, page: { ...page, position: this.scroll }, size: this.size };
+  }
+
+  /** Current rendered shapes (page coordinates). */
+  shapes(): Shape[] {
+    return this.shown?.shapes ?? [];
+  }
+
+  /** Interactive hit targets in page coordinates across the current laid-out screen. */
+  targets(): Target[] {
+    if (!this.block) return [];
+    const { page } = this.look;
+    const list = this.layout.targets(this.block, page, page, () => true);
+    for (const layer of this.overlayLayers) {
+      const overlayPath = layer.overlay.props.label ? `/${layer.overlay.props.label}` : "";
+      this.layout.targets(layer.block, layer.x, layer.y, () => true, list, overlayPath);
+    }
+    return list;
+  }
+
+  /** Measures interactive targets on a scratch Layout with simulated hover/focus without mutating or flickering the live window. */
+  inspectAttentionShift(control: Element, mode: "hover" | "focus"): Target[] {
+    const scratchAttention: Attention =
+      mode === "hover"
+        ? { ...this.attention, hovered: control }
+        : { ...this.attention, focused: control, ring: true };
+    const scratch = new Layout(this.options.metrics, scratchAttention, this.look);
+    const { page } = this.look;
+    const width = this.width - 2 * page;
+    const viewportHeight = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 0);
+    const minHeight = Math.max(0, viewportHeight - 2 * page);
+    const block = scratch.screen(this.elements, width, minHeight);
+    return scratch.targets(block, page, page, () => true);
+  }
+
+  /** Per-frame timing, scene, memory, and warning telemetry snapshot. */
+  perfReport(): PerfReport {
+    return this.perf.report();
   }
 
   /** Before the process ends. */
@@ -522,8 +761,26 @@ export class Surface {
 
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
     const near = (top: number, height: number) => y >= top && y < top + height;
+    const range = { top: y, bottom: y + 1 };
+    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
+      const layer = this.overlayLayers[i]!;
+      const cardY = layer.cardArea.y - this.scroll;
+      const inCard =
+        x >= layer.cardArea.x &&
+        x < layer.cardArea.x + layer.cardArea.width &&
+        y >= cardY &&
+        y < cardY + layer.cardArea.height;
+      if (inCard) {
+        const overlayPath = layer.overlay.props.label ? `/${layer.overlay.props.label}` : "";
+        const hit = this.layout
+          .targets(layer.block, layer.x, layer.y - this.scroll, (block, top) => near(top, block.height), [], overlayPath, range)
+          .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
+        return hit;
+      }
+      if (layer.kind === "modal" || layer.kind === "popover") return undefined;
+    }
     return this.layout
-      .targets(this.block!, this.look.page, this.top, (block, top) => near(top, block.height))
+      .targets(this.block!, this.look.page, this.top, (block, top) => near(top, block.height), [], "", range)
       .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
@@ -534,7 +791,10 @@ export class Surface {
   }
 
   private focus(element: Element | undefined, ring: boolean): void {
-    if (this.attention.focused !== element) this.attention.offset = 0;
+    if (this.attention.focused !== element) {
+      this.attention.offset = 0;
+      this.attention.composition = undefined;
+    }
     this.attention.focused = element;
     this.names.focused = element && this.nameOf(element);
     this.attention.ring = ring;
@@ -543,6 +803,23 @@ export class Surface {
   private press(element: Element | undefined): void {
     this.attention.pressed = element;
     this.names.pressed = element && this.nameOf(element);
+  }
+
+  private updateCursor(at: Point): void {
+    if (!this.options.onCursor || !this.block) return;
+    const target = this.targetAt(at);
+    let next: CursorKind = "default";
+    if (target) {
+      const { type, props } = target.element;
+      if (props.disabled) next = "not-allowed";
+      else if (type === "Press" || type === "Choice" || type === "Link") next = "pointer";
+      else if (type === "Input" || type === "TextArea") next = "text";
+      else if (type === "Canvas") next = "crosshair";
+    }
+    if (next !== this.lastCursor) {
+      this.lastCursor = next;
+      this.options.onCursor(next);
+    }
   }
 
   private updateHover(at: Point): boolean {
@@ -562,8 +839,44 @@ export class Surface {
     return true;
   }
 
+  private topBlockingOverlay(): OverlayLayer | undefined {
+    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
+      const layer = this.overlayLayers[i]!;
+      if (layer.kind === "modal" || layer.kind === "popover") return layer;
+    }
+    return undefined;
+  }
+
   private down(event: Extract<InputEvent, { type: "down" }>): void {
+    const blocking = this.topBlockingOverlay();
+    if (blocking) {
+      const cardY = blocking.cardArea.y - this.scroll;
+      const inCard =
+        event.x >= blocking.cardArea.x &&
+        event.x < blocking.cardArea.x + blocking.cardArea.width &&
+        event.y >= cardY &&
+        event.y < cardY + blocking.cardArea.height;
+      if (!inCard) {
+        blocking.overlay.props.onDismiss?.();
+        this.focus(undefined, false);
+        return;
+      }
+    }
+
     const target = this.targetAt(event);
+    if (event.button === "right") {
+      if (target) {
+        const path = pathTo(this.elements, target.element) ?? [target.element];
+        for (let i = path.length - 1; i >= 0; i--) {
+          const handler = path[i]!.props?.onContextMenu;
+          if (handler) {
+            handler({ x: event.x, y: event.y });
+            return;
+          }
+        }
+      }
+      return;
+    }
     if (!target || target.element.props.disabled) {
       this.focus(undefined, false);
       return;
@@ -575,14 +888,14 @@ export class Surface {
       return element.props.onStart?.(pointIn(target, event));
     }
     // Before the focus changes, because the text can move when it does.
-    const [index, word] = element.type === "Input" ? [this.indexAt(target, event.x), this.wordUnder(target, event.x)] : [0];
+    const [index, word] = isTextInput(element) ? [this.indexAt(target, event.x, event.y), this.wordUnder(target, event.x, event.y)] : [0];
     const wasFocused = this.attention.focused === element;
     this.focus(element, false);
-    if (element.type !== "Input") {
+    if (!isTextInput(element)) {
       this.press(element);
       return;
     }
-    const text: string = element.props.value;
+    const text: string = String(element.props.value ?? "");
     this.selecting = event.clicks === 2 ? { by: "word", first: word! } : event.clicks > 2 ? { by: "all" } : { by: "character" };
     if (event.clicks === 2) this.select(word!.from, word!.to);
     else if (event.clicks > 2) this.select(0, text.length);
@@ -595,16 +908,16 @@ export class Surface {
     if (target && !element.props.disabled) element.props.onMove?.(pointIn(target, event));
   }
 
-  private dragTo(x: number): void {
-    if (!this.selecting || this.focused?.type !== "Input") return;
+  private dragTo(x: number, y: number): void {
+    if (!this.selecting || !isTextInput(this.focused)) return;
     const target = this.locate(this.focused);
     if (!target || this.selecting.by === "all") return;
     if (this.selecting.by === "character") {
-      this.attention.caret = this.indexAt(target, x);
+      this.attention.caret = this.indexAt(target, x, y);
       return;
     }
     const { first } = this.selecting;
-    const word = this.wordUnder(target, x);
+    const word = this.wordUnder(target, x, y);
     if (word.from < first.from) this.select(first.to, word.from);
     else this.select(first.from, Math.max(first.to, word.to));
   }
@@ -620,6 +933,11 @@ export class Surface {
   }
 
   private locate(control: Element): Target | undefined {
+    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
+      const layer = this.overlayLayers[i]!;
+      const hit = this.layout.locate(control, layer.block, layer.x, layer.y - this.scroll);
+      if (hit) return hit;
+    }
     return this.layout.locate(control, this.block!, this.look.page, this.top);
   }
 
@@ -627,6 +945,10 @@ export class Surface {
     if (props.disabled) return;
     if (type === "Press") props.onPress();
     if (type === "Choice" && option !== props.value) props.onChange(option);
+    if (type === "Link") {
+      if (props.onOpen) props.onOpen(props.href);
+      else if (isSafeUrl(props.href)) this.options.onOpenUrl?.(props.href);
+    }
   }
 
   private select(anchor: number, caret: number): void {
@@ -635,93 +957,210 @@ export class Surface {
   }
 
   private xOf({ element, textX = 0 }: Target, index: number): number {
-    return textX + this.options.metrics.widthBefore(element.props.value, index, this.look.textSize.md, false);
+    return textX + this.options.metrics.widthBefore(String(element.props.value ?? ""), index, this.look.textSize.md, false);
   }
 
   /** The position in an input's text that is closest to a click. */
-  private indexAt(target: Target, x: number): number {
+  private indexAt(target: Target, x: number, y?: number): number {
+    const value = String(target.element.props.value ?? "");
+    if (isMultiline(target.element) && y !== undefined) {
+      const lines = value.split("\n");
+      const lh = Math.round(this.look.textSize.md * 1.45);
+      const row = Math.max(0, Math.min(lines.length - 1, Math.floor((y - target.y - 7) / lh)));
+      let offset = 0;
+      for (let i = 0; i < row; i++) offset += lines[i]!.length + 1;
+      const line = lines[row]!;
+      const tx = target.textX ?? target.x + 13;
+      const dist = (idx: number) => Math.abs(tx + this.options.metrics.widthBefore(line, idx, this.look.textSize.md, false) - x);
+      const local = boundaries(line).reduce((best, idx) => (dist(idx) < dist(best) ? idx : best), 0);
+      return offset + local;
+    }
     const distance = (index: number) => Math.abs(this.xOf(target, index) - x);
-    return boundaries(target.element.props.value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
+    return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
   }
 
   /** The word under the mouse. Not the one at the closest position, because the last half of a word's last letter is closer to what comes after it. */
-  private wordUnder(target: Target, x: number): Range {
-    const { value } = target.element.props;
+  private wordUnder(target: Target, x: number, y?: number): Range {
+    const value = String(target.element.props.value ?? "");
+    if (isMultiline(target.element) && y !== undefined) {
+      return wordAt(value, this.indexAt(target, x, y));
+    }
     return wordAt(value, boundaries(value).findLast((index) => this.xOf(target, index) <= x) ?? 0);
   }
 
+  private shortcutCombo(event: Extract<InputEvent, { type: "key" }>): string {
+    const parts: string[] = [];
+    if (event.command) parts.push("mod");
+    if (event.control) parts.push("ctrl");
+    if (event.option) parts.push("alt");
+    if (event.shift) parts.push("shift");
+    parts.push(event.key.toLowerCase());
+    return normalizeShortcut(parts.join("+"));
+  }
+
   private key(event: Extract<InputEvent, { type: "key" }>): void {
+    if (event.key === "Escape") {
+      const blocking = this.topBlockingOverlay();
+      if (blocking) {
+        blocking.overlay.props.onDismiss?.();
+        if (this.savedFocusBeforeOverlay) {
+          this.focus(this.find(this.savedFocusBeforeOverlay), true);
+          this.savedFocusBeforeOverlay = undefined;
+        }
+        return;
+      }
+    }
     if (event.key === "Tab") return this.focusNext(event.shift ? -1 : 1);
     const element = this.focused;
-    if (!element) return;
-    const { type, props } = element;
-    if (type === "Input") return this.edit(event, props);
-    if (type === "Press" && (event.key === "Enter" || event.key === " ")) return this.use({ element });
-    if (type === "Choice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-      const values = optionsOf(element).map(({ value }) => value);
-      const next = values[values.indexOf(props.value) + (event.key === "ArrowLeft" ? -1 : 1)];
-      if (next !== undefined) props.onChange(next);
+    if (element) {
+      const { type, props } = element;
+      if (isTextInput(element)) {
+        if (this.edit(event, element)) return;
+        // Let command/control/alt shortcuts (e.g. Cmd+K, Cmd+N, or Cmd+Z on empty undo stack) fall through to global shortcuts.
+        if (event.command || event.control || event.option) {
+          this.options.onShortcut?.(this.shortcutCombo(event));
+        }
+        return;
+      }
+      if ((type === "Press" || type === "Link") && (event.key === "Enter" || event.key === " ")) return this.use({ element });
+      if (type === "Choice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        const values = optionsOf(element).map(({ value }) => value);
+        const next = values[values.indexOf(props.value) + (event.key === "ArrowLeft" ? -1 : 1)];
+        if (next !== undefined) props.onChange(next);
+        return;
+      }
     }
+    this.options.onShortcut?.(this.shortcutCombo(event));
   }
 
   private focusNext(step: 1 | -1): void {
-    const stops = controls(this.elements).filter(({ props }) => !props.disabled);
+    let topModal: OverlayLayer | undefined;
+    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
+      if (this.overlayLayers[i]!.kind === "modal") {
+        topModal = this.overlayLayers[i]!;
+        break;
+      }
+    }
+    if (topModal && !this.savedFocusBeforeOverlay && this.names.focused) {
+      this.savedFocusBeforeOverlay = this.names.focused;
+    }
+    const scope = topModal ? [topModal.overlay] : this.elements;
+    const stops = controls(scope).filter(({ props }) => !props.disabled);
     const current = stops.indexOf(this.attention.focused!);
     const element = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
     if (!element) return;
     this.focus(element, true);
-    if (element.type === "Input") this.select(0, element.props.value.length);
-    this.reveal(element, "nearest");
+    if (isTextInput(element)) this.select(0, String(element.props.value ?? "").length);
+    if (!topModal) this.reveal(element, "nearest");
   }
 
-  private edit(event: Extract<InputEvent, { type: "key" }>, props: any): void {
-    const text: string = props.value;
+  private historyKey(element: Element): string {
+    const n = this.nameOf(element);
+    return `${n.type}:${n.key ?? n.label}:${n.nth}`;
+  }
+
+  private historyFor(element: Element): { undo: EditSnapshot[]; redo: EditSnapshot[] } {
+    const key = this.historyKey(element);
+    let hist = this.editHistory.get(key);
+    if (!hist) this.editHistory.set(key, (hist = { undo: [], redo: [] }));
+    return hist;
+  }
+
+  private edit(event: Extract<InputEvent, { type: "key" }>, element: Element): boolean {
+    const props = element.props;
+    const text: string = String(props.value ?? "");
     const { anchor, caret } = this.attention;
     const [from, to] = [Math.min(anchor, caret), Math.max(anchor, caret)];
     const go = (index: number) => this.select(event.shift ? anchor : index, index);
     const left = event.command ? 0 : event.option ? wordBefore(text, caret) : before(text, caret);
     const right = event.command ? text.length : event.option ? wordAfter(text, caret) : after(text, caret);
     const selected = from !== to;
+    const lowerKey = event.key.toLowerCase();
 
-    if (event.command && event.key === "a") return this.select(0, text.length);
-    if (event.command && (event.key === "c" || event.key === "x")) {
-      if (!selected) return;
-      this.options.copy(text.slice(from, to));
-      if (event.key === "x") this.insert("");
-      return;
+    if (event.command && lowerKey === "a") {
+      this.select(0, text.length);
+      return true;
     }
+    if (event.command && (lowerKey === "c" || lowerKey === "x")) {
+      if (selected) {
+        this.options.copy(text.slice(from, to));
+        if (lowerKey === "x") this.insert("");
+      }
+      return true;
+    }
+    if (event.command && lowerKey === "z") {
+      const hist = this.historyFor(element);
+      if (event.shift) {
+        const next = hist.redo.pop();
+        if (!next) return false;
+        hist.undo.push({ value: text, anchor, caret });
+        this.select(next.anchor, next.caret);
+        props.onChange(next.value);
+        return true;
+      }
+      const prev = hist.undo.pop();
+      if (!prev) return false;
+      hist.redo.push({ value: text, anchor, caret });
+      this.select(prev.anchor, prev.caret);
+      props.onChange(prev.value);
+      return true;
+    }
+    if (event.command || event.control) return false;
+
     switch (event.key) {
       case "Enter":
-        return props.onSubmit?.();
+        if (isMultiline(element)) {
+          if (event.shift || !props.onSubmit) this.insert("\n");
+          else props.onSubmit();
+        } else {
+          props.onSubmit?.();
+        }
+        return true;
       case "Escape":
-        return this.focus(undefined, false);
+        this.focus(undefined, false);
+        return true;
       case "ArrowLeft":
-        return go(selected && !event.shift && !event.command ? from : left);
+        go(selected && !event.shift && !event.command ? from : left);
+        return true;
       case "ArrowRight":
-        return go(selected && !event.shift && !event.command ? to : right);
+        go(selected && !event.shift && !event.command ? to : right);
+        return true;
       case "Home":
       case "ArrowUp":
-        return go(0);
+        go(0);
+        return true;
       case "End":
       case "ArrowDown":
-        return go(text.length);
+        go(text.length);
+        return true;
       case "Backspace":
         if (!selected) this.select(left, caret);
-        return this.insert("");
+        this.insert("");
+        return true;
       case "Delete":
         if (!selected) this.select(caret, right);
-        return this.insert("");
+        this.insert("");
+        return true;
     }
-    if (event.text && !event.command) this.insert(event.text);
+    if (event.text) {
+      this.insert(event.text);
+      return true;
+    }
+    return false;
   }
 
   /** Replaces the selected text. The app decides what the input then has. */
   private insert(added: string): void {
-    if (this.focused?.type !== "Input") return;
-    const { value, onChange } = this.focused.props;
+    if (!isTextInput(this.focused)) return;
+    const { value: rawValue, onChange } = this.focused.props;
+    const value = String(rawValue ?? "");
     const from = Math.min(this.attention.anchor, this.attention.caret);
     const to = Math.max(this.attention.anchor, this.attention.caret);
     if (from === to && !added) return;
+    const hist = this.historyFor(this.focused);
+    hist.undo.push({ value, anchor: this.attention.anchor, caret: this.attention.caret });
+    if (hist.undo.length > 100) hist.undo.shift();
+    hist.redo.length = 0;
     this.select(from + added.length, from + added.length);
     onChange(value.slice(0, from) + added + value.slice(to));
   }

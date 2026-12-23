@@ -135,7 +135,7 @@ export function contrast(a: number, b: number): number {
 }
 
 /** Text on a solid fill: white or almost black, whichever has higher contrast. */
-const inkOn = (fill: number): number => (contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill) ? 0xffffff : 0x1d1d1b);
+export const inkOn = (fill: number): number => (contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill) ? 0xffffff : 0x1d1d1b);
 
 /** Enough to read text of any size (WCAG AA). */
 const READABLE = 4.5;

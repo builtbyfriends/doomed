@@ -18,7 +18,7 @@ export interface UpdateOptions {
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
-export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTrackPointer" | "onTitle" | "onCopy" | "onSync"> {
+export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTrackPointer" | "onTitle" | "onCopy" | "onCursor" | "onOpenUrl" | "onSync"> {
   /** The size of the window now, or the one that it will open with. */
   size(): Size;
   /** The app's code ended by itself. */
@@ -208,6 +208,8 @@ export class Updater {
       onTrackPointer: this.events.onTrackPointer,
       onTitle: this.events.onTitle,
       onCopy: this.events.onCopy,
+      onCursor: this.events.onCursor,
+      onOpenUrl: this.events.onOpenUrl,
       onSync: this.events.onSync,
       onError: (error) => {
         if (this.process === next && this.opening) this.failOpening(error);
@@ -228,7 +230,7 @@ export class Updater {
     } else startState = state;
     this.process = next;
     this.running = version;
-    const started = next.start(startState, this.events.size(), this.opening !== undefined, this.shm);
+    const started = next.start(startState, this.events.size(), this.opening !== undefined || this.trial !== undefined, this.shm);
     const waiting = this.waiting ?? [];
     this.waiting = undefined;
     for (const input of waiting) next.input(input);

@@ -1,8 +1,12 @@
 // The state that the next launch and the next version continue with.
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { lostState, savedShape } from "../cli/saved-shape";
-import { app, choice, collection, defineSync, feature, flag, list, number, optional, Press, record, Stack, Text, text, was, type App } from "../src";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
+import { app, choice, collection, defineSync, feature, flag, list, map, number, optional, Press, record, richText, richTextFrom, richTextInsert, Stack, Text, text, was, type App } from "../src";
+import { createSyncServer, memorySyncBackend, sqliteSyncBackend } from "../src/sync/server";
+import { SyncStore } from "../src/sync/store";
 import { AppTest } from "../src/test";
 import { Engine } from "../src/ui/engine";
 
@@ -122,4 +126,154 @@ test("a test can reopen the app with durable state and pending offline outbox mu
   t.open();
   // Fresh device boots from confirmed server state with fresh local UI state!
   t.sees("Ann draft=empty pending=0");
+});
+
+test("carry runs field converters nested directly inside list, map, and optional (matching saved-shape)", () => {
+  const first = new Engine(
+    only([
+      notes({
+        tags: list(number()),
+        scores: map(number()),
+        alias: optional(number()),
+      }),
+    ]),
+  );
+  set(first, { tags: [1, 2], scores: { a: 10 }, alias: 7 });
+
+  const next = only([
+    notes({
+      tags: list(was("tags", text(), (n: number) => `t${n}`)),
+      scores: map(was("scores", text(), (n: number) => `s${n}`)),
+      alias: optional(was("alias", text(), (n: number) => `a${n}`)),
+    }),
+  ]);
+  expect(lostState(savedShape(only([notes({ tags: list(number()), scores: map(number()), alias: optional(number()) })])), next)).toEqual([]);
+
+  const migrated = new Engine(next, first.snapshot());
+  expect(migrated.state.notes).toEqual({ tags: ["t1", "t2"], scores: { a: "s10" }, alias: "a7" });
+});
+
+test("savedShape and lostState inspect feature-level sync schemas and catch breaking required mutator inputs", () => {
+  const v1Sync = defineSync({
+    collections: { items: collection("items", { name: text() }) },
+    mutators: {
+      rename: { input: { id: text(), name: text() }, run: (tx, { id, name }) => tx.items.patch(id, { name }) },
+    },
+  });
+  const v2Sync = defineSync({
+    collections: { items: collection("items", { name: text() }) },
+    mutators: {
+      rename: {
+        // Adding a new required non-optional field strands offline v1 mutations unless optional or converted
+        input: { id: text(), name: text(), reason: choice(["typo", "rebrand"]) },
+        run: (tx, { id, name }) => tx.items.patch(id, { name }),
+      },
+    },
+  });
+
+  // Note: sync is declared on the feature (not app.sync), which Engine supports!
+  const F1 = feature("f", { sync: v1Sync, state: {}, actions: {}, view: () => null });
+  const F2 = feature("f", { sync: v2Sync, state: {}, actions: {}, view: () => null });
+  const v1Shape = savedShape(app({ title: "A", features: [F1], view: () => null }));
+  const issues = lostState(v1Shape, app({ title: "A", features: [F2], view: () => null }));
+  expect(issues.length).toBeGreaterThan(0);
+  expect(issues.some((line) => line.includes("mutator.rename"))).toBe(true);
+});
+
+test("sqliteSyncBackend and SyncStore survive collection renames (was) and newly added defaulted fields", () => {
+  const dir = mkdtempSync(join(tmpdir(), "doomed-sync-migrate-"));
+  const dbPath = join(dir, "server.db");
+  try {
+    const v1Sync = defineSync({
+      collections: { tasks: collection("tasks", { title: text() }) },
+      mutators: {
+        add: { input: { id: text(), title: text() }, run: (tx, row) => tx.tasks.put(row) },
+      },
+    });
+    const s1 = createSyncServer(v1Sync, { backend: sqliteSyncBackend(dbPath) });
+    s1.push({
+      protocolVersion: 1,
+      schemaHash: v1Sync.schemaHash,
+      clientGroupId: "cg1",
+      clientId: "c1",
+      mutations: [{ id: 1, name: "add", input: { id: "t1", title: "Ship it" }, timestamp: 1 }],
+    });
+    s1.stop();
+
+    const v2Sync = defineSync({
+      collections: {
+        cards: collection("cards", { title: text(), priority: number(1) }, { was: "tasks" }),
+      },
+      mutators: {
+        rename: { input: { id: text(), title: text() }, run: (tx, { id, title }) => tx.cards.patch(id, { title }) },
+      },
+    });
+    const s2 = createSyncServer(v2Sync, { backend: sqliteSyncBackend(dbPath) });
+    try {
+      // Pull on upgraded client should receive migrated row with default priority = 1 without throwing
+      const pulled = s2.pull({ protocolVersion: 1, schemaHash: v2Sync.schemaHash, clientGroupId: "cg2", clientId: "c2", cookie: null, scopes: null });
+      const client = new SyncStore(v2Sync);
+      client.applyPullResponse(pulled, 100);
+      expect(client.collectionsView().cards.get("t1")).toEqual({ id: "t1", title: "Ship it", priority: 1 });
+
+      // Patching the pre-upgrade row must succeed rather than failing validation on missing `priority`
+      const pushed = s2.push({
+        protocolVersion: 1,
+        schemaHash: v2Sync.schemaHash,
+        clientGroupId: "cg2",
+        clientId: "c2",
+        mutations: [{ id: 1, name: "rename", input: { id: "t1", title: "Shipped" }, timestamp: 2 }],
+      });
+      expect(pushed.results[0]).toEqual({ id: 1, status: "ok" });
+    } finally {
+      s2.stop();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("richText nested inside list() merges concurrent edits via CRDT instead of LWW overwrite", () => {
+  const sync = defineSync({
+    collections: {
+      docs: collection("docs", { paragraphs: list(richText()) }),
+    },
+    mutators: {
+      seed: { input: { id: text(), paragraphs: list(richText()) }, run: (tx, row) => tx.docs.put(row) },
+      update: { input: { id: text(), paragraphs: list(richText()) }, run: (tx, { id, paragraphs }) => tx.docs.patch(id, { paragraphs }) },
+    },
+  });
+  const server = createSyncServer(sync, { backend: memorySyncBackend() });
+  try {
+    const base = richTextFrom("Hello");
+    server.push({
+      protocolVersion: 1,
+      schemaHash: sync.schemaHash,
+      clientGroupId: "cg1",
+      clientId: "c1",
+      mutations: [{ id: 1, name: "seed", input: { id: "d1", paragraphs: [base] }, timestamp: 1 }],
+    });
+    const editA = richTextInsert(base, "alice", 5, " world");
+    const editB = richTextInsert(base, "bob", 0, "Say: ");
+    server.push({
+      protocolVersion: 1,
+      schemaHash: sync.schemaHash,
+      clientGroupId: "cg1",
+      clientId: "c1",
+      mutations: [{ id: 2, name: "update", input: { id: "d1", paragraphs: [editA] }, timestamp: 2 }],
+    });
+    server.push({
+      protocolVersion: 1,
+      schemaHash: sync.schemaHash,
+      clientGroupId: "cg2",
+      clientId: "c2",
+      mutations: [{ id: 1, name: "update", input: { id: "d1", paragraphs: [editB] }, timestamp: 3 }],
+    });
+    const pulled = server.pull({ protocolVersion: 1, schemaHash: sync.schemaHash, clientGroupId: "cg3", clientId: "c3", cookie: null, scopes: null });
+    const store = new SyncStore(sync);
+    store.applyPullResponse(pulled, 10);
+    expect(store.collectionsView().docs.get("d1")?.paragraphs[0]?.text).toBe("Say: Hello world");
+  } finally {
+    server.stop();
+  }
 });

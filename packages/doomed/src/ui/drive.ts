@@ -1,8 +1,10 @@
 // Lets an agent use the running app, next to the person who uses it. The person sees what it does, while it does it.
 import type { Page, Shape, Size } from "../window";
+import { auditFrame, formatAudit } from "./audit";
 import type { Engine, Outcome } from "./engine";
 import type { Element } from "./feature";
 import { describeAll, outline, stateText, toMarkdown } from "./inspect";
+import { formatPerf } from "./perf";
 import { allIn, findGroup, findLabeled, search, toShortText, type Where } from "./screen";
 import type { Surface } from "./surface";
 import { optionValue, pointsOf, usable } from "./use";
@@ -16,11 +18,30 @@ export interface DriveCommand {
   pace?: number;
   /** For `draw`. */
   lines?: number[][];
+  /** Optional revision fence for mutating commands (rejects stale UI state). */
+  revision?: number;
+  /** Base revision for `diff`. */
+  sinceRevision?: number;
+  /** Timeout in ms for condition-based `wait` (default 5000). */
+  timeout?: number;
+  /** Condition-based `wait`: require this substring on screen. */
+  text?: string;
+  /** Condition-based `wait`: require this substring NOT on screen. */
+  noText?: string;
+  /** Condition-based `wait`: wait until animations/springs settle. */
+  idle?: boolean;
+  /** Condition-based `wait`: wait until sync outbox is empty. */
+  synced?: boolean;
+  /** Return structured JSON data and revision metadata. */
+  json?: boolean;
 }
 
 export interface DriveReply {
   text: string;
   failed?: boolean;
+  stale?: boolean;
+  revision?: number;
+  data?: unknown;
   picture?: { shapes: Shape[]; page: Page; size: Size };
 }
 
@@ -33,14 +54,44 @@ const POINT_GAP = 12;
 const MAX_FOUND = 20;
 /** What an agent didn't see yet. More than this is too long to read. */
 const MAX_NEWS = 50;
+const MAX_HISTORY = 32;
 const REPLY_WAIT_MS = 5_000;
 const CHECK_MS = 15;
+const MUTATING = new Set(["do", "press", "choose", "submit", "type", "draw"]);
+const METADATA_COMMANDS = new Set(["rev", "diff", "audit", "perf"]);
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function lineDiff(before: string, after: string): string {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  const aCounts = new Map<string, number>();
+  const bCounts = new Map<string, number>();
+  for (const l of a) aCounts.set(l, (aCounts.get(l) ?? 0) + 1);
+  for (const l of b) bCounts.set(l, (bCounts.get(l) ?? 0) + 1);
+  const removed: string[] = [];
+  const added: string[] = [];
+  for (const l of a) {
+    const bc = bCounts.get(l) ?? 0;
+    if (bc > 0) bCounts.set(l, bc - 1);
+    else removed.push(`- ${l}`);
+  }
+  for (const l of b) {
+    const ac = aCounts.get(l) ?? 0;
+    if (ac > 0) aCounts.set(l, ac - 1);
+    else added.push(`+ ${l}`);
+  }
+  return [...removed, ...added].join("\n");
+}
 
 export class Drive {
   /** What happened since the last answer, also what the person did. */
   private news: Outcome[] = [];
+  /** Monotonic semantic UI revision incremented on every applied outcome or visual style edit. */
+  private revision = 0;
+  /** Bounded history of Markdown snapshots keyed by revision for `diff`. */
+  private readonly snapshots = new Map<number, string>();
+  private lastDiffRevision = 0;
   /** The app's code runs because an agent used a control. */
   isActing = false;
   /** What the agent does in many small steps, such as typing. */
@@ -54,7 +105,23 @@ export class Drive {
     private readonly act: (name: string, input: any) => void,
   ) {}
 
+  get currentRevision(): number {
+    return this.revision;
+  }
+
+  private rememberSnapshot(): string {
+    const md = toMarkdown(this.engine, this.elements);
+    this.snapshots.set(this.revision, md);
+    while (this.snapshots.size > MAX_HISTORY) {
+      const oldest = this.snapshots.keys().next().value;
+      if (oldest === undefined) break;
+      this.snapshots.delete(oldest);
+    }
+    return md;
+  }
+
   saw(outcome: Outcome): void {
+    this.revision++;
     if (this.steps && this.isActing) return void this.steps.push(outcome);
     this.news.push(outcome);
     if (this.news.length > MAX_NEWS) this.news.shift();
@@ -63,19 +130,30 @@ export class Drive {
   /** Does one command. It has ended when the app has the replies to the requests that it led to. */
   async run(command: DriveCommand): Promise<DriveReply> {
     this.summary = undefined;
+    const includeMeta = command.revision !== undefined || Boolean(command.json) || METADATA_COMMANDS.has(command.command);
+    const withMeta = (reply: DriveReply): DriveReply => (includeMeta ? { ...reply, revision: reply.revision ?? this.revision } : reply);
     try {
       const handler = Object.hasOwn(this.commands, command.command) ? this.commands[command.command] : undefined;
       if (!handler) throw new Error(`There is no "${command.command}". Commands: ${Object.keys(this.commands).join(", ")}`);
+      if (MUTATING.has(command.command) && command.revision !== undefined && command.revision !== this.revision) {
+        const unseen = describeAll(this.news);
+        return {
+          text: `Stale revision: expected #${command.revision}, current is #${this.revision}.${unseen ? `\nChanges since then:\n${unseen}` : ""}`,
+          failed: true,
+          stale: true,
+          revision: this.revision,
+        };
+      }
       const result = await handler(command);
-      if (typeof result === "object") return result;
-      if (result !== undefined) return { text: result };
+      if (typeof result === "object") return withMeta(result);
+      if (result !== undefined) return withMeta({ text: result });
       await this.settle();
       const summary = this.summary;
       const news = this.news.splice(0);
       const failed = news.some(({ entry, error, failedChecks }) => failedChecks.length > 0 || (error !== undefined && entry.type === "action" && entry.by === "agent"));
-      return { text: [summary, describeAll(news)].filter(Boolean).join("\n") || "Nothing changed", failed };
+      return withMeta({ text: [summary, describeAll(news)].filter(Boolean).join("\n") || "Nothing changed", failed });
     } catch (error) {
-      return { text: error instanceof Error ? error.message : String(error), failed: true };
+      return withMeta({ text: error instanceof Error ? error.message : String(error), failed: true });
     }
   }
 
@@ -83,7 +161,18 @@ export class Drive {
     outline: () => outline(this.engine.app),
     state: ({ args: [path] }) => stateText(this.engine, path),
     screen: ({ within }) => this.screen(within),
-    map: () => toMarkdown(this.engine, this.elements),
+    map: () => this.rememberSnapshot(),
+    rev: () => ({ text: `revision #${this.revision}`, revision: this.revision, data: { revision: this.revision } }),
+    diff: ({ sinceRevision }) => this.diff(sinceRevision),
+    audit: () => {
+      const findings = auditFrame(this.surface);
+      const hasError = findings.some((f) => f.severity === "error");
+      return { text: formatAudit(findings), failed: hasError, revision: this.revision, data: { revision: this.revision, findings } };
+    },
+    perf: () => {
+      const report = this.surface.perfReport();
+      return { text: formatPerf(report), revision: this.revision, data: { revision: this.revision, ...report } };
+    },
     find: (command) => this.find(command),
     shot: () => {
       this.surface.draw();
@@ -99,7 +188,7 @@ export class Drive {
     submit: (command) => this.use(command, "Input", (props) => props.onSubmit?.()),
     type: (command) => this.type(command),
     draw: (command) => this.draw(command),
-    wait: ({ args: [ms = "1000"] }) => Bun.sleep(Number(ms)),
+    wait: (command) => this.waitFor(command),
 
     goto: (command) => {
       const element = this.named(command);
@@ -119,9 +208,63 @@ export class Drive {
       this.surface.style(element, values);
       this.surface.draw();
       this.surface.point(this.named(command, "style"), false);
+      this.revision++;
       return "Styled";
     },
   };
+
+  private diff(sinceRevision?: number): DriveReply {
+    const baseRev = sinceRevision ?? this.lastDiffRevision;
+    const before = this.snapshots.get(baseRev);
+    const current = this.rememberSnapshot();
+    this.lastDiffRevision = this.revision;
+    if (before === undefined) {
+      return {
+        text: `revision #${this.revision} (full snapshot; no cached baseline for #${baseRev})\n${current}`,
+        revision: this.revision,
+        data: { revision: this.revision, sinceRevision: baseRev, full: true, snapshot: current },
+      };
+    }
+    const delta = lineDiff(before, current);
+    const text = delta ? `revision #${baseRev} → #${this.revision}\n${delta}` : `No changes (revision #${this.revision})`;
+    return {
+      text,
+      revision: this.revision,
+      data: { revision: this.revision, sinceRevision: baseRev, full: false, diff: delta },
+    };
+  }
+
+  private async waitFor(command: DriveCommand): Promise<DriveReply | void> {
+    const hasCondition = command.text !== undefined || command.noText !== undefined || Boolean(command.idle) || Boolean(command.synced);
+    if (!hasCondition) {
+      await Bun.sleep(Number(command.args[0] ?? "1000"));
+      return;
+    }
+    const timeout = command.timeout ?? REPLY_WAIT_MS;
+    const deadline = performance.now() + timeout;
+    const satisfied = () => {
+      this.surface.draw();
+      const screen = toShortText(this.elements);
+      if (command.text !== undefined && !screen.includes(command.text)) return false;
+      if (command.noText !== undefined && screen.includes(command.noText)) return false;
+      if (command.idle && this.surface.animating) return false;
+      if (command.synced && this.engine.pendingCount > 0) return false;
+      return true;
+    };
+    while (!satisfied()) {
+      if (performance.now() >= deadline) {
+        const wants = [
+          command.text !== undefined && `text=${JSON.stringify(command.text)}`,
+          command.noText !== undefined && `noText=${JSON.stringify(command.noText)}`,
+          command.idle && "idle",
+          command.synced && "synced",
+        ].filter(Boolean);
+        return { text: `Timed out after ${timeout} ms waiting for ${wants.join(", ")}`, failed: true, revision: this.revision };
+      }
+      await Bun.sleep(CHECK_MS);
+    }
+    return { text: `Condition met (revision #${this.revision})`, revision: this.revision };
+  }
 
   private get elements(): Element[] {
     this.surface.draw();

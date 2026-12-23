@@ -12,12 +12,16 @@ export interface Field<T> {
   convert?: (old: any) => T;
   /** Optional field-level CRDT merge function (populated by `richText()`, tree-shaken when unused). */
   merge?: (existing: T, incoming: T) => T;
+  /** When true, values are masked in agent state views, diffs, logs, and recordings. */
+  secure?: boolean;
 }
 
 export type Shape = Record<string, Field<any>>;
 export type Infer<S> = S extends Shape ? { [K in keyof S]: S[K] extends Field<infer T> ? T : never } : {};
 
 export const text = (first = ""): Field<string> => ({ kind: "text", first });
+/** Sensitive text field (passwords, tokens, API keys): redacted in recordings, logs, and agent inspection. */
+export const secret = (first = ""): Field<string> => ({ kind: "text", first, secure: true });
 export const number = (first = 0): Field<number> => ({ kind: "number", first });
 export const flag = (first = false): Field<boolean> => ({ kind: "flag", first });
 export const choice = <const O extends readonly string[]>(options: O, first?: O[number]): Field<O[number]> => ({
@@ -119,6 +123,7 @@ export function normalize(field: Field<any>, value: any): any {
 
 /** Moves a value from another version of the app to this one. What doesn't fit gets its first value. */
 function carry(field: Field<any>, value: any, path: string): any {
+  if (field.convert && problem(field, value, "")) return convert(field, value, path);
   if (field.kind === "richtext" && typeof value === "string") return richTextFrom(value);
   if (field.kind === "record" && isObject(value)) return carryShape(field.of, value, path);
   if (field.kind === "map" && isObject(value)) return mapValues(value, (item, key) => carry(field.of, item, `${path}.${key}`));
@@ -190,6 +195,16 @@ function mergeRichTextField(field: Field<any>, existing: any, incoming: any): an
   }
   if (field.kind === "record" && isObject(existing) && isObject(incoming)) {
     return mergeRichTextShape(field.of, existing, incoming);
+  }
+  if (field.kind === "list" && Array.isArray(existing) && Array.isArray(incoming)) {
+    let changed = false;
+    const out = incoming.map((item, index) => {
+      if (index >= existing.length) return item;
+      const merged = mergeRichTextField(field.of, existing[index], item);
+      if (merged !== item) changed = true;
+      return merged;
+    });
+    return changed ? out : incoming;
   }
   if (field.kind === "map" && isObject(existing) && isObject(incoming)) {
     let changed = false;

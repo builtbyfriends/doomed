@@ -1,9 +1,11 @@
 // The screen as an agent reads it.
 import { isPackedBatch, type Drawing, type Element } from "./feature";
 
-const CONTROLS = ["Press", "Input", "Choice"];
+const CONTROLS = ["Press", "Link", "Input", "TextArea", "Choice"];
 /** A drawing isn't for the keyboard. */
 const USABLE = [...CONTROLS, "Canvas"];
+const CONTAINERS = new Set(["Stack", "Surface", "Scroll", "Grid", "Overlay"]);
+const isContainer = (type: string) => CONTAINERS.has(type);
 
 export interface Option {
   value: string;
@@ -53,7 +55,7 @@ function visit(elements: Element[], see: (element: Element) => void): void {
   for (const element of elements) {
     see(element);
     // Text in a button or in a `Text` is part of it.
-    if (element.type === "Stack" || element.type === "Surface") visit(element.props.children, see);
+    if (isContainer(element.type)) visit(element.props.children ?? [], see);
   }
 }
 
@@ -65,7 +67,7 @@ export function allIn(element: Element): Element[] {
 
 /** The group with this label, or the only one that has the text in its label. */
 export function findGroup(elements: Element[], label: string): Element {
-  const isGroup = ({ type, props }: Element) => (type === "Stack" || type === "Surface") && props.label !== undefined;
+  const isGroup = ({ type, props }: Element) => isContainer(type) && props.label !== undefined;
   const groups: Element[] = [];
   visit(elements, (element) => isGroup(element) && groups.push(element));
   const similar = groups.some(({ props }) => props.label === label) ? [] : groups.filter(({ props }) => isSimilar(props.label, label));
@@ -93,7 +95,18 @@ function find(elements: Element[], label: string, fits: (element: Element) => bo
 
 /** The control with a label. */
 export const findLabeled = (elements: Element[], label: string, where: Where = {}): Element =>
-  find(elements, label, ({ type }) => (where.type ? type === where.type : USABLE.includes(type)), where, where.type ?? "control");
+  find(
+    elements,
+    label,
+    ({ type }) =>
+      where.type
+        ? where.type === "Input"
+          ? type === "Input" || type === "TextArea"
+          : type === where.type
+        : USABLE.includes(type),
+    where,
+    where.type ?? "control",
+  );
 
 /** Its label, or its text if it only shows that. */
 export const nameOf = (element: Element): string | undefined => element.props.label ?? (element.type === "text" || element.type === "Text" ? textOf(element) : undefined);
@@ -123,7 +136,7 @@ function walk(elements: Element[], see: (element: Element, path: Element[], with
   for (const element of elements) {
     path.push(element);
     see(element, path, within);
-    if (element.type === "Stack" || element.type === "Surface") walk(element.props.children, see, path, element.props.label ?? within);
+    if (isContainer(element.type)) walk(element.props.children ?? [], see, path, element.props.label ?? within);
     path.pop();
   }
 }
@@ -179,9 +192,9 @@ export function toShortText(elements: Element[], depth = 0): string {
   return elements
     .flatMap((element) => {
       const { type, props } = element;
-      if (type !== "Stack" && type !== "Surface") return toText([element], depth) || [];
-      const inside: Element[] = props.children;
-      const isRow = props.direction === "row" && inside.every((child) => child.type !== "Stack" && child.type !== "Surface");
+      if (!isContainer(type)) return toText([element], depth) || [];
+      const inside: Element[] = props.children ?? [];
+      const isRow = props.direction === "row" && inside.every((child) => !isContainer(child.type));
       const text = isRow ? indent + inside.map((child) => toText([child])).join(" · ") : toShortText(inside, props.label || element.style ? depth + 1 : depth);
       if (!text.trim()) return [];
       const name = `${props.label ?? ""}${styleText(element)}`.trim();
@@ -221,6 +234,10 @@ export function toText(elements: Element[], depth = 0): string {
           return "";
         case "Icon":
           return props.label ? indent + props.label : "";
+        case "Image":
+          return `${indent}[Image: ${props.label}]${after}`;
+        case "Link":
+          return `${indent}[${props.label}] (${props.href})${after}`;
         case "text":
           return indent + props.value;
         case "Text":
@@ -228,7 +245,8 @@ export function toText(elements: Element[], depth = 0): string {
         case "Press":
           return `${indent}[${props.label}]${props.selected ? " (selected)" : ""}${after}`;
         case "Input":
-          return `${indent}${props.label}: "${props.value}"${after}`;
+        case "TextArea":
+          return `${indent}${props.label}: "${props.secure ? (props.value ? "[redacted]" : "") : props.value}"${after}`;
         case "Choice":
           return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${after}`;
         case "Canvas":

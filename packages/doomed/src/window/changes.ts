@@ -70,11 +70,14 @@ const sameAlpha = (a: number | undefined, b: number | undefined) => Math.round((
 
 function keyOf(shape: Shape): string {
   if ("text" in shape) {
-    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
+    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
   }
   if ("batch" in shape) {
     const src = shape.shm ? `s:${shape.shm.slot}:${shape.shm.offset}:${shape.shm.gen}` : shape.data ? `d:${shape.data.byteLength}:${Bun.hash(shape.data)}` : "";
     return `A|${shape.batch}|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.count}|${shape.palette.join(",")}|${clipKey(shape.clip)}|${src}`;
+  }
+  if ("image" in shape) {
+    return `I|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.fit ?? ""}|${roundInt(shape.radius)}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.image}`;
   }
   if ("points" in shape) {
     let pts = "";
@@ -90,7 +93,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
   if (!a || !b) return false;
   if (!sameNum(a.x, b.x) || !sameNum(a.y, b.y) || !sameNum(a.width, b.width) || !sameNum(a.height, b.height)) return false;
   if ("text" in a) {
-    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
+    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && Boolean(a.mono) === Boolean(b.mono) && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
   }
   if ("batch" in a) {
     if (!("batch" in b) || a.batch !== b.batch || a.count !== b.count || !sameArea(a.clip, b.clip)) return false;
@@ -104,13 +107,16 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
     if (a.data === b.data) return true;
     return a.data !== undefined && b.data !== undefined && Buffer.compare(a.data, b.data) === 0;
   }
+  if ("image" in a) {
+    return "image" in b && a.image === b.image && a.fit === b.fit && sameNum(a.radius, b.radius) && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
+  }
   if ("points" in a) {
     if (!("points" in b) || a.color !== b.color || a.fill !== b.fill || !sameNum(a.stroke, b.stroke) || !sameAlpha(a.alpha, b.alpha) || !sameArea(a.clip, b.clip)) return false;
     if (a.points.length !== b.points.length) return false;
     for (let i = 0; i < a.points.length; i++) if (!sameNum(a.points[i], b.points[i])) return false;
     return true;
   }
-  return !("text" in b) && !("batch" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
+  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
 }
 
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */

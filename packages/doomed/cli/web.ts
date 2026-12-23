@@ -1,6 +1,6 @@
 // Builds (and optionally serves) a Doomed app as a standalone, zero-dependency web bundle.
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
 import { designCss } from "../src/web";
 import { outputPath, type Project } from "./project";
 import { stripChecksPlugin } from "./strip-checks";
@@ -17,12 +17,16 @@ const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
 };
 
-/** Stubs native shared-memory FFI out of browser bundles so zero `node:` or `bun:ffi` code ships. */
-const webShmStubPlugin: Bun.BunPlugin = {
+/** Stubs native OS/FFI modules out of browser bundles so zero `node:` or `bun:ffi` code ships. */
+export const webShmStubPlugin: Bun.BunPlugin = {
   name: "doomed-web-shm-stub",
   setup(build) {
     build.onLoad({ filter: /[/\\]window[/\\]shm\.ts$/ }, () => ({
       contents: "export const getShmWriter = () => undefined;\n",
+      loader: "ts",
+    }));
+    build.onLoad({ filter: /[/\\]window[/\\](macos(-[a-z0-9]+)?|linux|windows|objc|appearance)\.ts$/ }, () => ({
+      contents: "export const openWindow = () => { throw new Error('Native window unavailable in browser'); }; export const macosIsDark = () => false; export const macosReduceMotion = () => false; export const textWidth = () => 0; export const textHeight = () => 0; export const textAscent = () => 0; export const widthBefore = () => 0;\n",
       loader: "ts",
     }));
   },
@@ -125,16 +129,34 @@ mountWebApp(appModule, {
 
 /** Starts a static server for a built Doomed web directory. */
 export function serveWeb(outDir: string, port = 3000, hostname = "127.0.0.1"): { url: string; stop(): void } {
+  const root = realpathSync(resolve(outDir));
+  const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const server = Bun.serve({
     port,
     hostname,
     fetch(request) {
-      const pathname = new URL(request.url).pathname;
+      let pathname: string;
+      try {
+        pathname = decodeURIComponent(new URL(request.url).pathname);
+      } catch {
+        return new Response("Bad request", { status: 400 });
+      }
+      if (pathname.includes("\0")) return new Response("Not found", { status: 404 });
       const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-      const target = resolve(outDir, relative);
-      if (!target.startsWith(outDir) || !existsSync(target)) return new Response("Not found", { status: 404 });
-      return new Response(Bun.file(target), {
-        headers: { "content-type": MIME[extname(target)] ?? "application/octet-stream" },
+      const target = resolve(root, relative);
+      if (target !== root && !target.startsWith(rootPrefix)) return new Response("Not found", { status: 404 });
+      if (!existsSync(target)) return new Response("Not found", { status: 404 });
+      let realTarget: string;
+      try {
+        realTarget = realpathSync(target);
+      } catch {
+        return new Response("Not found", { status: 404 });
+      }
+      if (!realTarget.startsWith(rootPrefix) || !statSync(realTarget).isFile()) {
+        return new Response("Not found", { status: 404 });
+      }
+      return new Response(Bun.file(realTarget), {
+        headers: { "content-type": MIME[extname(realTarget)] ?? "application/octet-stream" },
       });
     },
   });

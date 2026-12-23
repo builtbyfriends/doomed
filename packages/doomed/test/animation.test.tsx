@@ -173,7 +173,7 @@ describe("Post-layout inertialized spring compositor in Surface", () => {
 
     // 4. Choice pill glides smoothly when switching selected option
     const findChoicePill = () =>
-      lastShapes.find((s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && s.color === surface.look.color.raised);
+      lastShapes.find((s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.color === surface.look.color.raised);
     const pillBefore = findChoicePill()!.x;
     act("demo.setTab", { tab: "pull requests" });
     surface.draw();
@@ -237,5 +237,84 @@ describe("Post-layout inertialized spring compositor in Surface", () => {
     const panelMid = lastShapes.find((s): s is TextLine => "text" in s && s.text === "Panel")!;
     expect(panelMid.alpha!).toBeGreaterThan(0);
     expect(panelMid.alpha!).toBeLessThan(1);
+  });
+
+  test("ghost Press hover-out fade paints behind the button label rather than on top of it", () => {
+    let clock = 0;
+    let lastShapes: Shape[] = [];
+    const Demo = feature("ghostHover", {
+      state: {},
+      actions: { noop: { run: () => {} } },
+      view: (_s, a) => <Press label="Inbox" variant="ghost" onPress={() => a.noop()} />,
+    });
+    const engine = new Engine(app({ title: "Ghost", features: [Demo], view: () => <Demo /> }));
+    const act = (name: string, input: any) => void engine.apply({ type: "action", name, input, by: "person", at: clock, seed: 1 });
+    const surface = new UiSurface({
+      metrics,
+      width: 300,
+      height: 200,
+      animate: true,
+      now: () => clock,
+      render: () => engine.render(act),
+      draw: (shapes) => void (lastShapes = shapes),
+      copy() {},
+    });
+    surface.draw();
+    const labelShape = lastShapes.find((s): s is TextLine => "text" in s && s.text === "Inbox")!;
+
+    // Hover the ghost button so its hover background fades in
+    clock += 16;
+    surface.handle({ type: "pointer", x: labelShape.x + 2, y: labelShape.y + 2 });
+    surface.draw();
+    for (let i = 0; i < 15 && surface.animating; i++) {
+      clock += 16;
+      surface.stepAnimations(clock);
+    }
+
+    // Move pointer away: ghost background fades out and MUST paint behind the label text
+    clock += 16;
+    surface.handle({ type: "pointerLeave" });
+    surface.draw();
+    clock += 8;
+    surface.stepAnimations(clock);
+
+    const textIdx = lastShapes.findIndex((s) => "text" in s && s.text === "Inbox");
+    const fadingBoxIdx = lastShapes.findIndex((s) => !("text" in s) && !("points" in s) && !("batch" in s) && (s.alpha ?? 1) < 1);
+    expect(textIdx).toBeGreaterThanOrEqual(0);
+    expect(fadingBoxIdx).toBeGreaterThanOrEqual(0);
+    expect(fadingBoxIdx).toBeLessThan(textIdx);
+  });
+
+  test("Surface.emitPointer flushes pressed state transitions immediately within the cursor throttle window", () => {
+    const emitted: { x: number; y: number; pressed?: boolean }[] = [];
+    const Demo = feature("ptr", {
+      state: {},
+      actions: { noop: { run: () => {} } },
+      view: (_s, a) => <Press label="Tap" onPress={() => a.noop()} />,
+    });
+    const engine = new Engine(app({ title: "Ptr", features: [Demo], view: () => <Demo /> }));
+    const act = (name: string, input: any) => void engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 });
+    const surface = new UiSurface({
+      metrics,
+      width: 300,
+      height: 200,
+      cursorThrottleMs: 1_000,
+      onPointer: (pt) => {
+        if (pt) emitted.push({ x: pt.x, y: pt.y, pressed: pt.pressed });
+      },
+      render: () => engine.render(act),
+      draw() {},
+      copy() {},
+    });
+    surface.draw();
+    // First hover emits immediately; pressing 1ms later (well inside 1000ms throttle) must flush immediately too.
+    surface.handle({ type: "pointer", x: 30, y: 30 });
+    surface.handle({ type: "down", x: 30, y: 30, clicks: 1, shift: false });
+    surface.handle({ type: "up", x: 30, y: 30 });
+    surface.close();
+    expect(emitted).toHaveLength(3);
+    expect(emitted[0]!.pressed).toBeUndefined();
+    expect(emitted[1]!.pressed).toBe(true);
+    expect(emitted[2]!.pressed).toBeUndefined();
   });
 });

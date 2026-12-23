@@ -47,7 +47,7 @@ function outlineOf({ feature, definition }: Feature): string {
 /** All values in short, or one of them in full, such as `inbox.selectedId` or `db.issues`. */
 export function stateText(engine: Engine, path?: string): string {
   const all: Record<string, any> = Object.fromEntries(
-    engine.app.features.map((feature) => [feature.feature, { ...engine.state[feature.feature] }]),
+    engine.app.features.map((feature) => [feature.feature, redactFeatureState(feature, engine.state[feature.feature])]),
   );
   if (engine.syncStore && engine.presenceStore) {
     const db = engine.db();
@@ -107,7 +107,7 @@ export function toMarkdown(engine: Engine, elements: Element[] = engine.render((
   const stateLines: string[] = [];
   for (const feature of engine.app.features) {
     const pairs: string[] = [];
-    for (const [k, v] of Object.entries(engine.state[feature.feature] ?? {})) pairs.push(`\`${k}=${short(v, 80)}\``);
+    for (const [k, v] of Object.entries(redactFeatureState(feature, engine.state[feature.feature] ?? {}))) pairs.push(`\`${k}=${short(v, 80)}\``);
     if (pairs.length > 0) stateLines.push(`- **${feature.feature}**: ${pairs.join(", ")}`);
   }
   if (engine.syncStore && engine.presenceStore) {
@@ -156,6 +156,15 @@ function markdownElements(elements: Element[], depth: number): string[] {
     switch (type) {
       case "Divider":
         break;
+      case "Icon":
+        if (props.label) out.push(`${indent}- Icon **${props.label}**${suffix}`);
+        break;
+      case "Image":
+        out.push(`${indent}- Image **${props.label}** *(${props.width}×${props.height})*${suffix}`);
+        break;
+      case "Link":
+        out.push(`${indent}- Link **${props.label}** (${props.href})${suffix}`);
+        break;
       case "text":
         if (String(props.value).trim()) out.push(`${indent}- ${props.value}`);
         break;
@@ -172,9 +181,17 @@ function markdownElements(elements: Element[], depth: number): string[] {
         out.push(`${indent}- Button **${props.label}**${extra}${suffix}`);
         break;
       }
-      case "Input": {
-        const val = props.value ? `\`${JSON.stringify(props.value)}\`` : "*empty*";
-        out.push(`${indent}- Input **${props.label}**: ${val}${suffix}`);
+      case "Input":
+      case "TextArea": {
+        const kindLabel = type === "TextArea" || props.multiline ? "TextArea" : "Input";
+        const val = props.secure
+          ? props.value
+            ? "`[redacted]`"
+            : "*empty*"
+          : props.value
+            ? `\`${JSON.stringify(props.value)}\``
+            : "*empty*";
+        out.push(`${indent}- ${kindLabel} **${props.label}**: ${val}${suffix}`);
         break;
       }
       case "Choice": {
@@ -196,6 +213,15 @@ function markdownElements(elements: Element[], depth: number): string[] {
         }
       }
     }
+  }
+  return out;
+}
+
+function redactFeatureState(feature: Feature, state: Record<string, any>): Record<string, any> {
+  const shape = feature.definition.state ?? {};
+  const out: Record<string, any> = {};
+  for (const [key, value] of Object.entries(state)) {
+    out[key] = shape[key]?.secure && value ? "[redacted]" : value;
   }
   return out;
 }

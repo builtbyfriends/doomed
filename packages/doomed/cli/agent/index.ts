@@ -3,24 +3,29 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { AppTest, cases } from "../../src/test";
+import { estimatedMetrics } from "../../src/text";
+import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "../../src/ui/audit";
 import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
 import { recordingPath } from "../../src/ui/recording";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
+import { Surface } from "../../src/ui/surface";
 import { unreadable } from "../../src/ui/tokens";
 import type { Project } from "../project";
+import { analyzeApp, formatAnalysis } from "./analyze";
 import { runChaosCli } from "./chaos";
-import { explore } from "./explore";
+import { explore, replayExplore, stepsToTestSnippet } from "./explore";
 import { loadApp, type LoadedApp } from "./load";
 import { linesOf } from "./path";
-import { brokenRules } from "./rules";
+import { formatRuleViolations, inspectRules } from "./rules";
 import { saveClip, saveScreenshot } from "./screenshot";
 import { Session } from "./session";
 
-export const AGENT_USAGE = `  outline                        The app's sync schema and features: collections, mutators, state, actions, timers, checks
+export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, features, dependency graph, and dead-code check
   map [--at N]                   Semantic Markdown UI map: screen controls, live state, sync status, and actions
   screen [--at N]                The screen as text
   state [path] [--at N]          State and synced collections, such as: state db.issues
+  audit [--at N] [--theme dark] [--motion] [--json]  Audit layout, a11y, contrast, hover shift, and motion stability
   do feature.action '{"a":1}'    Run an action
   press "Label" [--nth 2]        Press a button. With --in "Group", the one in that group
   type "Label" "text"            Change an input
@@ -42,10 +47,10 @@ export const AGENT_USAGE = `  outline                        The app's sync sche
   open [file]                    Load the recording of the app's last run on this computer, or another recording
   shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
-  explore [--runs 300]           Fuzz the app (including offline/online & sync) and look for failed checks
-  chaos [--runs 20 --clients 4]  Multi-client deterministic chaos fuzzer (or --http / --proxy --profile flaky-wifi)
-  test ["part of a name"]        Run the tests in files that end in .test.ts
-  check                          Types, rules, tests and explore. Run this after each change
+  explore [--runs 300] [--replay TOKEN] [--json]  Fuzz the app and emit a copy-pasteable dm1_ replay token
+  chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --proxy)
+  test ["part of a name"] [--json] Run the tests in files that end in .test.ts
+  check [--strict] [--json]      Types, rules, frame audit, tests and explore. Run this after each change
   reset                          Start again cleanly`;
 
 export interface AgentOptions {
@@ -66,6 +71,12 @@ export interface AgentOptions {
   port?: number;
   host?: string;
   theme?: string;
+  json?: boolean;
+  deps?: boolean;
+  dead?: boolean;
+  motion?: boolean;
+  replay?: string;
+  strict?: boolean;
 }
 
 interface Context {
@@ -118,55 +129,140 @@ function setAt(root: any, path: string, value: any): void {
 }
 
 async function runExplore({ loaded, session, options }: Context): Promise<boolean> {
+  if (options.replay) {
+    const { run, result } = replayExplore(loaded, options.replay);
+    const log = await session.load(result.entries);
+    const ok = !result.problem;
+    if (options.json) {
+      console.log(JSON.stringify({ ok, run, replay: options.replay, problem: result.problem, steps: result.steps }));
+    } else if (ok) {
+      console.log(`explore --replay (run ${run}): passed (${result.steps.length} steps)`);
+    } else {
+      console.log(`explore --replay (run ${run}): ${result.problem}\n${describeAll(log)}`);
+    }
+    return ok;
+  }
   const runs = options.runs ?? 300;
   const result = await explore(loaded, runs);
   if (!result) {
-    console.log(`explore: ${runs} runs, no failed checks or errors`);
+    if (options.json) console.log(JSON.stringify({ ok: true, runs }));
+    else console.log(`explore: ${runs} runs, no failed checks or errors`);
     return true;
   }
   const log = await session.load(result.found.entries);
-  console.log(`explore: ${result.found.problem}\nFound on run ${result.run}. The shortest steps are:\n${describeAll(log)}`);
-  console.log("These steps are now the session. Try: screen --at N, state --at N");
+  const snippet = stepsToTestSnippet(result.found.steps, `explore repro (run ${result.run})`);
+  if (options.json) {
+    console.log(
+      JSON.stringify({
+        ok: false,
+        run: result.run,
+        problem: result.found.problem,
+        token: result.token,
+        steps: result.found.steps,
+        testSnippet: snippet,
+      }),
+    );
+  } else {
+    console.log(`explore: ${result.found.problem}\nFound on run ${result.run}. The shortest steps are:\n${describeAll(log)}`);
+    console.log(`Replay with: doomed explore --replay ${result.token}`);
+    console.log(`Test snippet:\n${snippet}`);
+    console.log("These steps are now the session. Try: screen --at N, state --at N");
+  }
   return false;
 }
 
-async function runTests({ loaded, args: [only = ""] }: Context): Promise<boolean> {
+async function runTests({ loaded, args: [only = ""], options }: Context): Promise<boolean> {
+  cases.length = 0;
   const files = readdirSync(loaded.directory, { recursive: true }).map(String);
-  for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) await import(resolve(loaded.directory, file));
+  for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) {
+    await import(resolve(loaded.directory, file));
+  }
   const picked = cases.filter(({ name }) => name.includes(only));
-  const failed = picked.filter(({ name, run }) => {
+  const failures: { name: string; error: string }[] = [];
+  for (const { name, run } of picked) {
     try {
       run(new AppTest(loaded.app, loaded.createServer));
-      return false;
     } catch (error) {
-      console.log(`FAILED ${name}\n    ${(error as Error).message.replaceAll("\n", "\n    ")}`);
-      return true;
+      const msg = (error as Error).message;
+      failures.push({ name, error: msg });
+      if (!options.json) console.log(`FAILED ${name}\n    ${msg.replaceAll("\n", "\n    ")}`);
     }
-  });
-  console.log(`tests: ${picked.length - failed.length} of ${picked.length} passed`);
-  return failed.length === 0;
+  }
+  const passed = picked.length - failures.length;
+  if (options.json) console.log(JSON.stringify({ ok: failures.length === 0, passed, total: picked.length, failures }));
+  else console.log(`tests: ${passed} of ${picked.length} passed`);
+  return failures.length === 0;
 }
 
-async function checkTypes({ project }: Context): Promise<boolean> {
+async function checkTypes({ project }: Context): Promise<{ ok: boolean; output: string }> {
   const compiler = resolve(Bun.resolveSync("typescript/package.json", import.meta.dir), "..", "bin", "tsc");
   const { exitCode, stdout } = await Bun.$`${process.execPath} ${compiler} -p .`.cwd(project.directory).nothrow().quiet();
-  console.log(exitCode === 0 ? "types: ok" : stdout.toString().trimEnd());
-  return exitCode === 0;
+  const output = exitCode === 0 ? "types: ok" : stdout.toString().trimEnd();
+  return { ok: exitCode === 0, output };
 }
 
-function checkRules({ loaded, project }: Context): boolean {
-  const broken = [...brokenRules(loaded.directory), ...unreadable(project.config.design)];
-  console.log(broken.length === 0 ? "rules: ok" : broken.join("\n"));
-  return broken.length === 0;
+function checkRules({ loaded, project }: Context) {
+  const ruleViolations = inspectRules(loaded.directory);
+  const contrastIssues = unreadable(project.config.design);
+  const broken = [...formatRuleViolations(ruleViolations), ...contrastIssues];
+  return { ok: broken.length === 0, ruleViolations, contrastIssues, broken };
+}
+
+function runAudit({ project, session, options }: Context): { ok: boolean; findings: AuditFinding[] } {
+  const engine = session.replay(options.at);
+  const isDark = options.theme === "dark";
+  const findings = auditEngine(engine, project.config, { isDark });
+  if (options.motion) {
+    let stepIndex = Math.max(0, (options.at ?? session.count) - 1);
+    const prevEngine = session.replay(stepIndex);
+    let activeEngine = prevEngine;
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: project.config.window.width,
+      height: project.config.window.height,
+      design: project.config.design,
+      isDark,
+      animate: true,
+      render: () => activeEngine.render(() => {}),
+      draw() {},
+      copy() {},
+    });
+    try {
+      findings.push(...auditMotion(surface, () => { activeEngine = engine; }));
+    } finally {
+      surface.close();
+    }
+  }
+  const blocking = options.strict ? findings : findings.filter((f) => f.severity === "error");
+  return { ok: blocking.length === 0, findings };
 }
 
 /** Each returns false if it found a problem. */
 export const agentCommands: Record<string, (context: Context) => Promise<boolean | void> | boolean | void> = {
-  outline: ({ loaded }) => console.log(outline(loaded.app)),
+  outline({ loaded, options }) {
+    if (options.json || options.deps || options.dead) {
+      const analysis = analyzeApp(loaded.app, loaded.directory);
+      if (options.json) {
+        console.log(JSON.stringify({ outline: outline(loaded.app), ...analysis }, null, 2));
+        return;
+      }
+      const parts = [outline(loaded.app), formatAnalysis(analysis, { deps: options.deps, dead: options.dead })].filter(Boolean);
+      console.log(parts.join("\n\n"));
+      return;
+    }
+    console.log(outline(loaded.app));
+  },
   map: ({ session, options }) => console.log(toMarkdown(session.replay(options.at))),
   screen: ({ session, options }) => console.log(toText(session.replay(options.at).render(() => {})) || "(empty)"),
   state: showState,
   log: ({ session, options }) => console.log(describeAll(session.replay().log.slice(options.last ? -options.last : 0)) || "Empty"),
+
+  audit(context) {
+    const { ok, findings } = runAudit(context);
+    if (context.options.json) console.log(JSON.stringify({ ok, findings }));
+    else console.log(formatAudit(findings));
+    return ok;
+  },
 
   sync({ session, options }) {
     const engine = session.replay(options.at);
@@ -331,8 +427,47 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   async check(context) {
     const types = await checkTypes(context);
     const rules = checkRules(context);
-    const tests = await runTests({ ...context, args: [] });
-    return (await runExplore(context)) && types && rules && tests;
+    const audit = runAudit(context);
+
+    if (context.options.json) {
+      cases.length = 0;
+      const files = readdirSync(context.loaded.directory, { recursive: true }).map(String);
+      for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) {
+        await import(resolve(context.loaded.directory, file));
+      }
+      const testFailures: { name: string; error: string }[] = [];
+      for (const { name, run } of cases) {
+        try {
+          run(new AppTest(context.loaded.app, context.loaded.createServer));
+        } catch (error) {
+          testFailures.push({ name, error: (error as Error).message });
+        }
+      }
+      const exploreRuns = context.options.runs ?? 300;
+      const exploreFound = await explore(context.loaded, exploreRuns);
+      if (exploreFound) await context.session.load(exploreFound.found.entries);
+      const ok = types.ok && rules.ok && audit.ok && testFailures.length === 0 && !exploreFound;
+      console.log(
+        JSON.stringify({
+          ok,
+          types,
+          rules: { ok: rules.ok, violations: rules.ruleViolations, contrast: rules.contrastIssues },
+          audit,
+          tests: { ok: testFailures.length === 0, passed: cases.length - testFailures.length, total: cases.length, failures: testFailures },
+          explore: exploreFound
+            ? { ok: false, run: exploreFound.run, problem: exploreFound.found.problem, token: exploreFound.token }
+            : { ok: true, runs: exploreRuns },
+        }),
+      );
+      return ok;
+    }
+
+    console.log(types.output);
+    console.log(rules.ok ? "rules: ok" : rules.broken.join("\n"));
+    console.log(formatAudit(audit.findings));
+    const testsOk = await runTests({ ...context, args: [] });
+    const exploreOk = await runExplore(context);
+    return types.ok && rules.ok && audit.ok && testsOk && exploreOk;
   },
 };
 

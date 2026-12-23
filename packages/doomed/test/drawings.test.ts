@@ -35,3 +35,20 @@ test("a jump in a drawing that was left out still happens", () => {
   drawings.taken();
   expect(sent[3]).toEqual([shapes(5), page(false)]);
 });
+
+test("a queued a11y update is preserved when coalesced with a later frame that omits a11y", () => {
+  const sent: [Shape[], Page?][] = [];
+  const drawings = new Drawings((...drawing) => sent.push(drawing));
+  const a11y = [{ role: "button" as const, label: "Save", x: 10, y: 10, width: 60, height: 30 }];
+
+  drawings.draw(shapes(1), page(false));
+  drawings.draw(shapes(2), page(false));
+  // Queued frame carries updated a11y nodes
+  drawings.draw(shapes(3), { ...page(false), a11y });
+  // Follow-up overlay/animation frame has unchanged a11y (omitted)
+  drawings.draw(shapes(4), page(false));
+  drawings.taken();
+
+  expect(sent[2]?.[0]).toEqual(shapes(4));
+  expect(sent[2]?.[1]?.a11y).toEqual(a11y);
+});

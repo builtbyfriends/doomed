@@ -2,15 +2,40 @@
 // `doomed test` runs them in milliseconds with zero sockets or real clocks.
 import type { CursorPoint } from "./sync/protocol";
 import type { SyncServer } from "./sync/server";
+import { estimatedMetrics } from "./text";
+import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/audit";
 import type { Outcome, Snapshot } from "./ui/engine";
 import type { App, Element } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation } from "./ui/simulation";
+import { isSafeUrl, Surface } from "./ui/surface";
+import type { Design } from "./ui/tokens";
+
+export interface BudgetLimits {
+  /** Maximum allowed total time in ms for the measured block + headless layout/draw pass. */
+  maxFrameMs?: number;
+  /** Maximum allowed shapes emitted by the resulting frame. */
+  maxShapes?: number;
+  /** Maximum allowed layout rebuilds during the block. */
+  maxLayoutRebuilds?: number;
+  /** Viewport width used for layout measurement (default 800). */
+  width?: number;
+  /** Viewport height used for layout measurement (default 600). */
+  height?: number;
+}
 
 /** Every step is done when it returns. A check that fails also fails the test. */
 export class AppTest {
   /** Every pushed mutation name so far. */
   readonly pushed: string[] = [];
+  /** Values copied via `context.ui.copy()`. */
+  readonly clipboard: string[] = [];
+  /** Validated external URLs opened via `context.ui.openUrl()` or `<Link>`. */
+  readonly openedUrls: string[] = [];
+  /** Active theme preference updated by `context.ui.setTheme()`. */
+  theme: "system" | "light" | "dark" = "system";
+  /** Last control label requested via `context.ui.focus()`. */
+  focusedLabel: string | undefined;
   pullCount = 0;
   private readonly sharedServer: SyncServer | undefined;
   private simulation: Simulation;
@@ -45,6 +70,22 @@ export class AppTest {
       from,
       options,
     );
+    const self = this;
+    simulation.engine.setUi({
+      copy: (text) => self.clipboard.push(text),
+      openUrl: (url) => {
+        if (isSafeUrl(url)) self.openedUrls.push(url);
+      },
+      setTheme: (theme) => {
+        self.theme = theme;
+      },
+      get theme() {
+        return self.theme;
+      },
+      focus: (label) => {
+        self.focusedLabel = label;
+      },
+    });
     return simulation;
   }
 
@@ -176,6 +217,10 @@ export class AppTest {
   choose(label: string, value: string, where?: { in?: string; nth?: number }): void {
     this.simulation.choose(label, value, where && { within: where.in, nth: where.nth });
   }
+  /** Fires a feature-registered keyboard shortcut (e.g. `"mod+n"`, `"mod+k"`). */
+  shortcut(combo: string): boolean {
+    return this.simulation.shortcut(combo);
+  }
 
   /** Lets time pass, and runs timers. */
   wait(seconds: number): void {
@@ -213,11 +258,113 @@ export class AppTest {
   equal(actual: unknown, expected: unknown): void {
     if (!Bun.deepEquals(actual, expected)) throw new Error(`Expected ${JSON.stringify(expected)}, but got ${JSON.stringify(actual)}`);
   }
+
+  /**
+   * Audits the currently rendered frame headlessly for overlaps, overflow, tiny targets,
+   * missing/ambiguous labels, low contrast, and hover/focus layout shift. Fails on any `"error"` finding.
+   */
+  audit(options: AuditOptions & { width?: number; height?: number; design?: Design; isDark?: boolean; failOnWarning?: boolean } = {}): AuditFinding[] {
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: options.width ?? 800,
+      height: options.height ?? 600,
+      design: options.design,
+      isDark: options.isDark ?? false,
+      render: () => this.simulation.screen(),
+      draw() {},
+      copy() {},
+    });
+    try {
+      const findings = auditFrame(surface, options);
+      const blocking = options.failOnWarning ? findings : findings.filter((f) => f.severity === "error");
+      if (blocking.length > 0) throw new Error(formatAudit(blocking));
+      return findings;
+    } finally {
+      surface.close();
+    }
+  }
+
+  /**
+   * Drives a state transition on an `animate: true` virtual-clock headless surface and checks for
+   * stationary pixel jitter, single-frame jumps, non-settling springs, and post-settle idle redraws.
+   */
+  auditMotion(
+    trigger: () => void,
+    options: MotionAuditOptions & { width?: number; height?: number; design?: Design; isDark?: boolean } = {},
+  ): AuditFinding[] {
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: options.width ?? 800,
+      height: options.height ?? 600,
+      design: options.design,
+      isDark: options.isDark ?? false,
+      animate: true,
+      render: () => this.simulation.screen(),
+      draw() {},
+      copy() {},
+    });
+    try {
+      const findings = auditMotion(surface, trigger, options);
+      const errors = findings.filter((f) => f.severity === "error");
+      if (errors.length > 0) throw new Error(formatAudit(errors));
+      return findings;
+    } finally {
+      surface.close();
+    }
+  }
+
+  /**
+   * Measures `run()` + headless render/layout/draw and fails if frame time, emitted shape count,
+   * or layout rebuilds exceed the given budget.
+   */
+  budget(limits: BudgetLimits, run: () => void): { frameMs: number; shapes: number; layoutRebuilds: number } {
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: limits.width ?? 800,
+      height: limits.height ?? 600,
+      render: () => this.simulation.screen(),
+      draw() {},
+      copy() {},
+    });
+    try {
+      // Warm initial layout before measuring the action budget.
+      surface.draw();
+      surface.perf.reset();
+      const start = performance.now();
+      run();
+      surface.draw();
+      const frameMs = Math.round((performance.now() - start) * 100) / 100;
+      const report = surface.perfReport();
+      const failures: string[] = [];
+      if (limits.maxFrameMs !== undefined && frameMs > limits.maxFrameMs) {
+        failures.push(`frame time ${frameMs} ms exceeded budget ${limits.maxFrameMs} ms`);
+      }
+      if (limits.maxShapes !== undefined && report.lastShapes > limits.maxShapes) {
+        failures.push(`shape count ${report.lastShapes} exceeded budget ${limits.maxShapes}`);
+      }
+      if (limits.maxLayoutRebuilds !== undefined && report.layoutRebuilds > limits.maxLayoutRebuilds) {
+        failures.push(`layout rebuilds ${report.layoutRebuilds} exceeded budget ${limits.maxLayoutRebuilds}`);
+      }
+      if (failures.length > 0) throw new Error(`Budget exceeded: ${failures.join("; ")}`);
+      return { frameMs, shapes: report.lastShapes, layoutRebuilds: report.layoutRebuilds };
+    } finally {
+      surface.close();
+    }
+  }
 }
 
 function findGroup(elements: Element[], label: string): Element | undefined {
   for (const element of elements) {
-    if ((element.type === "Stack" || element.type === "Surface") && element.props.label === label) return element;
+    if (
+      (element.type === "Stack" ||
+        element.type === "Surface" ||
+        element.type === "Scroll" ||
+        element.type === "Grid" ||
+        element.type === "Overlay") &&
+      element.props.label === label
+    ) {
+      return element;
+    }
     const inside = findGroup(element.props.children ?? [], label);
     if (inside) return inside;
   }

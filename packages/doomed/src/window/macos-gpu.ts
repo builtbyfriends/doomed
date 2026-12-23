@@ -643,6 +643,8 @@ export class Gpu {
         } else if ("batch" in shape) {
           if (shape.count > 0 && !(shape.shm && shmBuf) && shape.data) totalBatchBytes = align(totalBatchBytes + shape.data.byteLength);
           flushes++;
+        } else if ("image" in shape) {
+          return false;
         } else {
           totalBoxes++;
         }
@@ -816,7 +818,7 @@ export class Gpu {
         lineRun = [];
       };
 
-      const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) ? shapes[0] : undefined;
+      const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
       const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       if (firstBox) pushBox(firstBox, background);
@@ -842,6 +844,8 @@ export class Gpu {
         } else if ("text" in shape) {
           flushLines();
           pushText(shape);
+        } else if ("image" in shape) {
+          return false;
         } else {
           flushLines();
           pushBox(shape);

@@ -9,7 +9,7 @@ import type {
   SyncCookie,
   WireMutation,
 } from "./sync/protocol";
-import type { InputEvent, Page, Shape, Size } from "./window";
+import type { CursorKind, InputEvent, Page, Shape, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
 /** The environment variable that makes the app's executable run the app's code instead of opening the window. */
@@ -67,6 +67,8 @@ export type FromProgram =
   | { type: "trackPointer"; active: boolean }
   | { type: "title"; title: string }
   | { type: "copy"; text: string }
+  | { type: "cursor"; cursor: CursorKind }
+  | { type: "openUrl"; url: string }
   | { type: "sync"; command: SyncCommand }
   | { type: "error"; error: string }
   /** Without a state if it couldn't be copied. */

@@ -1,12 +1,14 @@
 /** @jsxImportSource doomed */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadProject } from "../cli/project";
 import { buildWeb, serveWeb } from "../cli/web";
-import { app, Canvas, Choice, circles, Divider, feature, Input, lines, Press, rects, Stack, Surface, text, Text } from "../src";
-import { deepEquals } from "../src/ui/engine";
+import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, Input, lines, list, number, Press, rects, Stack, Surface, text, Text } from "../src";
+import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
+import type { SyncStorage } from "../src/sync/storage";
+import { Engine, deepEquals } from "../src/ui/engine";
 import { designCss, mountWebApp } from "../src/web";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
@@ -283,6 +285,394 @@ describe("web bundle target", () => {
       expect(js).not.toContain("node:fs");
     } finally {
       rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test("serveWeb blocks sibling-directory traversal, symlink escapes, and directory reads", async () => {
+    const base = mkdtempSync(join(tmpdir(), "doomed-web-sec-"));
+    const outDir = join(base, "web");
+    const siblingDir = join(base, "web-secrets");
+    try {
+      mkdirSync(join(outDir, "subdir"), { recursive: true });
+      mkdirSync(siblingDir, { recursive: true });
+      writeFileSync(join(outDir, "index.html"), "<h1>ok</h1>");
+      writeFileSync(join(siblingDir, "secret.txt"), "TOP_SECRET");
+      symlinkSync(join(siblingDir, "secret.txt"), join(outDir, "escape.txt"));
+
+      const server = serveWeb(outDir, 0);
+      try {
+        const resEncoded = await fetch(`${server.url}..%2fweb-secrets/secret.txt`);
+        expect(resEncoded.status).toBe(404);
+
+        // Requesting a symlink pointing outside outDir must be blocked
+        const resSymlink = await fetch(`${server.url}escape.txt`);
+        expect(resSymlink.status).toBe(404);
+        expect(await resSymlink.text()).not.toContain("TOP_SECRET");
+
+        // Requesting a directory must return 404 (not 200/500)
+        const resDir = await fetch(`${server.url}subdir`);
+        expect(resDir.status).toBe(404);
+      } finally {
+        server.stop();
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("web Canvas continues receiving onMove after onStart mutates state and triggers re-render", async () => {
+    const dom = createMockDom();
+    const prevDoc = (globalThis as any).document;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    (globalThis as any).document = dom.document;
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
+
+    const Sketch = feature("sketch", {
+      state: { points: list(number()) },
+      actions: {
+        start: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.points = [x, y]; } },
+        move: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.points.push(x, y); } },
+      },
+      view: (s, a) => (
+        <Canvas
+          label="Board"
+          width={200}
+          height={100}
+          shapes={[{ points: s.points, color: "accent" }]}
+          onStart={(pt) => a.start(pt)}
+          onMove={(pt) => a.move(pt)}
+        />
+      ),
+    });
+
+    const unmount = mountWebApp(app({ title: "Sketch", features: [Sketch], view: () => <Sketch /> }), { root: dom.root });
+    try {
+      const canvas = findAll(dom.root, (n) => n.tagName === "CANVAS")[0];
+      canvas.dispatch("pointerdown", { clientX: 10, clientY: 20, pointerId: 1 });
+      await Promise.resolve(); // flushes microtask re-render triggered by onStart
+      canvas.dispatch("pointermove", { clientX: 40, clientY: 60, pointerId: 1 });
+      await Promise.resolve();
+      canvas.dispatch("pointerup", { clientX: 40, clientY: 60, pointerId: 1 });
+
+      const state = (globalThis as any).__doomed.state().state.sketch;
+      expect(state.points).toEqual([10, 20, 40, 60]);
+    } finally {
+      unmount();
+      (globalThis as any).document = prevDoc;
+      (globalThis as any).requestAnimationFrame = prevRaf;
+      (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("web column Stack end slot uses dm-end-col (not dm-end-first) for Surface and row Stack children", () => {
+    const dom = createMockDom();
+    const prevDoc = (globalThis as any).document;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    (globalThis as any).document = dom.document;
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
+
+    const Shell = feature("shell", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack direction="row" height="fill">
+          <Stack
+            height="fill"
+            end={
+              <Stack direction="row" label="AccountFooter">
+                <Text>Zack</Text>
+              </Stack>
+            }
+          >
+            <Text>Nav</Text>
+          </Stack>
+          <Stack
+            height="fill"
+            end={
+              <Surface label="ComposerFooter">
+                <Text>Compose</Text>
+              </Surface>
+            }
+          >
+            <Text>Messages</Text>
+          </Stack>
+        </Stack>
+      ),
+    });
+
+    const unmount = mountWebApp(app({ title: "Shell", features: [Shell], view: () => <Shell /> }), { root: dom.root });
+    try {
+      const account = findAll(dom.root, (n) => n.getAttribute("aria-label") === "AccountFooter")[0];
+      const composer = findAll(dom.root, (n) => n.getAttribute("aria-label") === "ComposerFooter")[0];
+      expect(account.className.split(" ")).toContain("dm-end-col");
+      expect(account.className.split(" ")).not.toContain("dm-end-first");
+      expect(composer.className.split(" ")).toContain("dm-end-col");
+      expect(composer.className.split(" ")).not.toContain("dm-end-first");
+    } finally {
+      unmount();
+      (globalThis as any).document = prevDoc;
+      (globalThis as any).requestAnimationFrame = prevRaf;
+      (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("web async storage hydration does not discard early user actions before IndexedDB resolves", async () => {
+    const dom = createMockDom();
+    const prevDoc = (globalThis as any).document;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    (globalThis as any).document = dom.document;
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
+
+    const releaseLoad = Promise.withResolvers<void>();
+    const fakeStorage: SyncStorage = {
+      async load() {
+        await releaseLoad.promise;
+        return {
+          clientGroupId: "cg_1",
+          clientId: "cl_1",
+          nextMutationId: 1,
+          cookie: null,
+          scopesHash: null,
+          schemaHash: null,
+          lastSyncedAt: null,
+          records: {},
+          outbox: [],
+          rejections: [],
+        };
+      },
+      enqueueMutation() {},
+      replaceMutation() {},
+      commitPull() {},
+      recordRejections() {},
+      dismissRejection() {},
+      saveFeatureState() {},
+      async loadFeatureState() {
+        await releaseLoad.promise;
+        return { counter: { count: 10 } };
+      },
+      clearSyncData() {},
+      close() {},
+    };
+
+    const Counter = feature("counter", {
+      state: { count: number(0) },
+      actions: { inc: { run: (s) => { s.count++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Text role="status">{`Count: ${s.count}`}</Text>
+          <Press label="Add" onPress={() => a.inc()} />
+        </Stack>
+      ),
+    });
+
+    const unmount = mountWebApp(app({ title: "Hydrate", features: [Counter], view: () => <Counter /> }), {
+      root: dom.root,
+      storageKey: "hydrate-test",
+      storage: fakeStorage,
+    });
+    try {
+      // User clicks before async IndexedDB hydration finishes
+      const btn = findAll(dom.root, (n) => n.tagName === "BUTTON")[0];
+      btn.dispatch("click");
+      await Promise.resolve();
+      expect((globalThis as any).__doomed.state().state.counter.count).toBe(1);
+
+      // Now hydration finishes — early user click must be preserved/replayed rather than silently wiped!
+      releaseLoad.resolve();
+      await Bun.sleep(20);
+      expect((globalThis as any).__doomed.state().state.counter.count).toBe(11);
+    } finally {
+      unmount();
+      (globalThis as any).document = prevDoc;
+      (globalThis as any).requestAnimationFrame = prevRaf;
+      (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("web multi-tab leader pushes follower-enqueued mutations and persists rejections to storage", async () => {
+    const domLeader = createMockDom();
+    const domFollower = createMockDom();
+    const prevDoc = (globalThis as any).document;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    const prevBc = (globalThis as any).BroadcastChannel;
+    const prevLs = (globalThis as any).localStorage;
+    const lsMap = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => lsMap.get(k) ?? null,
+      setItem: (k: string, v: string) => void lsMap.set(k, v),
+      removeItem: (k: string) => void lsMap.delete(k),
+    };
+
+    const channels = new Map<string, Set<any>>();
+    class FakeBroadcastChannel {
+      onmessage: ((e: { data: any }) => void) | null = null;
+      constructor(readonly name: string) {
+        let set = channels.get(name);
+        if (!set) channels.set(name, (set = new Set()));
+        set.add(this);
+      }
+      postMessage(data: any) {
+        for (const peer of channels.get(this.name) ?? []) {
+          if (peer !== this) queueMicrotask(() => peer.onmessage?.({ data: structuredClone(data) }));
+        }
+      }
+      close() {
+        channels.get(this.name)?.delete(this);
+      }
+    }
+
+    (globalThis as any).BroadcastChannel = FakeBroadcastChannel;
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
+
+    const sync = defineSync({
+      collections: { items: collection("items", { name: text() }) },
+      mutators: {
+        add: { input: { id: text(), name: text() }, run: (tx, row) => tx.items.put(row) },
+        deny: { input: { id: text() }, run: () => {} },
+      },
+    });
+    const server = createSyncServer(sync, {
+      backend: memorySyncBackend(),
+      inlinePullOnPush: false,
+      mutators: {
+        deny: () => {
+          throw reject("forbidden", "Denied");
+        },
+      },
+    });
+    const http = Bun.serve({ port: 0, fetch: (req, srv) => server.fetch(req, srv), websocket: server.websocket });
+
+    // Shared backing storage across both tabs (just like browser IndexedDB)
+    const persisted = {
+      clientGroupId: "cg_shared",
+      clientId: "cl_shared",
+      nextMutationId: 1,
+      cookie: null as any,
+      scopesHash: null as string | null,
+      schemaHash: null as string | null,
+      lastSyncedAt: null as number | null,
+      records: {} as Record<string, any[]>,
+      outbox: [] as any[],
+      rejections: [] as any[],
+    };
+    const recordedRejections: any[] = [];
+    const makeStorage = (): SyncStorage => ({
+      async load() {
+        return structuredClone(persisted);
+      },
+      enqueueMutation(m, nextId) {
+        persisted.outbox.push(structuredClone(m));
+        persisted.nextMutationId = Math.max(persisted.nextMutationId, nextId);
+      },
+      replaceMutation(m) {
+        const i = persisted.outbox.findIndex((x) => x.id === m.id);
+        if (i >= 0) persisted.outbox[i] = structuredClone(m);
+      },
+      commitPull(c) {
+        persisted.cookie = c.cookie;
+        persisted.outbox = persisted.outbox.filter((m) => !c.prunedMutationIds.includes(m.id));
+      },
+      recordRejections(rejs, pruned) {
+        recordedRejections.push(...rejs);
+        persisted.rejections.push(...rejs);
+        persisted.outbox = persisted.outbox.filter((m) => !pruned.includes(m.id));
+      },
+      dismissRejection() {},
+      saveFeatureState() {},
+      async loadFeatureState() {
+        return undefined;
+      },
+      clearSyncData() {},
+      close() {},
+    });
+
+    const Demo = feature("demo", {
+      sync,
+      state: {},
+      actions: {
+        addItem: { input: { id: text(), name: text() }, run: (_s, input, { mutate }) => mutate.add(input) },
+        triggerDeny: { run: (_s, _i, { mutate }) => mutate.deny({ id: "x" }) },
+      },
+      view: (_s, a) => (
+        <Stack>
+          <Press label="AddFromTab" onPress={() => a.addItem({ id: "i1", name: "FromFollower" })} />
+          <Press label="DenyMe" onPress={() => a.triggerDeny()} />
+        </Stack>
+      ),
+    });
+    const appDef = app({ title: "MultiTab", sync, features: [Demo], view: () => <Demo /> });
+
+    let unmountLeader: (() => void) | undefined;
+    let unmountFollower: (() => void) | undefined;
+    try {
+      (globalThis as any).document = domLeader.document;
+      unmountLeader = mountWebApp(appDef, {
+        root: domLeader.root,
+        server: http.url.toString(),
+        storageKey: "multitab-test",
+        storage: makeStorage(),
+      });
+      await Bun.sleep(40);
+
+      (globalThis as any).document = domFollower.document;
+      unmountFollower = mountWebApp(appDef, {
+        root: domFollower.root,
+        server: http.url.toString(),
+        storageKey: "multitab-test",
+        storage: makeStorage(),
+      });
+      await Bun.sleep(40);
+
+      // Follower enqueues a mutation -> leader must push it to the server!
+      const followerBtn = findAll(domFollower.root, (n) => n.getAttribute("aria-label") === "AddFromTab")[0];
+      followerBtn.dispatch("click");
+      await Bun.sleep(120);
+      expect(server.data.items?.some((r: any) => r.id === "i1" && r.name === "FromFollower")).toBe(true);
+
+      // Leader triggers a rejected mutation -> rejection must be persisted to storage.recordRejections()!
+      const leaderDeny = findAll(domLeader.root, (n) => n.getAttribute("aria-label") === "DenyMe")[0];
+      leaderDeny.dispatch("click");
+      await Bun.sleep(120);
+      expect(recordedRejections.length).toBeGreaterThan(0);
+
+      // Demoting the leader (a peer with lexicographically smaller tabId claims leadership) must close its transport!
+      let pushesAfterDemote = 0;
+      const origFetch = globalThis.fetch;
+      const spyFetch = (async (input: any, init?: any) => {
+        if (String(input).includes("/sync/push")) pushesAfterDemote++;
+        return origFetch(input, init);
+      }) as typeof fetch;
+      globalThis.fetch = spyFetch;
+      try {
+        const peer = new FakeBroadcastChannel("doomed-sync:multitab-test");
+        peer.postMessage({ type: "__leader_hb", tabId: "0000_new_leader", expiresAt: Date.now() + 30_000 });
+        await Bun.sleep(30);
+        const leaderAdd = findAll(domLeader.root, (n) => n.getAttribute("aria-label") === "AddFromTab")[0];
+        leaderAdd.dispatch("click");
+        await Bun.sleep(80);
+        peer.close();
+        expect(pushesAfterDemote).toBe(0);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      unmountFollower?.();
+      unmountLeader?.();
+      http.stop(true);
+      server.stop();
+      (globalThis as any).document = prevDoc;
+      (globalThis as any).requestAnimationFrame = prevRaf;
+      (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+      (globalThis as any).BroadcastChannel = prevBc;
+      (globalThis as any).localStorage = prevLs;
     }
   });
 });

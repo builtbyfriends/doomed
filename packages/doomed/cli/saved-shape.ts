@@ -18,11 +18,14 @@ export type SavedShape =
       mutators?: Record<string, Shape>;
     };
 
+const resolveSync = (app: App<any>) => app.sync ?? app.features.find((f) => f.definition.sync)?.definition.sync;
+
 export const savedShape = (app: App<any>): SavedShape => {
   const features = Object.fromEntries(app.features.map(({ feature, definition }) => [feature, definition.state]));
-  if (!app.sync) return JSON.parse(JSON.stringify(features));
-  const collections = Object.fromEntries(Object.entries<any>(app.sync.collections).map(([key, col]) => [key, col.fields]));
-  const mutators = Object.fromEntries(Object.entries<any>(app.sync.mutators).map(([name, mut]) => [name, mut.input ?? {}]));
+  const sync = resolveSync(app);
+  if (!sync) return JSON.parse(JSON.stringify(features));
+  const collections = Object.fromEntries(Object.entries<any>(sync.collections).map(([key, col]) => [key, col.fields]));
+  const mutators = Object.fromEntries(Object.entries<any>(sync.mutators).map(([name, mut]) => [name, mut.input ?? {}]));
   return JSON.parse(JSON.stringify({ __doomedShape: 2, features, collections, mutators }));
 };
 
@@ -49,7 +52,9 @@ export async function checkState(project: Project): Promise<void> {
 }
 
 /** One line for each part of old state, synced collections, or mutator inputs that the app would lose. */
-export function lostState(old: SavedShape, { features, sync, dropped = [] }: App<any>): string[] {
+export function lostState(old: SavedShape, app: App<any>): string[] {
+  const { features, dropped = [] } = app;
+  const sync = resolveSync(app);
   const lost: string[] = [];
   const add = (path: string, problem: string) => {
     if (!dropped.includes(path)) lost.push(`${problem}, or add "${path}" to \`dropped\` in the app if nobody needs it`);
@@ -101,8 +106,22 @@ export function lostState(old: SavedShape, { features, sync, dropped = [] }: App
     const nextMuts = sync?.mutators ?? {};
     for (const [name, shape] of Object.entries(oldMuts)) {
       const next = nextMuts[name];
-      if (next) compareShapes(shape, next.input ?? {}, `mutator.${name}`);
-      else add(`mutator.${name}`, `The mutator "${name}" is gone, which could strand pending offline outbox mutations`);
+      if (!next) {
+        add(`mutator.${name}`, `The mutator "${name}" is gone, which could strand pending offline outbox mutations`);
+        continue;
+      }
+      const nextInput: Shape = next.input ?? {};
+      compareShapes(shape, nextInput, `mutator.${name}`);
+      for (const [fieldName, field] of Object.entries(nextInput)) {
+        if (field.kind === "optional" || field.convert) continue;
+        const existed = fieldName in shape || (field.was?.some((w) => w in shape) ?? false);
+        if (!existed) {
+          add(
+            `mutator.${name}.${fieldName}`,
+            `mutator.${name}.${fieldName} is a new required input field that could strand pending offline mutations. Make it optional(...)`,
+          );
+        }
+      }
     }
   }
 

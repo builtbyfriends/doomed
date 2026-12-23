@@ -18,9 +18,15 @@ export class Drawings {
       this.sent++;
       return this.send(shapes, page);
     }
-    // The one that this replaces can have moved the window to another position.
-    const jump = page && this.next?.[1]?.jump;
-    this.next = [shapes, jump ? { ...page, jump } : page];
+    // Preserve a queued jump or accessibility tree update if the replacing frame omits them.
+    const prev = this.next?.[1];
+    const jump = Boolean(page && prev?.jump);
+    const a11y = page ? (page.a11y ?? prev?.a11y) : undefined;
+    const nextPage =
+      page && (jump || a11y !== page.a11y)
+        ? { ...page, ...(jump && { jump: true }), ...(a11y !== undefined && { a11y }) }
+        : page;
+    this.next = [shapes, nextPage];
   }
 
   /** The window took one. */

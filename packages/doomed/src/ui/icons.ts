@@ -66,7 +66,7 @@ const DASHED_RING: IconPart[] = [0, 1, 2, 3, 4, 5].map((i) => {
   return { kind: "line", points: circlePoints(8, 8, 5.2, 4, a0, a1), stroke: 1.4 };
 });
 
-export const ICON_DATA: Record<IconName, IconPart[]> = {
+export const ICON_DATA: Record<string, IconPart[]> = {
   pencil: [
     { kind: "line", points: [3, 13, 4, 10, 11, 3, 13, 5, 6, 12, 3, 13], stroke: 1.4 },
     { kind: "line", points: [9.5, 4.5, 11.5, 6.5], stroke: 1.3 },
@@ -186,8 +186,13 @@ export const ICON_DATA: Record<IconName, IconPart[]> = {
   ],
 };
 
+/** Registers a custom 16x16 vector icon usable on both native desktop and web `<Icon name="..." />`. */
+export function registerIcon(name: string, parts: IconPart[]): void {
+  ICON_DATA[name] = parts;
+}
+
 /** Converts an icon token into native Box & Line shapes scaled to `size` pixels. */
-export function iconShapes(name: IconName, size: number, colorName: Ink | undefined, inheritedInk: number, look: Look): Shape[] {
+export function iconShapes(name: IconName | string, size: number, colorName: Ink | undefined, inheritedInk: number, look: Look): Shape[] {
   const parts = ICON_DATA[name];
   if (!parts) return [];
   const scale = size / 16;

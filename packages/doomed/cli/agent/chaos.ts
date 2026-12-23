@@ -22,6 +22,7 @@ export interface ChaosCliOptions {
   proxy?: boolean;
   port?: number;
   host?: string;
+  json?: boolean;
 }
 
 function resolveProfile(name?: string): ChaosProfileName {
@@ -125,12 +126,16 @@ export async function runChaosCli(loaded: LoadedApp, options: ChaosCliOptions = 
       totalPartitions += report.counts.partitions;
 
       if (!report.ok) {
-        console.log(`chaos FAILED on seed=${seed} (step ${report.failingStep ?? steps}): ${report.problem}`);
-        const tail = report.trace.slice(-15);
-        for (const t of tail) {
-          console.log(`  step ${t.step} [client ${t.client}] ${t.kind}: ${t.detail}`);
+        if (options.json) {
+          console.log(JSON.stringify({ ok: false, seed, failingStep: report.failingStep ?? steps, problem: report.problem, trace: report.trace.slice(-15) }));
+        } else {
+          console.log(`chaos FAILED on seed=${seed} (step ${report.failingStep ?? steps}): ${report.problem}`);
+          const tail = report.trace.slice(-15);
+          for (const t of tail) {
+            console.log(`  step ${t.step} [client ${t.client}] ${t.kind}: ${t.detail}`);
+          }
+          console.log(`Reproduce with: doomed chaos --runs 1 --seed ${seed} --clients ${clients} --steps ${steps}`);
         }
-        console.log(`Reproduce with: doomed chaos --runs 1 --seed ${seed} --clients ${clients} --steps ${steps}`);
         return false;
       }
     } finally {
@@ -138,9 +143,26 @@ export async function runChaosCli(loaded: LoadedApp, options: ChaosCliOptions = 
     }
   }
 
-  console.log(
-    `chaos: ${runs} runs (${clients} clients x ${steps} steps, seeds ${startSeed}..${startSeed + runs - 1}) — all converged` +
-      ` [actions=${totalActions}, droppedAcks=${totalDroppedAcks}, droppedPulls=${totalDroppedPulls}, partitions=${totalPartitions}, crashes=${totalCrashes}]`,
-  );
+  if (options.json) {
+    console.log(
+      JSON.stringify({
+        ok: true,
+        runs,
+        clients,
+        steps,
+        seeds: [startSeed, startSeed + runs - 1],
+        actions: totalActions,
+        droppedAcks: totalDroppedAcks,
+        droppedPulls: totalDroppedPulls,
+        partitions: totalPartitions,
+        crashes: totalCrashes,
+      }),
+    );
+  } else {
+    console.log(
+      `chaos: ${runs} runs (${clients} clients x ${steps} steps, seeds ${startSeed}..${startSeed + runs - 1}) — all converged` +
+        ` [actions=${totalActions}, droppedAcks=${totalDroppedAcks}, droppedPulls=${totalDroppedPulls}, partitions=${totalPartitions}, crashes=${totalCrashes}]`,
+    );
+  }
   return true;
 }

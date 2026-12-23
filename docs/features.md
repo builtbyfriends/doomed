@@ -89,6 +89,7 @@
 | | |
 | --- | --- |
 | `text` | A piece of text |
+| `secret` | Sensitive text (redacted in screen, map, logs, and recordings) |
 | `richText` | Collaborative text (Eg-walker + FugueMax CRDT) |
 | `number` | Any finite number |
 | `flag` | True or false value |
@@ -187,10 +188,11 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 
 | Command | |
 | --- | --- |
-| `outline` | Lists everything in each feature |
+| `outline` | Lists everything in each feature (`--deps`, `--dead`, `--json`) |
 | `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
+| `audit` | Audits rendered layout, a11y, contrast, hover/focus shift, and `--motion` stability |
 | `log` | Shows steps and their changes |
 | `do` | Runs an action by name |
 | `press` | Presses a button by label |
@@ -233,6 +235,11 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | Command | |
 | --- | --- |
 | `drive map` | Semantic Markdown map of the running window |
+| `drive diff` | Incremental semantic diff since the last map/diff or `--since N` |
+| `drive rev` | Current semantic UI revision (for `--revision N` stale-UI fencing) |
+| `drive audit` | Audits the live window for overlaps, overflow, contrast, and layout shift |
+| `drive perf` | Live frame p50/p95/p99 timings, redraw stats, memory, and perf warnings |
+| `drive wait` | Waits for milliseconds or conditions (`--text`, `--no-text`, `--idle`, `--synced`) |
 | `drive screen` | Shows what the window shows |
 | `drive find` | Finds text in long lists |
 | `drive goto` | Jumps to any item instantly |
@@ -248,9 +255,9 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Tests simulate slow, failed replies
 - Failed checks fail the test
 - Invariant `checks` strip cleanly out of production builds
-- `explore` finds shortest failing steps
-- `check` finds unreplayable code
-- `check` limits file length
+- `explore` finds shortest failing steps, fuzzes rejections/relaunches/canvas, and emits copy-pasteable `dm1_` replay tokens (`--replay`)
+- `t.audit()`, `t.auditMotion()`, and `t.budget()` verify layout/a11y/motion stability and frame/shape budgets in tests
+- `check` runs TypeScript, AST/lexer rules (AOT & layer checks), frame audit, tests, and explore (`--json` supported)
 
 ## Project commands
 

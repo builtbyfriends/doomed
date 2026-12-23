@@ -1,6 +1,6 @@
 import type { AppContext } from ".";
 import { RUN_APP_CODE, type FromProgram, type Input, type SyncCommand, type ToProgram } from "./messages";
-import type { Size } from "./window";
+import type { CursorKind, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
 const START_TIMEOUT_MS = 3_000;
@@ -12,10 +12,21 @@ export interface AppProcessEvents {
   onTrackPointer?(active: boolean): void;
   onTitle: AppContext["window"]["setTitle"];
   onCopy: AppContext["window"]["copy"];
+  onCursor?(cursor: CursorKind): void;
+  onOpenUrl?(url: string): void;
   onSync(command: SyncCommand): void;
   /** The app's code had an error that it didn't catch. It is still running. */
   onError(error: string): void;
   onExit(code: number): void;
+}
+
+export interface AppProcessOptions {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+  /** Captures child stderr lines (still forwarded to `process.stderr` by default) so dev mode can display compile/runtime errors. */
+  onStderr?(chunk: string): void;
+  /** Suppress forwarding child stderr to parent `process.stderr` (useful in tests). */
+  quietStderr?: boolean;
 }
 
 /** The process that runs one version of the app's code. */
@@ -25,21 +36,62 @@ export class AppProcess {
   private readonly started = Promise.withResolvers<void>();
   private readonly stopped = Promise.withResolvers<AppContext["state"] | undefined>();
   private phase: "loading" | "running" | "closing" = "loading";
+  private stderrBuf = "";
+  private readonly stderrDone: Promise<void>;
 
-  constructor(executable: string, private readonly events: AppProcessEvents) {
+  constructor(
+    command: string | string[],
+    private readonly events: AppProcessEvents,
+    options: AppProcessOptions = {},
+  ) {
     // Whoever waits for these gets the error. If nobody does, it isn't one.
     this.ready.promise.catch(() => {});
     this.started.promise.catch(() => {});
 
-    this.child = Bun.spawn([executable], {
+    const argv = Array.isArray(command) ? command : [command];
+    const captureStderr = Boolean(options.onStderr || options.quietStderr);
+    this.child = Bun.spawn(argv, {
+      cwd: options.cwd,
       // Every executable of the app can open the window or run the app's code. This picks the second.
-      env: { ...process.env, [RUN_APP_CODE]: "1" },
-      stdio: ["ignore", "inherit", "inherit"],
+      env: { ...process.env, [RUN_APP_CODE]: "1", ...options.env },
+      stdio: ["ignore", "inherit", captureStderr ? "pipe" : "inherit"],
       serialization: "advanced",
       ipc: (message: FromProgram) => this.handle(message),
       // There is no code if a signal ended it.
       onExit: (_child, code) => this.handleExit(code ?? 1),
     });
+
+    if (captureStderr && this.child.stderr && typeof this.child.stderr !== "number") {
+      this.stderrDone = this.drainStderr(this.child.stderr as ReadableStream<Uint8Array>, options);
+    } else {
+      this.stderrDone = Promise.resolve();
+    }
+  }
+
+  /** Recent stderr output captured when `onStderr` or `quietStderr` is enabled. */
+  get stderr(): string {
+    return this.stderrBuf;
+  }
+
+  /** Waits briefly for captured stderr to finish flushing after a crash. */
+  async readStderr(timeoutMs = 150): Promise<string> {
+    await Promise.race([this.stderrDone, Bun.sleep(timeoutMs)]);
+    return this.stderrBuf.trim();
+  }
+
+  private async drainStderr(stream: ReadableStream<Uint8Array>, options: AppProcessOptions): Promise<void> {
+    const decoder = new TextDecoder();
+    try {
+      for await (const chunk of stream) {
+        const text = decoder.decode(chunk, { stream: true });
+        if (!text) continue;
+        this.stderrBuf = (this.stderrBuf + text).slice(-8_192);
+        options.onStderr?.(text);
+        if (!options.quietStderr) process.stderr.write(text);
+      }
+    } catch {
+      // Process exited or stream closed.
+    }
   }
 
   private send(message: ToProgram): void {
@@ -59,6 +111,8 @@ export class AppProcess {
     if (message.type === "animate") this.events.onAnimate?.(message.active);
     if (message.type === "trackPointer") this.events.onTrackPointer?.(message.active);
     if (message.type === "copy") this.events.onCopy(message.text);
+    if (message.type === "cursor") this.events.onCursor?.(message.cursor);
+    if (message.type === "openUrl") this.events.onOpenUrl?.(message.url);
     if (message.type === "sync") this.events.onSync(message.command);
     if (message.type === "title") this.events.onTitle(message.title);
     if (message.type === "error") {

@@ -1,5 +1,5 @@
 // What an app writes down while it runs, so that an agent can replay it with `doomed open`.
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { closeSync, chmodSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDirectory } from "../data-directory";
 import type { Entry, Snapshot } from "./engine";
@@ -26,6 +26,8 @@ export interface RecordingWriter {
   flush(): void;
   /** Flushes and closes the recording file. */
   close(): void;
+  /** Closes and deletes the current and previous recording files from disk (e.g. on sign-out). */
+  wipe(): void;
 }
 
 /**
@@ -69,6 +71,16 @@ export function startRecording(
     } catch {}
   };
 
+  const wipe = () => {
+    close();
+    try {
+      rmSync(path, { force: true });
+    } catch {}
+    try {
+      rmSync(path.replace(/\.jsonl$/, ".previous.jsonl"), { force: true });
+    } catch {}
+  };
+
   if (flushMs > 0) process.on("exit", flush);
 
   const write = ((entry: Entry) => {
@@ -100,6 +112,7 @@ export function startRecording(
 
   write.flush = flush;
   write.close = close;
+  write.wipe = wipe;
   return write;
 }
 
@@ -109,7 +122,12 @@ function start(path: string, from: Snapshot | undefined): number {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const file = openSync(path, "w");
+  const file = openSync(path, "w", 0o600);
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(path, 0o600);
+    } catch {}
+  }
   writeSync(file, `${JSON.stringify({ from })}\n`);
   return file;
 }
