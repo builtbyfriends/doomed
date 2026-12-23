@@ -227,7 +227,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const size = () => current;
 
   const scrolling = new Scrolling();
-  let scrolledIn: number | undefined;
+  /** The refresh that the last step was for. */
+  let scrolledFor = -Infinity;
   function scrollBy(by: number): void {
     if (by === 0) return;
     lastUse = performance.now();
@@ -236,9 +237,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   /** Once for each refresh. */
   function scroll(): void {
     if (!scrolling.moving) return;
-    const { count, start } = refreshOf(refreshes, now());
-    if (count === scrolledIn) return;
-    scrolledIn = count;
+    const { start } = refreshOf(refreshes, now());
+    // Not exactly the same time, because the display tells it a little differently each time.
+    if (start - scrolledFor < refreshes.every / 2) return;
+    scrolledFor = start;
     scrollBy(scrolling.step(start, refreshes.every));
   }
 
@@ -347,9 +349,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           if (!inUse) pictures.rest();
           wasInUse = inUse;
         }
-        // Also right after each refresh, so that the next picture has the most time.
+        // Also right after each refresh, so that the next picture has the most time. Less than 1 ms wouldn't sleep at all.
         const time = now();
-        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, refreshOf(refreshes, time).next - time) : CHECK_MS.idle);
+        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.idle);
       }
     },
   };
