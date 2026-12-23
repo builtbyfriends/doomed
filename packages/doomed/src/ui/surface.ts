@@ -1,7 +1,10 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
+import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
 import type { A11yNode, Area, InputEvent, Page, Shape, Size } from "../window";
 import { getShmWriter } from "../window/shm";
+import { Animator, type AnimatedSegment } from "./animator";
+import { captureCursorPoint, CursorOverlay } from "./cursors";
 import type { Element, Point } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
@@ -27,6 +30,8 @@ export interface SurfaceOptions {
   metrics: TextMetrics;
   width: number;
   height: number;
+  /** Minimum viewport height used for `height="fill"` when `height` is `Infinity` (e.g. full-page screenshots). */
+  minHeight?: number;
   design?: Design;
   /** The computer uses its dark theme. */
   isDark?: boolean;
@@ -34,6 +39,18 @@ export interface SurfaceOptions {
   render(): Element[];
   draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
+  /** Throttled local pointer callback for live multiplayer cursor presence. */
+  onPointer?(cursor: CursorPoint | null): void;
+  /** Minimum interval in ms between emitted local pointer frames (default 33 ms / ~30 Hz). */
+  cursorThrottleMs?: number;
+  /** Enables 120 FPS post-layout spring transitions, hover glides, and exit ghosts (default false for instant tests). */
+  animate?: boolean;
+  /** Honors OS "Reduce motion" by replacing spatial springs with stationary opacity cross-fades. */
+  reducedMotion?: boolean;
+  /** Optional clock source in ms (override for deterministic virtual-clock testing & GIF capture). */
+  now?: () => number;
+  /** Fired whenever `surface.animating` transitions between active and idle (drives `window.animate`). */
+  onAnimating?(active: boolean): void;
 }
 
 /** While someone uses the app, an agent that uses it too doesn't scroll away what they look at. */
@@ -111,14 +128,28 @@ export class Surface {
   private block: Block | undefined;
   /** The elements that `block` is made of. */
   private laidOut: Element[] | undefined;
+  private laidOutHeight = -1;
   private shown: { shapes: Shape[]; page: Page } | undefined;
+  private baseShapes: Shape[] = [];
+  private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
-  private names: { focused?: Name; pressed?: Name; typing?: Name; drawnIn?: Name };
+  private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
   private stale = true;
   private drawing = false;
   /** The mouse is selecting text in the input that has the focus. After a double click it goes on by whole words, from this one. */
   private selecting: { by: "character" } | { by: "all" } | { by: "word"; first: Range } | undefined;
   private readonly marks: Marks;
+  private readonly cursors = new CursorOverlay();
+  private readonly animator: Animator;
+  private readonly animationsEnabled: boolean;
+  private virtualNowMs = 0;
+  private lastAnimating = false;
+  private lastPointerEmitAt = -Infinity;
+  private lastPointerX = NaN;
+  private lastPointerY = NaN;
+  private lastPointerPressed = false;
+  private pointerFlushTimer: Timer | undefined;
+  private pendingPointer: CursorPoint | null | undefined;
   private lastUsed = -Infinity;
 
   constructor(private readonly options: SurfaceOptions) {
@@ -131,6 +162,19 @@ export class Surface {
     this.look = lookOf(options.design, options.isDark);
     this.layout = new Layout(options.metrics, this.attention, this.look);
     this.marks = new Marks(() => this.changed(), options.state?.styles);
+    this.animationsEnabled = Boolean(options.animate);
+    this.animator = new Animator(Boolean(options.reducedMotion));
+  }
+
+  private now(): number {
+    return this.options.now ? this.options.now() : performance.now();
+  }
+
+  private notifyAnimating(): void {
+    const active = this.animating;
+    if (active === this.lastAnimating) return;
+    this.lastAnimating = active;
+    this.options.onAnimating?.(active);
   }
 
   get state(): SurfaceState {
@@ -182,7 +226,12 @@ export class Surface {
     const { elements } = this;
     const { page, color: { background } } = this.look;
     const width = this.width - 2 * page;
-    if (this.block?.width !== width || this.laidOut !== elements) this.block = this.layout.screen(elements, width);
+    const viewportHeight = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 0);
+    const minHeight = Math.max(0, viewportHeight - 2 * page);
+    if (this.block?.width !== width || this.laidOut !== elements || this.laidOutHeight !== minHeight) {
+      this.block = this.layout.screen(elements, width, minHeight);
+      this.laidOutHeight = minHeight;
+    }
     this.laidOut = elements;
     this.contentHeight = this.block.height + 2 * page;
     this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.height));
@@ -190,25 +239,143 @@ export class Surface {
     const { contentHeight: height, scroll: position, jump } = this;
     const from = Math.max(0, position - EXTRA * this.height);
     const to = Math.min(height, position + (1 + EXTRA) * this.height);
-    const shapes = this.layout.draw(this.block, page, page, from, to);
-    shapes.push(...this.marks.shapes((path) => this.areaOf(path), this.look));
+    const segments: AnimatedSegment[] | undefined = this.animationsEnabled ? [] : undefined;
+    const rawShapes = this.layout.draw(this.block, page, page, from, to, [], segments);
+    const shapes = this.animationsEnabled ? this.animator.commit(rawShapes, segments!, this.look, this.now()) : rawShapes;
+    const markShapes = this.marks.shapes((path) => this.areaOf(path), this.look);
+    const sceneShapes = markShapes.length > 0 ? [...shapes, ...markShapes] : shapes;
+    this.baseShapes = sceneShapes;
+    const cursorShapes = this.cursors.shapes(this.look, from, to);
+    const fullShapes = cursorShapes.length > 0 ? [...sceneShapes, ...cursorShapes] : sceneShapes;
     const a11y = this.layout.a11y(this.block, page, page, from, to);
     const a11yChanged = !sameA11y(a11y, this.lastA11y);
     this.jump = false;
     // The window has the same content already.
     const known = this.shown?.page;
-    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(shapes, this.shown!.shapes)) return;
+    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
+      this.notifyAnimating();
+      return;
+    }
     if (a11yChanged) this.lastA11y = a11y;
     const nextPage: Page = a11yChanged ? { height, from, to, position, jump, background, a11y } : { height, from, to, position, jump, background };
-    this.shown = { shapes, page: nextPage };
-    this.options.draw(shapes, nextPage);
+    this.basePage = { height, from, to, position, jump: false, background };
+    this.shown = { shapes: fullShapes, page: nextPage };
+    this.options.draw(fullShapes, nextPage);
+    this.notifyAnimating();
+  }
+
+  /** Syncs remote peer cursors against the current layout without re-running JSX or Layout. */
+  syncPeers(peers: Iterable<PeerPresence>): boolean {
+    if (!this.block) return false;
+    const changed = this.cursors.syncPeers(peers, this.elements, (path) => this.areaOf(path));
+    if (changed) {
+      this.drawOverlayOnly();
+      this.notifyAnimating();
+    }
+    return changed;
+  }
+
+  /** True while remote cursors are interpolating toward their targets (drives 120 FPS display link). */
+  get cursorsMoving(): boolean {
+    return this.cursors.isMoving;
+  }
+
+  /** True while any UI spring, exit ghost, or remote cursor is actively animating. */
+  get animating(): boolean {
+    return this.animator.isAnimating || this.cursors.isMoving;
+  }
+
+  /** Steps remote cursor springs on each display refresh and repaints post-layout shapes only. */
+  stepCursors(nowMs = this.now()): boolean {
+    if (!this.cursors.step(nowMs)) return false;
+    this.drawOverlayOnly();
+    this.notifyAnimating();
+    return true;
+  }
+
+  /** Steps UI springs, exit ghosts, and remote cursors on a display refresh with zero JSX or layout cost. */
+  stepAnimations(nowMs = this.now()): boolean {
+    const animated = this.animationsEnabled ? this.animator.step(nowMs) : undefined;
+    const cursorsMoved = this.cursors.step(nowMs);
+    if (!animated && !cursorsMoved) {
+      this.notifyAnimating();
+      return false;
+    }
+    if (animated) {
+      const markShapes = this.marks.shapes((path) => this.areaOf(path), this.look);
+      this.baseShapes = markShapes.length > 0 ? [...animated, ...markShapes] : animated;
+    }
+    this.drawOverlayOnly();
+    this.notifyAnimating();
+    return true;
+  }
+
+  /** Deterministic virtual-clock step (for tests and animated GIF clips). Advances time by `dtMs` and repaints. */
+  advance(dtMs: number): boolean {
+    this.virtualNowMs += dtMs;
+    const t = this.options.now ? this.options.now() : this.virtualNowMs;
+    this.stepAnimations(t);
+    return this.animating;
+  }
+
+  /** Repaints only the remote cursor overlay on top of cached post-layout shapes (zero JSX/layout cost!). */
+  private drawOverlayOnly(): void {
+    if (!this.basePage) return;
+    const { from, to } = this.basePage;
+    const cursorShapes = this.cursors.shapes(this.look, from, to);
+    const fullShapes = cursorShapes.length > 0 ? [...this.baseShapes, ...cursorShapes] : this.baseShapes;
+    const page: Page = { ...this.basePage, position: this.scroll, jump: false };
+    this.shown = { shapes: fullShapes, page };
+    this.options.draw(fullShapes, page);
+  }
+
+  private emitPointer(x: number, y: number, pressed: boolean): void {
+    if (!this.options.onPointer || !this.block) return;
+    const dist = Math.hypot(x - this.lastPointerX, y - this.lastPointerY);
+    if (pressed === this.lastPointerPressed && dist < 1.5) return;
+    this.lastPointerX = x;
+    this.lastPointerY = y;
+    this.lastPointerPressed = pressed;
+    const target = this.targetAt({ x, y });
+    const point = captureCursorPoint(x, y, this.scroll, pressed, this.elements, (path) => this.areaOf(path), target);
+    const throttle = this.options.cursorThrottleMs ?? 33;
+    const now = performance.now();
+    if (now - this.lastPointerEmitAt >= throttle || pressed !== this.lastPointerPressed) {
+      this.lastPointerEmitAt = now;
+      clearTimeout(this.pointerFlushTimer);
+      this.pointerFlushTimer = undefined;
+      this.pendingPointer = undefined;
+      this.options.onPointer(point);
+    } else {
+      this.pendingPointer = point;
+      this.pointerFlushTimer ??= setTimeout(() => {
+        this.pointerFlushTimer = undefined;
+        if (this.pendingPointer === undefined) return;
+        this.lastPointerEmitAt = performance.now();
+        const next = this.pendingPointer;
+        this.pendingPointer = undefined;
+        this.options.onPointer?.(next);
+      }, Math.max(1, throttle - (now - this.lastPointerEmitAt)));
+    }
+  }
+
+  private emitPointerLeave(): void {
+    if (!this.options.onPointer) return;
+    clearTimeout(this.pointerFlushTimer);
+    this.pointerFlushTimer = undefined;
+    this.pendingPointer = undefined;
+    this.lastPointerX = NaN;
+    this.lastPointerY = NaN;
+    this.lastPointerPressed = false;
+    this.options.onPointer(null);
   }
 
   /** The app can change or remove what someone was using. */
   private keepAttention(): void {
-    const { focused, pressed, typing } = this.names;
+    const { focused, pressed, hovered, typing } = this.names;
     this.attention.typing = this.find(typing);
     this.attention.pressed = this.find(pressed);
+    this.attention.hovered = this.find(hovered);
     const element = (this.attention.focused = this.find(focused));
     if (!element) this.names.focused = undefined;
     else if (element.type === "Input") {
@@ -239,28 +406,43 @@ export class Surface {
       case "resize":
         this.width = event.width;
         this.height = event.height;
+        this.animator.snapLayout();
         break;
       case "theme":
         this.look = lookOf(this.options.design, event.isDark);
         // The one before it remembers colors.
         this.layout = new Layout(this.options.metrics, this.attention, this.look);
         this.block = undefined;
+        this.animator.snapLayout();
         break;
       case "scroll":
         this.scrollTo(this.scroll + event.by);
+        this.animator.snapLayout();
         break;
       case "scrolled":
         this.scroll = event.to;
+        this.animator.snapLayout();
         break;
       case "down":
         this.down(event);
+        this.emitPointer(event.x, event.y, true);
         break;
       case "move":
         if (this.names.drawnIn) this.drawTo(event);
         else this.dragTo(event.x);
+        this.emitPointer(event.x, event.y, true);
+        break;
+      case "pointer":
+        this.emitPointer(event.x, event.y, false);
+        if (!this.updateHover(event)) return;
+        break;
+      case "pointerLeave":
+        this.emitPointerLeave();
+        if (!this.clearHover()) return;
         break;
       case "up":
         this.up(event);
+        this.emitPointer(event.x, event.y, false);
         break;
       case "key":
         this.key(event);
@@ -333,6 +515,8 @@ export class Surface {
 
   /** Before the process ends. */
   close(): void {
+    clearTimeout(this.pointerFlushTimer);
+    this.pointerFlushTimer = undefined;
     this.marks.close();
   }
 
@@ -359,6 +543,23 @@ export class Surface {
   private press(element: Element | undefined): void {
     this.attention.pressed = element;
     this.names.pressed = element && this.nameOf(element);
+  }
+
+  private updateHover(at: Point): boolean {
+    if (!this.animationsEnabled || !this.block) return false;
+    const target = this.targetAt(at);
+    const next = target?.element.type === "Press" && !target.element.props.disabled ? target.element : undefined;
+    if (next === this.attention.hovered) return false;
+    this.attention.hovered = next;
+    this.names.hovered = next && this.nameOf(next);
+    return true;
+  }
+
+  private clearHover(): boolean {
+    if (!this.attention.hovered) return false;
+    this.attention.hovered = undefined;
+    this.names.hovered = undefined;
+    return true;
   }
 
   private down(event: Extract<InputEvent, { type: "down" }>): void {

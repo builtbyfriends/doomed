@@ -1,18 +1,66 @@
 /// <reference types="bun" />
 // What an app imports from the framework.
+import type { SyncCommand, SyncEvent } from "./messages";
 import type { Design } from "./ui/tokens";
-import type { HttpRequest, Reply } from "./requests";
 import type { AppWindow, InputEvent } from "./window";
 
-export { choice, flag, list, map, number, optional, record, text, was } from "./ui/fields";
-export { app, Canvas, Choice, Circles, circles, Divider, feature, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
+export { choice, flag, list, map, number, optional, record, richText, text, was } from "./ui/fields";
+export { app, Canvas, Choice, Circles, circles, Divider, feature, Icon, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
 export { Badge, Banner, Card, EmptyState, FieldRow, Progress, Section, Toggle } from "./ui/kit";
-export { clamp, ease, lerp, spring, tween } from "./ui/motion";
-export type { Align, App, Data, Drawing, Element, Feature, Ink, Node, Point, WriteStatus } from "./ui/feature";
+export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
+export { oklch, oklchOver } from "./ui/tokens";
+export { collection, defineSync, deterministicUid } from "./sync/schema";
+export {
+  compactRichText,
+  isRichTextDoc,
+  mergeRichText,
+  richTextDelete,
+  richTextDiff,
+  richTextFrom,
+  richTextInsert,
+  richTextSplice,
+} from "./sync/richtext";
+export type { RichTextDoc, RichTextId, RichTextOp } from "./sync/richtext";
+export { OpfsSqliteSyncStorage, requestPersistentStorage } from "./sync/storage-idb";
+export type { WebSqlExecutor } from "./sync/storage-idb";
+export type { Align, App, Drawing, Element, Feature, HeightRole, Ink, Node, Point, WidthRole } from "./ui/feature";
+export type { IconName } from "./ui/icons";
 export type { Field, Infer } from "./ui/fields";
-export type { Easing } from "./ui/motion";
-export type { Color, Design, MotionName } from "./ui/tokens";
+export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
+export type { Color, Design, MotionName, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
 export type { InputEvent, Shape } from "./window";
+export type {
+  AuthCredentials,
+  CursorAnchor,
+  CursorPoint,
+  MutationRejection,
+  OutboxMutation,
+  PatchOp,
+  PeerPresence,
+  PullResponse,
+  PushResponse,
+  SyncCookie,
+  SyncStatus,
+  SyncStatusKind,
+} from "./sync/protocol";
+export type {
+  CollectionSchema,
+  CollectionTx,
+  CollectionView,
+  InverseMutation,
+  MutatorContext,
+  MutatorDef,
+  PresenceActionControls,
+  PresenceDefinition,
+  PresenceView,
+  RowOf,
+  SyncActionControls,
+  SyncDbView,
+  SyncMutateCalls,
+  SyncReadTx,
+  SyncSchema,
+  SyncTx,
+} from "./sync/schema";
 
 /** What an entry module without features works with. */
 export interface AppContext {
@@ -24,11 +72,13 @@ export interface AppContext {
     /** Tells the window whether to notify this process on every display refresh. */
     animate?(active: boolean): void;
     onFrame?(handler: () => void): void;
+    /** Enables or disables passive mouse hover tracking (`pointer` / `pointerLeave`) for live cursors. */
+    trackPointer?(active: boolean): void;
   };
-  requests: {
-    /** The process with the window sends it, so an update doesn't lose the reply. */
-    send(id: number, request: HttpRequest): void;
-    onReply(handler: (id: number, reply: Reply) => void): void;
+  sync: {
+    /** Sends a sync/presence command to the long-lived window-process transport. */
+    send(command: SyncCommand): void;
+    onEvent(handler: (event: SyncEvent) => void): void;
   };
   /** Carried from each version to the next. It can hold anything that `structuredClone` can copy. */
   state: Record<string, unknown>;
@@ -40,6 +90,15 @@ export interface AppVersion {
   start(context: AppContext): (() => void) | void;
 }
 
+export interface SyncConfig {
+  /** Base URL of the sync server endpoints (`/push`, `/pull`, `/live`, `/stream`, `/presence`). Defaults to `${server}/sync`. */
+  url?: string;
+  auth?: {
+    /** Relative or absolute POST path that accepts `{ refreshToken }` and returns `{ token, refreshToken? }`. */
+    refreshPath?: string;
+  };
+}
+
 export interface DoomedConfig {
   /** Identifies the app to the operating system, such as "com.example.notes". Never change it after a release. */
   id: string;
@@ -49,8 +108,10 @@ export interface DoomedConfig {
   version: string;
   /** The module that updates replace. Its default export is an `app`. */
   entry: string;
-  /** Where the app's reads and writes go, such as "https://api.example.com". */
+  /** Base API/sync server URL, such as "https://api.example.com". */
   server?: string;
+  /** Optional sync transport overrides (custom sync path, token refresh endpoint). */
+  sync?: SyncConfig;
   window: {
     width: number;
     height: number;

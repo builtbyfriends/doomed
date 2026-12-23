@@ -1,22 +1,21 @@
-import { Choice, choice, feature, Input, list, number, Press, record, Stack, Surface, Text, text } from "doomed";
+import { Choice, choice, feature, Input, list, Press, Stack, Surface, Text, text } from "doomed";
+import { boardSync, STATUSES } from "./sync";
 
-const STATUSES = ["To do", "Doing", "Done"] as const;
 const FILTERS = ["All", ...STATUSES] as const;
 const NEXT = { "To do": "Start", Doing: "Finish", Done: "Reopen" } as const;
 
-const Task = record({ id: number(), title: text(), status: choice(STATUSES) });
-
 interface RowProps {
-  task: { id: number; title: string; status: (typeof STATUSES)[number] };
+  task: { id: string; title: string; status: (typeof STATUSES)[number] };
+  pending: boolean;
   onNext(): void;
   onTop(): void;
   onRemove(): void;
 }
 
-const Row = ({ task, onNext, onTop, onRemove }: RowProps) => (
+const Row = ({ task, pending, onNext, onTop, onRemove }: RowProps) => (
   <Stack label={task.title} direction="row" spread>
     <Text>{task.title}</Text>
-    <Text color={task.status === "Done" ? "success" : "muted"}>{task.status}</Text>
+    <Text color={task.status === "Done" ? "success" : "muted"}>{pending ? `${task.status}…` : task.status}</Text>
     <Press label={NEXT[task.status]} onPress={onNext} />
     <Press label="To the top" onPress={onTop} />
     <Press label="Remove" onPress={onRemove} />
@@ -24,49 +23,58 @@ const Row = ({ task, onNext, onTop, onRemove }: RowProps) => (
 );
 
 export const Tasks = feature("tasks", {
-  state: { tasks: list(Task), next: number(1), title: text(), filter: choice(FILTERS) },
+  sync: boardSync,
+  state: { title: text(), filter: choice(FILTERS) },
 
   actions: {
     type: { input: { title: text() }, run: (s, { title }) => { s.title = title; } },
     add: {
-      run: (s) => {
+      run: (s, _, { uid, db, mutate }) => {
         const title = s.title.trim();
         if (!title) return;
-        s.tasks.unshift({ id: s.next++, title, status: "To do" });
+        const minOrder = db.tasks.all().reduce((min, t) => Math.min(min, t.order), 0);
+        mutate.addTask({ id: uid(), title, order: minOrder - 1 });
         s.title = "";
       },
     },
     addMany: {
       input: { titles: list(text()) },
-      run: (s, { titles }) => { for (const title of titles) s.tasks.push({ id: s.next++, title, status: "To do" }); },
-    },
-    next: {
-      input: { id: number() },
-      run: (s, { id }) => {
-        const task = s.tasks.find((task) => task.id === id);
-        if (task) task.status = STATUSES[(STATUSES.indexOf(task.status) + 1) % STATUSES.length]!;
+      run: (_s, { titles }, { db, mutate }) => {
+        const maxOrder = db.tasks.all().reduce((max, t) => Math.max(max, t.order), 0);
+        mutate.addManyTasks({ items: titles, baseOrder: maxOrder + 1 });
       },
     },
-    toTop: {
-      input: { id: number() },
-      run: (s, { id }) => { s.tasks = [...s.tasks.filter((task) => task.id === id), ...s.tasks.filter((task) => task.id !== id)]; },
+    next: {
+      input: { id: text() },
+      run: (_s, { id }, { mutate }) => mutate.advanceTask({ id }),
     },
-    remove: { input: { id: number() }, run: (s, { id }) => { s.tasks = s.tasks.filter((task) => task.id !== id); } },
+    toTop: {
+      input: { id: text() },
+      run: (_s, { id }, { db, mutate }) => {
+        const minOrder = db.tasks.all().reduce((min, t) => Math.min(min, t.order), 0);
+        mutate.moveTaskToTop({ id, order: minOrder - 1 });
+      },
+    },
+    remove: {
+      input: { id: text() },
+      run: (_s, { id }, { mutate }) => mutate.removeTask({ id }),
+    },
     filter: { input: { filter: choice(FILTERS) }, run: (s, { filter }) => { s.filter = filter; } },
   },
 
   checks: {
-    "Each task is there once": (s) => new Set(s.tasks.map(({ id }) => id)).size === s.tasks.length,
+    "Each task is there once": (_s, db) => new Set(db.tasks.all().map(({ id }) => id)).size === db.tasks.count(),
   },
 
-  view: (s, a) => {
-    const shown = s.filter === "All" ? s.tasks : s.tasks.filter(({ status }) => status === s.filter);
+  view: (s, a, db) => {
+    const all = [...db.tasks.all()].sort((x, y) => x.order - y.order);
+    const shown = s.filter === "All" ? all : all.filter(({ status }) => status === s.filter);
     return (
       <Stack gap="sm">
         <Stack direction="row" gap="md">
           <Text size="lg" role="heading">Tasks</Text>
           <Choice label="Show" value={s.filter} options={FILTERS} onChange={(filter) => a.filter({ filter: filter as typeof s.filter })} />
-          <Text color="muted">{`${shown.length} of ${s.tasks.length}`}</Text>
+          <Text color="muted">{`${shown.length} of ${all.length}`}</Text>
         </Stack>
         <Stack direction="row">
           <Input label="New task" value={s.title} onChange={(title) => a.type({ title })} onSubmit={() => a.add()} />
@@ -75,7 +83,14 @@ export const Tasks = feature("tasks", {
         <Surface>
           <Stack label="Task list" divided>
             {shown.map((task) => (
-              <Row key={task.id} task={task} onNext={() => a.next({ id: task.id })} onTop={() => a.toTop({ id: task.id })} onRemove={() => a.remove({ id: task.id })} />
+              <Row
+                key={task.id}
+                task={task}
+                pending={db.tasks.hasPending(task.id)}
+                onNext={() => a.next({ id: task.id })}
+                onTop={() => a.toTop({ id: task.id })}
+                onRemove={() => a.remove({ id: task.id })}
+              />
             ))}
           </Stack>
         </Surface>

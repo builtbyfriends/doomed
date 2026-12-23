@@ -1,85 +1,28 @@
 import { Choice, choice, feature, flag, Input, list, number, optional, Press, record, Stack, Surface, Text, text } from "doomed";
-import { cartChanged, copy, Item, Product, Removed, sameItems } from "./cart";
 import { codeAt, Coupons } from "./coupons";
 import { deliveries, deliveryFee } from "./delivery";
-import { Favorites, isFavorite } from "./favorites";
-import { CartLine, Problem, ProductRow } from "./rows";
+import { Favorites } from "./favorites";
 import { money } from "./money";
-import { Orders } from "./orders";
+import { CartLine, ProductRow } from "./rows";
+import { shopSync } from "./sync";
 
 const categories = ["all", "kitchen", "desk", "garden"] as const;
-
-/** The products load again this often, for new prices and stock. */
-const RELOAD_TIME = 30_000;
-
-/** A changed cart is saved this long after the last change. */
-const SAVE_DELAY = 1000;
-
-/** How long Undo is offered after a line is removed. */
+const Item = record({ id: text(), quantity: number() });
+const Removed = record({ id: text(), at: number() });
 const UNDO_TIME = 5000;
 
 export const Shop = feature("shop", {
-  uses: { Coupons, Favorites, Orders },
+  sync: shopSync,
+  uses: { Coupons, Favorites },
 
   state: {
     category: choice(categories),
     query: text(),
-    cart: list(Item),
-    /** The saved cart has arrived. Until then the cart can't change. */
-    loaded: flag(),
-    /** The cart the server has. Null after a failed save, when that isn't certain. */
-    onServer: optional(list(Item)),
     delivery: choice(deliveries),
     removed: optional(Removed),
     someNotAdded: flag(),
-  },
-
-  reads: {
-    // All products: the view filters by category, so the cart's stock stays known.
-    // Use `last`: it stays while they load again, and if that fails.
-    products: {
-      value: list(Product),
-      request: () => ({ get: "/products" }),
-    },
-    // Only the first reply counts: from then on the cart here is the newest.
-    savedCart: {
-      value: record({ items: list(Item) }),
-      request: () => ({ get: "/cart" }),
-      changed: (s, { items }) => {
-        if (s.loaded) return;
-        s.loaded = true;
-        s.cart = copy(items);
-        s.onServer = copy(items);
-      },
-    },
-  },
-
-  writes: {
-    // In one queue, so that a save can't arrive after the order and bring the cart back.
-    saveCart: {
-      queue: "cart",
-      wait: SAVE_DELAY,
-      input: { items: list(Item) },
-      request: ({ items }) => ({ post: "/cart", body: { items } }),
-      done: (s, { input }) => { s.onServer = copy(input.items); },
-      failed: (s) => { s.onServer = null; },
-    },
-    checkout: {
-      queue: "cart",
-      input: { items: list(Item), coupon: optional(text()), delivery: choice(deliveries) },
-      result: record({ order: number() }),
-      request: ({ items, coupon, delivery }) => ({ post: "/checkout", body: coupon ? { items, coupon, delivery } : { items, delivery } }),
-      done: (s, _, { uses, ignore }) => {
-        ignore("saveCart");
-        uses.Orders.refresh("orders");
-        uses.Coupons.actions.clear();
-        s.cart = [];
-        s.onServer = [];
-        s.removed = null;
-        s.someNotAdded = false;
-      },
-      refresh: ["products"],
-    },
+    lastOrderNumber: optional(number()),
+    checkoutError: text(),
   },
 
   actions: {
@@ -87,176 +30,163 @@ export const Shop = feature("shop", {
     search: { input: { query: text() }, run: (s, { query }) => { s.query = query; } },
     add: {
       input: { id: text() },
-      run: (s, { id }, c) => {
-        if (!s.loaded || c.data.checkout.running) return;
-        const p = c.data.products.last?.find((p) => p.id === id);
+      run: (s, { id }, { db, mutate }) => {
+        const p = db.products.get(id);
         if (!p) return;
-        const line = s.cart.find((l) => l.id === id);
-        if ((line?.quantity ?? 0) >= p.stock) return;
-        if (line) line.quantity++;
-        else s.cart.push({ id, quantity: 1 });
+        const current = db.cartItems.get(id)?.quantity ?? 0;
+        if (current >= p.stock) return;
+        mutate.setCartQuantity({ productId: id, quantity: current + 1 });
         if (s.removed?.id === id) s.removed = null;
-        cartChanged(s, c);
+        s.someNotAdded = false;
+        s.checkoutError = "";
       },
     },
     less: {
       input: { id: text() },
-      run: (s, { id }, c) => {
-        const line = s.cart.find((l) => l.id === id);
-        if (c.data.checkout.running || !line) return;
-        if (line.quantity > 1) line.quantity--;
-        else {
-          s.removed = { id, index: s.cart.indexOf(line), at: c.now };
-          s.cart = s.cart.filter((l) => l.id !== id);
-        }
-        cartChanged(s, c);
+      run: (s, { id }, { db, mutate, now }) => {
+        const current = db.cartItems.get(id)?.quantity ?? 0;
+        if (current <= 0) return;
+        if (current === 1) s.removed = { id, at: now };
+        mutate.setCartQuantity({ productId: id, quantity: current - 1 });
+        s.someNotAdded = false;
       },
     },
     undo: {
-      run: (s, _, c) => {
+      run: (s, _, { db, mutate }) => {
         const removed = s.removed;
-        const stock = c.data.products.last?.find((p) => p.id === removed?.id)?.stock ?? 0;
-        if (c.data.checkout.running || !removed || stock < 1) return;
-        s.cart.splice(removed.index, 0, { id: removed.id, quantity: 1 });
+        const stock = removed ? (db.products.get(removed.id)?.stock ?? 0) : 0;
+        if (!removed || db.cartItems.has(removed.id) || stock < 1) {
+          s.removed = null;
+          return;
+        }
+        mutate.setCartQuantity({ productId: removed.id, quantity: 1 });
         s.removed = null;
-        cartChanged(s, c);
       },
     },
-    /** Adds an earlier order's items on top of the cart, as far as the stock goes. */
     orderAgain: {
       input: { items: list(Item) },
-      run: (s, { items }, c) => {
-        const products = c.data.products.last;
-        if (!s.loaded || c.data.checkout.running || !products) return;
+      run: (s, { items }, { db, mutate }) => {
         let notAdded = 0;
         for (const { id, quantity } of items) {
-          const stock = products.find((p) => p.id === id)?.stock ?? 0;
-          const line = s.cart.find((l) => l.id === id);
-          const added = Math.max(0, Math.min(quantity, stock - (line?.quantity ?? 0)));
+          const stock = db.products.get(id)?.stock ?? 0;
+          const current = db.cartItems.get(id)?.quantity ?? 0;
+          const added = Math.max(0, Math.min(quantity, stock - current));
           notAdded += quantity - added;
           if (added === 0) continue;
-          if (line) line.quantity += added;
-          else s.cart.push({ id, quantity: added });
+          mutate.setCartQuantity({ productId: id, quantity: current + added });
           if (s.removed?.id === id) s.removed = null;
-          cartChanged(s, c);
         }
-        // Last, because cartChanged clears it.
         s.someNotAdded = notAdded > 0;
       },
     },
-    saveNow: { run: (s, _, { data, writes }) => { if (s.loaded && !data.checkout.running) writes.saveCart({ items: copy(s.cart) }, { wait: 0 }); } },
-    chooseDelivery: { input: { delivery: text() }, run: (s, { delivery }, { data }) => { if (!data.checkout.running) s.delivery = delivery as typeof s.delivery; } },
+    chooseDelivery: { input: { delivery: text() }, run: (s, { delivery }) => { s.delivery = delivery as typeof s.delivery; } },
     checkOut: {
-      run: (s, _, { data, writes, now, uses }) => {
-        if (data.checkout.running || s.cart.length === 0) return;
-        writes.checkout({ items: copy(s.cart), coupon: codeAt(uses.Coupons.state, now), delivery: s.delivery });
+      run: (s, _, { db, uid, now, uses, mutate }) => {
+        if (db.cartItems.count() === 0) return;
+        for (const item of db.cartItems.all()) {
+          const p = db.products.get(item.productId);
+          if (!p || p.stock < item.quantity) {
+            s.checkoutError = `Only ${p?.stock ?? 0} left of ${p?.name ?? item.productId}`;
+            return;
+          }
+        }
+        const nextNum = 1001 + db.orders.count();
+        mutate.checkout({ orderId: uid(), coupon: codeAt(uses.Coupons.state, now), delivery: s.delivery });
+        uses.Coupons.actions.clear();
+        s.removed = null;
+        s.someNotAdded = false;
+        s.checkoutError = "";
+        s.lastOrderNumber = nextNum;
       },
     },
-    reloadProducts: { run: (_s, _, { refresh }) => refresh("products") },
-    reloadCart: { run: (_s, _, { refresh }) => refresh("savedCart") },
+  },
+
+  onRejected: (s, rejection) => {
+    if (rejection.name === "checkout") {
+      s.checkoutError = rejection.error;
+      s.lastOrderNumber = null;
+    }
   },
 
   timers: {
-    // Not while they're already loading, nor before the first load: that one has Try again.
-    freshProducts: {
-      every: () => RELOAD_TIME,
-      run: (_s, { data, refresh }) => {
-        if (data.products.last && !data.products.refreshing && data.products.status !== "loading") refresh("products");
-      },
-    },
     forgetRemoved: {
       every: (s) => (s.removed ? 100 : null),
-      run: (s, { now }) => {
-        if (s.removed && now - s.removed.at >= UNDO_TIME) s.removed = null;
+      run: (s, { now, db }) => {
+        if (s.removed && (now - s.removed.at >= UNDO_TIME || db.cartItems.has(s.removed.id))) s.removed = null;
       },
     },
   },
 
   checks: {
-    "Undo is only offered for a product that isn't in the cart": (s) => !s.cart.some((l) => l.id === s.removed?.id),
-    // It can have more than the stock, when the stock has dropped since.
-    "The cart never has an empty line": (s) => s.cart.every((l) => l.quantity >= 1),
-    "The cart is empty until the saved cart has loaded": (s) => s.loaded || s.cart.length === 0,
-    "A changed cart is saved, waiting to be saved, or has an alert": (s, { saveCart }) =>
-      !s.loaded || saveCart.running || saveCart.error !== null || (s.onServer !== null && sameItems(s.cart, s.onServer)),
-    "Each product has at most one cart line": (s) => new Set(s.cart.map((l) => l.id)).size === s.cart.length,
-    "A placed order is in the order history": (_s, { checkout: { result } }, { Orders: { data } }) =>
-      result === null || data.orders.status !== "ready" || data.orders.refreshing || data.orders.value.some((o) => o.number === result.order),
+    "The cart never has an empty line": (_s, db) => db.cartItems.all().every((l) => l.quantity >= 1),
+    "Each product has at most one cart line": (_s, db) => new Set(db.cartItems.all().map((l) => l.productId)).size === db.cartItems.count(),
   },
 
-  view: (s, a, { products, savedCart, saveCart, checkout }, { Coupons: { state: coupons }, Favorites: favorites }) => {
-    const lines = s.cart.flatMap((l) => {
-      const p = products.last?.find((p) => p.id === l.id);
+  view: (s, a, db, { Coupons: { state: coupons }, Favorites: favorites }) => {
+    const products = db.products.all();
+    const cart = db.cartItems.all();
+    const lines = cart.flatMap((l) => {
+      const p = db.products.get(l.productId);
       return p ? [{ ...p, quantity: l.quantity }] : [];
     });
-    const removed = products.last?.find((p) => p.id === s.removed?.id);
+    const removed = s.removed && !db.cartItems.has(s.removed.id) ? db.products.get(s.removed.id) : undefined;
     const subtotal = lines.reduce((n, l) => n + l.price * l.quantity, 0);
     const discount = coupons.discount ? Math.round((subtotal * coupons.discount.percent) / 100) : 0;
     const delivery = lines.length ? deliveryFee(s.delivery, subtotal - discount) : 0;
-    const items = s.cart.reduce((n, l) => n + l.quantity, 0);
+    const items = cart.reduce((n, l) => n + l.quantity, 0);
     const query = s.query.toLowerCase();
-    const shown = products.last
-      ? products.last.filter((p) => (s.category === "all" || p.category === s.category) && p.name.toLowerCase().includes(query) && (!favorites.state.only || isFavorite(favorites.state, p)))
-      : [];
+    const shown = products.filter(
+      (p) => (s.category === "all" || p.category === s.category) && p.name.toLowerCase().includes(query) && (!favorites.state.only || p.favorite),
+    );
     return (
       <Stack gap="md">
         <Stack direction="row" spread>
           <Text size="lg" role="heading">Shop</Text>
-          <Text role="status" color="muted">{`Cart: ${items} ${items === 1 ? "item" : "items"}`}</Text>
+          <Text role="status" color="muted">{`Cart: ${items} ${items === 1 ? "item" : "items"}${db.sync.status === "offline" ? " · Offline" : ""}`}</Text>
         </Stack>
         <Stack direction="row">
           <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
           <Choice label="Category" value={s.category} options={categories} onChange={(category) => a.filter({ category })} />
           <Favorites />
         </Stack>
-        {!products.last && products.status === "loading" && <Text color="muted">Loading</Text>}
-        {!products.last && products.status === "failed" && (
-          <Problem text={products.error} correction="Try again" onPress={() => a.reloadProducts()} />
-        )}
-        {products.last && (
+        {!db.sync.bootstrapped && products.length === 0 && <Text color="muted">Loading</Text>}
+        {products.length > 0 && (
           <Surface>
             <Stack label="Products" divided>
               {shown.length === 0 && <Text color="muted">No products</Text>}
-              {shown.map((p) => {
-                const favorite = isFavorite(favorites.state, p);
-                return (
-                  <ProductRow
-                    key={p.id}
-                    product={p}
-                    favorite={favorite}
-                    canAdd={s.loaded && !checkout.running && (s.cart.find((l) => l.id === p.id)?.quantity ?? 0) < p.stock}
-                    onAdd={() => a.add({ id: p.id })}
-                    onFavorite={() => favorites.actions.set({ id: p.id, favorite: !favorite })}
-                  />
-                );
-              })}
+              {shown.map((p) => (
+                <ProductRow
+                  key={p.id}
+                  product={p}
+                  favorite={p.favorite}
+                  canAdd={(db.cartItems.get(p.id)?.quantity ?? 0) < p.stock}
+                  onAdd={() => a.add({ id: p.id })}
+                  onFavorite={() => favorites.actions.set({ id: p.id, favorite: !p.favorite })}
+                />
+              ))}
             </Stack>
           </Surface>
         )}
         <Surface label="Cart">
-          {savedCart.status === "failed" && !s.loaded && (
-            <Problem text={savedCart.error} correction="Load cart again" onPress={() => a.reloadCart()} />
-          )}
-          {saveCart.error !== null && <Problem text="Couldn't save the cart" correction="Save again" disabled={checkout.running} onPress={() => a.saveNow()} />}
           {lines.map((l) => (
-            <CartLine key={l.id} line={l} locked={checkout.running} onLess={() => a.less({ id: l.id })} onMore={() => a.add({ id: l.id })} />
+            <CartLine key={l.id} line={l} locked={false} onLess={() => a.less({ id: l.id })} onMore={() => a.add({ id: l.id })} />
           ))}
           {s.someNotAdded && <Text role="alert" color="danger">Some items weren't added</Text>}
           {removed && (
             <Stack direction="row">
               <Text role="status">{`${removed.name} removed`}</Text>
-              <Press label="Undo" disabled={checkout.running || removed.stock < 1} onPress={() => a.undo()} />
+              <Press label="Undo" disabled={removed.stock < 1} onPress={() => a.undo()} />
             </Stack>
           )}
           <Coupons />
           {coupons.discount && <Text>{`Discount: -${money(discount)}`}</Text>}
-          <Choice label="Delivery" value={s.delivery} options={[...deliveries]} disabled={checkout.running} onChange={(delivery) => a.chooseDelivery({ delivery })} />
+          <Choice label="Delivery" value={s.delivery} options={[...deliveries]} onChange={(delivery) => a.chooseDelivery({ delivery })} />
           <Text>{`Delivery: ${money(delivery)}`}</Text>
           <Text>{`Total: ${money(subtotal - discount + delivery)}`}</Text>
-          <Press label="Check out" color="accent" disabled={checkout.running || lines.length === 0} onPress={() => a.checkOut()} />
+          <Press label="Check out" color="accent" disabled={lines.length === 0} onPress={() => a.checkOut()} />
         </Surface>
-        {checkout.result && <Text role="status" color="success">{`Order ${checkout.result.order} placed`}</Text>}
-        {checkout.error !== null && <Text role="alert" color="danger">{checkout.error}</Text>}
+        {s.lastOrderNumber !== null && <Text role="status" color="success">{`Order ${s.lastOrderNumber} placed`}</Text>}
+        {s.checkoutError && <Text role="alert" color="danger">{s.checkoutError}</Text>}
       </Stack>
     );
   },

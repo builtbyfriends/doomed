@@ -442,7 +442,7 @@ test("packed rectangles in a Canvas only redraw the canvas area, and frame timer
     },
   });
   const animApp = app({ title: "Anim", features: [Anim], view: () => <Anim /> });
-  const sim = new Simulation(animApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+  const sim = new Simulation(animApp, undefined, { seed: () => 1 });
   expect(toText(sim.screen())).toContain("Squares: a drawing of 200 by 100, with 4 shapes");
 
   let drawn: Shape[] = [];
@@ -477,7 +477,7 @@ test("packed circles and lines batches work with Canvas reuse, screen text, and 
     },
   });
   const chartApp = app({ title: "Chart", features: [Chart], view: () => <Chart /> });
-  const sim = new Simulation(chartApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+  const sim = new Simulation(chartApp, undefined, { seed: () => 1 });
   expect(toText(sim.screen())).toContain("Plot: a drawing of 160 by 80, with 5 shapes");
 
   if (process.platform === "darwin") {
@@ -485,7 +485,7 @@ test("packed circles and lines batches work with Canvas reuse, screen text, and 
     const writer = ShmWriter.open(host.info)!;
     setShmWriter(writer);
     try {
-      const shmSim = new Simulation(chartApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+      const shmSim = new Simulation(chartApp, undefined, { seed: () => 1 });
       let drawn: Shape[] = [];
       const surface = new Surface({
         metrics: estimatedMetrics,

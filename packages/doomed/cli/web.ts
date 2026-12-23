@@ -68,6 +68,7 @@ mountWebApp(appModule, {
   root: root as any,
   design: ${JSON.stringify(config.design)},
   server: ${JSON.stringify(config.server)},
+  sync: ${JSON.stringify(config.sync)},
   storageKey: ${JSON.stringify(config.id)},
 });
 `,

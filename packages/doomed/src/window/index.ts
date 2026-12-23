@@ -24,6 +24,10 @@ export interface Box extends Area {
   /** The color of a line along the inside of the edge. */
   border?: number;
   borderWidth?: number;
+  /** Opacity in `[0, 1]` (defaults to `1`, composited with premultiplied alpha). */
+  alpha?: number;
+  /** Only the part in this area shows. */
+  clip?: Area;
 }
 
 /** One line of text. `x` and `y` are its top left. */
@@ -34,6 +38,8 @@ export interface TextLine {
   size: number;
   bold: boolean;
   color: number;
+  /** Opacity in `[0, 1]` (defaults to `1`). */
+  alpha?: number;
   /** The room that it takes. With this, a change to it only draws that part of the window again. */
   width?: number;
   height?: number;
@@ -49,6 +55,8 @@ export interface Line extends Area {
   stroke: number;
   color: number;
   fill?: number;
+  /** Opacity in `[0, 1]` (defaults to `1`). */
+  alpha?: number;
   /** Only the part in this area shows. */
   clip?: Area;
 }
@@ -112,6 +120,10 @@ export type InputEvent =
   | { type: "down"; x: number; y: number; clicks: number; shift: boolean }
   /** Only while the mouse button is down. */
   | { type: "move"; x: number; y: number }
+  /** Passive pointer hover movement (emitted when `trackPointer(true)` is active for live cursors). */
+  | { type: "pointer"; x: number; y: number }
+  /** Emitted when the pointer leaves the window content area while `trackPointer(true)` is active. */
+  | { type: "pointerLeave" }
   | { type: "up"; x: number; y: number }
   /** `by` is how far the content moves up. */
   | { type: "scroll"; by: number }
@@ -137,6 +149,8 @@ export interface AppWindow {
   draw(shapes: Shape[], page?: Page): void;
   /** Turns display-refresh frame notifications on or off. */
   animate(active: boolean): void;
+  /** Enables or disables passive hover pointer tracking (`pointer` / `pointerLeave`) for live multiplayer cursors. */
+  trackPointer?(active: boolean): void;
   setTitle(title: string): void;
   size(): Size;
   /** Puts text on the clipboard. */

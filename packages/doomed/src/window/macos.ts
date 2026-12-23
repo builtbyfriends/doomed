@@ -51,7 +51,7 @@ const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
-const EVENT = { mouseDown: 1, mouseUp: 2, mouseDragged: 6, keyDown: 10, scrollWheel: 22 };
+const EVENT = { mouseDown: 1, mouseUp: 2, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22 };
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
 const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
@@ -141,6 +141,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let lastUse = performance.now();
   let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
   let animating = false;
+  let trackingPointer = false;
+  let pointerInside = false;
   let refreshId = 0;
   let drawnRefresh = -1;
   let retrying = false;
@@ -402,6 +404,27 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (by !== 0) scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
       return false;
     }
+    if (type === EVENT.mouseExited) {
+      if (trackingPointer && pointerInside) {
+        pointerInside = false;
+        viewport.tell({ type: "pointerLeave" });
+      }
+      return false;
+    }
+    if (type === EVENT.mouseMoved) {
+      if (!trackingPointer) return false;
+      const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+      const { width: w, height: h } = size();
+      const y = h - fromBottom;
+      if (x >= 0 && x <= w && y >= 0 && y <= h) {
+        pointerInside = true;
+        viewport.tell({ type: "pointer", x, y });
+      } else if (pointerInside) {
+        pointerInside = false;
+        viewport.tell({ type: "pointerLeave" });
+      }
+      return false;
+    }
     if (type !== EVENT.mouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
     const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
     const y = size().height - fromBottom;
@@ -456,6 +479,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         if (link) withAutoreleasePool(() => setBool(link!, selector("setPaused:"), false));
         wake();
       }
+    },
+
+    trackPointer(active) {
+      if (active === trackingPointer) return;
+      trackingPointer = active;
+      if (!active) pointerInside = false;
+      withAutoreleasePool(() => setBool(window, selector("setAcceptsMouseMovedEvents:"), active));
     },
 
     size,

@@ -1,60 +1,48 @@
 import { feature, flag, Input, number, optional, Press, record, Stack, Text, text } from "doomed";
+import { shopSync } from "./sync";
 
-/** A code that works. `endsAt` and `left` are null for a code that doesn't end. */
 const Discount = record({
   code: text(),
   percent: number(),
-  /** When the code ends, in the time of `now`. */
   endsAt: optional(number()),
-  /** Whole seconds until then, for the screen. The countdown timer keeps it. */
   left: optional(number()),
 });
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-/** The coupon: checking a code with the server, and ending codes that have a time limit. Shop takes the discount off. */
+/** Applies synced coupon codes with optional countdown expiry. */
 export const Coupons = feature("coupons", {
+  sync: shopSync,
   state: {
-    /** What the Coupon input says. */
     typed: text(),
     discount: optional(Discount),
     error: text(),
-    /** The discount's time ran out, and no code was applied since. */
     ended: flag(),
-  },
-
-  writes: {
-    check: {
-      input: { code: text() },
-      /** `seconds` is only there for a code that ends. */
-      result: record({ code: text(), percent: number(), seconds: optional(number()) }),
-      latest: true,
-      request: ({ code }) => ({ post: "/coupon", body: { code } }),
-      done: (s, { result: { code, percent, seconds } }, { now }) => {
-        s.discount = { code, percent, endsAt: seconds === null ? null : now + seconds * 1000, left: seconds };
-        s.error = "";
-        s.ended = false;
-      },
-      failed: (s, { error }) => {
-        s.discount = null;
-        s.error = error;
-      },
-    },
   },
 
   actions: {
     type: { input: { code: text() }, run: (s, { code }) => { s.typed = code; } },
     apply: {
-      run: (s, _, { writes }) => {
-        s.error = "";
+      run: (s, _, { db, now }) => {
+        const code = s.typed.trim().toUpperCase();
+        const coupon = db.coupons.get(code);
         s.ended = false;
-        writes.check({ code: s.typed.trim() });
+        if (!coupon) {
+          s.discount = null;
+          s.error = "That code isn't valid";
+          return;
+        }
+        s.error = "";
+        s.discount = {
+          code,
+          percent: coupon.percent,
+          endsAt: coupon.seconds === null ? null : now + coupon.seconds * 1000,
+          left: coupon.seconds,
+        };
       },
     },
-    /** After an order. */
     clear: {
-      run: (s, _, { ignore }) => {
-        ignore("check");
+      run: (s) => {
         s.typed = "";
         s.discount = null;
         s.error = "";
@@ -64,7 +52,6 @@ export const Coupons = feature("coupons", {
   },
 
   timers: {
-    // Compares times rather than counting ticks, which can be late.
     countdown: {
       every: (s) => (s.discount && s.discount.endsAt !== null ? 100 : null),
       run: (s, { now }) => {
@@ -98,6 +85,5 @@ export const Coupons = feature("coupons", {
   ),
 });
 
-/** The code an order placed now gets: none if its time is over, even if the countdown hasn't noticed yet. */
 export const codeAt = (s: { discount: { code: string; endsAt: number | null } | null }, now: number) =>
   s.discount && (s.discount.endsAt === null || now < s.discount.endsAt) ? s.discount.code : null;

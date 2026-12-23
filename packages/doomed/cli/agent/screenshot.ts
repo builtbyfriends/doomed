@@ -14,7 +14,7 @@ export function formatOf(file: string): ImageFormat {
 /** Renders the full screen of `engine` headlessly into PNG or JPEG bytes. */
 export async function renderScreenshotBytes(
   engine: Engine,
-  { window: { width }, design }: DoomedConfig,
+  { window: { width, height: windowHeight }, design }: DoomedConfig,
   isDark: boolean,
   format: ImageFormat = "png",
 ): Promise<Uint8Array> {
@@ -25,6 +25,7 @@ export async function renderScreenshotBytes(
     metrics: await loadTextMetrics(),
     width,
     height: Infinity,
+    minHeight: windowHeight,
     design,
     isDark,
     render: () => engine.render(() => {}),
@@ -64,6 +65,7 @@ export async function saveClip(
       metrics,
       width,
       height: Infinity,
+      minHeight: windowHeight,
       design,
       isDark,
       render: () => engine.render(() => {}),

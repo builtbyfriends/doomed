@@ -1,7 +1,18 @@
-// What an app is made of: features, and the elements that their views return.
+// What an app is made of: features, synced collections/mutators, and the elements that views return.
+import type { MutationRejection } from "../sync/protocol";
+import type {
+  PresenceActionControls,
+  SyncActionControls,
+  SyncDbView,
+  SyncMutateCalls,
+  SyncPresenceStateOf,
+  SyncSchema,
+} from "../sync/schema";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { Field, Infer, Shape } from "./fields";
-import type { Signal } from "./tokens";
+import type { IconName } from "./icons";
+import type { MotionPreset } from "./motion";
+import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -13,123 +24,84 @@ export interface Element {
 }
 export type Node = Element | string | number | null | undefined | boolean | Node[];
 
-/** A request, as data. Doomed sends it. */
-export type GetRequest = { get: string; query?: Record<string, string | number | boolean> };
-export type WriteRequest = { post: string; body?: unknown };
+export type MaybeSyncDb<S> = S extends SyncSchema<any, any, any> ? SyncDbView<S> : {};
+export type MaybeSyncMutate<S> = S extends SyncSchema<any, any, any> ? SyncMutateCalls<S> : {};
+export type MaybePresenceState<S> = S extends SyncSchema<any, any, any> ? SyncPresenceStateOf<S> : Record<string, never>;
 
-/** Fetched data. Check `ready` before you use `value`. `last` is the most recent value, also while another one loads. */
-export type Data<T> =
-  | { status: "idle" | "loading"; ready: false; value: undefined; error: undefined; refreshing: false; last: T | undefined }
-  | { status: "failed"; ready: false; value: undefined; error: string; refreshing: false; last: T | undefined }
-  | { status: "ready"; ready: true; value: T; error: undefined; refreshing: boolean; last: T };
-
-/** A write. `error` and `result` are of its last reply, until it's tried again. */
-export interface WriteStatus<Result = unknown> {
-  /** From the call until the reply, also while it isn't sent yet. */
-  running: boolean;
-  /** On its way to the server. */
-  sent: boolean;
-  error: string | null;
-  result: Result | null;
-}
-
-type AllData<Reads, WriteResults> = { [Name in keyof Reads]: Data<Reads[Name]> } & { [Name in keyof WriteResults]: WriteStatus<WriteResults[Name]> };
 type Call<Input> = {} extends Input ? (input?: {}) => void : (input: Input) => void;
-type StartWrite<Input> = {} extends Input ? (input?: {}, options?: { wait: number }) => void : (input: Input, options?: { wait: number }) => void;
-type StartWrites<Inputs> = { [Name in keyof Inputs]: StartWrite<Infer<Inputs[Name]>> };
 type Calls<Inputs> = { [Name in keyof Inputs]: Call<Infer<Inputs[Name]>> };
 
-/** Other features, as a view, a check or a request sees them. */
+/** Other features, as a view, a check, or an action sees them. */
 type Uses<Used> = {
-  [As in keyof Used]: Used[As] extends Feature<infer State, infer Reads, infer Inputs, infer WriteResults>
-    ? { state: Infer<State>; data: AllData<Reads, WriteResults>; actions: Calls<Inputs> }
+  [As in keyof Used]: Used[As] extends Feature<infer State, any, infer Inputs>
+    ? { state: Infer<State>; actions: Calls<Inputs> }
     : never;
 };
-/** In an action they can also be told to fetch again. */
-type UsesInAction<Used> = {
-  [As in keyof Used]: Used[As] extends Feature<any, infer Reads, any, any> ? Uses<Used>[As] & { refresh(read: keyof Reads & string): void } : never;
-};
 
-export interface Context<Reads, WriteInputs, WriteResults, Used> {
+export interface Context<S, Used> {
   /** The time of this action, in milliseconds. */
   now: number;
-  /** A number from 0 to 1. */
+  /** A deterministic number from 0 to 1. */
   random(): number;
-  /** Each starts a write. `{ wait: 0 }` as the second input sends it without its wait. */
-  writes: StartWrites<WriteInputs>;
-  data: AllData<Reads, WriteResults>;
-  uses: UsesInAction<Used>;
-  /** Fetches a read again. The old value stays until the new one arrives. */
-  refresh(read: keyof Reads & string): void;
-  /** Stops this write: what isn't sent yet never is, and neither `done` nor `failed` runs for the rest. Clears its status. */
-  ignore(write: keyof WriteInputs & string): void;
+  /** A deterministic, sortable unique ID (identical across client replay and server execution). */
+  uid(): string;
+  /** Read-only view of synced collections, sync status, and real-time peer presence. */
+  db: MaybeSyncDb<S>;
+  /** Synchronously applies optimistic mutators and enqueues them in the durable local outbox. */
+  mutate: MaybeSyncMutate<S>;
+  /** Controls for sync lifecycle: pull, retry, dismiss rejections, auth, and sign-out. */
+  sync: SyncActionControls;
+  /** Controls for ephemeral real-time presence (selections, typing, custom cursor metadata). */
+  presence: PresenceActionControls<MaybePresenceState<S>>;
+  /** Access to other features declared in `uses`. */
+  uses: Uses<Used>;
 }
 
 /** TypeScript only finds the actions through their inputs if one of them has an input. `Names` always has them all. */
 type AllInputs<Inputs, Names extends PropertyKey> = { [Name in Names]: Name extends keyof Inputs ? Inputs[Name] : unknown };
 
-export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, WriteResults, Inputs, Used, Names extends PropertyKey> {
-  /** Other features whose state and data this one reads, and whose actions it calls. */
+export interface FeatureDefinition<
+  State extends Shape,
+  S extends SyncSchema<any, any, any> | undefined,
+  Inputs,
+  Used,
+  Names extends PropertyKey,
+> {
+  /** Shared sync schema (collections, mutators, presence) used by this feature. */
+  sync?: S;
+  /** Other features whose state this one reads and whose actions it calls. */
   uses?: Used;
   /** The names that this feature had in earlier versions, so that it keeps their state. */
   was?: string | string[];
   state: State;
-  /** Data to fetch. Doomed sends the request when it changes, and keeps each reply under its request. Null sends nothing. */
-  reads?: {
-    [Name in keyof Reads]: {
-      value: Field<Reads[Name]>;
-      request: (state: Infer<State>, uses: Uses<Used>) => GetRequest | null;
-      /** Runs when the app gets a different value: a new reply, or the kept reply of an earlier request. */
-      changed?: (state: Infer<State>, value: Reads[Name], context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
-    };
-  };
-  /** Changes outside the app. Actions start them with `writes.name(input)`. */
-  writes?: {
-    [Name in keyof WriteInputs]: {
-      input?: WriteInputs[Name];
-      request: (input: Infer<WriteInputs[Name]>) => WriteRequest;
-    };
-  } & {
-    [Name in keyof WriteResults]: {
-      result?: Field<WriteResults[Name]>;
-      /** Only the reply to the newest request counts. For the others, neither `done` nor `failed` runs. */
-      latest?: boolean;
-      /** Writes of this feature with the same queue are sent one at a time, in the order of the calls. A failed one doesn't stop the others. */
-      queue?: string;
-      /** Milliseconds from the call until it's sent. Until then, another call replaces it. */
-      wait?: number;
-      done?: (state: Infer<State>, reply: { input: any; result: WriteResults[Name] }, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
-      failed?: (state: Infer<State>, reply: { input: any; error: string }, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
-      /** Reads of this feature to fetch again after the write succeeds. */
-      refresh?: (keyof Reads & string)[];
-    };
-  };
   actions: {
     [Name in keyof Inputs]: {
       input?: Inputs[Name];
-      run: (state: Infer<State>, input: Infer<Inputs[Name]>, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
+      run: (state: Infer<State>, input: Infer<Inputs[Name]>, context: Context<S, Used>) => void;
     };
   } & { [Name in Names]: unknown };
   timers?: Record<
     string,
     {
       /** Milliseconds, `"frame"` for every refresh of the display, or null to stop the timer. */
-      every: (state: Infer<State>) => number | "frame" | null;
-      run: (state: Infer<State>, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
+      every: (state: Infer<State>, db: MaybeSyncDb<S>) => number | "frame" | null;
+      run: (state: Infer<State>, context: Context<S, Used>) => void;
     }
   >;
-  /** What must be true after every step. */
-  checks?: Record<string, (state: Infer<State>, data: AllData<Reads, WriteResults>, uses: Uses<Used>) => boolean>;
-  view: (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, data: AllData<Reads, WriteResults>, uses: Uses<Used>) => Node;
+  /** Optional hook called deterministically when the server permanently rejects a mutation. */
+  onRejected?: (state: Infer<State>, rejection: MutationRejection, context: Context<S, Used>) => void;
+  /** Invariants that must remain true after every step (including optimistic & offline states). */
+  checks?: Record<string, (state: Infer<State>, db: MaybeSyncDb<S>, uses: Uses<Used>) => boolean>;
+  view: (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, db: MaybeSyncDb<S>, uses: Uses<Used>) => Node;
 }
 
-/** It is also an element: `<Contacts />`. */
-export interface Feature<State = any, Reads = any, Inputs = any, WriteResults = any> {
+/** It is also an element: `<Inbox />`. */
+export interface Feature<State = any, S = any, Inputs = any> {
   (props: {}): Element;
   feature: string;
-  definition: FeatureDefinition<any, any, any, any, any, any, any>;
+  definition: FeatureDefinition<any, any, any, any, any>;
   /** Only for the types of features that use this one. */
-  types?: [State, Reads, Inputs, WriteResults];
+  types?: [State, S, Inputs];
 }
 
 function drawnByDoomed(): never {
@@ -138,23 +110,36 @@ function drawnByDoomed(): never {
 
 declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
 
-export function feature<State extends Shape, Reads = {}, WriteInputs = {}, WriteResults = {}, Inputs = {}, Used = {}, Names extends PropertyKey = never>(
+export function feature<
+  State extends Shape,
+  S extends SyncSchema<any, any, any> | undefined = undefined,
+  Inputs = {},
+  Used = {},
+  Names extends PropertyKey = never,
+>(
   name: string,
-  definition: FeatureDefinition<State, Reads, WriteInputs, WriteResults, Inputs, Used, Names>,
-): Feature<State, Reads, AllInputs<Inputs, Names>, WriteResults> {
+  definition: FeatureDefinition<State, S, Inputs, Used, Names>,
+): Feature<State, S, AllInputs<Inputs, Names>> {
   const stripped = typeof __DOOMED_STRIP_CHECKS__ !== "undefined" && __DOOMED_STRIP_CHECKS__ && definition.checks ? { ...definition, checks: undefined } : definition;
-  return Object.assign(() => drawnByDoomed(), { feature: name, definition: stripped as FeatureDefinition<any, any, any, any, any, any, any> });
+  return Object.assign(() => drawnByDoomed(), { feature: name, definition: stripped as FeatureDefinition<any, any, any, any, any> });
 }
 
-export interface App {
+export interface App<S extends SyncSchema<any, any, any> | undefined = SyncSchema<any, any, any> | undefined> {
   title: string;
+  /** Shared sync schema for normalized collections, optimistic mutators, and live presence. */
+  sync?: S;
+  /**
+   * Optional declarative sync scope derived from feature states (e.g. active workspace or filter window).
+   * Returning `null` pauses sync (for example, while signed out).
+   */
+  scope?: (features: Record<string, { state: any }>) => Record<string, unknown> | null;
   features: Feature[];
   /** Saved state of earlier versions that nobody needs, such as "shop.query". `doomed publish` stops for anything else that is lost. */
   dropped?: string[];
   view: () => Node;
 }
 
-export const app = (definition: App): App => definition;
+export const app = <S extends SyncSchema<any, any, any> | undefined = undefined>(definition: App<S>): App<S> => definition;
 
 // The foundations. There are no other elements or styles.
 
@@ -166,9 +151,21 @@ interface WithChildren {
 
 export type Ink = "text" | "muted" | Signal;
 /** The fixed color tokens a `Canvas` can use, in the order their indices stand for. */
-export const INKS: readonly Ink[] = ["text", "muted", "accent", "danger", "success"];
+export const INKS: readonly Ink[] = ["text", "muted", "accent", "info", "warning", "danger", "success"];
 const inkIndex = (color: Ink): number =>
-  color === "text" ? 0 : color === "muted" ? 1 : color === "accent" ? 2 : color === "danger" ? 3 : 4;
+  color === "text"
+    ? 0
+    : color === "muted"
+      ? 1
+      : color === "accent"
+        ? 2
+        : color === "info"
+          ? 3
+          : color === "warning"
+            ? 4
+            : color === "danger"
+              ? 5
+              : 6;
 /** Packed binary layouts (4-byte word counts). */
 export const RECT_STRIDE = 5;
 export const RECT_BYTES = RECT_STRIDE * 4;
@@ -337,7 +334,7 @@ export interface Point {
 export type Drawing =
   /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
   | { points: readonly number[]; stroke?: number; color?: Ink; fill?: Ink | null }
-  | (Point & { text: string; size?: "sm" | "md" | "lg" | "xl"; color?: Ink })
+  | (Point & { text: string; size?: TextSize; color?: Ink })
   | Rects
   | Circles
   | Lines;
@@ -346,18 +343,39 @@ const foundation = <Props>(name: string): ((props: Props) => Element) => Object.
 
 export const Text = foundation<
   WithChildren & {
-    size?: "sm" | "md" | "lg" | "xl";
-    color?: "text" | "muted" | "danger" | "success";
+    size?: TextSize;
+    color?: "text" | "muted" | Signal;
     role?: "heading" | "status" | "alert";
   }
 >("Text");
 export type Align = "start" | "center" | "end";
+export type WidthRole = "sidebar" | "fill";
+export type HeightRole = "fill";
+
+export const Icon = foundation<{
+  key?: string | number;
+  name: IconName;
+  size?: 12 | 16 | 20;
+  color?: Ink;
+  /** Optional accessible label when the icon stands alone. */
+  label?: string;
+}>("Icon");
 
 export const Stack = foundation<
   WithChildren & {
-    gap?: Space;
+    gap?: "none" | Space;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
+    /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
+    width?: WidthRole;
+    /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
+    height?: HeightRole;
+    /** Left indentation token for nested tree items (`sm` = 16px, `md` = 28px). */
+    indent?: "sm" | "md";
+    /** Draws a subtle 1px vertical tree connector along the left of an indented column. */
+    guide?: boolean;
+    /** Token-locked spring animation preset for layout moves, enter, and exit transitions. */
+    motion?: MotionPreset;
     /** Content pinned to the start of the stack (left in a row, top in a column). */
     start?: Node;
     /** Content pinned to the end of the stack (right in a row, bottom in a column). */
@@ -372,13 +390,32 @@ export const Stack = foundation<
         }
       | {
           direction: "row";
+          /** A thin vertical hairline between panes in a split row. */
+          divided?: boolean;
           /** The first child is at the start of the row, and the others are at its end. */
           spread?: boolean;
         }
     )
 >("Stack");
 export const Divider = foundation<{ key?: string | number }>("Divider");
-export const Surface = foundation<WithChildren & { color?: "surface" | "accent" | "danger" | "success"; label?: string }>("Surface");
+export const Surface = foundation<
+  WithChildren & {
+    color?: SurfaceTone | Signal | "control" | "contrast";
+    /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
+    width?: WidthRole;
+    /** Stretches the surface to fill available vertical height. */
+    height?: HeightRole;
+    /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
+    padding?: "none" | "xs" | "sm" | "md";
+    /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
+    radius?: "none" | RadiusName;
+    /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
+    border?: "default" | "strong" | "none";
+    /** Token-locked spring animation preset for layout moves, size morphs, enter, and exit transitions. */
+    motion?: MotionPreset;
+    label?: string;
+  }
+>("Surface");
 export const Press = foundation<
   WithChildren & {
     /** Names it for agents and screen readers. It's also what it says, unless it has children. */
@@ -386,6 +423,14 @@ export const Press = foundation<
     onPress: () => void;
     disabled?: boolean;
     selected?: boolean;
+    /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border. */
+    variant?: "default" | "ghost" | "solid" | "outline";
+    /** Corner radius token (`full` for capsule buttons and circular icon buttons). */
+    radius?: RadiusName;
+    /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
+    compact?: boolean;
+    /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */
+    motion?: MotionPreset;
     /** `accent` is for the main action of a screen. */
     color?: Signal;
   }
@@ -394,6 +439,9 @@ export const Input = foundation<{
   key?: string | number;
   label: string;
   value: string;
+  width?: WidthRole;
+  /** `plain` removes the inner box/border so the field sits seamlessly inside a pill composer. */
+  variant?: "default" | "plain";
   onChange: (value: string) => void;
   onSubmit?: () => void;
   disabled?: boolean;

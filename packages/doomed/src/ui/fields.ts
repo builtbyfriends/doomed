@@ -1,7 +1,8 @@
 // Field types. A field gives a value's type, its first value, and what an agent can see and try.
+import { isRichTextDoc, mergeRichText, richTextFrom, type RichTextDoc } from "../sync/richtext";
 
 export interface Field<T> {
-  kind: "text" | "number" | "flag" | "choice" | "optional" | "list" | "map" | "record";
+  kind: "text" | "number" | "flag" | "choice" | "optional" | "list" | "map" | "record" | "richtext";
   first: T;
   /** The fields of a record, or the field of each value in a list, map or optional. */
   of?: any;
@@ -9,6 +10,8 @@ export interface Field<T> {
   /** The names that it had in earlier versions. See `was`. */
   was?: readonly string[];
   convert?: (old: any) => T;
+  /** Optional field-level CRDT merge function (populated by `richText()`, tree-shaken when unused). */
+  merge?: (existing: T, incoming: T) => T;
 }
 
 export type Shape = Record<string, Field<any>>;
@@ -28,6 +31,8 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({ kind: "list", of, first:
 /** Values by text keys. */
 export const map = <T>(of: Field<T>): Field<Record<string, T>> => ({ kind: "map", of, first: {} });
 export const record = <S extends Shape>(of: S): Field<Infer<S>> => ({ kind: "record", of, first: firstValues(of) as Infer<S> });
+/** Collaborative rich-text field backed by Eg-walker + FugueMax (merges concurrent edits without interleaving). */
+export const richText = (first = ""): Field<RichTextDoc> => ({ kind: "richtext", first: richTextFrom(first), merge: mergeRichText });
 
 /**
  * A field that had another name or type in an earlier version, so that saved state is kept. `convert` gets the old value
@@ -84,6 +89,8 @@ export function problem(field: Field<any>, value: any, path: string): string | u
       return firstOf(Object.keys(value), (key) => problem(field.of, value[key], `${path}.${key}`));
     case "record":
       return shapeProblem(field.of, value, path);
+    case "richtext":
+      return unless(isRichTextDoc(value));
   }
 }
 
@@ -112,6 +119,7 @@ export function normalize(field: Field<any>, value: any): any {
 
 /** Moves a value from another version of the app to this one. What doesn't fit gets its first value. */
 function carry(field: Field<any>, value: any, path: string): any {
+  if (field.kind === "richtext" && typeof value === "string") return richTextFrom(value);
   if (field.kind === "record" && isObject(value)) return carryShape(field.of, value, path);
   if (field.kind === "map" && isObject(value)) return mapValues(value, (item, key) => carry(field.of, item, `${path}.${key}`));
   if (field.kind === "list" && Array.isArray(value)) return value.map((item, index) => carry(field.of, item, `${path}[${index}]`));
@@ -140,3 +148,87 @@ export const carryShape = (shape: Shape, saved: any, path = ""): Record<string, 
     if (field.convert && problem(field, saved[name], "")) return convert(field, saved[name], at);
     return carry(field, saved[name], at);
   });
+
+function deepEqualFallback(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqualFallback(a[i], b[i])) return false;
+    return true;
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (!deepEqualFallback((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  }
+  return true;
+}
+
+/** Returns true if a shape contains any `richText()` field (including nested inside records/maps/optionals). */
+export function shapeHasRichText(shape: Shape): boolean {
+  const checkField = (field: Field<any>): boolean => {
+    if (field.kind === "richtext") return true;
+    if (field.kind === "optional" || field.kind === "map" || field.kind === "list") return checkField(field.of);
+    if (field.kind === "record") return shapeHasRichText(field.of);
+    return false;
+  };
+  for (const field of Object.values(shape)) if (checkField(field)) return true;
+  return false;
+}
+
+function mergeRichTextField(field: Field<any>, existing: any, incoming: any): any {
+  if (existing === undefined || existing === null) return incoming;
+  if (field.merge) {
+    return isRichTextDoc(existing) && isRichTextDoc(incoming) ? field.merge(existing, incoming) : incoming;
+  }
+  if (field.kind === "optional") {
+    return incoming === null || incoming === undefined ? incoming : mergeRichTextField(field.of, existing, incoming);
+  }
+  if (field.kind === "record" && isObject(existing) && isObject(incoming)) {
+    return mergeRichTextShape(field.of, existing, incoming);
+  }
+  if (field.kind === "map" && isObject(existing) && isObject(incoming)) {
+    let changed = false;
+    const out: Record<string, any> = { ...incoming };
+    for (const key of Object.keys(incoming)) {
+      if (key in existing) {
+        const merged = mergeRichTextField(field.of, existing[key], incoming[key]);
+        if (merged !== incoming[key]) {
+          out[key] = merged;
+          changed = true;
+        }
+      }
+    }
+    return changed ? out : incoming;
+  }
+  return incoming;
+}
+
+/** Merges any `richText()` fields in `incoming` with their prior values in `existing` via Eg-walker + FugueMax. */
+export function mergeRichTextShape(
+  shape: Shape,
+  existing: Record<string, any> | undefined,
+  incoming: Record<string, any>,
+): Record<string, any> {
+  if (!existing) return incoming;
+  let changed = false;
+  const out: Record<string, any> = { ...incoming };
+  for (const [key, field] of Object.entries(shape)) {
+    if (!(key in incoming) || !(key in existing)) continue;
+    const merged = mergeRichTextField(field, existing[key], incoming[key]);
+    if (merged !== incoming[key]) {
+      out[key] = merged;
+      changed = true;
+    }
+  }
+  return changed ? out : incoming;
+}
+
+/** Structural deep equality that uses Bun's fast native implementation on desktop and a pure JS fallback on web. */
+export function deepEquals(a: unknown, b: unknown): boolean {
+  return typeof Bun !== "undefined" ? Bun.deepEquals(a, b) : deepEqualFallback(a, b);
+}

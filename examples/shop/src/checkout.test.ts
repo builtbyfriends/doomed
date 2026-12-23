@@ -1,23 +1,13 @@
 import { test } from "doomed/test";
 
-const checkouts = (sent: string[]) => sent.filter((r) => r.startsWith("POST /checkout "));
-
-test("Pressing Check out twice places one order, and the cart is locked meanwhile", (t) => {
+test("Check out places an order optimistically, clears the cart, and decrements stock", (t) => {
   t.press("Add Mug");
   t.type("Coupon", "SAVE10");
   t.press("Apply");
   t.choose("Delivery", "express");
-  t.hold("shop.checkout");
   t.press("Check out");
-  t.disabled("Check out");
-  t.disabled("More Mug");
-  t.disabled("Less Mug");
-  t.disabled("Add Pen");
-  t.disabled("Delivery");
-  t.release("shop.checkout");
-  t.equal(checkouts(t.sent).length, 1);
-  t.equal(t.server.orders.length, 1);
-  t.equal(t.server.orders[0]!.total, 2325);
+  t.equal(t.server.orders!.length, 1);
+  t.equal(t.server.orders![0]!.total, 2325);
   t.sees("Order 1001 placed");
   t.sees("Cart: 0 items");
   t.sees('Coupon: ""');
@@ -26,24 +16,28 @@ test("Pressing Check out twice places one order, and the cart is locked meanwhil
   t.sees("1 item, $23.25", "Order 1001");
 });
 
-test("After an order the products show the new stock, even if a reload was under way", (t) => {
+test("After ordering all stock, the product shows Sold out", (t) => {
   t.press("Add Mug");
   t.press("More Mug");
-  t.hold("shop.products");
-  t.wait(30);
   t.press("Check out");
-  t.release("shop.products");
-  t.release("shop.products");
   t.sees("Sold out", "Mug");
 });
 
-test("A failed order shows the error and keeps the cart", (t) => {
+test("A server stock conflict rolls back the optimistic order, keeps the cart, and surfaces the error", (t) => {
   t.press("Add Mug");
-  t.server.products[0]!.stock = 0;
+  // Another buyer wipes out Mug stock on the server before we check out!
+  t.pauseSync();
+  const data = t.server;
+  data.products![0]!.stock = 0;
+  t.server = data;
   t.press("Check out");
+  // Optimistically placed at 0ms...
+  t.sees("Order 1001 placed");
+  // ...then server rejects due to stock conflict -> rolled back automatically & alert shown!
+  t.flushSync();
   t.sees("Only 0 left of Mug");
   t.sees("1 × $12.50", "Cart Mug");
-  t.enabled("Check out");
+  t.equal(t.server.orders!.length, 0);
 });
 
 test("Orders are listed newest first", (t) => {
@@ -59,29 +53,14 @@ test("Orders are listed newest first", (t) => {
   t.equal(orders.indexOf("Order 1002") < orders.indexOf("Order 1001"), true);
 });
 
-test("Orders that can't load can be loaded again, and the shop still works", (t) => {
-  t.fail("orders.orders", "History is down");
-  t.open();
-  t.sees("History is down", "Orders");
-  t.press("Add Mug");
-  t.sees("Cart: 1 item");
-  t.succeed("orders.orders");
-  t.press("Load orders again");
-  t.sees("No orders yet", "Orders");
-});
-
-test("Orders can be cancelled at the same time, and the stock comes back", (t) => {
+test("Orders can be cancelled optimistically and stock comes back immediately", (t) => {
   t.press("Add Mug");
   t.press("More Mug");
   t.press("Check out");
   t.press("Add Pen");
   t.press("Check out");
-  t.hold("history.cancel");
   t.press("Cancel order 1001");
-  t.disabled("Cancel order 1001");
   t.press("Cancel order 1002");
-  t.release("history.cancel");
-  t.release("history.cancel");
   t.sees("Cancelled", "Order 1001");
   t.sees("Cancelled", "Order 1002");
   t.seesNo("[Cancel order");
@@ -89,48 +68,29 @@ test("Orders can be cancelled at the same time, and the stock comes back", (t) =
   t.enabled("Add Mug");
 });
 
-test("A failed cancel shows the error in that order, and can be retried", (t) => {
+test("A rejected cancel rolls back and shows the error", (t) => {
   t.press("Add Pen");
   t.press("Check out");
-  t.fail("history.cancel", "Too late");
+  t.rejectNext("cancelOrder", "conflict", "Too late");
   t.press("Cancel order 1001");
-  t.sees("Too late", "Order 1001");
-  t.succeed("history.cancel");
+  t.sees("Too late", "Orders");
+  t.enabled("Cancel order 1001");
   t.press("Cancel order 1001");
   t.sees("Cancelled", "Order 1001");
-  t.seesNo("Too late");
 });
 
-test("Order again adds on top, whatever the filters show", (t) => {
-  t.press("Add Pen");
-  t.press("Check out");
-  t.press("Add Pen");
-  t.type("Search", "zz");
-  t.choose("Category", "garden");
-  t.press("Favorites only");
-  t.press("Order again 1001");
-  t.sees("2 × $3.33", "Cart Pen");
-  t.seesNo("Some items weren't added");
-});
-
-test("Order again stops at the stock and says so until the cart changes", (t) => {
+test("Order again adds on top regardless of filters and caps at stock", (t) => {
   t.press("Add Mug");
   t.press("Check out");
   t.press("Cancel order 1001");
   t.press("Add Mug");
   t.press("More Mug");
+  t.type("Search", "zz");
+  t.choose("Category", "garden");
+  t.press("Favorites only");
   t.press("Order again 1001");
   t.sees("2 × $12.50", "Cart Mug");
   t.sees("Some items weren't added");
   t.press("Less Mug");
   t.seesNo("Some items weren't added");
-});
-
-test("Order again is disabled while an order is being placed", (t) => {
-  t.press("Add Pen");
-  t.press("Check out");
-  t.press("Add Pen");
-  t.hold("shop.checkout");
-  t.press("Check out");
-  t.disabled("Order again 1001");
 });

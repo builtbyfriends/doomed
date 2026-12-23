@@ -150,3 +150,17 @@ test.if(process.platform === "darwin")("the GPU scroll blit matches CPU scrollin
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
 });
+
+test.if(process.platform === "darwin")("the GPU draws premultiplied alpha boxes, text, lines, and clipped boxes like the CPU", async () => {
+  const alphaShapes: Shape[] = [
+    { x: 0, y: 0, width: 200, height: 150, color: 0xffffff },
+    { x: 12, y: 12, width: 140, height: 48, color: 0x2f5fd0, border: 0x1d1d1b, borderWidth: 1, radius: 10, alpha: 0.45 },
+    { x: 30, y: 30, width: 120, height: 60, color: 0xe11d48, radius: 12, alpha: 0.5, clip: { x: 40, y: 36, width: 80, height: 32 } },
+    { x: 24, y: 24, width: 120, height: 22, text: "Alpha Spring", size: 15, bold: true, color: 0x111111, alpha: 0.55 },
+    { x: 18, y: 95, width: 120, height: 30, points: [0, 15, 50, 0, 110, 22], stroke: 3, color: 0x16a34a, alpha: 0.6 },
+  ];
+  const [cpu, gpu] = [await readPixels([alphaShapes], Infinity, Infinity), await readPixels([alphaShapes], 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+});

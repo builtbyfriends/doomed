@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "api": "bun api-server.ts",
     "start": "doomed start",
     "check": "doomed check",
     "server": "doomed server",

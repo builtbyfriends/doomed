@@ -1,7 +1,7 @@
 // The commands that an agent uses to run, test and investigate an app without its window.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { AppTest, cases } from "../../src/test";
 import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
@@ -9,17 +9,18 @@ import { recordingPath } from "../../src/ui/recording";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { unreadable } from "../../src/ui/tokens";
 import type { Project } from "../project";
+import { runChaosCli } from "./chaos";
 import { explore } from "./explore";
 import { loadApp, type LoadedApp } from "./load";
 import { linesOf } from "./path";
 import { brokenRules } from "./rules";
-import { Session } from "./session";
 import { saveClip, saveScreenshot } from "./screenshot";
+import { Session } from "./session";
 
-export const AGENT_USAGE = `  outline                        The app's features: state, actions, reads, writes, timers, checks
-  map [--at N]                   Semantic Markdown UI map: screen controls, live state, and actions
+export const AGENT_USAGE = `  outline                        The app's sync schema and features: collections, mutators, state, actions, timers, checks
+  map [--at N]                   Semantic Markdown UI map: screen controls, live state, sync status, and actions
   screen [--at N]                The screen as text
-  state [path] [--at N]          State and fetched data, such as: state shop.cart
+  state [path] [--at N]          State and synced collections, such as: state db.issues
   do feature.action '{"a":1}'    Run an action
   press "Label" [--nth 2]        Press a button. With --in "Group", the one in that group
   type "Label" "text"            Change an input
@@ -30,21 +31,22 @@ export const AGENT_USAGE = `  outline                        The app's features:
   sleep 60s                      Let time pass while the computer is asleep. Each timer then runs once, late
   assert "text" [--in "Group"]   Verify text is on screen and record the assertion for save-test
   save-test file.test.ts ["name"] Export the session's semantic steps as a deterministic test file
-  log [--last N]                 What happened, what changed, and requests
+  log [--last N]                 What happened, what changed, and sync events
   rewind N                       Go back to just after step N and continue from there. 0 is the start
-  set feature '{"a":1}'          Put values into the state, to look at a situation
-  data [path] ['json']           What the test server has. With a value, change it, as another person or device could
-  hold feature.name              Keep replies to a read or write waiting
-  release feature.name [--nth 2] Let one of them arrive
-  fail feature.name "message"    Make replies fail
-  succeed feature.name           End hold and fail
+  set feature '{"a":1}'          Put values into feature state
+  data [path] ['json']           Inspect or edit simulated sync server collections
+  sync                           Inspect sync status, cookie, outbox, rejections, and live peers
+  offline / online               Simulate dropping or restoring network connectivity
+  push / pull                    Manually trigger a sync push or pull
+  reject mutator "code" "msg"    Inject a permanent server rejection on the next push of a mutator
   open [file]                    Load the recording of the app's last run on this computer, or another recording
   shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
-  explore [--runs 300]           Use the app at random, and look for failed checks
+  explore [--runs 300]           Fuzz the app (including offline/online & sync) and look for failed checks
+  chaos [--runs 20 --clients 4]  Multi-client deterministic chaos fuzzer (or --http / --proxy --profile flaky-wifi)
   test ["part of a name"]        Run the tests in files that end in .test.ts
   check                          Types, rules, tests and explore. Run this after each change
-  reset                          Start again. Holds and failures stay, so you can test the first load`;
+  reset                          Start again cleanly`;
 
 export interface AgentOptions {
   at?: number;
@@ -55,6 +57,14 @@ export interface AgentOptions {
   in?: string;
   last?: number;
   runs?: number;
+  clients?: number;
+  steps?: number;
+  seed?: number;
+  profile?: string;
+  http?: boolean;
+  proxy?: boolean;
+  port?: number;
+  host?: string;
   theme?: string;
 }
 
@@ -158,6 +168,24 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   state: showState,
   log: ({ session, options }) => console.log(describeAll(session.replay().log.slice(options.last ? -options.last : 0)) || "Empty"),
 
+  sync({ session, options }) {
+    const engine = session.replay(options.at);
+    if (!engine.syncStore) return console.log("This app does not use sync");
+    const s = engine.syncStore.status();
+    console.log(
+      JSON.stringify(
+        {
+          ...s,
+          cookie: engine.syncStore.cookie,
+          outbox: engine.syncStore.outbox,
+          peers: engine.presenceStore?.view().peers ?? [],
+        },
+        null,
+        2,
+      ),
+    );
+  },
+
   do({ session, args }) {
     const [name, input = "{}"] = required(args, 1, `do feature.action '{"a":1}'`);
     const value = json(input);
@@ -200,6 +228,25 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   sleep({ session, args }) {
     const ms = duration(args[0]);
     return session.run((app) => app.sleep(ms), { step: `t.sleep(${ms / 1000});` });
+  },
+  offline({ session }) {
+    return session.run((app) => app.setOffline(), { step: "t.offline();" });
+  },
+  online({ session }) {
+    return session.run((app) => app.setOnline(), { step: "t.online();" });
+  },
+  push({ session }) {
+    return session.run((app) => void app.push(), { step: "t.push();" });
+  },
+  pull({ session }) {
+    return session.run((app) => void app.pull(), { step: "t.pull();" });
+  },
+  reject({ session, args }) {
+    const [mutator, code = "rejected", message = "Rejected by server"] = required(args, 1, `reject updateStatus "conflict" "Locked"`);
+    return session.run((app) => void app.nextRejections.set(mutator!, { code, error: message }), {
+      quiet: true,
+      step: `t.rejectNext(${JSON.stringify(mutator)}, ${JSON.stringify(code)}, ${JSON.stringify(message)});`,
+    });
   },
   async assert({ session, args, options }) {
     const [text] = required(args, 1, `assert "text"`);
@@ -244,37 +291,16 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   async data({ session, args: [path, value] }) {
     if (value === undefined) return console.log(JSON.stringify(path ? valueAt(session.server, path) : session.server, null, 1));
     const parsed = json(value);
-    await session.run((app) => setAt(app.server.data, path!, parsed), { quiet: true });
-    console.log(`The server's ${path} is now ${short(parsed)}. The app sees it when it fetches again`);
-  },
-
-  hold({ session, args }) {
-    const [name] = required(args, 1, "hold feature.name");
-    return session.run((app) => void app.held.add(name!), { quiet: true, step: `t.hold(${JSON.stringify(name)});` });
-  },
-  release({ session, args, options }) {
-    const [name] = required(args, 1, "release feature.name");
-    const which = (options.nth ?? 1) - 1;
-    return session.run((app) => app.release(name!, which), {
-      step: which > 0 ? `t.release(${JSON.stringify(name)}, ${which});` : `t.release(${JSON.stringify(name)});`,
-    });
-  },
-  fail({ session, args }) {
-    const [name, message = "Server error"] = required(args, 1, `fail feature.name "message"`);
-    return session.run((app) => void app.failing.set(name!, message), {
-      quiet: true,
-      step: `t.fail(${JSON.stringify(name)}, ${JSON.stringify(message)});`,
-    });
-  },
-  succeed({ session, args }) {
-    const [name] = required(args, 1, "succeed feature.name");
-    return session.run(
+    await session.run(
       (app) => {
-        app.held.delete(name!);
-        app.failing.delete(name!);
+        if (!app.server) throw new Error("This app has no sync server");
+        const next = structuredClone(app.server.data);
+        setAt(next, path!, parsed);
+        app.server.data = next;
       },
-      { step: `t.succeed(${JSON.stringify(name)});` },
+      { quiet: true },
     );
+    console.log(`The server's ${path} is now ${short(parsed)}. Run pull to sync it`);
   },
 
   rewind: ({ session, args }) => session.rewind(Number(required(args, 1, "rewind N")[0])),
@@ -300,6 +326,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   },
 
   explore: runExplore,
+  chaos: ({ loaded, options }) => runChaosCli(loaded, options),
   test: runTests,
   async check(context) {
     const types = await checkTypes(context);

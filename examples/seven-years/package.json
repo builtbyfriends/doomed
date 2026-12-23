@@ -1,0 +1,11 @@
+{
+  "name": "seven-years",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "doomed start",
+    "check": "doomed check",
+    "web": "doomed web --serve"
+  },
+  "dependencies": { "doomed": "workspace:*" }
+}

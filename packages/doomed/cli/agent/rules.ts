@@ -1,15 +1,15 @@
-// What app code can't do, because Doomed then couldn't replay, test or update the app.
+// What app code can't do, because Doomed then couldn't replay, test, sync or update the app.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const RULES: [pattern: RegExp, correction: string][] = [
-  [/\bDate\.now\(|new Date\(\)|performance\.now\(/, "Use `now` from the third argument of the action"],
-  [/\bMath\.random\(|randomUUID/, "Use `random()` from the third argument of the action"],
-  [/\bfetch\(|XMLHttpRequest|WebSocket\(/, "Declare a read or a write"],
+  [/\bDate\.now\(|new Date\(\)|performance\.now\(/, "Use `now` from the third argument of the action or mutator"],
+  [/\bMath\.random\(|randomUUID/, "Use `random()` or `uid()` from the third argument of the action"],
+  [/\bfetch\(|XMLHttpRequest|WebSocket\(/, "Use `defineSync` collections, mutators, and presence instead of raw network calls"],
   [/\bset(Timeout|Interval)\(/, "Declare a timer"],
-  [/\basync\b|\bawait\b/, "App code never waits. Declare a read or a write"],
-  [/from ["'](react|@tanstack)/, "Doomed doesn't use React. Put state in the feature"],
-  [/\buse(State|Effect|Reducer|Memo|Ref)\(/, "Doomed has no hooks. Put state in the feature"],
+  [/\basync\b|\bawait\b/, "App code never waits. Use `defineSync` mutators for server mutations"],
+  [/from ["'](react|@tanstack)/, "Doomed doesn't use React. Put UI state in feature state and shared data in `defineSync`"],
+  [/\buse(State|Effect|Reducer|Memo|Ref)\(/, "Doomed has no hooks. Put UI state in feature state and shared data in `defineSync`"],
 ];
 
 /** An agent has to read a file to change it. */

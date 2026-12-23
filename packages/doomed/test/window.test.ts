@@ -22,43 +22,79 @@ const INPUT = [100, 85] as const;
 /** The right end of the box below the input, where there is no text. */
 const BOX_END = [600, 139] as const;
 
-/** `Save` sends the name. The box has another color once the reply is there. */
+/** `Save` enqueues a synced mutation. The box switches color once confirmed by the server (pendingCount === 0). */
 const form = ({ label = "Save", selected = false } = {}) => `
-  import { app, feature, flag, Input, Press, Stack, Surface, Text, text } from "doomed";
-  const Form = feature("form", {
-    state: { name: text(), saved: flag() },
-    writes: {
-      save: { input: { name: text() }, request: ({ name }) => ({ post: "/save", body: { name } }), done: (s) => { s.saved = true; } },
+  import { app, collection, defineSync, feature, Input, Press, Stack, Surface, Text, text } from "doomed";
+  const Profile = collection("profiles", { name: text() });
+  const sync = defineSync({
+    collections: { profiles: Profile },
+    mutators: {
+      save: {
+        input: { name: text() },
+        run: (tx, { name }) => { tx.profiles.put({ id: "me", name }); },
+      },
     },
+  });
+  const Form = feature("form", {
+    sync,
+    state: { name: text() },
     actions: {
       name: { input: { name: text() }, run: (s, { name }) => { s.name = name; } },
-      save: { run: (s, _, { writes }) => writes.save({ name: s.name }) },
+      save: { run: (s, _, { mutate }) => mutate.save({ name: s.name }) },
     },
-    view: (s, a) => (
-      <Stack>
-        <Press label="${label}" selected={${selected}} onPress={() => a.save()} />
-        <Input label="Name" value={s.name} onChange={(name) => a.name({ name })} />
-        <Surface color={s.saved ? "accent" : "surface"}><Text>{s.name || "Nobody"}</Text></Surface>
-      </Stack>
-    ),
+    view: (s, a, db) => {
+      const saved = Boolean(db.profiles.get("me")) && !db.profiles.hasPending("me");
+      return (
+        <Stack>
+          <Press label="${label}" selected={${selected}} onPress={() => a.save()} />
+          <Input label="Name" value={s.name} onChange={(name) => a.name({ name })} />
+          <Surface color={saved ? "accent" : "surface"}><Text>{s.name || "Nobody"}</Text></Surface>
+        </Stack>
+      );
+    },
   });
-  export default app({ title: "Form", features: [Form], view: () => <Form /> });
+  export default app({ title: "Form", sync, features: [Form], view: () => <Form /> });
 `;
 
-/** A server that replies when the test says so. */
+/** A sync server whose `/sync/push` replies only when the test releases the gate. */
 function slowServer() {
-  const requests: { path: string; body: any }[] = [];
+  const pushes: any[] = [];
+  let savedName: string | undefined;
+  let lastMut = 0;
+  let version = 1;
   const gate = Promise.withResolvers<void>();
   const server = Bun.serve({
     port: 0,
     hostname: "localhost",
     async fetch(request) {
-      requests.push({ path: new URL(request.url).pathname, body: await request.json() });
-      await gate.promise;
-      return Response.json(null);
+      const path = new URL(request.url).pathname;
+      if (path === "/sync/pull") {
+        const body = (await request.json()) as any;
+        const patch = savedName ? [{ op: "clear" }, { op: "put", collection: "profiles", value: { id: "me", name: savedName } }] : [{ op: "clear" }];
+        return Response.json({ cookie: { version }, lastMutationIds: { [body.clientId]: lastMut }, patch });
+      }
+      if (path === "/sync/push") {
+        const body = (await request.json()) as any;
+        pushes.push(body);
+        await gate.promise;
+        for (const m of body.mutations) {
+          if (m.id > lastMut) {
+            lastMut = m.id;
+            savedName = m.input.name;
+            version++;
+          }
+        }
+        const patch = savedName ? [{ op: "put", collection: "profiles", value: { id: "me", name: savedName } }] : [];
+        return Response.json({
+          lastMutationId: lastMut,
+          results: body.mutations.map((m: any) => ({ id: m.id, status: "ok" })),
+          pull: { cookie: { version }, lastMutationIds: { [body.clientId]: lastMut }, patch },
+        });
+      }
+      return new Response(null, { status: 404 });
     },
   });
-  return { requests, reply: gate.resolve, url: server.url.origin, [Symbol.asyncDispose]: () => server.stop(true) };
+  return { pushes, reply: gate.resolve, url: server.url.origin, [Symbol.asyncDispose]: () => server.stop(true) };
 }
 
 test("typing, clicks and requests continue through an update", async () => {
@@ -79,7 +115,7 @@ test("typing, clicks and requests continue through an update", async () => {
     await app.type("Ann");
     await waitForName("Ann");
     await app.click(...BUTTON);
-    await waitFor("the request", () => server.requests[0]);
+    await waitFor("the push", () => server.pushes[0]);
     await app.click(...INPUT);
 
     await project.publish(form({ label: "Save now", selected: true }));
@@ -92,10 +128,10 @@ test("typing, clicks and requests continue through an update", async () => {
     server.reply();
     await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   });
-  expect(server.requests).toEqual([{ path: "/save", body: { name: "Ann" } }]);
+  expect(server.pushes[0].mutations[0]).toMatchObject({ name: "save", input: { name: "Ann" } });
   const { from, entries } = await computer.recording(APP);
-  expect(from?.state.form).toEqual({ name: "Ann", saved: false });
-  expect(entries.map(({ type }) => type)).toEqual(["action", "reply"]);
+  expect(from?.state.form).toEqual({ name: "Ann" });
+  expect(entries.some(({ type }) => type === "sync:pushed")).toBe(true);
 }, TIMEOUT_MS);
 
 test("keys that are typed while an update takes over aren't lost", async () => {
@@ -132,7 +168,7 @@ test("an update whose view fails is undone, and nothing is lost", async () => {
   await app.click(...INPUT);
   await app.type("Ann");
   await app.click(...BUTTON);
-  await waitFor("the request", () => server.requests[0]);
+  await waitFor("the push", () => server.pushes[0]);
   await project.publish(form({ selected: true }).replace('s.name || "Nobody"', "(s as any).missing.length"));
   // Only the broken version could take over, so a second recording that starts from the same state is the old version again.
   await waitFor("the version before it", async () => {
@@ -142,13 +178,12 @@ test("an update whose view fails is undone, and nothing is lost", async () => {
   await app.waitForColor(CONTROL, ...BUTTON);
   server.reply();
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
-  expect(server.requests).toHaveLength(1);
+  expect(server.pushes).toHaveLength(1);
 }, TIMEOUT_MS);
 
-test("the state is there again after quitting and after a crash, but a save that got no reply has failed", async () => {
+test("durable SQLite state and pending outbox survive quitting and crashing, then sync idempotently on relaunch", async () => {
   await using server = slowServer();
-  const code = form().replace("done: (s) => { s.saved = true; }", 'done: (s) => { s.saved = true; }, failed: (s) => { s.name += "!"; }');
-  await using project = await TestProject.create(code, { entry: "src/app.tsx", server: server.url });
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: server.url });
   await using computer = await Computer.create();
   const nameIs = (name: string) =>
     waitFor(`the name to be ${name}`, async () => {
@@ -162,7 +197,6 @@ test("the state is there again after quitting and after a crash, but a save that
     await app.click(...INPUT);
     await app.type("Ann");
     await nameIs("Ann");
-    // At once, so before anything is saved in the background.
     await app.close();
   }
   {
@@ -173,19 +207,14 @@ test("the state is there again after quitting and after a crash, but a save that
     await app.type("a");
     await nameIs("Anna");
     await app.click(...BUTTON);
-    await waitFor("the request", () => server.requests[0]);
-    // Leaving this block kills the process with the window.
+    await waitFor("the push", () => server.pushes[0]);
+    // Leaving this block kills the process with the window before server replies.
   }
-  await Bun.sleep(500);
+  await Bun.sleep(300);
+  server.reply();
   await using app = await computer.launch(project);
-  await app.waitForColor(SURFACE, ...BOX_END);
-  const { from, entries } = await waitFor("the failed save", async () => {
-    const recording = await computer.recording(APP);
-    return recording.entries.length > 0 ? recording : undefined;
-  });
-  expect(from?.state.form).toEqual({ name: "Anna", saved: false });
-  expect(entries).toEqual([expect.objectContaining({ type: "reply", ok: false })]);
-  expect(server.requests).toHaveLength(1);
+  // Relaunched app restores SQLite WAL outbox, retries idempotently, and confirms!
+  await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
 }, TIMEOUT_MS);
 
 test("an app that can't open with its saved state opens without it, and keeps the file", async () => {

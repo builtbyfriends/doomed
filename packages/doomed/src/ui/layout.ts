@@ -1,9 +1,12 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, Shape, Size } from "../window";
+import type { ActivePreset, AnimatedSegment } from "./animator";
 import { INKS, isPackedBatch, type Circles, type Drawing, type Element, type Ink, type Lines, type Rects, type Space } from "./feature";
+import { iconShapes } from "./icons";
+import type { MotionPreset } from "./motion";
 import { findControl, optionsOf, textOf } from "./screen";
-import { mix, type Look, type Signal } from "./tokens";
+import { mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 
 /** Somewhere to click. A `Choice` has one for each option. */
 export interface Target {
@@ -24,6 +27,8 @@ export interface Attention {
   ring?: boolean;
   /** The mouse button is down on this control. */
   pressed?: Element;
+  /** The pointer is currently hovering over this control. */
+  hovered?: Element;
   /** The selected part of the focused `Input`. `caret` is the end that moves. */
   anchor: number;
   caret: number;
@@ -40,6 +45,8 @@ export interface Block {
   height: number;
   /** The color of text that doesn't have its own. */
   ink: number;
+  /** Minimum height constraint when `height="fill"` is active. */
+  minHeight?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
   content?: Content;
 }
@@ -72,6 +79,7 @@ const CARET_WIDTH = 2;
 /** How much of its color the text of something that can't be used has. */
 const DISABLED = 0.45;
 const PRESSED = 0.1;
+const HOVERED = 0.05;
 /** Between a choice and its selected option. */
 const INSET = 2;
 const LINE = 1;
@@ -147,14 +155,19 @@ export class Layout {
   }
 
   /** Lays out a whole screen below each other. */
-  screen(elements: Element[], width: number): Block {
+  screen(elements: Element[], width: number, minHeight = 0): Block {
     const blocks = new Array<Block>(elements.length);
     const ink = this.look.color.text;
+    const fillRoot = elements.length === 1 && elements[0]!.props?.height === "fill" ? minHeight : 0;
     for (let index = 0; index < elements.length; index++) {
       const element = elements[index]!;
+      const mh = index === 0 ? fillRoot : 0;
       // Faster than looking it up, because most rows of a long list are at the same place as last time.
       const block = this.placed[index]?.block;
-      blocks[index] = block?.element === element && block.width === width && block.ink === ink ? block : this.place(element, width);
+      blocks[index] =
+        block?.element === element && block.width === width && block.ink === ink && (block.minHeight ?? 0) === mh
+          ? block
+          : this.place(element, width, ink, mh);
     }
     const content = column(blocks, this.look.space.sm, 0, 0, false, this.placed);
     this.placed = content.inside;
@@ -162,18 +175,107 @@ export class Layout {
   }
 
   /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
-  draw(block: Block, x: number, y: number, top: number, bottom: number, shapes: Shape[] = []): Shape[] {
+  draw(
+    block: Block,
+    x: number,
+    y: number,
+    top: number,
+    bottom: number,
+    shapes: Shape[] = [],
+    segments?: AnimatedSegment[],
+    group = "",
+    seenIds?: Map<string, number>,
+  ): Shape[] {
     if (y >= bottom || y + block.height <= top) return shapes;
-    const add = (shape: Shape) => {
+    const el = block.element;
+    const ids = segments ? (seenIds ?? new Map<string, number>()) : undefined;
+    const uniqueId = (base: string) => {
+      const n = ids!.get(base) ?? 0;
+      ids!.set(base, n + 1);
+      return n === 0 ? base : `${base}#${n}`;
+    };
+
+    const startIdx = shapes.length;
+    let elementSeg: AnimatedSegment | undefined;
+    let pressSeg: AnimatedSegment | undefined;
+    let choiceSeg: AnimatedSegment | undefined;
+
+    if (segments && el) {
+      const motion = el.props?.motion as MotionPreset | undefined;
+      const hasMotion = motion !== undefined && motion !== "none";
+      if (hasMotion) {
+        const keyVal = el.props.key ?? el.props.label;
+        const id = keyVal !== undefined ? uniqueId(`k:${String(keyVal)}`) : uniqueId(`m:${group}:${el.type}`);
+        elementSeg = {
+          id,
+          kind: "element",
+          preset: motion as ActivePreset,
+          start: startIdx,
+          end: startIdx,
+          area: { x, y, width: this.ownWidth(block), height: block.height },
+          exitable: true,
+          clipOnResize: el.type === "Surface",
+        };
+        segments.push(elementSeg);
+      }
+      if (el.type === "Press" && motion !== "none") {
+        const keyPart = el.props.key !== undefined ? `k:${String(el.props.key)}` : `${group}:${el.props.label ?? ""}`;
+        pressSeg = {
+          id: uniqueId(`p:${keyPart}`),
+          kind: "press",
+          preset: "effects",
+          start: startIdx,
+          end: startIdx,
+          area: { x, y, width: this.ownWidth(block), height: block.height },
+          exitable: false,
+        };
+        segments.push(pressSeg);
+      } else if (el.type === "Choice") {
+        const keyPart = el.props.key !== undefined ? `k:${String(el.props.key)}` : `${group}:${el.props.label ?? ""}`;
+        choiceSeg = {
+          id: uniqueId(`c:${keyPart}`),
+          kind: "choice",
+          preset: "spatial",
+          start: startIdx,
+          end: startIdx,
+          area: { x, y, width: block.width, height: block.height },
+          exitable: false,
+        };
+        segments.push(choiceSeg);
+      }
+    }
+
+    const add = (shape: Shape): number => {
       const at = movedShape(shape, x, y);
-      if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > top) shapes.push(at);
+      if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > top) {
+        shapes.push(at);
+        return shapes.length - 1;
+      }
+      return -1;
     };
     const { shapes: own, inside: blocks, ordered } = this.contentOf(block);
-    if (own) for (let i = 0; i < own.length; i++) add(own[i]!);
-    if (block.element) {
-      const ctrl = this.control(block, block.element);
-      for (let i = 0; i < ctrl.length; i++) add(ctrl[i]!);
+    if (own) {
+      for (let i = 0; i < own.length; i++) {
+        const idx = add(own[i]!);
+        if (i === 0 && idx >= 0 && elementSeg && el?.type === "Surface") elementSeg.boxIndex = idx;
+      }
     }
+    if (el) {
+      const ctrl = this.control(block, el);
+      for (let i = 0; i < ctrl.length; i++) {
+        const idx = add(ctrl[i]!);
+        if (idx >= 0 && pressSeg && i === 0 && !("text" in ctrl[i]!) && !("points" in ctrl[i]!) && !("batch" in ctrl[i]!)) {
+          pressSeg.boxIndex = idx;
+          if (elementSeg && el.type === "Press") elementSeg.boxIndex = idx;
+        }
+        if (idx >= 0 && choiceSeg && i > 0 && !("text" in ctrl[i]!) && !("points" in ctrl[i]!) && !("batch" in ctrl[i]!)) {
+          const pill = shapes[idx] as Box;
+          choiceSeg.boxIndex = idx;
+          choiceSeg.area = { x: pill.x, y: pill.y, width: pill.width, height: pill.height };
+        }
+      }
+    }
+    const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
     if (blocks) {
       const start = ordered && blocks.length > 32 ? firstVisible(blocks, y, top) : 0;
       for (let i = start; i < blocks.length; i++) {
@@ -182,9 +284,13 @@ export class Layout {
         if (line !== undefined && y + line < bottom && y + line + LINE > top) {
           shapes.push({ x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border });
         }
-        this.draw(inner, x + left, y + down, top, bottom, shapes);
+        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids);
       }
     }
+    const endIdx = shapes.length;
+    if (elementSeg) elementSeg.end = endIdx;
+    if (pressSeg) pressSeg.end = endIdx;
+    if (choiceSeg) choiceSeg.end = endIdx;
     return shapes;
   }
 
@@ -244,6 +350,10 @@ export class Layout {
       switch (type) {
         case "Divider":
           return nodes;
+        case "Icon": {
+          if (props.label) nodes.push({ role: "text", label: String(props.label), group, x, y, width, height });
+          return nodes;
+        }
         case "text": {
           const label = String(props.value ?? "").trim();
           if (label) nodes.push({ role: "text", label, group, x, y, width, height });
@@ -316,8 +426,10 @@ export class Layout {
 
   private control(block: Block, element: Element): Shape[] {
     switch (element.type) {
-      case "Press":
-        return [this.button(element, this.ownWidth(block), block.height).box];
+      case "Press": {
+        const box = this.button(element, this.ownWidth(block), block.height).box;
+        return box ? [box] : [];
+      }
       case "Choice":
         return this.choice(block, element);
       case "Input":
@@ -338,6 +450,24 @@ export class Layout {
     return width;
   }
 
+  private gapPx(gap: "none" | Space | undefined): number {
+    return gap === "none" ? 0 : this.look.space[(gap ?? "sm") as Space];
+  }
+
+  private indentPx(indent: "sm" | "md" | undefined): number {
+    return indent === "sm" ? 16 : indent === "md" ? 28 : 0;
+  }
+
+  private pressPadding({ props }: Element): { x: number; y: number } {
+    const isIconOnly = props.children.length === 1 && props.children[0]!.type === "Icon";
+    if (isIconOnly && props.radius === "full") {
+      const p = props.compact ? 6 : 8;
+      return { x: p, y: p };
+    }
+    if (isIconOnly && props.compact) return { x: 5, y: 5 };
+    return props.compact ? { x: 8, y: 4 } : { x: CONTROL_PADDING_X, y: CONTROL_PADDING_Y };
+  }
+
   private measure(element: Element): number {
     const { type, props } = element;
     switch (type) {
@@ -347,6 +477,8 @@ export class Layout {
         return this.wholeWidth(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], props.role === "heading");
       case "Divider":
         return 0;
+      case "Icon":
+        return props.size ?? 16;
       case "Input":
         return INPUT_WIDTH;
       case "Canvas":
@@ -354,15 +486,19 @@ export class Layout {
       case "Choice":
         return optionsOf(element).reduce((sum, { label }) => sum + this.labelWidth(label), 0);
       case "Press": {
+        const pad = this.pressPadding(element);
         const label = buttonText(element);
-        return label === undefined ? this.widest(props.children) + 2 * CONTROL_PADDING_X : this.labelWidth(label);
+        return label === undefined ? this.widest(props.children) + 2 * pad.x : this.wholeWidth(label, this.look.textSize.md, false) + 2 * pad.x;
       }
-      case "Surface":
-        return this.widest(props.children) + 2 * this.look.space.md;
+      case "Surface": {
+        const pad = this.surfacePadding(props.padding);
+        return this.widest(props.children) + 2 * pad.x;
+      }
       default: {
-        if (props.direction !== "row") return this.widest(props.children);
-        const gap = this.look.space[(props.gap ?? "sm") as Space];
-        return props.children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap);
+        const indent = this.indentPx(props.indent);
+        if (props.direction !== "row") return this.widest(props.children) + indent;
+        const gap = this.gapPx(props.gap);
+        return props.children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap) + indent;
       }
     }
   }
@@ -383,21 +519,22 @@ export class Layout {
   private labelWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => lineHeight(this.look.textSize.md) + 2 * CONTROL_PADDING_Y;
 
-  private place(element: Element, room: number, ink = this.look.color.text): Block {
+  private place(element: Element, room: number, ink = this.look.color.text, minHeight = 0): Block {
     // Its positions are in pixels, so it doesn't get wider like other elements.
     const width = element.type === "Canvas" ? Math.min(room, element.props.width) : room;
+    const mh = element.props?.height === "fill" ? minHeight : 0;
     const known = this.blocks.get(element);
-    if (known && known.width === width && known.ink === ink) return known;
+    if (known && known.width === width && known.ink === ink && (known.minHeight ?? 0) === mh) return known;
     const estimate = this.estimate(element);
-    // When it surely fits, its height is known without measuring its text.
-    const content = estimate.width <= width ? undefined : this.contents(element, width, ink);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, content };
+    // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
+    const content = mh === 0 && estimate.width <= width ? undefined : this.contents(element, width, ink, mh);
+    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, ...(mh > 0 && { minHeight: mh }), content };
     this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.contents(block.element!, block.width, block.ink));
+    return (block.content ??= this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -424,7 +561,7 @@ export class Layout {
       case "Text":
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], props.role === "heading");
       case "Press": {
-        const padding = { x: CONTROL_PADDING_X, y: CONTROL_PADDING_Y };
+        const padding = this.pressPadding(element);
         const label = buttonText(element);
         if (label === undefined) return below(props.children, this.look.space.xs, padding);
         const { width, height } = this.oneLine(label, this.look.textSize.md, false);
@@ -432,6 +569,10 @@ export class Layout {
       }
       case "Divider":
         return { width: 0, height: LINE };
+      case "Icon": {
+        const s = props.size ?? 16;
+        return { width: s, height: s };
+      }
       case "Input":
         return { width: INPUT_WIDTH, height: this.controlHeight() };
       case "Canvas":
@@ -442,10 +583,15 @@ export class Layout {
           height: this.controlHeight(),
         };
       case "Surface":
-        return below(props.children, this.look.space.sm, { x: this.look.space.md, y: this.look.space.md });
+        if (props.height === "fill") return { width: Infinity, height: 0 };
+        return below(props.children, this.look.space.sm, this.surfacePadding(props.padding));
       default: {
-        const gap = this.look.space[(props.gap ?? "sm") as Space];
+        if (props.height === "fill" || props.indent || props.guide) return { width: Infinity, height: 0 };
+        const gap = this.gapPx(props.gap);
         if (props.direction !== "row") return below(props.children, gapOf(gap, props.divided));
+        if (props.children.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
+          return { width: Infinity, height: 0 };
+        }
         const sizes: Size[] = props.children.map((child: Element) => this.estimate(child));
         return { width: sizes.reduce((sum, { width }) => sum + width + gap, 0), height: this.sideBySide(props.children, sizes).height };
       }
@@ -466,39 +612,70 @@ export class Layout {
     return { width: Math.ceil(width * KERNING), height: lineHeight(size) };
   }
 
-  private contents(element: Element, width: number, ink: number): Content {
+  private contents(element: Element, width: number, ink: number, minHeight = 0): Content {
     const { type, props } = element;
-    const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink, isDivided = false, align?: "start" | "center" | "end") => {
+    const below = (
+      children: Element[],
+      inner: number,
+      gap: number,
+      x = 0,
+      y = 0,
+      inherited = ink,
+      isDivided = false,
+      align?: "start" | "center" | "end",
+      endCount = 0,
+      targetMinHeight = 0,
+    ) => {
       const between = gapOf(gap, isDivided);
       let cursor = y;
       const inside = new Array<Placed>(children.length);
       const customAlign = align === "center" || align === "end";
+      const singleFill = children.length === 1 && targetMinHeight > 0 && children[0]!.props?.height === "fill" ? targetMinHeight : 0;
       for (let index = 0; index < children.length; index++) {
         const child = children[index]!;
         const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
-        const block = this.place(child, childWidth, inherited);
+        const block = this.place(child, childWidth, inherited, index === 0 ? singleFill : 0);
         const cx = align === "center" ? x + Math.round((inner - block.width) / 2) : align === "end" ? x + (inner - block.width) : x;
         const line = isDivided && index > 0 ? cursor - gap - LINE : undefined;
         inside[index] = { block, x: cx, y: cursor, line };
         cursor += block.height + between;
       }
-      return { inside, height: Math.max(0, cursor - between - y), ordered: true as const };
+      const used = Math.max(0, cursor - between - y);
+      const height = Math.max(used, targetMinHeight);
+      const free = height - used;
+      if (free > 0 && endCount > 0 && endCount <= inside.length) {
+        for (let i = inside.length - endCount; i < inside.length; i++) {
+          inside[i] = { ...inside[i]!, y: inside[i]!.y + free };
+        }
+      }
+      return { inside, height, ordered: true as const };
     };
     switch (type) {
       case "Divider":
         return { height: LINE, shapes: [{ x: 0, y: 0, width, height: LINE, color: this.look.color.border }] };
+      case "Icon": {
+        const s = props.size ?? 16;
+        return { height: s, shapes: iconShapes(props.name, s, props.color, ink, this.look) };
+      }
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
-        const own = props.color ? this.look.color[props.color as keyof Look["color"]] : ink;
+        const name = props.color as ("text" | "muted" | Signal) | undefined;
+        const own =
+          name === undefined
+            ? ink
+            : name === "text" || name === "muted"
+              ? this.look.color[name]
+              : this.look.tint[name].ink;
         return this.text(textOf(element), width, this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], props.role === "heading", own);
       }
       case "Press": {
+        const pad = this.pressPadding(element);
         const label = buttonText(element);
         const content: Element[] = label === undefined ? props.children : [{ type: "text", props: { value: label } }];
         const own = this.button(element, 0, 0).ink;
-        const { inside, height } = below(content, width - 2 * CONTROL_PADDING_X, this.look.space.xs, CONTROL_PADDING_X, CONTROL_PADDING_Y, own);
-        return { inside, height: height + 2 * CONTROL_PADDING_Y };
+        const { inside, height } = below(content, width - 2 * pad.x, this.look.space.xs, pad.x, pad.y, own);
+        return { inside, height: height + 2 * pad.y };
       }
       case "Input":
         return { height: this.controlHeight() };
@@ -507,21 +684,46 @@ export class Layout {
       case "Choice":
         return this.options(element, width);
       case "Surface": {
-        const { inside, height: inner } = below(props.children, width - 2 * this.look.space.md, this.look.space.sm, this.look.space.md, this.look.space.md);
-        const height = inner + 2 * this.look.space.md;
-        const [fill, border] = this.boxColors(props.color);
-        return { height, inside, shapes: [{ x: 0, y: 0, width, height, color: fill, border, radius: this.look.radius.md }] };
+        const pad = this.surfacePadding(props.padding);
+        const [fill, defaultBorder, surfaceInk] = this.boxColors(props.color);
+        const border =
+          props.border === "none" ? undefined : props.border === "strong" ? this.look.color.borderStrong : defaultBorder;
+        const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
+        const { inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH);
+        const height = Math.max(inner + 2 * pad.y, minHeight);
+        const corner = props.radius === "none" ? 0 : this.look.radius[(props.radius ?? "md") as RadiusName];
+        const radius = corner > 0 ? Math.min(corner, Math.floor(height / 2)) : 0;
+        return {
+          height,
+          inside,
+          shapes: [{ x: 0, y: 0, width, height, color: fill, ...(border !== undefined && { border }), ...(radius > 0 && { radius }) }],
+        };
       }
       default: {
-        const gap = this.look.space[(props.gap ?? "sm") as Space];
-        return props.direction === "row"
-          ? this.row(props.children, width, gap, ink, props.spread, props.endCount, props.align)
-          : below(props.children, width, gap, 0, 0, ink, props.divided, props.align);
+        const gap = this.gapPx(props.gap);
+        if (props.direction === "row") {
+          return this.row(props.children, width, gap, ink, props.spread, props.endCount, props.align, props.divided, minHeight);
+        }
+        const indent = this.indentPx(props.indent);
+        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight);
+        if (props.guide && indent > 0 && res.inside.length > 0) {
+          const gx = Math.min(16, Math.floor(indent * 0.6));
+          const last = res.inside[res.inside.length - 1]!;
+          const stemH = Math.max(1, Math.round(last.y + last.block.height / 2));
+          const shapes: Shape[] = [{ x: gx, y: 0, width: LINE, height: stemH, color: this.look.color.borderStrong }];
+          const tickW = Math.max(4, indent - gx + 2);
+          for (const placed of res.inside) {
+            const cy = Math.round(placed.y + placed.block.height / 2);
+            shapes.push({ x: gx + LINE, y: cy, width: tickW, height: LINE, color: this.look.color.borderStrong });
+          }
+          return { ...res, shapes };
+        }
+        return res;
       }
     }
   }
 
-  /** Next to each other, and on another line when there is no more room. */
+  /** Next to each other, and on another line when there is no more room (or flex panes when children declare `width`). */
   private row(
     children: Element[],
     width: number,
@@ -530,7 +732,61 @@ export class Layout {
     isSpread = false,
     endCount = 0,
     align?: "start" | "center" | "end",
-  ): { inside: Placed[]; height: number } {
+    isDivided = false,
+    minHeight = 0,
+  ): Content {
+    const hasFlex = children.some((child) => child.props?.width === "fill" || child.props?.width === "sidebar");
+    if (hasFlex && children.length > 0) {
+      let fixed = 0;
+      let fills = 0;
+      const widths = children.map((child) => {
+        const role = child.props?.width as "sidebar" | "fill" | undefined;
+        if (role === "fill") {
+          fills++;
+          return -1;
+        }
+        const w = role === "sidebar" ? Math.min(width, this.look.layout.sidebar) : Math.min(width, this.naturalWidth(child));
+        fixed += w;
+        return w;
+      });
+      const dividerGap = isDivided ? LINE : 0;
+      const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
+      const remaining = Math.max(0, width - fixed - totalGap);
+      const eachFill = fills > 0 ? Math.max(120, Math.floor(remaining / fills)) : 0;
+      let fillLeft = remaining - eachFill * fills;
+      let cursor = 0;
+      const line: Placed[] = [];
+      const dividerXs: number[] = [];
+      for (let i = 0; i < children.length; i++) {
+        if (isDivided && i > 0) {
+          dividerXs.push(cursor);
+          cursor += LINE;
+        }
+        const child = children[i]!;
+        let w = widths[i]!;
+        if (w < 0) {
+          w = eachFill + (fillLeft > 0 ? 1 : 0);
+          if (fillLeft > 0) fillLeft--;
+        }
+        const block = this.place(child, w, ink, minHeight);
+        line.push({ block, x: cursor, y: 0 });
+        cursor += w + gap;
+      }
+      const { height: naturalH, tops } = this.sideBySide(
+        line.map(({ block }) => block.element!),
+        line.map(({ block }) => block),
+        align ?? "start",
+      );
+      const height = Math.max(naturalH, minHeight);
+      const shapes: Shape[] | undefined =
+        dividerXs.length > 0 ? dividerXs.map((dx) => ({ x: dx, y: 0, width: LINE, height, color: this.look.color.border })) : undefined;
+      return {
+        inside: line.map((placed, index) => ({ ...placed, y: tops[index]! })),
+        height,
+        ...(shapes && { shapes }),
+      };
+    }
+
     const lines: Placed[][] = [];
     let x = Infinity;
     for (const child of children) {
@@ -643,29 +899,74 @@ export class Layout {
     });
   }
 
-  private boxColors(name: "surface" | Signal = "surface"): [fill: number, border: number] {
-    const { color, tint } = this.look;
-    return name === "surface" ? [color.surface, color.border] : [tint[name].fill, tint[name].border];
+  private surfacePadding(size: "none" | "xs" | "sm" | "md" = "md"): { x: number; y: number } {
+    if (size === "none") return { x: 0, y: 0 };
+    if (size === "xs") return { x: 7, y: 2 };
+    if (size === "sm") return { x: 10, y: 8 };
+    return { x: this.look.space.md, y: this.look.space.md };
   }
 
-  private button(element: Element, width: number, height: number): { box: Box; ink: number } {
+  private boxColors(name: SurfaceTone | Signal | "control" | "contrast" = "surface"): [fill: number, border: number | undefined, ink: number] {
+    const { color, tint } = this.look;
+    if (name === "surface") return [color.surface, color.border, color.text];
+    if (name === "surfaceLow") return [color.surfaceLow, color.border, color.text];
+    if (name === "surfaceHigh") return [color.surfaceHigh, color.borderStrong, color.text];
+    if (name === "control") return [color.control, undefined, color.text];
+    if (name === "contrast") return [color.contrast, undefined, color.onContrast];
+    return [tint[name].fill, tint[name].border, tint[name].ink];
+  }
+
+  private button(element: Element, width: number, height: number): { box: Box | undefined; ink: number } {
     const { props } = element;
     const { color, tint, radius } = this.look;
     const signal: Signal | undefined = props.color;
-    const isMain = signal === "accent" && !props.selected && !props.disabled;
-    let [fill, border, ink]: [number, number | undefined, number] = [color.control, undefined, color.text];
-    if (props.selected) [fill, border, ink] = [tint[signal ?? "accent"].fill, tint[signal ?? "accent"].border, color[signal ?? "accent"]];
-    else if (isMain) [fill, ink] = [color.accent, color.onAccent];
-    else if (signal && !props.disabled) [fill, ink] = [tint[signal].fill, color[signal]];
-    // One with elements in it is more like a box that can be pressed.
-    else if (buttonText(element) === undefined) [fill, border] = [color.surface, color.border];
+    const variant: "default" | "ghost" | "solid" | "outline" = props.variant ?? "default";
+    const isGhost = variant === "ghost";
+    const isSolid = variant === "solid";
+    const isOutline = variant === "outline";
+    const isMain = (signal === "accent" && !isGhost && !isOutline && !props.selected && !props.disabled) || (isSolid && !props.disabled);
+
+    let [fill, border, ink]: [number | undefined, number | undefined, number] = isGhost
+      ? [undefined, undefined, signal ? tint[signal].ink : color.text]
+      : isOutline
+        ? [color.surface, color.borderStrong, signal ? tint[signal].ink : color.text]
+        : [color.control, undefined, color.text];
+
+    if (props.selected) {
+      if (isGhost) {
+        [fill, border, ink] = signal ? [tint[signal].fill, undefined, tint[signal].ink] : [color.control, undefined, color.text];
+      } else {
+        [fill, border, ink] = [tint[signal ?? "accent"].fill, tint[signal ?? "accent"].border, tint[signal ?? "accent"].ink];
+      }
+    } else if (isSolid && !props.disabled) {
+      [fill, border, ink] = signal ? [color[signal], undefined, color.onAccent] : [color.contrast, undefined, color.onContrast];
+    } else if (isSolid && props.disabled) {
+      [fill, border, ink] = [mix(color.surface, color.contrast, 0.48), undefined, color.onContrast];
+    } else if (isMain) {
+      [fill, ink] = [color.accent, color.onAccent];
+    } else if (signal && !props.disabled && !isGhost && !isOutline) {
+      [fill, border, ink] = [tint[signal].fill, tint[signal].border, tint[signal].ink];
+    } else if (!isGhost && !isOutline && buttonText(element) === undefined) {
+      [fill, border] = [color.surface, color.border];
+    }
 
     const isRinged = this.attention.focused === element && this.attention.ring && !props.disabled;
-    // The ring has to show on the main button too.
-    if (isRinged) border = isMain ? color.text : color.accent;
-    if (this.attention.pressed === element && !props.disabled) fill = mix(fill, color.text, PRESSED);
-    if (props.disabled) ink = mix(fill, ink, DISABLED);
-    return { box: { x: 0, y: 0, width, height, color: fill, radius: radius.sm, ...(border !== undefined && { border, borderWidth: isRinged ? 2 : 1 }) }, ink };
+    if (isRinged) border = isMain ? color.text : color.focusRing;
+    if (this.attention.pressed === element && !props.disabled) {
+      fill = fill !== undefined ? mix(fill, color.text, PRESSED) : color.control;
+    } else if (this.attention.hovered === element && !props.disabled) {
+      if (fill === undefined) fill = mix(color.surface, color.control, 0.72);
+      else if (isSolid || isMain) fill = mix(fill, color.surface, 0.12);
+      else fill = mix(fill, color.text, HOVERED);
+    }
+    if (props.disabled && !isSolid) ink = mix(fill ?? color.surface, ink, DISABLED);
+    if (fill === undefined && border === undefined) return { box: undefined, ink };
+    const corner = radius[(props.radius ?? "sm") as RadiusName];
+    const r = height > 0 ? Math.min(corner, Math.floor(height / 2)) : corner;
+    return {
+      box: { x: 0, y: 0, width, height, color: fill ?? color.surface, radius: r, ...(border !== undefined && { border, borderWidth: isRinged ? 2 : 1 }) },
+      ink,
+    };
   }
 
   private options(element: Element, width: number): Content {
@@ -697,7 +998,7 @@ export class Layout {
         const text = this.controlText(label, x + CONTROL_PADDING_X, y, props.disabled ? mix(fill, ink, DISABLED) : ink, { x, y, width, height });
         if (!isSelected) return [text];
         const box: Box = { x: x + INSET, y: y + INSET, width: width - 2 * INSET, height: height - 2 * INSET, color: fill, radius: radius.sm - INSET };
-        return [isRinged ? { ...box, border: color.accent, borderWidth: 2 } : box, text];
+        return [isRinged ? { ...box, border: color.focusRing, borderWidth: 2 } : box, text];
       }),
     ];
   }
@@ -731,13 +1032,15 @@ export class Layout {
     const { props } = element;
     const { color, radius } = this.look;
     const focused = this.attention.focused === element && !props.disabled;
+    const isPlain = props.variant === "plain";
     const fill = props.disabled ? color.background : color.surface;
-    const box: Box = { x: 0, y: 0, width, height, color: fill, border: focused ? color.accent : color.border, borderWidth: focused ? 2 : 1, radius: radius.sm };
     const ink = props.disabled ? mix(fill, color.text, DISABLED) : color.text;
     const at = (index: number) => this.widthBefore(element, index);
     const textX = this.textX(element, width);
     const clip = { x: CONTROL_PADDING_X - 1, y: 0, width: width - 2 * CONTROL_PADDING_X + 2, height };
-    const shapes: Shape[] = [box];
+    const shapes: Shape[] = isPlain
+      ? []
+      : [{ x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.borderStrong, borderWidth: focused ? 2 : 1, radius: radius.sm }];
     const typing = this.attention.typing === element;
     const caret = this.caretIn(element);
     // As high as the letters can be, like the text in it.

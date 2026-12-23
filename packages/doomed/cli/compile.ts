@@ -27,7 +27,6 @@ const UNUSED: Partial<Record<Bun.Build.TrimFeature, RegExp>> = {
   s3: /s3/i,
   redis: /redis/i,
   sql: /sql/i,
-  sqlite: /sqlite/i,
   image: /Image/,
   archive: /Archive/,
   "html-rewriter": /HTMLRewriter/,
@@ -38,7 +37,6 @@ const UNUSED: Partial<Record<Bun.Build.TrimFeature, RegExp>> = {
   webassembly: /WebAssembly/,
   udp: /\bdgram\b|udpSocket/i,
   temporal: /\bTemporal\b/,
-  websocket: /\bWebSocket\b/,
   "source-maps": /sourceMap/i,
 };
 
@@ -52,7 +50,9 @@ async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
 /** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
 export async function windowContract(): Promise<string> {
   const hash = createHash("sha256").update(Bun.revision);
-  for (const file of ["messages.ts", "requests.ts", "window/index.ts", "window/shm.ts"]) hash.update(await Bun.file(join(SOURCE, file)).text());
+  for (const file of ["messages.ts", "sync/protocol.ts", "sync/transport.ts", "window/index.ts", "window/shm.ts"]) {
+    hash.update(await Bun.file(join(SOURCE, file)).text());
+  }
   return hash.digest("hex").slice(0, 16);
 }
 
@@ -75,7 +75,7 @@ export async function compile(project: Project, version: number, { stripChecks =
     },
     showUpdateSteps: config.updates?.showSteps,
   };
-  const appOptions: AppOptions = { id: config.id, version, server: config.server, design: config.design };
+  const appOptions: AppOptions = { id: config.id, version, server: config.server, sync: config.sync, design: config.design };
   const entry = outputPath(project, "main.ts");
   await Bun.write(
     entry,

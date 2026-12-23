@@ -1,6 +1,5 @@
 import type { AppContext } from ".";
-import { RUN_APP_CODE, type FromProgram, type Input, type ToProgram } from "./messages";
-import type { HttpRequest } from "./requests";
+import { RUN_APP_CODE, type FromProgram, type Input, type SyncCommand, type ToProgram } from "./messages";
 import type { Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
@@ -10,9 +9,10 @@ const STOP_TIMEOUT_MS = 1_000;
 export interface AppProcessEvents {
   onDraw: AppContext["window"]["draw"];
   onAnimate?(active: boolean): void;
+  onTrackPointer?(active: boolean): void;
   onTitle: AppContext["window"]["setTitle"];
   onCopy: AppContext["window"]["copy"];
-  onRequest(id: number, request: HttpRequest): void;
+  onSync(command: SyncCommand): void;
   /** The app's code had an error that it didn't catch. It is still running. */
   onError(error: string): void;
   onExit(code: number): void;
@@ -57,8 +57,9 @@ export class AppProcess {
       this.send({ type: "taken" });
     }
     if (message.type === "animate") this.events.onAnimate?.(message.active);
+    if (message.type === "trackPointer") this.events.onTrackPointer?.(message.active);
     if (message.type === "copy") this.events.onCopy(message.text);
-    if (message.type === "request") this.events.onRequest(message.id, message.request);
+    if (message.type === "sync") this.events.onSync(message.command);
     if (message.type === "title") this.events.onTitle(message.title);
     if (message.type === "error") {
       this.started.reject(new Error(message.error));

@@ -219,6 +219,8 @@ export function toText(elements: Element[], depth = 0): string {
       switch (type) {
         case "Divider":
           return "";
+        case "Icon":
+          return props.label ? indent + props.label : "";
         case "text":
           return indent + props.value;
         case "Text":

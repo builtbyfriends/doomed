@@ -18,7 +18,7 @@ export interface UpdateOptions {
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
-export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTitle" | "onCopy" | "onRequest"> {
+export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTrackPointer" | "onTitle" | "onCopy" | "onSync"> {
   /** The size of the window now, or the one that it will open with. */
   size(): Size;
   /** The app's code ended by itself. */
@@ -205,9 +205,10 @@ export class Updater {
     const next = new AppProcess(this.executable(version), {
       onDraw: this.events.onDraw,
       onAnimate: this.events.onAnimate,
+      onTrackPointer: this.events.onTrackPointer,
       onTitle: this.events.onTitle,
       onCopy: this.events.onCopy,
-      onRequest: this.events.onRequest,
+      onSync: this.events.onSync,
       onError: (error) => {
         if (this.process === next && this.opening) this.failOpening(error);
         if (this.process === next && this.trial) this.enqueue(() => this.fallBack(error, next));

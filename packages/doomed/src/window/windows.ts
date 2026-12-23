@@ -645,6 +645,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let height = options.height;
   let background = options.background.light;
   let mouseDown = false;
+  let trackingPointer = false;
   const viewport = new Viewport(onEvent);
   let current: Shape[] = [];
   let d2d: Direct2DRenderer | undefined;
@@ -689,9 +690,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           return 0n;
         }
         case WM_MOUSEMOVE: {
+          const pt = win32Point(lParam);
           if (mouseDown) {
-            const pt = win32Point(lParam);
             viewport.tell({ type: "move", x: pt.x, y: pt.y });
+          } else if (trackingPointer) {
+            viewport.tell({ type: "pointer", x: pt.x, y: pt.y });
           }
           return 0n;
         }
@@ -809,6 +812,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     animate(active) {
       animating = active;
+    },
+
+    trackPointer(active) {
+      trackingPointer = active;
     },
 
     setTitle(title) {

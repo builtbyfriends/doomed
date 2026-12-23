@@ -1,14 +1,17 @@
-// Runs an app that is made of features, in the process that updates replace.
-import type { AppContext } from "..";
+// Runs a feature-based Doomed app in the hot-swappable app process, backed by SQLite WAL durable storage
+// and communicating with the long-lived SyncTransport + native window in the window process.
+import type { AppContext, SyncConfig } from "..";
 import { listenForAgents } from "../drive-socket";
-import { DRIVE } from "../messages";
+import { DRIVE, type SyncEvent } from "../messages";
+import type { CursorPoint, PersistedSyncData } from "../sync/protocol";
+import { SqliteSyncStorage } from "../sync/storage-sqlite";
+import { macosReduceMotion } from "../window/appearance";
 import { loadTextMetrics } from "../text";
 import { systemIsDark } from "../window";
 import { Drive } from "./drive";
-import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
-import type { App, GetRequest, WriteRequest } from "./feature";
+import { Engine, type Entry, type Outcome, type Snapshot } from "./engine";
+import type { App } from "./feature";
 import { recordingPath, startRecording } from "./recording";
-import { SavedState } from "./saved-state";
 import { Surface, type SurfaceState } from "./surface";
 import { Tidy } from "./tidy";
 import type { Design } from "./tokens";
@@ -17,71 +20,212 @@ export interface AppOptions {
   /** The app's id. */
   id: string;
   version: number;
-  /** Where the app's requests go. */
+  /** Base API/sync server URL, such as "https://api.example.com". */
   server?: string;
+  sync?: SyncConfig;
   design?: Design;
 }
 
-// Loaded before the version before it stops, so that this doesn't add to the time between them.
+const SAVE_STATE_DEBOUNCE_MS = 250;
+
+// Loaded before the previous app process stops, so this doesn't add to hot-swap latency.
 const metrics = await loadTextMetrics();
 const isDark = await systemIsDark();
 
-export function startApp(app: App, options: AppOptions, context: AppContext, onTrial: boolean): () => void {
-  // From the version before this one, which ran until now.
-  const from = context.state.engine as Snapshot | undefined;
-  if (from) return run(app, options, context, from);
-  const saved = SavedState.read(options.id, options.version);
-  if (!saved) return run(app, options, context);
+export function startApp(app: App<any>, options: AppOptions, context: AppContext, onTrial: boolean): () => void {
+  const storage = SqliteSyncStorage.forApp(options.id);
+  const hotSwap = context.state.engine as Snapshot | undefined;
+  if (hotSwap) return run(app, options, context, storage, hotSwap);
+
+  let persistedSync: PersistedSyncData | undefined;
+  let savedFeatureState: Record<string, any> | undefined;
   try {
-    return run(app, options, context, saved);
+    persistedSync = storage.load();
+    savedFeatureState = storage.loadFeatureState(options.version);
   } catch (error) {
-    // The version before this one can still open with it.
-    if (onTrial) throw error;
-    // Otherwise the app would never open again.
+    if (onTrial) {
+      storage.close();
+      throw error;
+    }
+    console.error("Could not load durable sync database; continuing cleanly.", error);
+  }
+
+  try {
+    const from: Snapshot | undefined = savedFeatureState ? { state: savedFeatureState } : undefined;
+    return run(app, options, context, storage, from, persistedSync);
+  } catch (error) {
+    if (onTrial) {
+      storage.close();
+      throw error;
+    }
     console.error("The app can't open with its saved state, so it opens without.", error);
-    SavedState.setAside(options.id, options.version);
-    return run(app, options, context);
+    return run(app, options, context, storage, undefined, persistedSync);
   }
 }
 
-function run(app: App, { id, version, server, design }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
+function resolveSyncUrl(options: AppOptions): string | undefined {
+  if (options.sync?.url) return options.sync.url;
+  if (options.server) return `${options.server.replace(/\/$/, "")}/sync`;
+  return undefined;
+}
+
+function run(
+  app: App<any>,
+  options: AppOptions,
+  { window, state, sync: syncIpc }: AppContext,
+  storage: SqliteSyncStorage,
+  from?: Snapshot,
+  persistedSync?: PersistedSyncData,
+): () => void {
+  const { id, version, design } = options;
   const driving = Boolean(process.env[DRIVE]);
-  const engine = new Engine(app, from, false, driving);
+  const engine = new Engine(app, from, false, driving, persistedSync);
+  const syncUrl = resolveSyncUrl(options);
+  const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
+
   const timers = new Map<string, { every: number; timer: Timer }>();
   let frameTimers: string[] = [];
   let animating = false;
   let fallbackFrame: Timer | undefined;
+  let saveStateTimer: Timer | undefined;
+  let lastSavedStateJson = "";
+
+  function scheduleFeatureStateSave(): void {
+    saveStateTimer ??= setTimeout(() => {
+      saveStateTimer = undefined;
+      flushFeatureState();
+    }, SAVE_STATE_DEBOUNCE_MS);
+  }
+
+  function flushFeatureState(): void {
+    clearTimeout(saveStateTimer);
+    saveStateTimer = undefined;
+    const featureState = engine.savedState();
+    const json = JSON.stringify(featureState);
+    if (json === lastSavedStateJson) return;
+    try {
+      storage.saveFeatureState(version, featureState);
+      lastSavedStateJson = json;
+    } catch (error) {
+      console.error("Could not save feature state:", error);
+    }
+  }
+
+  function updateAnimation(): void {
+    const wantFrames = frameTimers.length > 0 || surface.animating;
+    if (wantFrames === animating) return;
+    animating = wantFrames;
+    if (window.animate) window.animate(animating);
+    else if (animating) fallbackFrame = setInterval(tickFrame, 16);
+    else {
+      clearInterval(fallbackFrame);
+      fallbackFrame = undefined;
+    }
+  }
+
+  function pushPendingOutbox(): void {
+    if (!engine.syncStore || !syncUrl) return;
+    const pending = engine.syncStore.pendingMutations();
+    if (pending.length === 0) return;
+    engine.syncStore.markInFlight(pending.map((m) => m.id));
+    syncIpc.send({
+      type: "push",
+      mutations: pending.map(({ id: mid, name, input, timestamp }) => ({ id: mid, name, input, timestamp })),
+      cookie: engine.syncStore.cookie,
+      scopes: engine.syncStore.scopes,
+    });
+  }
+
+  function handleSyncEffects(outcome: Outcome): void {
+    const store = engine.syncStore;
+    const eff = outcome.syncEffect;
+    if (!store) return;
+
+    // 1. Synchronous WAL durability for newly enqueued or coalesced mutations.
+    for (const delta of eff.enqueued) {
+      if (delta.kind === "enqueued") storage.enqueueMutation(delta.mutation, store.nextMutationId);
+      else storage.replaceMutation(delta.mutation);
+    }
+    if (eff.enqueued.length > 0) pushPendingOutbox();
+
+    // 2. Atomic SQLite commit on pull.
+    if (eff.pullCommit) {
+      storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
+    } else if (outcome.entry.type === "sync:pushed" && outcome.entry.response.results.some((r) => r.status === "rejected")) {
+      const rejectedIds = outcome.entry.response.results.filter((r) => r.status === "rejected").map((r) => r.id);
+      const recentRejections = store.rejections.filter((r) => rejectedIds.includes(r.mutationId));
+      storage.recordRejections(recentRejections, rejectedIds);
+    }
+
+    // 3. Dismissed rejections.
+    for (const mid of eff.dismissedRejections) storage.dismissRejection(mid);
+
+    // 4. Auth / sign-out.
+    if (eff.authChanged !== undefined) {
+      if (eff.authChanged === null) storage.clearSyncData();
+      if (syncUrl) syncIpc.send({ type: "auth", credentials: eff.authChanged });
+    }
+
+    // 5. Scope changes, manual pull/retry, and ephemeral presence.
+    if (eff.scopesChanged && syncUrl) {
+      syncIpc.send({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie });
+    }
+    if (eff.pullRequested && syncUrl) {
+      syncIpc.send({ type: "pull", cookie: store.cookie, scopes: store.scopes });
+    }
+    if (eff.retryRequested && syncUrl) {
+      syncIpc.send({ type: "retry" });
+    }
+    if (eff.presenceChanged && syncUrl) {
+      syncIpc.send({
+        type: "presence",
+        seq: eff.presenceChanged.seq,
+        cursor: eff.presenceChanged.cursor,
+        state: eff.presenceChanged.state,
+      });
+    }
+  }
 
   function apply(entry: DistributiveOmit<Entry, "at" | "seed">): Outcome {
-    const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) };
-    record(complete);
+    const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) } as Entry;
+    const isCursorRemote =
+      entry.type === "presence:update" && entry.state === undefined && entry.cursor !== undefined;
+    if (!isCursorRemote) record(complete);
     const outcome = engine.apply(complete);
-    if (driving) drive.saw(outcome);
+    if (driving && !outcome.syncEffect.cursorOnly) drive.saw(outcome);
     report(outcome);
-    outcome.started.forEach(send);
-    updateTimers();
-    surface.changed();
-    saved.changed();
+    handleSyncEffects(outcome);
+
+    if (engine.presenceStore && (entry.type === "presence:snapshot" || entry.type === "presence:update" || entry.type === "presence:leave")) {
+      surface.syncPeers(engine.presenceStore.rawPeers());
+    }
+
+    if (!outcome.syncEffect.cursorOnly) {
+      updateTimers();
+      surface.changed();
+      scheduleFeatureStateSave();
+    }
+    updateAnimation();
     return outcome;
   }
 
   function report({ label, entry, error, failedChecks }: Outcome): void {
     for (const check of failedChecks) console.error(`Check failed after ${label}: ${check}`);
-    // An agent gets its own mistakes as the answer.
     if (!error || (entry.type === "action" && entry.by === "agent")) return;
-    // A reply can be wrong because of the server. An action or a timer that fails is a mistake in this version.
-    if (entry.type === "reply") console.error(`${label}: ${error}`);
+    if (entry.type === "sync:pulled" || entry.type === "sync:pushed") console.error(`${label}: ${error}`);
     else reportError(new Error(`${label}: ${error}`));
   }
 
-  function send({ id, request }: Pending): void {
-    requests.send(id, httpRequest(server, request));
-  }
-
   function tickFrame(): void {
-    if (frameTimers.length === 0) return;
-    for (const name of [...frameTimers]) apply({ type: "timer", name });
-    surface.draw();
+    const hasTimers = frameTimers.length > 0;
+    if (hasTimers) {
+      for (const name of [...frameTimers]) apply({ type: "timer", name });
+      surface.draw();
+    }
+    if (surface.animating) {
+      surface.stepAnimations(performance.now());
+    }
+    updateAnimation();
   }
 
   function updateTimers(): void {
@@ -101,15 +245,50 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
       if (!timers.has(key)) timers.set(key, { every, timer: setInterval(() => apply({ type: "timer", name }), every) });
     }
     frameTimers = frames;
-    const wantFrames = frames.length > 0;
-    if (wantFrames !== animating) {
-      animating = wantFrames;
-      if (window.animate) window.animate(animating);
-      else if (animating) fallbackFrame = setInterval(tickFrame, 16);
-      else {
-        clearInterval(fallbackFrame);
-        fallbackFrame = undefined;
-      }
+    updateAnimation();
+  }
+
+  function handleLocalPointer(cursor: CursorPoint | null): void {
+    if (!engine.presenceStore || !syncUrl) return;
+    const delta = engine.presenceStore.setLocalCursor(cursor, Date.now());
+    if (delta) {
+      syncIpc.send({ type: "presence", seq: delta.seq, cursor: delta.cursor });
+    }
+  }
+
+  function handleSyncEvent(event: SyncEvent): void {
+    switch (event.type) {
+      case "pushed":
+        apply({ type: "sync:pushed", response: event.response });
+        return;
+      case "pulled":
+        apply({ type: "sync:pulled", response: event.response });
+        return;
+      case "status":
+        apply({
+          type: "sync:status",
+          online: event.online,
+          syncing: event.syncing,
+          authRequired: event.authRequired,
+          error: event.error,
+        });
+        return;
+      case "presence:snapshot":
+        apply({ type: "presence:snapshot", peers: event.peers });
+        return;
+      case "presence:update":
+        apply({
+          type: "presence:update",
+          clientId: event.clientId,
+          seq: event.seq,
+          cursor: event.cursor,
+          state: event.state,
+          updatedAt: event.updatedAt,
+        });
+        return;
+      case "presence:leave":
+        apply({ type: "presence:leave", clientId: event.clientId });
+        return;
     }
   }
 
@@ -122,6 +301,9 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
     height: window.height,
     design,
     isDark,
+    animate: true,
+    reducedMotion: macosReduceMotion(),
+    onAnimating: () => updateAnimation(),
     state: state.surface as SurfaceState | undefined,
     render: () => engine.render(act),
     draw(shapes, page) {
@@ -129,43 +311,61 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
       tidy.soon();
     },
     copy: window.copy,
+    ...(hasCursors && {
+      onPointer: handleLocalPointer,
+      cursorThrottleMs: engine.syncSchema!.presence.cursorThrottleMs,
+    }),
   });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 
-  // First, because it fails if the state doesn't suit this version. Until here, nothing else has happened.
+  // First draw validates the state before subscribing to events or network.
   surface.draw();
+  if (engine.presenceStore) surface.syncPeers(engine.presenceStore.rawPeers());
+
   const record = startRecording(recordingPath(id), from, () => engine.snapshot(), undefined, 100);
-  const saved = new SavedState(id, version, () => engine.saved());
   window.setTitle(app.title);
+  window.trackPointer?.(true);
   window.onEvent((event) => surface.handle(event));
   window.onFrame?.(tickFrame);
-  requests.onReply((id, reply) => apply({ type: "reply", id, ...reply }));
-  // The replies can only still arrive if this process took over from another one.
-  if (!state.engine) engine.unanswered.forEach(apply);
-  // Also those that the version before this one sent. They aren't sent twice.
-  engine.pending.forEach(send);
+  syncIpc.onEvent(handleSyncEvent);
+
+  // Configure window-process SyncTransport (keeps existing live WS/SSE open across hot swaps!).
+  if (engine.syncStore && syncUrl) {
+    const localPresence = engine.presenceStore?.localPayload();
+    syncIpc.send({
+      type: "configure",
+      url: syncUrl,
+      schemaHash: engine.syncStore.schema.schemaHash,
+      clientGroupId: engine.syncStore.clientGroupId,
+      clientId: engine.syncStore.clientId,
+      cookie: engine.syncStore.cookie,
+      scopes: engine.syncStore.scopes,
+      presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
+      authRefreshPath: options.sync?.auth?.refreshPath,
+      hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
+    });
+    // Immediately flush any pending offline mutations restored from SQLite outbox!
+    pushPendingOutbox();
+  }
+
   updateTimers();
-  saved.changed();
+  scheduleFeatureStateSave();
   const stopListening = driving ? listenForAgents(id, drive) : undefined;
 
   return () => {
     stopListening?.();
     if (animating) window.animate?.(false);
+    window.trackPointer?.(false);
     clearInterval(fallbackFrame);
     surface.close();
     for (const { timer } of timers.values()) clearInterval(timer);
     tidy.stop();
     record.close();
-    saved.close();
+    flushFeatureState();
+    storage.close();
     state.engine = engine.snapshot();
     state.surface = surface.state;
   };
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-
-function httpRequest(server: string | undefined, request: GetRequest | WriteRequest) {
-  if (!server) throw new Error("Set server in doomed.config.ts, because the app has reads or writes");
-  if ("post" in request) return { method: "POST" as const, url: server + request.post, body: JSON.stringify(request.body ?? {}) };
-  return { method: "GET" as const, url: server + request.get + queryText(request) };
-}

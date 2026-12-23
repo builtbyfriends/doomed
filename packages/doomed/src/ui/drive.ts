@@ -229,7 +229,7 @@ export class Drive {
 
   private async settle(): Promise<void> {
     const end = performance.now() + REPLY_WAIT_MS;
-    while (this.engine.pending.length > 0 && performance.now() < end) await Bun.sleep(CHECK_MS);
+    while (this.engine.pendingCount > 0 && performance.now() < end) await Bun.sleep(CHECK_MS);
   }
 }
 

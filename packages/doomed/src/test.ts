@@ -1,63 +1,163 @@
-// Tests of an app, which use it as a person does. `doomed test` runs them.
-import { requestText, type Outcome, type Snapshot } from "./ui/engine";
+// Deterministic app tests (including offline, optimistic rollback, live cursors, and multi-client convergence).
+// `doomed test` runs them in milliseconds with zero sockets or real clocks.
+import type { CursorPoint } from "./sync/protocol";
+import type { SyncServer } from "./sync/server";
+import type { Outcome, Snapshot } from "./ui/engine";
 import type { App, Element } from "./ui/feature";
 import { toText } from "./ui/screen";
-import { Simulation, type TestServer } from "./ui/simulation";
+import { Simulation } from "./ui/simulation";
 
 /** Every step is done when it returns. A check that fails also fails the test. */
 export class AppTest {
-  /** Every request so far, such as "POST /checkout {…}". */
-  readonly sent: string[] = [];
-  private readonly api: TestServer;
+  /** Every pushed mutation name so far. */
+  readonly pushed: string[] = [];
+  pullCount = 0;
+  private readonly sharedServer: SyncServer | undefined;
   private simulation: Simulation;
+  private readonly siblings: AppTest[] = [];
 
   constructor(
-    private readonly app: App,
-    createServer: () => TestServer,
+    private readonly app: App<any>,
+    createServerOrShared?: (() => SyncServer | undefined) | SyncServer,
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
   ) {
-    this.api = createServer();
-    this.simulation = this.start();
+    this.sharedServer = typeof createServerOrShared === "function" ? createServerOrShared() : createServerOrShared;
+    this.simulation = this.start(undefined, options);
     this.simulation.settle();
   }
 
-  private start(from?: Snapshot): Simulation {
+  private start(
+    from?: Snapshot,
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
+  ): Simulation {
     let seed = 0;
-    const simulation = new Simulation(this.app, this.api, { seed: () => ++seed, onOutcome: (outcome) => this.verify(outcome) }, from);
-    // The app that closed sent the writes that still wait.
-    for (const { request, kind } of simulation.engine.pending) if (kind === "read") this.sent.push(requestText(request));
+    const simulation = new Simulation(
+      this.app,
+      this.sharedServer,
+      {
+        seed: () => ++seed,
+        onOutcome: (outcome) => this.verify(outcome),
+        onPush: (names) => this.pushed.push(...names),
+        onPull: () => {
+          this.pullCount++;
+        },
+      },
+      from,
+      options,
+    );
     return simulation;
   }
 
-  private verify({ entry, started, failedChecks, error }: Outcome): void {
-    for (const { request } of started) this.sent.push(requestText(request));
+  private verify({ failedChecks, error }: Outcome): void {
     if (failedChecks[0]) throw new Error(`Check failed: ${failedChecks[0]}`);
-    if (error && !(entry.type === "reply" && !entry.ok)) throw new Error(error);
+    if (error) throw new Error(error);
   }
 
-  /** What the server has. Change it to act as another person or device. */
-  get server(): any {
-    return this.api.data;
+  /** Effective (optimistic) synced collections, sync status, and live presence view. */
+  get db(): Record<string, any> {
+    return this.simulation.engine.db();
   }
 
-  /** Opens the app as on another computer, where nothing is saved. Holds, failures and the server stay. */
+  /** Direct access to the underlying sync server (if this app uses sync). */
+  get syncServer(): SyncServer | undefined {
+    return this.simulation.server;
+  }
+
+  /** Plain snapshot of what the server currently holds. Assign to simulate another device changing server data. */
+  get server(): Record<string, Record<string, any>[]> {
+    return this.simulation.server?.data ?? {};
+  }
+
+  set server(next: Record<string, Record<string, any>[]>) {
+    if (!this.simulation.server) throw new Error("This app has no sync server");
+    this.simulation.server.data = next;
+  }
+
+  /** Spawns another simulated client connected to the exact same sync server (for concurrency & live cursor tests!). */
+  client(initialPresence?: Record<string, any>): AppTest {
+    const srv = this.simulation.server;
+    const peer = new AppTest(this.app, srv, { initialPresence });
+    this.siblings.push(peer);
+    return peer;
+  }
+
+  /** Opens the app fresh as on another computer, where nothing is saved locally. The server stays. */
   open(): void {
-    this.restart();
-  }
-
-  /** Quits the app and opens it again, with the state that it saved. Writes that wait for a reply fail. */
-  relaunch(): void {
-    this.restart(structuredClone(this.simulation.engine.saved()));
-  }
-
-  private restart(from?: Snapshot): void {
-    const { now, held, failing } = this.simulation;
-    this.simulation = this.start(from);
+    const { now, online, paused } = this.simulation;
+    this.simulation.disconnect();
+    this.simulation = this.start(undefined, { online, paused });
     this.simulation.now = now;
-    for (const name of held) this.simulation.held.add(name);
-    for (const [name, error] of failing) this.simulation.failing.set(name, error);
-    for (const reply of this.simulation.engine.unanswered) this.simulation.apply(reply);
     this.simulation.settle();
   }
+
+  /**
+   * Quits the app and opens it again with its durable persisted state (`confirmed`, `outbox`, `rejections`, and UI `state`).
+   * Preserves `online` / `paused` so offline relaunches work identically to real SQLite/IndexedDB durability!
+   */
+  relaunch(): void {
+    const { now, online, paused, transientError } = this.simulation;
+    const saved: Snapshot = {
+      state: this.simulation.engine.savedState(),
+      ...(this.simulation.engine.syncStore && { sync: this.simulation.engine.syncStore.snapshot() }),
+    };
+    this.simulation.disconnect();
+    this.simulation = this.start(saved, { online, paused });
+    this.simulation.now = now;
+    this.simulation.transientError = transientError;
+    this.simulation.settle();
+  }
+
+  // ---- Network, sync & presence controls ----
+
+  offline(): void {
+    this.simulation.setOffline();
+  }
+  online(): void {
+    this.simulation.setOnline();
+  }
+  disconnect(): void {
+    this.simulation.disconnect();
+  }
+  pauseSync(): void {
+    this.simulation.paused = true;
+  }
+  resumeSync(): void {
+    this.simulation.paused = false;
+    this.simulation.settle();
+  }
+  push(): void {
+    this.simulation.push();
+  }
+  pull(): void {
+    this.simulation.pull();
+  }
+  flushSync(): void {
+    const wasPaused = this.simulation.paused;
+    this.simulation.paused = false;
+    this.simulation.settle();
+    this.simulation.paused = wasPaused;
+  }
+  rejectNext(mutatorName: string, code = "rejected", error = "Rejected by server"): void {
+    this.simulation.nextRejections.set(mutatorName, { code, error });
+  }
+  failSync(error = "No connection"): void {
+    this.simulation.transientError = error;
+  }
+  clearSyncFailure(): void {
+    this.simulation.transientError = null;
+    this.simulation.settle();
+  }
+  movePointer(x: number, y: number, extra?: Partial<Omit<CursorPoint, "x" | "y">>): void {
+    this.simulation.movePointer(x, y, extra);
+  }
+  leavePointer(): void {
+    this.simulation.leavePointer();
+  }
+  setPresence(partial: Record<string, any>): void {
+    this.simulation.setPresence(partial);
+  }
+
+  // ---- UI interaction controls ----
 
   press(label: string, where?: { in?: string; nth?: number }): void {
     this.simulation.use(label, "Press", (props) => props.onPress(), where && { within: where.in, nth: where.nth });
@@ -84,24 +184,6 @@ export class AppTest {
   /** Lets time pass while the computer is asleep. Each timer then runs once, late. */
   sleep(seconds: number): void {
     this.simulation.sleep(seconds * 1000);
-  }
-
-  /** Keeps replies to a read or write, such as "shop.checkout", waiting. */
-  hold(name: string): void {
-    this.simulation.held.add(name);
-  }
-  /** Lets one waiting request reach the server and its reply arrive. 0 is the oldest. */
-  release(name: string, which = 0): void {
-    this.simulation.release(name, which);
-  }
-  fail(name: string, error = "Server error"): void {
-    this.simulation.failing.set(name, error);
-  }
-  /** Ends `hold` and `fail`, and lets what is waiting arrive. */
-  succeed(name: string): void {
-    this.simulation.failing.delete(name);
-    this.simulation.held.delete(name);
-    this.simulation.settle();
   }
 
   /** The screen as text, or only the part of a labeled group. */

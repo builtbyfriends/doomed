@@ -35,6 +35,9 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetStrokeColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
   CGContextClip: { args: ["ptr"], returns: "void" },
   CGContextSetFillColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
+  CGContextSetAlpha: { args: ["ptr", "f64"], returns: "void" },
+  CGContextBeginTransparencyLayer: { args: ["ptr", "ptr"], returns: "void" },
+  CGContextEndTransparencyLayer: { args: ["ptr"], returns: "void" },
 });
 
 let imageIOSymbols:
@@ -122,26 +125,48 @@ function fill(context: ObjectPointer, x: number, y: number, width: number, heigh
   graphics.CGContextFillPath(context);
 }
 
-function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1 }: Box, scale: number): void {
+function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, alpha = 1, clip }: Box, scale: number): void {
+  if (alpha <= 0.001) return;
+  const isTranslucent = alpha < 0.999;
+  const needLayer = isTranslucent && border !== undefined;
+  const needState = isTranslucent || clip !== undefined;
+  if (needState) {
+    graphics.CGContextSaveGState(context);
+    if (clip) {
+      addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+      graphics.CGContextClip(context);
+    }
+    if (isTranslucent) graphics.CGContextSetAlpha(context, alpha);
+    if (needLayer) graphics.CGContextBeginTransparencyLayer(context, null);
+  }
   if (border === undefined && radius === 0) {
     const [left, top, right, bottom] = [x, y, x + width, y + height].map((value) => Math.round(value * scale) / scale) as [number, number, number, number];
-    return fill(context, left, top, right - left, bottom - top, 0, color);
+    fill(context, left, top, right - left, bottom - top, 0, color);
+  } else if (border === undefined) {
+    fill(context, x, y, width, height, radius, color);
+  } else {
+    fill(context, x, y, width, height, radius, border);
+    fill(context, x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth, radius - borderWidth, color);
   }
-  if (border === undefined) return fill(context, x, y, width, height, radius, color);
-  fill(context, x, y, width, height, radius, border);
-  fill(context, x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth, radius - borderWidth, color);
+  if (needLayer) graphics.CGContextEndTransparencyLayer(context);
+  if (needState) graphics.CGContextRestoreGState(context);
 }
 
 /** The points of a line, for CoreGraphics. */
 let corners = new Float64Array(64);
 
 function drawLine(context: ObjectPointer, line: Line): void {
-  const { x, y, points, stroke, color, fill: fillColor, clip } = line;
+  const { x, y, points, stroke, color, fill: fillColor, alpha = 1, clip } = line;
+  if (alpha <= 0.001) return;
   const isCut = clip && (x < clip.x || y < clip.y || x + line.width > clip.x + clip.width || y + line.height > clip.y + clip.height);
-  if (isCut) {
+  const needState = isCut || alpha < 0.999;
+  if (needState) {
     graphics.CGContextSaveGState(context);
-    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-    graphics.CGContextClip(context);
+    if (isCut && clip) {
+      addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+      graphics.CGContextClip(context);
+    }
+    if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   }
   const count = Math.max(4, points.length);
   if (corners.length < count) corners = new Float64Array(2 * count);
@@ -157,15 +182,17 @@ function drawLine(context: ObjectPointer, line: Line): void {
     graphics.CGContextSetFillColorWithColor(context, cgColor(fillColor));
     graphics.CGContextDrawPath(context, FILL_AND_STROKE);
   }
-  if (isCut) graphics.CGContextRestoreGState(context);
+  if (needState) graphics.CGContextRestoreGState(context);
 }
 
-function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip }: TextLine): void {
+function drawText(context: ObjectPointer, { x, y, text, size, bold, color, alpha = 1, clip }: TextLine): void {
+  if (alpha <= 0.001) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
     addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
     graphics.CGContextClip(context);
   }
+  if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   graphics.CGContextSetFillColorWithColor(context, cgColor(color));
   drawLines(context, text, size, bold, (down, draw) => {
     graphics.CGContextSaveGState(context);

@@ -2,19 +2,19 @@
 import type { Area, Line } from "../window";
 import type { Element } from "./feature";
 import { lastingName, locate, peersOf, type Name } from "./screen";
-import { mix, spaceNames, textSizeNames, type Look } from "./tokens";
+import { mix, signalNames, spaceNames, surfaceToneNames, textSizeNames, type Look } from "./tokens";
 
 export interface Style extends Name {
   props: Record<string, string>;
 }
 
-const SIGNALS = ["accent", "danger", "success"];
+const SIGNALS = [...signalNames];
 
 /** What a style can have. The values are the names of design values, as in an app's code. */
 const STYLES: Record<string, Record<string, string[]>> = {
   Text: { color: ["text", "muted", ...SIGNALS], size: textSizeNames },
   Press: { color: SIGNALS },
-  Surface: { color: ["surface", ...SIGNALS] },
+  Surface: { color: [...surfaceToneNames, ...SIGNALS] },
   Stack: { gap: spaceNames, direction: ["row", "column"] },
 };
 

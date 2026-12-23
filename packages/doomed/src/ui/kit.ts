@@ -3,13 +3,15 @@
 import { jsx } from "../jsx-runtime";
 import { Canvas, Divider, Press, rects, Stack, Surface, Text, type Node } from "./feature";
 import { clamp } from "./motion";
-import type { Signal } from "./tokens";
+import type { Signal, SurfaceTone } from "./tokens";
 
-/** Compact semantic status tag. */
+/** Compact semantic status tag inheriting M3 `on*Container` contrast automatically. */
 export function Badge({ label, color = "accent" }: { label: string; color?: Signal }) {
   return jsx(Surface, {
     color,
-    children: jsx(Text, { size: "sm", color: color === "accent" ? "text" : color, children: label }),
+    padding: "xs",
+    radius: "full",
+    children: jsx(Text, { size: "xs", children: label }),
   });
 }
 
@@ -26,7 +28,6 @@ export function Banner({
   action?: { label: string; onPress: () => void };
 }) {
   const role = color === "danger" ? "alert" : "status";
-  const textColor = color === "accent" ? "text" : color;
   return jsx(Surface, {
     color,
     label: title ?? message,
@@ -36,8 +37,8 @@ export function Banner({
       start: jsx(Stack, {
         gap: "xs",
         children: [
-          title ? jsx(Text, { size: "md", color: textColor, role: "heading", children: title }) : null,
-          jsx(Text, { size: "sm", color: textColor, role, children: message }),
+          title ? jsx(Text, { size: "md", role: "heading", children: title }) : null,
+          jsx(Text, { size: "sm", role, children: message }),
         ],
       }),
       end: action ? jsx(Press, { label: action.label, color, onPress: action.onPress }) : null,
@@ -57,7 +58,7 @@ export function Card({
   title?: string;
   subtitle?: string;
   action?: Node;
-  color?: "surface" | Signal;
+  color?: SurfaceTone | Signal;
   label?: string;
   children?: Node;
 }) {

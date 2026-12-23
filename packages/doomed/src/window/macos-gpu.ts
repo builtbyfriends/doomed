@@ -61,7 +61,8 @@ struct Line {
   uint first, count;
   float radius;
   uint color, fill, filled;
-  uint2 unused;
+  float alpha;
+  uint unused;
 };
 
 struct Corner {
@@ -96,7 +97,7 @@ fragment float4 pixel(Corner in [[stage_in]], constant Line *lines [[buffer(0)]]
   float fill = line.filled ? saturate(0.5 + (winding ? 1 : -1) * sqrt(toEdge)) : 0;
   float2 cut = saturate(min(at - line.clip.xy, line.clip.zw - at) + 0.5);
   float4 color = float4(rgb(line.color), 1) * stroke + float4(rgb(line.fill), 1) * fill * (1 - stroke);
-  return color * cut.x * cut.y;
+  return color * (cut.x * cut.y * line.alpha);
 }
 
 // --- Shared params for packed batches (rects, circles, segments) ---
@@ -231,7 +232,8 @@ struct BoxData {
   uint borderColor;
   uint outsideColor;
   uint flags;
-  uint2 unused;
+  float alpha;
+  uint unused;
 };
 
 struct BoxOut {
@@ -269,7 +271,7 @@ fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buf
   float2 d = abs(at - center);
   if (d.x < halfSize.x - margin && d.y < halfSize.y - margin) {
     if ((b.flags & 2u) || (at.x >= b.clip.x + 0.5 && at.x <= b.clip.z - 0.5 && at.y >= b.clip.y + 0.5 && at.y <= b.clip.w - 0.5)) {
-      return half4(half3(rgb(b.color)), 1.0h);
+      return half4(half3(rgb(b.color)), 1.0h) * half(b.alpha);
     }
   }
   float outer = boxAlpha(at, b.rect, b.radius);
@@ -285,7 +287,7 @@ fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buf
     return half4(half3(mix(rgb(b.outsideColor), col, outer)), 1.0h);
   }
   float2 cut = saturate(min(at - b.clip.xy, b.clip.zw - at) + 0.5);
-  return half4(half3(col), 1.0h) * half(outer * cut.x * cut.y);
+  return half4(half3(col), 1.0h) * half(outer * cut.x * cut.y * b.alpha);
 }
 
 // --- CoreText glyph atlas text ---
@@ -295,7 +297,7 @@ struct GlyphData {
   float4 clip;
   float2 uv;
   uint color;
-  uint unused;
+  float alpha;
 };
 
 struct GlyphOut {
@@ -303,6 +305,7 @@ struct GlyphOut {
   float2 uv;
   float4 clip [[flat]];
   half3 color [[flat]];
+  half alpha [[flat]];
 };
 
 vertex GlyphOut glyphVertex(uint index [[vertex_id]], uint id [[instance_id]], constant GlyphData *glyphs [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
@@ -311,12 +314,12 @@ vertex GlyphOut glyphVertex(uint index [[vertex_id]], uint id [[instance_id]], c
   float y0 = max(g.rect.y, floor(g.clip.y));
   float x1 = min(g.rect.z, ceil(g.clip.z));
   float y1 = min(g.rect.w, ceil(g.clip.w));
-  if (x1 <= x0 || y1 <= y0) return { float4(2, 2, 0, 1), float2(0), float4(0), half3(0) };
+  if (x1 <= x0 || y1 <= y0) return { float4(2, 2, 0, 1), float2(0), float4(0), half3(0), 0.0h };
   float2 at = float2((index & 1) ? x1 : x0, (index & 2) ? y1 : y0);
   float2 uv = g.uv + (at - g.rect.xy);
   uint c = g.color;
   half3 col = half3(half((c >> 16) & 255), half((c >> 8) & 255), half(c & 255)) * (1.0h / 255.0h);
-  return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1), uv, g.clip, col };
+  return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1), uv, g.clip, col, half(g.alpha) };
 }
 
 fragment half4 glyphFragment(GlyphOut in [[stage_in]], texture2d<half> atlas [[texture(0)]]) {
@@ -324,7 +327,7 @@ fragment half4 glyphFragment(GlyphOut in [[stage_in]], texture2d<half> atlas [[t
   half a = atlas.sample(s, in.uv).r;
   float2 at = in.position.xy;
   float2 cut = saturate(min(at - in.clip.xy, in.clip.zw - at) + 0.5);
-  return half4(in.color, 1.0h) * (a * half(cut.x * cut.y));
+  return half4(in.color, 1.0h) * (a * in.alpha * half(cut.x * cut.y));
 }
 
 // --- Scroll blit (copies shifted pixels from previous shown texture without CPU memmove) ---
@@ -704,12 +707,17 @@ export class Gpu {
         y0: number,
         x1: number,
         y1: number,
+        cLeft: number,
+        cTop: number,
+        cRight: number,
+        cBottom: number,
         radius: number,
         color: number,
         borderColor: number,
         borderWidth: number,
         outsideColor: number,
         flags: number,
+        alpha = 1,
       ) => {
         if (!boxShared) return;
         const word = (boxStart + boxCount * BOX_WORDS * 4) >> 2;
@@ -717,20 +725,27 @@ export class Gpu {
         boxShared.floats[word + 1] = y0;
         boxShared.floats[word + 2] = x1;
         boxShared.floats[word + 3] = y1;
-        boxShared.floats[word + 4] = clipLeft;
-        boxShared.floats[word + 5] = clipTop;
-        boxShared.floats[word + 6] = clipRight;
-        boxShared.floats[word + 7] = clipBottom;
+        boxShared.floats[word + 4] = cLeft;
+        boxShared.floats[word + 5] = cTop;
+        boxShared.floats[word + 6] = cRight;
+        boxShared.floats[word + 7] = cBottom;
         boxShared.floats[word + 8] = radius;
         boxShared.floats[word + 9] = borderWidth;
         boxShared.integers[word + 10] = color;
         boxShared.integers[word + 11] = borderColor;
         boxShared.integers[word + 12] = outsideColor;
         boxShared.integers[word + 13] = flags;
+        boxShared.floats[word + 14] = alpha;
         boxCount++;
       };
       const pushBox = (box: Box, opaqueOutside?: number) => {
-        const { x, y, width, height, color, radius = 0, border, borderWidth = 1 } = box;
+        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, alpha = 1, clip } = box;
+        if (alpha <= 0.001) return;
+        const cx0 = clip ? Math.max(clipLeft, clip.x * scale) : clipLeft;
+        const cy0 = clip ? Math.max(clipTop, clip.y * scale) : clipTop;
+        const cx1 = clip ? Math.min(clipRight, (clip.x + clip.width) * scale) : clipRight;
+        const cy1 = clip ? Math.min(clipBottom, (clip.y + clip.height) * scale) : clipBottom;
+        if (cx1 <= cx0 || cy1 <= cy0) return;
         const hasBorder = border !== undefined;
         const snap = !hasBorder && radius === 0;
         const x0 = snap ? Math.round(x * scale) : x * scale;
@@ -738,14 +753,17 @@ export class Gpu {
         const x1 = snap ? Math.round((x + width) * scale) : (x + width) * scale;
         const y1 = snap ? Math.round((y + height) * scale) : (y + height) * scale;
         // If this box overlaps any pending text, flush the pending box+glyph layer first to keep exact painter's order.
-        if (glyphCount > 0 && overlapsGlyphs(Math.max(x0, clipLeft), Math.max(y0, clipTop), Math.min(x1, clipRight), Math.min(y1, clipBottom))) {
+        if (glyphCount > 0 && overlapsGlyphs(Math.max(x0, cx0), Math.max(y0, cy0), Math.min(x1, cx1), Math.min(y1, cy1))) {
           flushLayer();
         }
-        const flags = (hasBorder ? 1 : 0) | (opaqueOutside !== undefined ? 2 : 0);
-        writeBox(x0, y0, x1, y1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags);
+        const isOpaque = opaqueOutside !== undefined && alpha >= 0.999 && !clip;
+        const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0);
+        writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha);
       };
       const pushText = (text: TextLine) => {
         if (!glyphShared) return;
+        const alpha = text.alpha ?? 1;
+        if (alpha <= 0.001) return;
         const items = shapedTexts.get(text)!;
         if (items.length === 0) return;
         const clip = text.clip;
@@ -784,6 +802,7 @@ export class Gpu {
           floats[word + 8] = g.ax;
           floats[word + 9] = g.ay;
           integers[word + 10] = color;
+          floats[word + 11] = alpha;
           glyphCount++;
         }
         if (minX < maxX) glyphBounds.push(Math.max(minX, cx0), Math.max(minY, cy0), Math.min(maxX, cx1), Math.min(maxY, cy1));
@@ -797,10 +816,11 @@ export class Gpu {
         lineRun = [];
       };
 
-      const firstBox = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) ? shapes[0] : undefined;
+      const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) ? shapes[0] : undefined;
+      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       if (firstBox) pushBox(firstBox, background);
-      else writeBox(clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2);
+      else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2, 1);
       flushLayer(true);
 
       for (let index = startIndex; index < shapes.length; index++) {
@@ -984,6 +1004,7 @@ export class Gpu {
       integers[word + 11] = line.color;
       integers[word + 12] = line.fill ?? 0;
       integers[word + 13] = line.fill === undefined ? 0 : 1;
+      floats[word + 14] = line.alpha ?? 1;
       word += LINE_WORDS;
       for (let index = 0; index < line.points.length; index += 2) {
         points[pointStart + number++] = (x + line.points[index]!) * scale;

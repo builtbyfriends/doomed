@@ -1,15 +1,11 @@
-// Runs an app without a window, a clock or a network: time passes when it's told to, and `api.ts` is the server.
-import { Engine, FRAME_MS, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
+// Runs an app deterministically without a window, clock, or network:
+// time advances on demand, and `SyncServer` runs push/pull/presence synchronously in memory.
+import type { CursorPoint, LiveServerFrame, MutationResult, PushResponse } from "../sync/protocol";
+import { createSyncServer, type SyncServer } from "../sync/server";
+import { Engine, FRAME_MS, type Entry, type Outcome, type Snapshot } from "./engine";
 import type { App, Element } from "./feature";
-import { optionValue, pointsOf, usable } from "./use";
 import { findLabeled, type Where } from "./screen";
-
-/** What `createServer` in an app's `api.ts` returns. */
-export interface TestServer {
-  /** Everything that the server has, as plain data. */
-  data: any;
-  handle(method: string, path: string, query: Record<string, string>, body: any): { status: number; body: any };
-}
+import { optionValue, pointsOf, usable } from "./use";
 
 export type Happening = DistributiveOmit<Entry, "at" | "seed">;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -17,37 +13,110 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** When every simulated run starts. */
 export const START = Date.UTC(2026, 0, 5, 9);
 
-const plain = (value: unknown) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
+const scopeKeyOf = (scopes: Record<string, unknown> | null | undefined): string => (scopes ? JSON.stringify(scopes) : "default");
 
-export function callServer(server: TestServer, request: any): { ok: true; value: any } | { ok: false; error: string } {
-  const query = Object.fromEntries(Object.entries(request.query ?? {}).map(([key, value]) => [key, String(value)]));
-  const method = request.get === undefined ? "POST" : "GET";
-  const { status, body } = server.handle(method, request.get ?? request.post, query, plain(request.body ?? {}));
-  if (status < 400) return { ok: true, value: plain(body) };
-  return { ok: false, error: body?.error ?? `The server replied with HTTP ${status}` };
+export interface SimulationEvents {
+  seed(): number;
+  onEntry?(entry: Entry): void;
+  onOutcome?(outcome: Outcome): void;
+  onPush?(mutationNames: string[]): void;
+  onPull?(): void;
 }
 
 export class Simulation {
   readonly engine: Engine;
+  readonly server: SyncServer | undefined;
   now = START;
-  /** Reads and writes whose replies wait. */
-  readonly held = new Set<string>();
-  /** Reads and writes that fail, with the error. */
-  readonly failing = new Map<string, string>();
+  online = true;
+  paused = false;
+  /** Transient transport error injected by tests (does not drop outbox). */
+  transientError: string | null = null;
+  /** Next permanent rejection injected per mutator name: mutatorName -> { code, error }. */
+  readonly nextRejections = new Map<string, { code: string; error: string }>();
   /** When each timer runs next, by its key. */
   readonly due = new Map<string, number>();
 
+  private unsubscribeLive: (() => void) | undefined;
+  private liveScopeKey: string | undefined;
+  private pokePending = false;
+
   constructor(
-    app: App,
-    readonly server: TestServer,
-    private readonly events: {
-      seed(): number;
-      onEntry?(entry: Entry): void;
-      onOutcome?(outcome: Outcome): void;
-    },
+    app: App<any>,
+    server: SyncServer | undefined,
+    private readonly events: SimulationEvents,
     from?: Snapshot,
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
   ) {
     this.engine = new Engine(app, from);
+    this.server = server ?? (this.engine.syncSchema ? createSyncServer(this.engine.syncSchema) : undefined);
+    this.online = options.online ?? true;
+    this.paused = options.paused ?? false;
+
+    if (this.engine.syncStore) {
+      this.engine.syncStore.setTransportState({ online: this.online });
+    }
+    if (options.initialPresence && this.engine.presenceStore) {
+      this.engine.presenceStore.setLocalState(options.initialPresence, this.now);
+    }
+    if (this.online && this.server && this.engine.syncStore) {
+      this.connectLive();
+    }
+  }
+
+  private currentScopeKey(): string {
+    return scopeKeyOf(this.engine.syncStore?.scopes);
+  }
+
+  private connectLive(): void {
+    if (!this.server || !this.engine.syncStore) return;
+    this.disconnectLive(false);
+    const scopeKey = this.currentScopeKey();
+    const clientId = this.engine.syncStore.clientId;
+    this.liveScopeKey = scopeKey;
+    const peers = this.server.getPresenceSnapshot(scopeKey, clientId);
+    if (peers.length > 0) {
+      this.apply({ type: "presence:snapshot", peers });
+    }
+    this.unsubscribeLive = this.server.subscribe(scopeKey, clientId, (frame) => this.handleLiveFrame(frame));
+    if (this.engine.presenceStore) {
+      const local = this.engine.presenceStore.localPayload();
+      this.server.updatePresence(scopeKey, clientId, local.seq, local.cursor, local.state, this.now);
+    }
+  }
+
+  private disconnectLive(removeFromServer = true): void {
+    this.unsubscribeLive?.();
+    this.unsubscribeLive = undefined;
+    if (removeFromServer && this.server && this.engine.syncStore && this.liveScopeKey) {
+      this.server.removePresence(this.liveScopeKey, this.engine.syncStore.clientId);
+    }
+    this.liveScopeKey = undefined;
+  }
+
+  private handleLiveFrame(frame: LiveServerFrame): void {
+    if (!this.online) return;
+    if (frame.type === "poke") {
+      this.pokePending = true;
+      return;
+    }
+    if (frame.type === "presence:snapshot") {
+      this.apply({ type: "presence:snapshot", peers: frame.peers });
+      return;
+    }
+    if (frame.type === "presence:update") {
+      this.apply({
+        type: "presence:update",
+        clientId: frame.clientId,
+        seq: frame.seq,
+        cursor: frame.cursor,
+        state: frame.state,
+        updatedAt: frame.updatedAt,
+      });
+      return;
+    }
+    if (frame.type === "presence:leave") {
+      this.apply({ type: "presence:leave", clientId: frame.clientId });
+    }
   }
 
   apply(happening: Happening): Outcome {
@@ -56,6 +125,26 @@ export class Simulation {
     const outcome = this.engine.apply(entry);
     this.updateDue();
     this.events.onOutcome?.(outcome);
+
+    // Propagate immediate presence/scope/signOut side effects when online.
+    const eff = outcome.syncEffect;
+    if (eff.authChanged === null) {
+      this.disconnectLive(true);
+    } else if (eff.scopesChanged && this.online && this.server && this.engine.syncStore) {
+      this.connectLive();
+      this.pokePending = true;
+    }
+    if (eff.presenceChanged && this.online && this.server && this.engine.syncStore) {
+      this.server.updatePresence(
+        this.currentScopeKey(),
+        this.engine.syncStore.clientId,
+        eff.presenceChanged.seq,
+        eff.presenceChanged.cursor,
+        eff.presenceChanged.state,
+        this.now,
+      );
+    }
+    if (eff.pullRequested) this.pokePending = true;
     return outcome;
   }
 
@@ -72,27 +161,152 @@ export class Simulation {
     return this.engine.render(this.act);
   }
 
-  deliver({ id, name, request }: Pending): void {
-    const error = this.failing.get(name);
-    this.apply({ type: "reply", id, ...(error === undefined ? callServer(this.server, request) : { ok: false as const, error }) });
-  }
-
-  /** Lets replies arrive until only held ones are left. */
-  settle(): void {
-    for (let count = 0; count < 200; count++) {
-      const next = this.engine.pending.find(({ name }) => !this.held.has(name));
-      if (!next) return;
-      this.deliver(next);
+  /** Pushes pending outbox mutations to the simulated sync server. Returns true if a push ran. */
+  push(): boolean {
+    if (!this.online || !this.server || !this.engine.syncStore) return false;
+    const store = this.engine.syncStore;
+    const pending = store.pendingMutations();
+    if (pending.length === 0) return false;
+    if (this.transientError) {
+      this.apply({ type: "sync:status", syncing: false, error: this.transientError });
+      return false;
     }
-    throw new Error("Requests never stop. Does a read's request change each time?");
+
+    // Intercept any test-injected permanent rejections cleanly before hitting server mutators.
+    const toServer: typeof pending = [];
+    const preRejected: MutationResult[] = [];
+    let maxProcessed = this.server.backend.getLastMutationId(store.clientId);
+    for (const m of pending) {
+      const injected = this.nextRejections.get(m.name);
+      if (injected) {
+        this.nextRejections.delete(m.name);
+        this.server.backend.recordClientMutation(store.clientGroupId, store.clientId, m.id);
+        maxProcessed = Math.max(maxProcessed, m.id);
+        preRejected.push({ id: m.id, status: "rejected", code: injected.code, error: injected.error });
+      } else {
+        toServer.push(m);
+      }
+    }
+
+    this.events.onPush?.(pending.map((m) => m.name));
+    store.markInFlight(pending.map((m) => m.id));
+
+    let response: PushResponse;
+    if (toServer.length > 0) {
+      const srvResp = this.server.push(
+        {
+          protocolVersion: 1,
+          schemaHash: store.schema.schemaHash,
+          clientGroupId: store.clientGroupId,
+          clientId: store.clientId,
+          mutations: toServer.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
+          cookie: store.cookie,
+          scopes: store.scopes,
+        },
+        { now: this.now },
+      );
+      response = {
+        lastMutationId: Math.max(maxProcessed, srvResp.lastMutationId),
+        results: [...preRejected, ...srvResp.results].sort((a, b) => a.id - b.id),
+        pull: srvResp.pull,
+      };
+    } else {
+      response = { lastMutationId: maxProcessed, results: preRejected };
+    }
+
+    this.apply({ type: "sync:pushed", response });
+    if (response.pull) this.pokePending = false;
+    return true;
   }
 
-  /** Lets the oldest waiting request of this name, or a later one, reach the server and its reply arrive. */
-  release(name: string, which = 0): void {
-    const pending = this.engine.pending.filter((request) => request.name === name)[which];
-    if (!pending) throw new Error(`No waiting request ${name}`);
-    this.deliver(pending);
+  /** Pulls confirmed delta patches from the simulated sync server. */
+  pull(): boolean {
+    if (!this.online || !this.server || !this.engine.syncStore) return false;
+    if (this.transientError) {
+      this.apply({ type: "sync:status", syncing: false, error: this.transientError });
+      return false;
+    }
+    const store = this.engine.syncStore;
+    this.events.onPull?.();
+    const response = this.server.pull({
+      protocolVersion: 1,
+      schemaHash: store.schema.schemaHash,
+      clientGroupId: store.clientGroupId,
+      clientId: store.clientId,
+      cookie: store.cookie,
+      scopes: store.scopes,
+    });
+    this.pokePending = false;
+    this.apply({ type: "sync:pulled", response });
+    return true;
+  }
+
+  /** Flushes pending pushes and pulls until converged (when online and not paused). */
+  settle(): void {
+    if (!this.online || this.paused || !this.server || !this.engine.syncStore) return;
+    if (this.transientError) return;
+    const store = this.engine.syncStore;
+    for (let guard = 0; guard < 50; guard++) {
+      let didWork = false;
+      if (!store.bootstrapped || this.pokePending) {
+        if (this.pull()) didWork = true;
+      }
+      if (store.pendingMutations().length > 0) {
+        if (this.push()) didWork = true;
+        if (store.pendingMutations().length > 0) {
+          if (this.pull()) didWork = true;
+        }
+      }
+      if (!didWork) return;
+    }
+    throw new Error("Sync settle loop exceeded 50 rounds");
+  }
+
+  setOffline(): void {
+    if (!this.online) return;
+    this.online = false;
+    this.disconnectLive(true);
+    if (this.engine.syncStore) this.apply({ type: "sync:status", online: false, syncing: false });
+  }
+
+  setOnline(): void {
+    if (this.online) return;
+    this.online = true;
+    if (this.engine.syncStore) this.apply({ type: "sync:status", online: true });
+    this.connectLive();
+    this.pokePending = true;
     this.settle();
+  }
+
+  movePointer(x: number, y: number, extra: Partial<Omit<CursorPoint, "x" | "y">> = {}): void {
+    if (!this.engine.presenceStore) throw new Error("This app has no presence schema");
+    const cursor: CursorPoint = { x, y, ...extra };
+    const delta = this.engine.presenceStore.setLocalCursor(cursor, this.now);
+    if (delta && this.online && this.server && this.engine.syncStore) {
+      this.server.updatePresence(this.currentScopeKey(), this.engine.syncStore.clientId, delta.seq, delta.cursor, undefined, this.now);
+    }
+  }
+
+  leavePointer(): void {
+    if (!this.engine.presenceStore) return;
+    const delta = this.engine.presenceStore.setLocalCursor(null, this.now);
+    if (delta && this.online && this.server && this.engine.syncStore) {
+      this.server.updatePresence(this.currentScopeKey(), this.engine.syncStore.clientId, delta.seq, null, undefined, this.now);
+    }
+  }
+
+  setPresence(partial: Record<string, any>): void {
+    if (!this.engine.presenceStore) throw new Error("This app has no presence schema");
+    const delta = this.engine.presenceStore.setLocalState(partial, this.now);
+    if (delta && this.online && this.server && this.engine.syncStore) {
+      this.server.updatePresence(this.currentScopeKey(), this.engine.syncStore.clientId, delta.seq, undefined, delta.state, this.now);
+    }
+  }
+
+  disconnect(): void {
+    this.disconnectLive(true);
+    this.online = false;
+    if (this.engine.syncStore) this.apply({ type: "sync:status", online: false, syncing: false });
   }
 
   wait(ms: number): void {
@@ -103,7 +317,7 @@ export class Simulation {
       if (!next || next[1] > end) break;
       this.now = Math.max(this.now, next[1]);
       this.due.delete(next[0]);
-      this.apply({ type: "timer", name: next[0].split("#")[0]! });
+      this.apply({ type: "timer", name: next[0] });
       this.settle();
     }
     this.now = end;

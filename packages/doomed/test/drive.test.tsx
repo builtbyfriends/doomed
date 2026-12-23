@@ -208,7 +208,9 @@ test("a style stays on its element through changes and updates, and only takes d
   await screen.run(`style "Row 3" color=danger`);
   const styled = fills(screen);
   expect(styled.filter((fill, index) => fill !== plain[index])).toHaveLength(1);
-  expect((await screen.run(`style "Row 3" color=#ff0000`)).text).toBe("color=#ff0000 isn't a style of Surface. Styles: color=surface|accent|danger|success, or none");
+  expect((await screen.run(`style "Row 3" color=#ff0000`)).text).toBe(
+    "color=#ff0000 isn't a style of Surface. Styles: color=surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success, or none",
+  );
   await screen.run(`press Add --in "Row 3"`);
   expect(screen.state.rows[2].count).toBe(1);
   expect(fills(screen)).toEqual(styled);

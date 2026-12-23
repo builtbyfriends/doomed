@@ -1,7 +1,8 @@
 // The state that the next launch and the next version continue with.
 import { expect, test } from "bun:test";
 import { lostState, savedShape } from "../cli/saved-shape";
-import { app, choice, feature, flag, list, number, optional, Press, record, Stack, Text, text, was, type App } from "../src";
+import { app, choice, collection, defineSync, feature, flag, list, number, optional, Press, record, Stack, Text, text, was, type App } from "../src";
+import { createSyncServer, memorySyncBackend } from "../src/sync/server";
 import { AppTest } from "../src/test";
 import { Engine } from "../src/ui/engine";
 
@@ -75,35 +76,50 @@ test("each change that would lose state is named, with how to keep it", () => {
   expect(lostState(old, only([notes(same)], ["other"]))).toEqual([]);
 });
 
-test("a test can open the app again, with its state, and with writes that got no reply as failed", () => {
-  const Form = feature("form", {
-    state: { name: text(), saving: flag(), error: text() },
-    writes: {
-      save: {
-        request: () => ({ post: "/save" }),
-        done: (s) => { s.saving = false; },
-        failed: (s, { error }) => { s.saving = false; s.error = error; },
+test("a test can reopen the app with durable state and pending offline outbox mutations intact", () => {
+  const Profile = collection("profiles", { name: text() });
+  const sync = defineSync({
+    collections: { profiles: Profile },
+    mutators: {
+      saveName: {
+        input: { name: text() },
+        run: (tx, { name }) => {
+          tx.profiles.put({ id: "me", name });
+        },
       },
     },
-    actions: { save: { run: (s, _, { writes }) => { s.name = "Ann"; s.saving = true; writes.save(); } } },
-    view: (state, a) => (
+  });
+  const Form = feature("form", {
+    sync,
+    state: { draft: text() },
+    actions: {
+      save: {
+        run: (s, _, { mutate }) => {
+          s.draft = "Ann";
+          mutate.saveName({ name: "Ann" });
+        },
+      },
+    },
+    view: (state, a, db) => (
       <Stack>
-        <Text>{`${state.name || "Nobody"} ${state.saving} ${state.error}`}</Text>
+        <Text>{`${db.profiles.get("me")?.name || "Nobody"} draft=${state.draft || "empty"} pending=${db.sync.pendingCount}`}</Text>
         <Press label="Save" onPress={() => a.save()} />
       </Stack>
     ),
   });
-  const t = new AppTest(app({ title: "Test", features: [Form], view: () => <Form /> }), () => ({
-    data: {},
-    handle: () => ({ status: 200, body: null }),
-  }));
-  t.hold("form.save");
+  const t = new AppTest(app({ title: "Test", sync, features: [Form], view: () => <Form /> }), () =>
+    createSyncServer(sync, { backend: memorySyncBackend() }),
+  );
+  t.offline();
   t.press("Save");
-  t.sees("Ann true");
+  t.sees("Ann draft=Ann pending=1");
   t.relaunch();
-  t.sees("Ann false The app closed before the server replied");
-  // It isn't sent again, because the server may have done it.
-  t.equal(t.sent, ["POST /save"]);
+  // Both feature state and durable pending outbox survive relaunch while offline!
+  t.sees("Ann draft=Ann pending=1");
+  t.online();
+  t.sees("Ann draft=Ann pending=0");
+  t.equal(t.pushed, ["saveName"]);
   t.open();
-  t.sees("Nobody");
+  // Fresh device boots from confirmed server state with fresh local UI state!
+  t.sees("Ann draft=empty pending=0");
 });

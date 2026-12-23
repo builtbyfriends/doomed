@@ -1,10 +1,20 @@
 // Zero-dependency browser runtime for Doomed apps.
-// Maps Doomed's semantic UI primitives and design tokens to accessible HTML/ARIA + Retina HTML5 Canvas.
-import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "../ui/engine";
+// Maps Doomed's semantic UI primitives & design tokens to accessible HTML/ARIA + Retina HTML5 Canvas,
+// with IndexedDB durable sync, BroadcastChannel multi-tab leadership, WS/SSE SyncTransport,
+// and GPU-composited 120 FPS live multiplayer cursors.
+import type { SyncConfig } from "..";
+import type { SyncEvent } from "../messages";
+import type { CursorPoint } from "../sync/protocol";
+import type { SyncStorage } from "../sync/storage";
+import { IdbSyncStorage, WebAuthStorage, WebTabCoordinator, type TabMessage } from "../sync/storage-idb";
+import { SyncTransport } from "../sync/transport";
+import { CursorOverlay } from "../ui/cursors";
+import { Engine, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { INKS, isPackedBatch, type App, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
 import { optionsOf, textOf } from "../ui/screen";
-import { lookOf, mix, type Design, type Look } from "../ui/tokens";
+import { lookOf, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -20,6 +30,7 @@ interface DomEvent {
   key?: string;
   clientX?: number;
   clientY?: number;
+  buttons?: number;
   pointerId?: number;
   preventDefault?(): void;
 }
@@ -44,6 +55,7 @@ interface DomElement extends DomNode {
   removeChild(child: DomNode): DomNode;
   replaceChild(next: DomNode, prev: DomNode): DomNode;
   addEventListener(type: string, listener: (event: DomEvent) => void): void;
+  removeEventListener?(type: string, listener: (event: DomEvent) => void): void;
   getBoundingClientRect(): { left: number; top: number; width: number; height: number };
   setPointerCapture?(id: number): void;
   releasePointerCapture?(id: number): void;
@@ -82,6 +94,7 @@ interface DomCtx2D {
 interface DomDocument {
   title: string;
   activeElement: DomElement | null;
+  body?: DomElement | null;
   createElement(tag: string): DomElement;
   createTextNode(text: string): DomNode;
   getElementById(id: string): DomElement | null;
@@ -89,8 +102,12 @@ interface DomDocument {
 interface DomWindow {
   document: DomDocument;
   devicePixelRatio?: number;
+  scrollX?: number;
+  scrollY?: number;
   matchMedia?(query: string): { matches: boolean; addEventListener?(type: string, fn: () => void): void; removeEventListener?(type: string, fn: () => void): void };
   localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  addEventListener?(type: string, fn: (e?: any) => void): void;
+  removeEventListener?(type: string, fn: (e?: any) => void): void;
   requestAnimationFrame(fn: () => void): number;
   cancelAnimationFrame(id: number): void;
   __doomed?: {
@@ -104,7 +121,10 @@ export interface WebMountOptions {
   root: DomElement;
   design?: Design;
   server?: string;
+  sync?: SyncConfig;
   storageKey?: string;
+  /** Optional custom `SyncStorage` (e.g., `new OpfsSqliteSyncStorage(executor)` for >50k-row web apps); defaults to IndexedDB. */
+  storage?: SyncStorage;
 }
 
 const hex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
@@ -112,30 +132,56 @@ const hex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(
 function tokenVars(look: Look): string {
   return [
     `  --bg: ${hex(look.color.background)};`,
+    `  --surface-low: ${hex(look.color.surfaceLow)};`,
     `  --surface: ${hex(look.color.surface)};`,
+    `  --surface-high: ${hex(look.color.surfaceHigh)};`,
     `  --control: ${hex(look.color.control)};`,
     `  --border: ${hex(look.color.border)};`,
+    `  --border-strong: ${hex(look.color.borderStrong)};`,
+    `  --focus-ring: ${hex(look.color.focusRing)};`,
     `  --text: ${hex(look.color.text)};`,
     `  --muted: ${hex(look.color.muted)};`,
     `  --accent: ${hex(look.color.accent)};`,
     `  --on-accent: ${hex(look.color.onAccent)};`,
+    `  --info: ${hex(look.color.info)};`,
+    `  --warning: ${hex(look.color.warning)};`,
     `  --danger: ${hex(look.color.danger)};`,
     `  --success: ${hex(look.color.success)};`,
-    `  --tint-accent: ${hex(mix(look.color.surface, look.color.accent, 0.12))};`,
-    `  --tint-danger: ${hex(mix(look.color.surface, look.color.danger, 0.12))};`,
-    `  --tint-success: ${hex(mix(look.color.surface, look.color.success, 0.12))};`,
-    `  --space-xs: ${look.space.xs}px;`,
+    `  --tint-accent: ${hex(look.tint.accent.fill)};`,
+    `  --tint-accent-border: ${hex(look.tint.accent.border)};`,
+    `  --tint-accent-ink: ${hex(look.tint.accent.ink)};`,
+    `  --tint-info: ${hex(look.tint.info.fill)};`,
+    `  --tint-info-border: ${hex(look.tint.info.border)};`,
+    `  --tint-info-ink: ${hex(look.tint.info.ink)};`,
+    `  --tint-warning: ${hex(look.tint.warning.fill)};`,
+    `  --tint-warning-border: ${hex(look.tint.warning.border)};`,
+    `  --tint-warning-ink: ${hex(look.tint.warning.ink)};`,
+    `  --tint-danger: ${hex(look.tint.danger.fill)};`,
+    `  --tint-danger-border: ${hex(look.tint.danger.border)};`,
+    `  --tint-danger-ink: ${hex(look.tint.danger.ink)};`,
+    `  --tint-success: ${hex(look.tint.success.fill)};`,
+    `  --tint-success-border: ${hex(look.tint.success.border)};`,
+    `  --tint-success-ink: ${hex(look.tint.success.ink)};`,
+    `  --contrast: ${hex(look.color.contrast)};
+  --on-contrast: ${hex(look.color.onContrast)};
+  --space-xs: ${look.space.xs}px;`,
     `  --space-sm: ${look.space.sm}px;`,
     `  --space-md: ${look.space.md}px;`,
     `  --space-lg: ${look.space.lg}px;`,
+    `  --space-xl: ${look.space.xl}px;`,
     `  --page: ${look.page}px;`,
+    `  --text-xs: ${look.textSize.xs}px;`,
     `  --text-sm: ${look.textSize.sm}px;`,
     `  --text-md: ${look.textSize.md}px;`,
     `  --text-lg: ${look.textSize.lg}px;`,
     `  --text-xl: ${look.textSize.xl}px;`,
     `  --radius-sm: ${look.radius.sm}px;`,
     `  --radius-md: ${look.radius.md}px;`,
+    `  --radius-lg: ${look.radius.lg}px;`,
+    `  --radius-full: ${look.radius.full}px;`,
+    `  --sidebar-width: ${look.layout.sidebar}px;`,
     `  --motion-fast: ${look.motion.fast}ms;`,
+    `  --motion-normal: ${look.motion.normal}ms;`,
     `  --motion-slow: ${look.motion.slow}ms;`,
   ].join("\n");
 }
@@ -174,6 +220,11 @@ html, body {
 }
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
+.dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
+.dm-w-fill { flex: 1 1 0%; min-width: 0; width: 100%; }
+.dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
+.dm-gap-none { gap: 0; }
 .dm-gap-xs { gap: var(--space-xs); }
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
@@ -182,7 +233,12 @@ html, body {
 .dm-align-center { align-items: center; }
 .dm-align-end { align-items: flex-end; }
 .dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
+.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-indent-sm { padding-left: 16px; }
+.dm-indent-md { padding-left: 28px; }
+.dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
 .dm-end-first { margin-left: auto; }
+.dm-end-col { margin-top: auto; }
 .dm-surface {
   display: flex;
   flex-direction: column;
@@ -191,20 +247,41 @@ html, body {
   border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--border);
+  color: var(--text);
 }
-.dm-surface.dm-accent { background: var(--tint-accent); border-color: var(--accent); }
-.dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--danger); }
-.dm-surface.dm-success { background: var(--tint-success); border-color: var(--success); }
+.dm-surface.dm-pad-none { padding: 0; }
+.dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
+.dm-surface.dm-pad-sm { padding: var(--space-sm); }
+.dm-surface.dm-rad-none { border-radius: 0; }
+.dm-surface.dm-rad-sm { border-radius: var(--radius-sm); }
+.dm-surface.dm-rad-lg { border-radius: var(--radius-lg); }
+.dm-surface.dm-rad-full { border-radius: var(--radius-full); }
+.dm-surface.dm-border-none { border: 0; }
+.dm-surface.dm-border-strong { border-color: var(--border-strong); }
+.dm-surface.dm-surfaceLow { background: var(--surface-low); border-color: var(--border); }
+.dm-surface.dm-surfaceHigh { background: var(--surface-high); border-color: var(--border-strong); }
+.dm-surface.dm-control { background: var(--control); border-color: transparent; }
+.dm-surface.dm-contrast { background: var(--contrast); border-color: transparent; color: var(--on-contrast); }
+.dm-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.dm-surface.dm-accent { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
+.dm-surface.dm-info { background: var(--tint-info); border-color: var(--tint-info-border); color: var(--tint-info-ink); }
+.dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
+.dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
+.dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; }
+.dm-size-xs { font-size: var(--text-xs); }
 .dm-size-sm { font-size: var(--text-sm); }
 .dm-size-md { font-size: var(--text-md); }
 .dm-size-lg { font-size: var(--text-lg); line-height: 1.25; }
 .dm-size-xl { font-size: var(--text-xl); line-height: 1.25; }
 .dm-heading { font-weight: 700; }
 .dm-color-muted { color: var(--muted); }
-.dm-color-danger { color: var(--danger); }
-.dm-color-success { color: var(--success); }
+.dm-color-accent { color: var(--tint-accent-ink); }
+.dm-color-info { color: var(--tint-info-ink); }
+.dm-color-warning { color: var(--tint-warning-ink); }
+.dm-color-danger { color: var(--tint-danger-ink); }
+.dm-color-success { color: var(--tint-success-ink); }
 .dm-btn {
   display: inline-flex;
   flex-direction: column;
@@ -223,23 +300,38 @@ html, body {
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
 .dm-btn:focus-visible, .dm-input:focus-visible, .dm-option:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--accent); color: var(--accent); }
+.dm-btn.dm-ghost { background: transparent; border-color: transparent; }
+.dm-btn.dm-ghost:hover:not(:disabled) { background: var(--control); filter: none; }
+.dm-btn.dm-ghost.dm-selected { background: var(--control); border-color: transparent; color: var(--text); }
+.dm-btn.dm-solid { background: var(--contrast); border-color: transparent; color: var(--on-contrast); }
+.dm-btn.dm-outline { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+.dm-btn.dm-compact { padding: 4px 8px; }
+.dm-btn.dm-rad-full { border-radius: var(--radius-full); }
+.dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
+.dm-btn.dm-rad-md { border-radius: var(--radius-md); }
+.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
 .dm-btn.dm-color-accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.dm-btn.dm-color-danger { background: var(--tint-danger); border-color: var(--danger); color: var(--danger); }
-.dm-btn.dm-color-success { background: var(--tint-success); border-color: var(--success); color: var(--success); }
+.dm-btn.dm-color-info { background: var(--tint-info); border-color: var(--tint-info-border); color: var(--tint-info-ink); }
+.dm-btn.dm-color-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
+.dm-btn.dm-color-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
+.dm-btn.dm-color-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
   width: 220px;
   max-width: 100%;
   padding: 7px 13px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--control);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   color: var(--text);
   font: inherit;
+}
+.dm-input.dm-plain { border: 0; background: transparent; outline: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dm-btn { transition: opacity var(--motion-fast) ease; }
 }
 .dm-choice {
   display: inline-flex;
@@ -262,6 +354,10 @@ html, body {
 }
 .dm-option[aria-checked="true"] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
 .dm-canvas { display: block; border-radius: var(--radius-sm); touch-action: none; }
+.dm-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
+.dm-peer-cursor { position: absolute; top: 0; left: 0; will-change: transform; display: flex; align-items: flex-start; gap: 4px; }
+.dm-peer-dot { width: 12px; height: 12px; border-radius: 2px 9px 9px 9px; border: 1.5px solid var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+.dm-peer-pill { margin-top: 10px; padding: 2px 7px; border-radius: 999px; font-size: var(--text-xs); font-weight: 700; color: var(--on-accent); white-space: nowrap; }
 `;
 }
 
@@ -374,6 +470,8 @@ function tagFor(element: Element): string {
       return "p";
     case "Divider":
       return "hr";
+    case "Icon":
+      return "span";
     case "Press":
       return "button";
     case "Input":
@@ -400,6 +498,31 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
       node.className = "dm-divider";
       node.setAttribute("aria-hidden", "true");
       return;
+    case "Icon": {
+      const size = props.size ?? 16;
+      const parts = ICON_DATA[props.name as IconName] ?? [];
+      const main = props.color ? inkHex(look, props.color) : "currentColor";
+      const tint = props.color && props.color !== "text" && props.color !== "muted" ? hex(look.tint[props.color as keyof Look["tint"]].fill) : hex(look.color.control);
+      const eye = hex(look.color.background);
+      node.className = pushEnd ? "dm-icon dm-end-first" : "dm-icon";
+      if (props.label) {
+        node.setAttribute("role", "img");
+        node.setAttribute("aria-label", props.label);
+      } else {
+        node.setAttribute("aria-hidden", "true");
+      }
+      const svgParts = parts.map((p) => {
+        const col = p.tone === "tint" ? tint : p.tone === "eye" ? eye : main;
+        if (p.kind === "box") {
+          return `<rect x="${p.x ?? 0}" y="${p.y ?? 0}" width="${p.w ?? 0}" height="${p.h ?? 0}" rx="${p.r ?? 0}" fill="${p.border ? "none" : col}"${p.border ? ` stroke="${col}" stroke-width="1.3"` : ""}/>`;
+        }
+        const pts: string[] = [];
+        for (let i = 0; i < (p.points?.length ?? 0); i += 2) pts.push(`${p.points![i]},${p.points![i + 1]}`);
+        return `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="${p.stroke ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      });
+      (node as any).innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none">${svgParts.join("")}</svg>`;
+      return;
+    }
     case "Text": {
       const classes = ["dm-text", `dm-size-${props.size ?? "md"}`];
       if (props.role === "heading") classes.push("dm-heading");
@@ -422,6 +545,11 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
     }
     case "Press": {
       const classes = ["dm-btn"];
+      if (props.variant === "ghost") classes.push("dm-ghost");
+      else if (props.variant === "solid") classes.push("dm-solid");
+      else if (props.variant === "outline") classes.push("dm-outline");
+      if (props.compact) classes.push("dm-compact");
+      if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
       if (props.color) classes.push(`dm-color-${props.color}`);
       if (pushEnd) classes.push("dm-end-first");
@@ -444,7 +572,12 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
       return;
     }
     case "Input": {
-      node.className = pushEnd ? "dm-input dm-end-first" : "dm-input";
+      const classes = ["dm-input"];
+      if (props.variant === "plain") classes.push("dm-plain");
+      if (props.width === "fill") classes.push("dm-w-fill");
+      else if (props.width === "sidebar") classes.push("dm-w-sidebar");
+      if (pushEnd) classes.push("dm-end-first");
+      node.className = classes.join(" ");
       node.setAttribute("type", "text");
       node.setAttribute("aria-label", props.label);
       node.disabled = Boolean(props.disabled);
@@ -513,6 +646,13 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
     case "Surface": {
       const classes = ["dm-surface"];
       if (props.color && props.color !== "surface") classes.push(`dm-${props.color}`);
+      if (props.padding && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
+      if (props.radius && props.radius !== "md") classes.push(`dm-rad-${props.radius}`);
+      if (props.border === "none") classes.push("dm-border-none");
+      else if (props.border === "strong") classes.push("dm-border-strong");
+      if (props.width === "fill") classes.push("dm-w-fill");
+      else if (props.width === "sidebar") classes.push("dm-w-sidebar");
+      if (props.height === "fill") classes.push("dm-h-fill");
       if (pushEnd) classes.push("dm-end-first");
       node.className = classes.join(" ");
       if (props.label) node.setAttribute("aria-label", props.label);
@@ -523,10 +663,18 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
     default: {
       const isRow = props.direction === "row";
       const classes = ["dm-stack", `dm-gap-${props.gap ?? "sm"}`];
-      if (isRow) classes.push("dm-row");
+      if (isRow) {
+        classes.push("dm-row");
+        if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
+        if (props.divided) classes.push("dm-row-divided");
+      }
+      if (props.width === "fill") classes.push("dm-w-fill");
+      else if (props.width === "sidebar") classes.push("dm-w-sidebar");
+      if (props.height === "fill") classes.push("dm-h-fill");
+      if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
       if (props.align) classes.push(`dm-align-${props.align}`);
       if (!isRow && props.divided) classes.push("dm-divided");
-      if (pushEnd) classes.push("dm-end-first");
+      if (pushEnd) classes.push(isRow ? "dm-end-first" : "dm-end-col");
       node.className = classes.join(" ");
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
@@ -536,7 +684,9 @@ function syncElement(doc: DomDocument, node: DomElement, element: Element, look:
           : props.spread && props.children.length > 1
             ? 1
             : -1
-        : -1;
+        : props.endCount > 0
+          ? props.children.length - props.endCount
+          : -1;
       patchChildren(doc, node, props.children, look, dpr, endStart);
     }
   }
@@ -562,23 +712,20 @@ function patchChildren(doc: DomDocument, parent: DomElement, elements: Element[]
   }
 }
 
+function resolveSyncUrl(options: WebMountOptions): string | undefined {
+  if (options.sync?.url) return options.sync.url;
+  if (options.server) return `${options.server.replace(/\/$/, "")}/sync`;
+  return undefined;
+}
+
 /** Mounts a declarative Doomed `app(...)` into a browser DOM root element. */
-export function mountWebApp(definition: App, options: WebMountOptions): () => void {
+export function mountWebApp(definition: App<any>, options: WebMountOptions): () => void {
   const win = globalThis as unknown as DomWindow;
   const doc = win.document;
-  const storageKey = options.storageKey ? `doomed:${options.storageKey}` : undefined;
+  const appKey = options.storageKey ?? definition.title;
+  const syncUrl = resolveSyncUrl(options);
 
-  let restored: Snapshot | undefined;
-  if (storageKey && win.localStorage) {
-    try {
-      const raw = win.localStorage.getItem(storageKey);
-      if (raw) restored = JSON.parse(raw) as Snapshot;
-    } catch {
-      // Ignore corrupt or unavailable browser storage.
-    }
-  }
-
-  const engine = new Engine(definition, restored, false, false);
+  let engine = new Engine(definition, undefined, false, false);
   const media = win.matchMedia?.("(prefers-color-scheme: dark)");
   let look = lookOf(options.design, Boolean(media?.matches));
   let elements: Element[] = [];
@@ -589,17 +736,27 @@ export function mountWebApp(definition: App, options: WebMountOptions): () => vo
   let frameTimers: string[] = [];
   let disposed = false;
 
+  const storage = options.storage ?? new IdbSyncStorage(appKey);
+  const authStorage = new WebAuthStorage(appKey);
+  const cursorOverlay = new CursorOverlay();
+  const peerNodes = new Map<string, { root: DomElement; dot: DomElement; pill: DomElement }>();
+  let cursorLayer: DomElement | undefined;
+  let transport: SyncTransport | undefined;
+  let coordinator: WebTabCoordinator | undefined;
+  let lastPointerSent = -Infinity;
+  let lastPointerX = NaN;
+  let lastPointerY = NaN;
+
+  const hasSync = Boolean(engine.syncSchema);
+  const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
+
   const act = (name: string, input: any) => void apply({ type: "action", name, input, by: "person" });
 
   function scheduleSave(): void {
-    if (!storageKey || !win.localStorage || saveTimer !== undefined) return;
+    if (saveTimer !== undefined || disposed) return;
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
-      try {
-        win.localStorage?.setItem(storageKey, JSON.stringify(engine.saved()));
-      } catch {
-        // Ignore storage quota errors.
-      }
+      if (!disposed) storage.saveFeatureState(1, engine.savedState());
     }, 150);
   }
 
@@ -618,35 +775,72 @@ export function mountWebApp(definition: App, options: WebMountOptions): () => vo
     queueMicrotask(renderNow);
   }
 
-  async function send(pending: Pending): Promise<void> {
-    const base = options.server ?? "";
-    const req = pending.request;
-    try {
-      const isPost = "post" in req;
-      const url = isPost ? `${base}${req.post}` : `${base}${req.get}${queryText(req)}`;
-      const response = await fetch(url, {
-        method: isPost ? "POST" : "GET",
-        headers: isPost ? { "content-type": "application/json" } : undefined,
-        body: isPost && req.body !== undefined ? JSON.stringify(req.body) : undefined,
-      });
-      if (!response.ok) {
-        apply({ type: "reply", id: pending.id, ok: false, error: `HTTP ${response.status} ${response.statusText}` });
-        return;
+  function ensureCursorLayer(): DomElement | undefined {
+    if (cursorLayer) return cursorLayer;
+    if (!doc.body) return undefined;
+    cursorLayer = doc.createElement("div");
+    cursorLayer.className = "dm-cursors";
+    cursorLayer.setAttribute("aria-hidden", "true");
+    doc.body.appendChild(cursorLayer);
+    return cursorLayer;
+  }
+
+  function paintCursorOverlay(): void {
+    if (!hasCursors) return;
+    const layer = ensureCursorLayer();
+    if (!layer) return;
+    const scrollX = win.scrollX ?? 0;
+    const scrollY = win.scrollY ?? 0;
+    const active = new Set<string>();
+    for (const c of cursorOverlay.all()) {
+      active.add(c.clientId);
+      let node = peerNodes.get(c.clientId);
+      if (!node) {
+        const root = doc.createElement("div");
+        root.className = "dm-peer-cursor";
+        const dot = doc.createElement("div");
+        dot.className = "dm-peer-dot";
+        const pill = doc.createElement("span");
+        pill.className = "dm-peer-pill";
+        root.appendChild(dot);
+        root.appendChild(pill);
+        layer.appendChild(root);
+        node = { root, dot, pill };
+        peerNodes.set(c.clientId, node);
       }
-      const text = await response.text();
-      const value = text ? JSON.parse(text) : null;
-      apply({ type: "reply", id: pending.id, ok: true, value });
-    } catch (error) {
-      apply({ type: "reply", id: pending.id, ok: false, error: error instanceof Error ? error.message : String(error) });
+      const color = hex(look.color[c.color]);
+      node.dot.style.background = color;
+      node.pill.style.background = color;
+      if (node.pill.textContent !== c.label) node.pill.textContent = c.label;
+      node.root.style.transform = `translate3d(${Math.round(c.x - scrollX)}px, ${Math.round(c.y - scrollY)}px, 0)`;
+    }
+    for (const [id, node] of [...peerNodes]) {
+      if (!active.has(id)) {
+        layer.removeChild(node.root);
+        peerNodes.delete(id);
+      }
+    }
+  }
+
+  function ensureRaf(): void {
+    if (disposed || rafId !== undefined) return;
+    if (frameTimers.length > 0 || cursorOverlay.isMoving) {
+      rafId = win.requestAnimationFrame(stepFrame);
     }
   }
 
   function stepFrame(): void {
     rafId = undefined;
-    if (disposed || frameTimers.length === 0) return;
-    for (const name of [...frameTimers]) apply({ type: "timer", name });
-    renderNow();
-    if (frameTimers.length > 0 && !disposed) rafId = win.requestAnimationFrame(stepFrame);
+    if (disposed) return;
+    if (frameTimers.length > 0) {
+      for (const name of [...frameTimers]) apply({ type: "timer", name });
+      renderNow();
+    }
+    if (cursorOverlay.isMoving) {
+      cursorOverlay.step(performance.now());
+      paintCursorOverlay();
+    }
+    ensureRaf();
   }
 
   function updateTimers(): void {
@@ -666,10 +860,60 @@ export function mountWebApp(definition: App, options: WebMountOptions): () => vo
       if (!intervals.has(key)) intervals.set(key, { every, timer: setInterval(() => apply({ type: "timer", name }), every) });
     }
     frameTimers = frames;
-    if (frames.length > 0 && rafId === undefined) rafId = win.requestAnimationFrame(stepFrame);
-    if (frames.length === 0 && rafId !== undefined) {
+    if (frames.length > 0 || cursorOverlay.isMoving) ensureRaf();
+    else if (rafId !== undefined) {
       win.cancelAnimationFrame(rafId);
       rafId = undefined;
+    }
+  }
+
+  function pushPendingOutbox(): void {
+    if (!engine.syncStore || !transport || !syncUrl) return;
+    const pending = engine.syncStore.pendingMutations();
+    if (pending.length === 0) return;
+    engine.syncStore.markInFlight(pending.map((m) => m.id));
+    transport.handle({
+      type: "push",
+      mutations: pending.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
+      cookie: engine.syncStore.cookie,
+      scopes: engine.syncStore.scopes,
+    });
+  }
+
+  function handleSyncEffects(outcome: Outcome): void {
+    const store = engine.syncStore;
+    const eff = outcome.syncEffect;
+    if (!store) return;
+
+    for (const delta of eff.enqueued) {
+      if (delta.kind === "enqueued") storage.enqueueMutation(delta.mutation, store.nextMutationId);
+      else storage.replaceMutation(delta.mutation);
+      coordinator?.broadcast({ type: "enqueued", mutation: delta.mutation });
+    }
+    if (eff.enqueued.length > 0) pushPendingOutbox();
+
+    if (eff.pullCommit) {
+      storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
+    }
+    for (const mid of eff.dismissedRejections) storage.dismissRejection(mid);
+
+    if (eff.authChanged !== undefined) {
+      if (eff.authChanged === null) {
+        storage.clearSyncData();
+        coordinator?.broadcast({ type: "signOut" });
+      }
+      transport?.handle({ type: "auth", credentials: eff.authChanged });
+    }
+    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie });
+    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes });
+    if (eff.retryRequested) transport?.handle({ type: "retry" });
+    if (eff.presenceChanged) {
+      transport?.handle({
+        type: "presence",
+        seq: eff.presenceChanged.seq,
+        cursor: eff.presenceChanged.cursor,
+        state: eff.presenceChanged.state,
+      });
     }
   }
 
@@ -678,36 +922,195 @@ export function mountWebApp(definition: App, options: WebMountOptions): () => vo
     const outcome = engine.apply(complete);
     for (const check of outcome.failedChecks) console.error(`Check failed after ${outcome.label}: ${check}`);
     if (outcome.error) console.error(`${outcome.label}: ${outcome.error}`);
-    for (const started of outcome.started) void send(started);
-    updateTimers();
-    scheduleRender();
-    scheduleSave();
+    handleSyncEffects(outcome);
+
+    if (engine.presenceStore && hasCursors && (entry.type === "presence:snapshot" || entry.type === "presence:update" || entry.type === "presence:leave")) {
+      cursorOverlay.syncPeers(engine.presenceStore.rawPeers(), elements, () => ({ x: 0, y: 0, width: 0, height: 0 }));
+      paintCursorOverlay();
+      ensureRaf();
+    }
+
+    if (!outcome.syncEffect.cursorOnly) {
+      updateTimers();
+      scheduleRender();
+      scheduleSave();
+    }
     return outcome;
+  }
+
+  function handleTransportEvent(event: SyncEvent): void {
+    if (disposed) return;
+    switch (event.type) {
+      case "pushed":
+        apply({ type: "sync:pushed", response: event.response });
+        return;
+      case "pulled":
+        apply({ type: "sync:pulled", response: event.response });
+        coordinator?.broadcast({ type: "pulled", response: event.response });
+        return;
+      case "status":
+        apply({ type: "sync:status", online: event.online, syncing: event.syncing, authRequired: event.authRequired, error: event.error });
+        return;
+      case "presence:snapshot":
+        apply({ type: "presence:snapshot", peers: event.peers });
+        return;
+      case "presence:update":
+        apply({ type: "presence:update", clientId: event.clientId, seq: event.seq, cursor: event.cursor, state: event.state, updatedAt: event.updatedAt });
+        coordinator?.broadcast({ type: "presence", clientId: event.clientId, seq: event.seq, cursor: event.cursor, state: event.state, updatedAt: event.updatedAt });
+        return;
+      case "presence:leave":
+        apply({ type: "presence:leave", clientId: event.clientId });
+        return;
+    }
+  }
+
+  function configureTransport(): void {
+    if (!engine.syncStore || !syncUrl || !coordinator?.isLeader) return;
+    transport ??= new SyncTransport(handleTransportEvent, authStorage);
+    const localPresence = engine.presenceStore?.localPayload();
+    transport.handle({
+      type: "configure",
+      url: syncUrl,
+      schemaHash: engine.syncStore.schema.schemaHash,
+      clientGroupId: engine.syncStore.clientGroupId,
+      clientId: engine.syncStore.clientId,
+      cookie: engine.syncStore.cookie,
+      scopes: engine.syncStore.scopes,
+      presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
+      authRefreshPath: options.sync?.auth?.refreshPath,
+      hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
+    });
+    pushPendingOutbox();
+  }
+
+  function handleTabMessage(msg: TabMessage): void {
+    if (disposed) return;
+    if (msg.type === "pulled") apply({ type: "sync:pulled", response: msg.response });
+    else if (msg.type === "presence") {
+      apply({ type: "presence:update", clientId: msg.clientId, seq: msg.seq, cursor: msg.cursor, state: msg.state, updatedAt: msg.updatedAt });
+    } else if (msg.type === "signOut") {
+      engine.syncStore?.clearAll();
+      scheduleRender();
+    } else if (msg.type === "enqueued" && coordinator?.isLeader) {
+      pushPendingOutbox();
+    }
+  }
+
+  // Browser pointer capture for live multiplayer cursors.
+  const onPointerMove = (e: DomEvent) => {
+    if (!hasCursors || !engine.presenceStore) return;
+    const x = Math.round(((e.clientX ?? 0) + (win.scrollX ?? 0)) * 10) / 10;
+    const y = Math.round(((e.clientY ?? 0) + (win.scrollY ?? 0)) * 10) / 10;
+    const throttle = engine.syncSchema!.presence.cursorThrottleMs;
+    const now = performance.now();
+    if (Math.hypot(x - lastPointerX, y - lastPointerY) < 1.5 || now - lastPointerSent < throttle) return;
+    lastPointerSent = now;
+    lastPointerX = x;
+    lastPointerY = y;
+    const cursor: CursorPoint = { x, y, ...(((e.buttons ?? 0) & 1) !== 0 && { pressed: true }) };
+    const delta = engine.presenceStore.setLocalCursor(cursor, Date.now());
+    if (delta) transport?.handle({ type: "presence", seq: delta.seq, cursor: delta.cursor });
+  };
+
+  const onPointerLeave = () => {
+    if (!hasCursors || !engine.presenceStore) return;
+    const delta = engine.presenceStore.setLocalCursor(null, Date.now());
+    if (delta) transport?.handle({ type: "presence", seq: delta.seq, cursor: null });
+  };
+
+  if (hasCursors) {
+    options.root.addEventListener("pointermove", onPointerMove);
+    options.root.addEventListener("pointerleave", onPointerLeave);
   }
 
   const onTheme = () => {
     look = lookOf(options.design, Boolean(media?.matches));
     scheduleRender();
+    paintCursorOverlay();
   };
   media?.addEventListener?.("change", onTheme);
 
-  win.__doomed = {
-    map: () => toMarkdown(engine, elements),
-    state: () => engine.snapshot(),
-    engine,
+  const onOnline = () => {
+    if (!engine.syncStore) return;
+    apply({ type: "sync:status", online: true });
+    transport?.handle({ type: "retry" });
   };
+  const onOffline = () => {
+    if (!engine.syncStore) return;
+    apply({ type: "sync:status", online: false, syncing: false });
+  };
+  const onPageHide = () => {
+    storage.saveFeatureState(1, engine.savedState());
+  };
+  win.addEventListener?.("online", onOnline);
+  win.addEventListener?.("offline", onOffline);
+  win.addEventListener?.("pagehide", onPageHide);
+
+  const exposeDebug = () => {
+    win.__doomed = {
+      map: () => toMarkdown(engine, elements),
+      state: () => engine.snapshot(),
+      engine,
+    };
+  };
+  exposeDebug();
 
   renderNow();
-  engine.unanswered.forEach(apply);
-  for (const pending of engine.pending) void send(pending);
   updateTimers();
+
+  // Hydrate durable IndexedDB state + start multi-tab sync transport asynchronously (non-blocking first paint!).
+  if (hasSync || options.storageKey) {
+    void (async () => {
+      try {
+        const [persistedSync, savedState] = await Promise.all([
+          hasSync ? storage.load() : Promise.resolve(undefined),
+          storage.loadFeatureState(1),
+        ]);
+        if (disposed) return;
+        if (persistedSync || savedState) {
+          const from: Snapshot | undefined = savedState ? { state: savedState } : undefined;
+          engine = new Engine(definition, from, false, false, persistedSync);
+          exposeDebug();
+          renderNow();
+          updateTimers();
+        }
+        if (hasSync && syncUrl) {
+          coordinator = new WebTabCoordinator(
+            appKey,
+            (isLeader) => {
+              if (isLeader && !disposed) configureTransport();
+            },
+            handleTabMessage,
+          );
+          if (coordinator.isLeader) configureTransport();
+        }
+      } catch (err) {
+        console.error("Doomed web storage hydration failed:", err);
+      }
+    })();
+  }
 
   return () => {
     disposed = true;
     media?.removeEventListener?.("change", onTheme);
+    win.removeEventListener?.("online", onOnline);
+    win.removeEventListener?.("offline", onOffline);
+    win.removeEventListener?.("pagehide", onPageHide);
+    if (hasCursors) {
+      options.root.removeEventListener?.("pointermove", onPointerMove);
+      options.root.removeEventListener?.("pointerleave", onPointerLeave);
+    }
+    if (cursorLayer && doc.body) {
+      try {
+        doc.body.removeChild(cursorLayer);
+      } catch {}
+    }
     if (rafId !== undefined) win.cancelAnimationFrame(rafId);
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     for (const { timer } of intervals.values()) clearInterval(timer);
     intervals.clear();
+    transport?.close();
+    coordinator?.close();
+    storage.close();
   };
 }

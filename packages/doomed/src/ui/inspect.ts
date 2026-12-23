@@ -1,41 +1,65 @@
-// What an agent reads about an app: its parts, its state, semantic markdown map, and what happened.
-import { requestText, short, type Engine, type Outcome } from "./engine";
+// What an agent reads about an app: its parts, its state, synced collections, semantic markdown map, and what happened.
+import { short, type Engine, type Outcome } from "./engine";
 import { isPackedBatch, type App, type Drawing, type Element, type Feature } from "./feature";
-import { describe as describeField, describeShape } from "./fields";
+import { describeShape } from "./fields";
 import { optionsOf, textOf } from "./screen";
 
 /** One action can change thousands of values. Then a few are enough to see what it did. */
 const MAX_CHANGES = 12;
 const SOME_CHANGES = 3;
 
-export const outline = (app: App): string => app.features.map(outlineOf).join("\n");
+export const outline = (app: App<any>): string => {
+  const sections: string[] = [];
+  if (app.sync) {
+    const syncLines = ["sync"];
+    for (const [key, col] of Object.entries<any>(app.sync.collections)) {
+      const idx = Object.keys(col.indexes);
+      syncLines.push(`  collection ${key}: { ${describeShape(col.fields)} }${idx.length ? ` [indexes: ${idx.join(", ")}]` : ""}`);
+    }
+    for (const [name, mut] of Object.entries<any>(app.sync.mutators)) {
+      syncLines.push(`  mutator    ${name}(${describeShape(mut.input)})`);
+    }
+    if (app.sync.presence.cursors || Object.keys(app.sync.presence.state).length > 0) {
+      syncLines.push(
+        `  presence   ${[app.sync.presence.cursors && "cursors", describeShape(app.sync.presence.state)].filter(Boolean).join(", ")}`,
+      );
+    }
+    sections.push(syncLines.join("\n"));
+  }
+  sections.push(...app.features.map(outlineOf));
+  return sections.join("\n");
+};
 
 function outlineOf({ feature, definition }: Feature): string {
-  const { uses, state, actions, reads, writes, timers, checks } = definition;
+  const { uses, state, actions, timers, checks, onRejected } = definition;
   const lines = (kind: string, items: object = {}, text: (name: string, item: any) => string = (name) => name) =>
     Object.entries(items).map(([name, item]) => `  ${kind.padEnd(8)}${text(name, item)}`);
   return [
     `feature ${feature}${uses ? ` (uses ${Object.keys(uses).join(", ")})` : ""}`,
     `  state   ${describeShape(state) || "none"}`,
     ...lines("action", actions, (name, { input }) => `${name}(${describeShape(input)})`),
-    ...lines("read", reads, (name, { value }) => `${name}: ${describeField(value)}`),
-    ...lines("write", writes, (name, { input, queue, wait }) =>
-      [`${name}(${describeShape(input)})`, queue && `in queue ${queue}`, wait && `waits ${wait} ms`].filter(Boolean).join(", "),
-    ),
     ...lines("timer", timers),
+    ...(onRejected ? ["  hook    onRejected"] : []),
     ...lines("check", checks),
   ].join("\n");
 }
 
-/** All values in short, or one of them in full, such as `shop.cart`. */
+/** All values in short, or one of them in full, such as `inbox.selectedId` or `db.issues`. */
 export function stateText(engine: Engine, path?: string): string {
-  const all = Object.fromEntries(
-    engine.app.features.map((feature) => {
-      const isWrite = (name: string) => name in (feature.definition.writes ?? {});
-      const reads = Object.entries(engine.data(feature)).map(([name, data]) => [name, isWrite(name) ? data : data.ready ? data.value : { status: data.status, error: data.error }]);
-      return [feature.feature, { ...engine.state[feature.feature], ...Object.fromEntries(reads) }];
-    }),
+  const all: Record<string, any> = Object.fromEntries(
+    engine.app.features.map((feature) => [feature.feature, { ...engine.state[feature.feature] }]),
   );
+  if (engine.syncStore && engine.presenceStore) {
+    const db = engine.db();
+    const collections = Object.fromEntries(
+      Object.keys(engine.syncSchema!.collections).map((key) => [key, db[key].all()]),
+    );
+    all.db = {
+      ...collections,
+      sync: db.sync,
+      presence: db.presence,
+    };
+  }
   // Lists of numbers are on one line, because a drawing has thousands.
   if (path) return JSON.stringify(valueAt(all, path), null, 1).replace(/\[\n[\s\d.,-]+\]/g, (numbers) => numbers.replace(/\s+/g, " "));
   return Object.entries(all)
@@ -43,7 +67,7 @@ export function stateText(engine: Engine, path?: string): string {
     .join("\n");
 }
 
-/** Arrays of records can also be searched by id, name or title, such as products.Mug.stock. */
+/** Arrays of records can also be searched by id, name or title, such as db.issues.lp14.status. */
 export function step(value: any, key: string): string | undefined {
   if (value === null || typeof value !== "object") return undefined;
   if (key in value) return key;
@@ -60,20 +84,19 @@ export function valueAt(root: any, path: string): any {
   }, root);
 }
 
-const describe = ({ number, label, changes, ignored, started, error, failedChecks }: Outcome): string =>
+const describe = ({ number, label, changes, ignored, error, failedChecks }: Outcome): string =>
   [
     `#${number} ${label}`,
     ...changes.slice(0, changes.length > MAX_CHANGES ? SOME_CHANGES : MAX_CHANGES).map((change) => `    ${change}`),
     ...(changes.length > MAX_CHANGES ? [`    and ${changes.length - SOME_CHANGES} more changes`] : []),
     ...(ignored ? [`    ignored: ${ignored}`] : []),
-    ...started.map(({ name, request }) => `    sent ${name}: ${requestText(request)}`),
     ...(error ? [`    ERROR ${error}`] : []),
     ...failedChecks.map((check) => `    CHECK FAILED ${check}`),
   ].join("\n");
 
 /**
  * Semantic Markdown UI map combining rendered hierarchy, interactive control states,
- * live feature state, and available actions in one agent-readable document.
+ * live feature state, synced collections, peer presence, and available actions.
  */
 export function toMarkdown(engine: Engine, elements: Element[] = engine.render(() => {})): string {
   const sections: string[] = [`# ${engine.app.title}`];
@@ -83,18 +106,23 @@ export function toMarkdown(engine: Engine, elements: Element[] = engine.render((
 
   const stateLines: string[] = [];
   for (const feature of engine.app.features) {
-    const isWrite = (name: string) => name in (feature.definition.writes ?? {});
-    const data = engine.data(feature);
     const pairs: string[] = [];
     for (const [k, v] of Object.entries(engine.state[feature.feature] ?? {})) pairs.push(`\`${k}=${short(v, 80)}\``);
-    for (const [k, v] of Object.entries(data)) {
-      if (isWrite(k)) {
-        if (v.running || v.error) pairs.push(`\`${k}=${v.running ? "running" : `error(${short(v.error, 40)})`}\``);
-      } else {
-        pairs.push(`\`${k}=${v.ready ? short(v.value, 80) : v.status}\``);
-      }
-    }
     if (pairs.length > 0) stateLines.push(`- **${feature.feature}**: ${pairs.join(", ")}`);
+  }
+  if (engine.syncStore && engine.presenceStore) {
+    const db = engine.db();
+    const s = db.sync;
+    const syncPairs = [
+      `\`status=${s.status}\``,
+      `\`pending=${s.pendingCount}\``,
+      ...(s.rejections.length > 0 ? [`\`rejections=${s.rejections.length}\``] : []),
+      ...(db.presence.peers.length > 0 ? [`\`peers=${db.presence.peers.length}\``] : []),
+    ];
+    for (const key of Object.keys(engine.syncSchema!.collections)) {
+      syncPairs.push(`\`${key}=${db[key].count()}\``);
+    }
+    stateLines.push(`- **sync**: ${syncPairs.join(", ")}`);
   }
   if (stateLines.length > 0) sections.push(`## State\n${stateLines.join("\n")}`);
 
@@ -175,8 +203,8 @@ function markdownElements(elements: Element[], depth: number): string[] {
 /** One line for many ticks of the same timer, unless something came of them. */
 export function describeAll(outcomes: Outcome[]): string {
   const groups: Outcome[][] = [];
-  const isQuiet = ({ entry, error, failedChecks, started }: Outcome) =>
-    entry.type === "timer" && !error && failedChecks.length === 0 && started.length === 0;
+  const isQuiet = ({ entry, error, failedChecks, syncEffect }: Outcome) =>
+    entry.type === "timer" && !error && failedChecks.length === 0 && syncEffect.enqueued.length === 0;
   for (const outcome of outcomes) {
     const last = groups.at(-1);
     if (last && isQuiet(last[0]!) && isQuiet(outcome) && last[0]!.label === outcome.label) last.push(outcome);

@@ -57,30 +57,39 @@
 | `feature` | State, actions and view together |
 | `state` | Plain data with typed fields |
 | `actions` | Only way to change state |
-| `reads` | Server data, declared as requests |
-| `writes` | Server changes, started by actions |
+| `sync` | Normalized collections, optimistic mutators, and live presence (`defineSync`) |
+| `collections` | Typed synced entity tables with O(1) secondary indexes |
+| `mutators` | Pure synchronous client/server mutations with rebase-on-sync |
+| `presence` | Ephemeral real-time peer state & 120 FPS multiplayer cursors |
 | `timers` | Actions that repeat on schedule |
 | `checks` | Rules that must stay true |
 | `uses` | Access to other features |
-| `view` | JSX made from the state |
+| `view` | JSX made from local state and synced collections |
 | Components | Rerun only when props change |
 
-### Saved state
+### Durable state & sync engine
 
-- State saved while running
-- State returns after a quit
-- State returns after a crash
-- Unanswered writes fail after relaunch
-- Renamed fields keep their value
-- Old values convert to new
-- `publish` stops before losing state
-- `dropped` lets state go
+- `bun:sqlite` WAL on desktop + IndexedDB (`navigator.storage.persist()`) or optional `OpfsSqliteSyncStorage` + Safari-safe `BroadcastChannel`/lease multi-tab leadership on web
+- Zero-flicker optimistic UI via O(k) copy-on-write overlay & rebase-on-sync
+- Offline-first durable outbox survives quits, crashes, and relaunches
+- Strictly idempotent batched `POST /sync/push` (with 1-RTT inline pull fast-path)
+- Delta `POST /sync/pull` with opaque cookies, declarative scopes, and LRU-bounded per-client CVR diffing (explicit `{ op: "del" }` permission revocations and historical grants without `{ op: "clear" }`)
+- WebSocket primary (`/sync/live`) for pokes & 60 Hz presence (with `presence:update` backpressure shedding) + proxy-safe SSE (`X-Accel-Buffering: no`) fallback
+- Production admission control: `maxConcurrentBootstraps` (`503` + `Retry-After`), per-clientGroup token-bucket `rateLimit` (`429` + `Retry-After`), and `Retry-After` + full-jitter backoff in `SyncTransport`
+- Zero-relayout 120 FPS spring-interpolated multiplayer cursors with semantic anchor & Canvas projection
+- Consecutive unsent mutation coalescing (`coalesceKey`) and origin-scoped selective `sync.undo()` / `sync.redo()` via semantic `inverse` mutators
+- Opt-in `richText()` collaborative field backed by Eg-walker + FugueMax (non-interleaving concurrent text merges, zero stored tombstones, tree-shaken when unused)
+- Permanent server rejection rollback + `onRejected` hooks (non-blocking)
+- Bearer auth persistence (kept out of recordings) + single-flight 401 token refresh + `signOut()` wipe
+- Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`)
+- Renamed/converted state, synced collection, and mutator schemas validated by `doomed publish` (`was` & `dropped`)
 
 ### Field types
 
 | | |
 | --- | --- |
 | `text` | A piece of text |
+| `richText` | Collaborative text (Eg-walker + FugueMax CRDT) |
 | `number` | Any finite number |
 | `flag` | True or false value |
 | `choice` | One of fixed options |
@@ -97,24 +106,14 @@
 - Same time and randomness replayed
 - Actions can call other features
 
-### Server data
+### Multi-client & sync testing
 
-- Requests send when state changes
-- Replies checked against declared types
-- Late replies can't replace newer
-- Earlier replies kept for reuse
-- Old value shows while refreshing
-- Loading, failed and ready statuses
-- `changed` corrects state after replies
-- `refresh` fetches a read again
-- Writes refresh reads after success
-- `latest` counts only newest write
-- `ignore` drops writes in progress
-- Each write has a status
-- `queue` sends writes in order
-- `wait` delays and combines writes
-- Unsent writes survive a relaunch
-- Requests stop after 30 seconds
+- Simulated multi-client sync & live cursors (`t.client()`, `t.movePointer()`)
+- Offline/online partitions, crash relaunch durability, and convergence assertions
+- Step-by-step `pauseSync`, `push`, `pull`, `flushSync`, and `rejectNext`
+- `explore` fuzzes offline/online partitions, delayed push/pull, and invariants automatically
+- HTTP/WS chaos proxy (`createChaosProxy` with `3g`, `flaky-wifi`, `lossy-mobile`, `brownout`, `thundering-herd`, `sse-only` profiles, post-commit dropped ACKs, `429`/`503`/`401` injection, and per-client partitions)
+- Live multi-client HTTP/WS traffic simulator (`simulateHttpTraffic`) and deterministic zero-sleep multi-client chaos fuzzer (`runChaos`, `doomed chaos`)
 
 ## UI
 

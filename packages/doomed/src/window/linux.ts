@@ -45,6 +45,7 @@ const KEY_PRESS = 2;
 const BUTTON_PRESS = 4;
 const BUTTON_RELEASE = 5;
 const MOTION_NOTIFY = 6;
+const LEAVE_NOTIFY = 8;
 const EXPOSE = 12;
 const CONFIGURE_NOTIFY = 22;
 const CLIENT_MESSAGE = 33;
@@ -52,10 +53,11 @@ const CLIENT_MESSAGE = 33;
 const KEY_PRESS_MASK = 1 << 0;
 const BUTTON_PRESS_MASK = 1 << 2;
 const BUTTON_RELEASE_MASK = 1 << 3;
+const LEAVE_WINDOW_MASK = 1 << 5;
 const POINTER_MOTION_MASK = 1 << 6;
 const EXPOSURE_MASK = 1 << 15;
 const STRUCTURE_NOTIFY_MASK = 1 << 17;
-const EVENT_MASK = KEY_PRESS_MASK | BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK;
+const EVENT_MASK = KEY_PRESS_MASK | BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | LEAVE_WINDOW_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK;
 
 const SHIFT_MASK = 1 << 0;
 const CONTROL_MASK = 1 << 2;
@@ -365,6 +367,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let open = true;
   let animating = false;
   let buttonDown = false;
+  let trackingPointer = false;
   let lastClickAt = 0;
   let lastClickX = 0;
   let lastClickY = 0;
@@ -435,9 +438,17 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           break;
         }
         case MOTION_NOTIFY: {
+          const x = event.readInt32LE(64);
+          const y = event.readInt32LE(68);
           if (buttonDown) {
-            viewport.tell({ type: "move", x: event.readInt32LE(64), y: event.readInt32LE(68) });
+            viewport.tell({ type: "move", x, y });
+          } else if (trackingPointer) {
+            viewport.tell({ type: "pointer", x, y });
           }
+          break;
+        }
+        case LEAVE_NOTIFY: {
+          if (trackingPointer) viewport.tell({ type: "pointerLeave" });
           break;
         }
         case KEY_PRESS: {
@@ -478,6 +489,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     animate(active) {
       animating = active;
+    },
+
+    trackPointer(active) {
+      trackingPointer = active;
     },
 
     setTitle(title) {

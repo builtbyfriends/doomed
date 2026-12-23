@@ -106,7 +106,9 @@ test("Stack align centers and right-aligns column items and aligns row items ver
 
 test("deterministic motion helpers and motion tokens work cleanly", () => {
   const look = lookOf({ motion: { fast: 120 } });
-  expect(look.motion).toEqual({ fast: 120, slow: 300 });
+  expect(look.motion).toEqual({ fast: 120, normal: 200, slow: 300 });
+  expect(look.spring.spatial.stiffness).toBe(400);
+  expect(look.radius).toEqual({ sm: 8, md: 12, lg: 16, full: 999 });
   expect(clamp(5, 0, 3)).toBe(3);
   expect(lerp(10, 20, 0.25)).toBe(12.5);
   expect(ease(0, "inOut")).toBe(0);

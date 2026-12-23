@@ -1,32 +1,46 @@
-// Finds changes to an app's state that would lose what people have saved.
+// Finds changes to an app's feature state, synced collections, or mutator inputs that would lose what people have saved.
 import { resolve } from "node:path";
 import type { App } from "../src/ui/feature";
 import type { Field, Shape } from "../src/ui/fields";
 import type { Project } from "./project";
 import { addReleasedState, releasedStates } from "./releases";
 
-/** The state of a version that people may have, as plain data. */
-export type SavedShape = Record<string, Shape>;
+/**
+ * The state & sync schema of a released version, as plain data.
+ * Supports both legacy feature-map format (`{ featureName: Shape }`) and structured `{ features, collections, mutators }`.
+ */
+export type SavedShape =
+  | Record<string, Shape>
+  | {
+      __doomedShape: 2;
+      features: Record<string, Shape>;
+      collections?: Record<string, Shape>;
+      mutators?: Record<string, Shape>;
+    };
 
-export const savedShape = (app: App): SavedShape =>
-  JSON.parse(JSON.stringify(Object.fromEntries(app.features.map(({ feature, definition }) => [feature, definition.state]))));
+export const savedShape = (app: App<any>): SavedShape => {
+  const features = Object.fromEntries(app.features.map(({ feature, definition }) => [feature, definition.state]));
+  if (!app.sync) return JSON.parse(JSON.stringify(features));
+  const collections = Object.fromEntries(Object.entries<any>(app.sync.collections).map(([key, col]) => [key, col.fields]));
+  const mutators = Object.fromEntries(Object.entries<any>(app.sync.mutators).map(([name, mut]) => [name, mut.input ?? {}]));
+  return JSON.parse(JSON.stringify({ __doomedShape: 2, features, collections, mutators }));
+};
 
 /** The app of a project. An entry module without features looks after its own state. */
-export async function projectApp({ directory, config }: Project): Promise<App | undefined> {
+export async function projectApp({ directory, config }: Project): Promise<App<any> | undefined> {
   const entry = resolve(directory, config.entry);
-  // Loading it would run it, outside its window.
   if (!new Bun.Transpiler({ loader: "tsx" }).scan(await Bun.file(entry).text()).exports.includes("default")) return undefined;
   const { default: app } = await import(entry);
   return app?.features && app;
 }
 
-/** Remembers the state of a version that people can get, so that later versions can't lose it unnoticed. */
+/** Remembers the state & sync schema of a released version so later versions can't lose data unnoticed. */
 export async function recordState(project: Project): Promise<void> {
   const app = await projectApp(project);
   if (app) await addReleasedState(project, savedShape(app));
 }
 
-/** Throws if anyone who gets the current code would lose state. */
+/** Throws if anyone who gets the current code would lose saved state or break pending offline mutations. */
 export async function checkState(project: Project): Promise<void> {
   const app = await projectApp(project);
   if (!app) return;
@@ -34,8 +48,8 @@ export async function checkState(project: Project): Promise<void> {
   if (lost.size > 0) throw new Error(`Nothing was published, because people would lose what they have saved:\n${[...lost].map((line) => `- ${line}`).join("\n")}`);
 }
 
-/** One line for each part of the old state that the app would lose, with how to keep it. */
-export function lostState(old: SavedShape, { features, dropped = [] }: App): string[] {
+/** One line for each part of old state, synced collections, or mutator inputs that the app would lose. */
+export function lostState(old: SavedShape, { features, sync, dropped = [] }: App<any>): string[] {
   const lost: string[] = [];
   const add = (path: string, problem: string) => {
     if (!dropped.includes(path)) lost.push(`${problem}, or add "${path}" to \`dropped\` in the app if nobody needs it`);
@@ -50,11 +64,11 @@ export function lostState(old: SavedShape, { features, dropped = [] }: App): str
     }
   };
   const compare = (from: Field<any>, to: Field<any>, at: string, name: string) => {
-    // What it converts is up to the app, and a wrong result stops the update.
     if (to.convert) return;
     const convert = `Write it as \`was("${name}", …, (old) => …)\` to convert it`;
     if (to.kind === "optional") return compare(from.kind === "optional" ? from.of : from, to.of, at, name);
     if (from.kind === "optional") return add(at, `${at} can be null in saved state. ${convert}`);
+    if (from.kind === "text" && to.kind === "richtext") return;
     if (from.kind !== to.kind) return add(at, `${at} was ${from.kind} and is now ${to.kind}. ${convert}`);
     if (to.kind === "choice") {
       const gone = from.options!.filter((option) => !to.options!.includes(option));
@@ -65,11 +79,33 @@ export function lostState(old: SavedShape, { features, dropped = [] }: App): str
     if (to.kind === "record") compareShapes(from.of, to.of, at);
   };
 
-  for (const [name, shape] of Object.entries(old)) {
+  const oldFeatures: Record<string, Shape> = "__doomedShape" in old ? (old as any).features : (old as Record<string, Shape>);
+  for (const [name, shape] of Object.entries(oldFeatures)) {
     const next = features.find(({ feature, definition }) => feature === name || namesOf(definition.was).includes(name));
     if (next) compareShapes(shape, next.definition.state, name);
     else add(name, `The feature ${name} is gone. If it has another name now, give that feature \`was: "${name}"\``);
   }
+
+  if ("__doomedShape" in old && (old as any).collections) {
+    const oldCols: Record<string, Shape> = (old as any).collections;
+    const nextCols = sync?.collections ?? {};
+    for (const [name, shape] of Object.entries(oldCols)) {
+      const next = Object.entries<any>(nextCols).find(([key, col]) => key === name || col.collection === name || col.was?.includes(name))?.[1];
+      if (next) compareShapes(shape, next.fields, `sync.${name}`);
+      else add(`sync.${name}`, `The synced collection "${name}" is gone. Give the replacement \`was: "${name}"\``);
+    }
+  }
+
+  if ("__doomedShape" in old && (old as any).mutators) {
+    const oldMuts: Record<string, Shape> = (old as any).mutators;
+    const nextMuts = sync?.mutators ?? {};
+    for (const [name, shape] of Object.entries(oldMuts)) {
+      const next = nextMuts[name];
+      if (next) compareShapes(shape, next.input ?? {}, `mutator.${name}`);
+      else add(`mutator.${name}`, `The mutator "${name}" is gone, which could strand pending offline outbox mutations`);
+    }
+  }
+
   return lost;
 }
 

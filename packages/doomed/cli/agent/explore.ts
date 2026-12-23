@@ -1,16 +1,17 @@
-// Uses the app at random, with late and failed replies, until a check fails. Then it finds the shortest way there.
+// Fuzzes the app at random — including offline/online partitions, delayed push/pull,
+// server rejections, and timers — until a check fails, then shrinks to the shortest repro.
 import { availableParallelism } from "node:os";
 import { FRAME_MS, type Entry } from "../../src/ui/engine";
 import type { Element } from "../../src/ui/feature";
 import { controls, optionsOf } from "../../src/ui/screen";
-import { callServer, Simulation } from "../../src/ui/simulation";
+import { Simulation } from "../../src/ui/simulation";
 import type { LoadedApp } from "./load";
 
-/** Steps name what is on the screen, so a shorter list of steps is still something that a person could do. */
+/** Steps name what is on the screen or network, so a shorter list is still something real. */
 type Step =
   | { kind: "use"; type: string; label: string; value?: string }
   | { kind: "submit"; label: string }
-  | { kind: "reply"; which: number; ok: boolean }
+  | { kind: "sync"; action: "push" | "pull" | "offline" | "online" }
   | { kind: "timer"; name: string };
 
 export interface Run {
@@ -48,14 +49,11 @@ const MAX_THREADS = 8;
 export type Explorer = (run: number) => Run;
 
 export function explorerOf(loaded: LoadedApp): Explorer {
-  const values = [...TEXTS, ...textsOf(loaded.createServer().data)];
+  const srv = loaded.createServer();
+  const values = [...TEXTS, ...textsOf(srv?.data ?? {})];
   return (run) => perform(loaded, randomSteps(randomFrom(run * 7919), values));
 }
 
-/**
- * Returns the first run that ends in a problem, with the shortest steps it could find. For most apps all runs take a
- * second or two. With thousands of elements on the screen it's far longer, so after `aloneMs` other threads do the rest.
- */
 export async function explore(loaded: LoadedApp, runs: number, aloneMs = 1_000): Promise<Found | undefined> {
   const perform = explorerOf(loaded);
   const start = performance.now();
@@ -69,7 +67,6 @@ export async function explore(loaded: LoadedApp, runs: number, aloneMs = 1_000):
   }
 }
 
-/** Of all runs from `from` to `to`, the first one that ends in a problem, however fast each thread is. */
 async function exploreInThreads(entry: string, from: number, to: number): Promise<Found | undefined> {
   let next = from;
   let first: Found | undefined;
@@ -78,7 +75,6 @@ async function exploreInThreads(entry: string, from: number, to: number): Promis
   const work = (worker: Worker) =>
     new Promise<void>((resolve, reject) => {
       const giveNext = () => {
-        // Runs start in order. So once one has a problem, every earlier run is done or on its way.
         if (first || next > to) return resolve();
         worker.postMessage({ entry, run: next++ } satisfies ExploreTask);
       };
@@ -99,7 +95,6 @@ async function exploreInThreads(entry: string, from: number, to: number): Promis
   }
 }
 
-/** The short texts and keys that the server has, such as codes and names. Random text would never be one of them. */
 function textsOf(data: any): string[] {
   const found = new Set<string>();
   const visit = (value: any) => {
@@ -115,7 +110,6 @@ function textsOf(data: any): string[] {
 
 const usableOf = new WeakMap<Element[], Element[]>();
 
-/** A screen is the same object until something on it changes, so this looks at thousands of elements only once. */
 function usableOn(screen: Element[]): Element[] {
   let found = usableOf.get(screen);
   if (!found) usableOf.set(screen, (found = controls(screen).filter(({ props }) => !props.disabled)));
@@ -128,14 +122,23 @@ function randomSteps(random: () => number, values: string[]): Next {
   const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)]!;
   return (simulation, index) => {
     if (index >= STEPS) return undefined;
-    const { pending } = simulation.engine;
+    const hasSync = Boolean(simulation.engine.syncStore);
+    const pending = simulation.engine.pendingCount;
     const timers = simulation.engine.timers();
     const usable = usableOn(simulation.screen());
     const kind = random();
-    const reply = (): Step => ({ kind: "reply", which: Math.floor(random() * pending.length), ok: random() > 0.15 });
-    if (pending.length > 0 && (kind < 0.4 || usable.length === 0)) return reply();
-    if (timers.length > 0 && kind < 0.6) return { kind: "timer", name: pick(timers).name };
-    if (usable.length === 0) return undefined;
+
+    if (hasSync && !simulation.engine.syncStore!.bootstrapped && simulation.online && kind < 0.5) {
+      return { kind: "sync", action: "pull" };
+    }
+    if (hasSync && kind < 0.25) {
+      if (!simulation.online) return { kind: "sync", action: "online" };
+      if (pending > 0 && random() < 0.65) return { kind: "sync", action: "push" };
+      if (random() < 0.25) return { kind: "sync", action: "offline" };
+      return { kind: "sync", action: "pull" };
+    }
+    if (timers.length > 0 && kind < 0.45) return { kind: "timer", name: pick(timers).name };
+    if (usable.length === 0) return hasSync && !simulation.online ? { kind: "sync", action: "online" } : undefined;
     const element = pick(usable);
     const { type } = element;
     const { label, onSubmit } = element.props;
@@ -149,15 +152,24 @@ function randomSteps(random: () => number, values: string[]): Next {
 function perform(loaded: LoadedApp, next: Next): Run {
   const run: Run = { steps: [], entries: [] };
   let index = 0;
+  let simulation: Simulation | undefined;
   try {
-    const simulation = new Simulation(loaded.app, loaded.createServer(), {
-      seed: () => run.entries.length + 1,
-      onEntry: (entry) => void run.entries.push(entry),
-      onOutcome({ entry, label, error, failedChecks }) {
-        if (failedChecks[0]) run.problem ??= `Check failed: ${failedChecks[0]}`;
-        if (error && !(entry.type === "reply" && !entry.ok)) run.problem ??= `Error in ${label.split(/[ :]/).slice(0, entry.type === "reply" ? 3 : 1).join(" ")}: ${error}`;
+    simulation = new Simulation(
+      loaded.app,
+      loaded.createServer(),
+      {
+        seed: () => run.entries.length + 1,
+        onEntry: (entry) => void run.entries.push(entry),
+        onOutcome({ label, error, failedChecks }) {
+          if (failedChecks[0]) run.problem ??= `Check failed: ${failedChecks[0]}`;
+          if (error) run.problem ??= `Error in ${label}: ${error}`;
+        },
       },
-    });
+      undefined,
+      { paused: true },
+    );
+    // Initial bootstrap pull if synced
+    if (simulation.engine.syncStore) simulation.pull();
     for (let step = next(simulation, index); step && !run.problem; step = next(simulation, ++index)) {
       simulation.now += STEP_MS;
       if (doStep(simulation, step)) run.steps.push(step);
@@ -165,17 +177,27 @@ function perform(loaded: LoadedApp, next: Next): Run {
     if (!run.problem) simulation.screen();
   } catch (error) {
     run.problem ??= `The view failed: ${error instanceof Error ? error.message : error}`;
+  } finally {
+    simulation?.disconnect();
   }
   return run;
 }
 
-/** Returns false if the step isn't possible now. */
 function doStep(simulation: Simulation, step: Step): boolean {
-  if (step.kind === "reply") {
-    const pending = simulation.engine.pending[step.which];
-    if (!pending) return false;
-    simulation.apply({ type: "reply", id: pending.id, ...(step.ok ? callServer(simulation.server, pending.request) : { ok: false as const, error: "No connection" }) });
-    return true;
+  if (step.kind === "sync") {
+    if (!simulation.engine.syncStore) return false;
+    if (step.action === "offline") {
+      if (!simulation.online) return false;
+      simulation.setOffline();
+      return true;
+    }
+    if (step.action === "online") {
+      if (simulation.online) return false;
+      simulation.setOnline();
+      return true;
+    }
+    if (step.action === "push") return simulation.push();
+    return simulation.pull();
   }
   if (step.kind === "timer") {
     const timer = simulation.engine.timers().find(({ name }) => name === step.name);
@@ -193,7 +215,6 @@ function doStep(simulation: Simulation, step: Step): boolean {
   return true;
 }
 
-/** Leaves out steps for as long as the same problem still happens. */
 function shorten(loaded: LoadedApp, found: Run): Run {
   let shortest = found;
   for (let before = Infinity; shortest.steps.length < before; ) {

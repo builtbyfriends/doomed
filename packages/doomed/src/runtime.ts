@@ -1,6 +1,8 @@
-// The process with the window. It stays open while updates replace the app's code.
+// The process with the window. It stays open while updates replace the app's code,
+// keeping the native OS window and the SyncTransport (HTTP + live WebSocket/SSE) uninterrupted.
 import { launch, type Launch } from "./launch";
-import { Requests } from "./requests";
+import { FileAuthStorage } from "./sync/storage-sqlite";
+import { SyncTransport } from "./sync/transport";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
 import { ShmHost } from "./window/shm";
@@ -47,47 +49,62 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   /** What the app's code drew last while the window couldn't show it yet. */
   let early: Parameters<AppWindow["draw"]> | undefined;
   let animating = false;
+  let trackingPointer = false;
   let showing = false;
-  const requests = new Requests((id, reply) => updater.input({ type: "reply", id, reply }));
+  const syncTransport = new SyncTransport((event) => updater.input({ type: "sync", event }), new FileAuthStorage(options.app));
   let title = options.window.title;
   let resetTitle: Timer | undefined;
   const shm = ShmHost.create();
 
-  const updater: Updater = new Updater(options.app, options.version, options.contract, options.updates, launched, {
-    size: () => window?.size() ?? { width: options.window.width, height: options.window.height },
-    onDraw: (shapes, page) => (window && showing ? window.draw(shapes, page) : void (early = [shapes, page])),
-    onAnimate: (active) => {
-      animating = active;
-      window?.animate(active);
+  const updater: Updater = new Updater(
+    options.app,
+    options.version,
+    options.contract,
+    options.updates,
+    launched,
+    {
+      size: () => window?.size() ?? { width: options.window.width, height: options.window.height },
+      onDraw: (shapes, page) => (window && showing ? window.draw(shapes, page) : void (early = [shapes, page])),
+      onAnimate: (active) => {
+        animating = active;
+        window?.animate(active);
+      },
+      onTrackPointer: (active) => {
+        trackingPointer = active;
+        window?.trackPointer?.(active);
+      },
+      onCopy: (text) => window?.copy(text),
+      onSync: (command) => syncTransport.handle(command),
+      onTitle: (changed) => {
+        title = changed;
+        window?.setTitle(title);
+      },
+      // The app's code decided to end the app, or crashed.
+      onExit: (code) => {
+        syncTransport.close();
+        process.exit(code);
+      },
+      onStep(step) {
+        if (!options.showUpdateSteps) return;
+        clearTimeout(resetTitle);
+        window?.setTitle(`${title} (${STEP_TITLES[step]})`);
+        // Long enough to read.
+        if (step === "downloading" || step === "installing") return Bun.sleep(STEP_MS);
+        resetTitle = setTimeout(() => window?.setTitle(title), RESULT_MS);
+      },
     },
-    onCopy: (text) => window?.copy(text),
-    onRequest: (id, request) => requests.send(id, request),
-    onTitle: (changed) => {
-      title = changed;
-      window?.setTitle(title);
-    },
-    // The app's code decided to end the app, or crashed.
-    onExit: (code) => process.exit(code),
-    onStep(step) {
-      if (!options.showUpdateSteps) return;
-      clearTimeout(resetTitle);
-      window?.setTitle(`${title} (${STEP_TITLES[step]})`);
-      // Long enough to read.
-      if (step === "downloading" || step === "installing") return Bun.sleep(STEP_MS);
-      resetTitle = setTimeout(() => window?.setTitle(title), RESULT_MS);
-    },
-  }, shm?.info);
+    shm?.info,
+  );
   // At the same time, because macOS takes long to open a window, and the app's code takes long to draw the first time.
   const started = updater.start();
   window = await openWindow(options.window, (event) => updater.input({ type: "event", event }), () => updater.frame(), shm);
   window.setTitle(title);
   if (animating) window.animate(true);
+  if (trackingPointer) window.trackPointer?.(true);
   const { width, height } = window.size();
   if (width !== options.window.width || height !== options.window.height) {
-    // The screen is smaller than the window should be, so what the app's code drew first has the wrong size.
     updater.input({ type: "event", event: { type: "resize", width, height } });
     await started;
-    // Not until the next drawing, because there is none if the size changes nothing.
     await Bun.sleep(RESIZE_MS);
   }
   showing = true;
@@ -95,6 +112,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   await started;
   if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
   await window.run();
+  syncTransport.close();
   await updater.close();
   shm?.close();
   process.exit();

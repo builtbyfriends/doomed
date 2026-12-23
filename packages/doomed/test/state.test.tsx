@@ -1,116 +1,96 @@
-// What app code can count on: state, reads, writes and timers, without a window.
+// What app code can count on: state, synced collections, mutators, timers, exploration, and recordings without a window.
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, choice, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
 import { explore } from "../cli/agent/explore";
 import { loadEntry } from "../cli/agent/load";
+import { app, choice, collection, defineSync, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
+import { createSyncServer, memorySyncBackend } from "../src/sync/server";
 import { Engine, type Entry } from "../src/ui/engine";
 import { readRecording, startRecording } from "../src/ui/recording";
-import { Simulation, type TestServer } from "../src/ui/simulation";
+import { Simulation } from "../src/ui/simulation";
 
-const only = (...features: App["features"]): App => app({ title: "Test", features, view: () => null });
+const only = (...features: App<any>["features"]): App<any> => app({ title: "Test", features, view: () => null });
 
-function run(definition: App, handle: TestServer["handle"] = () => ({ status: 200, body: null }), data: any = {}) {
+function run(definition: App<any>, server?: ReturnType<typeof createSyncServer>) {
   let seed = 0;
-  return new Simulation(definition, { data, handle }, { seed: () => ++seed });
+  return new Simulation(definition, server, { seed: () => ++seed });
 }
 
-const Coupon = feature("coupon", {
-  state: { percent: optional(number()), checked: number() },
-  writes: {
-    check: {
-      input: { code: text() },
-      result: record({ percent: number() }),
-      latest: true,
-      request: ({ code }) => ({ post: "/coupon", body: { code } }),
-      done: (s, { result }) => {
-        s.percent = result.percent;
-        s.checked++;
+test("features can use other features' state and actions alongside shared sync collections", () => {
+  const Order = collection("orders", { total: number() });
+  const sync = defineSync({
+    collections: { orders: Order },
+    mutators: {
+      placeOrder: {
+        input: { id: text(), total: number() },
+        run: (tx, { id, total }) => {
+          tx.orders.put({ id, total });
+        },
       },
     },
-  },
-  actions: {
-    apply: { input: { code: text() }, run: (s, { code }, { writes }) => writes.check({ code }) },
-    clear: {
-      run: (s, _, { ignore }) => {
-        s.percent = null;
-        ignore("check");
-      },
-    },
-  },
-  view: () => null,
-});
-const percentOf = (_method: string, _path: string, _query: unknown, body: any) => ({ status: 200, body: { percent: Number(body.code) } });
+  });
 
-test("with `latest`, only the reply to the newest request counts", () => {
-  const app = run(only(Coupon), percentOf);
-  app.act("coupon.apply", { code: "10" });
-  app.act("coupon.apply", { code: "50" });
-  app.release("coupon.check", 1);
-  app.settle();
-  expect(app.engine.state.coupon).toEqual({ percent: 50, checked: 1 });
-  expect(app.engine.log.at(-1)!.ignored ?? app.engine.log.at(-2)!.ignored).toBeDefined();
-});
-
-test("a reply that the app ignored doesn't come back", () => {
-  const app = run(only(Coupon), percentOf);
-  app.act("coupon.apply", { code: "10" });
-  app.act("coupon.clear", {});
-  app.settle();
-  expect(app.engine.state.coupon).toEqual({ percent: null, checked: 0 });
-  app.act("coupon.apply", { code: "20" });
-  app.settle();
-  expect(app.engine.state.coupon.percent).toBe(20);
-});
-
-const Orders = feature("orders", {
-  state: {},
-  reads: { orders: { value: list(number()), request: () => ({ get: "/orders" }) } },
-  // Without any input, so that this also tests the types.
-  actions: { reload: { run: (_s, _, { refresh }) => refresh("orders") } },
-  view: () => null,
-});
-
-test("a feature can refresh the data of another, and run its actions", () => {
-  const Shop = feature("shop", {
-    uses: { Orders },
-    state: {},
-    writes: { buy: { request: () => ({ post: "/orders" }), done: (_s, _, { uses }) => uses.Orders.refresh("orders") } },
+  const Orders = feature("orders", {
+    sync,
+    state: { filter: text() },
     actions: {
-      buy: { run: (_s, _, { writes }) => writes.buy() },
-      look: { run: (_s, _, { uses }) => uses.Orders.actions.reload() },
+      clearFilter: {
+        run: (s) => {
+          s.filter = "";
+        },
+      },
     },
     view: () => null,
   });
-  const orders: number[] = [];
-  const app = run(only(Orders, Shop), (method) => ({ status: 200, body: method === "POST" ? orders.push(orders.length + 1) : orders }));
-  app.settle();
-  app.act("shop.buy", {});
-  app.settle();
-  expect(app.engine.data(Orders).orders.value).toEqual([1]);
-  orders.push(2);
-  app.act("shop.look", {});
-  app.settle();
-  expect(app.engine.data(Orders).orders.value).toEqual([1, 2]);
+
+  const Shop = feature("shop", {
+    sync,
+    uses: { Orders },
+    state: {},
+    actions: {
+      buy: {
+        run: (_s, _, { uid, mutate, uses }) => {
+          mutate.placeOrder({ id: uid(), total: 1250 });
+          uses.Orders.actions.clearFilter();
+        },
+      },
+    },
+    view: () => null,
+  });
+
+  const appDef = app({ title: "Shop", sync, features: [Orders, Shop], view: () => null });
+  const sim = run(appDef, createSyncServer(sync, { backend: memorySyncBackend() }));
+  sim.settle();
+  sim.act("shop.buy", {});
+  sim.settle();
+  expect(sim.engine.db().orders.count()).toBe(1);
+  expect(sim.engine.db().orders.all()[0]?.total).toBe(1250);
 });
 
-const Products = feature("products", {
-  state: {},
-  reads: { products: { value: list(record({ name: text(), endsIn: optional(number()) })), request: () => ({ get: "/products" }) } },
-  actions: {},
-  view: () => null,
-});
+test("optional fields in synced pull payloads normalize missing properties to null", () => {
+  const Product = collection("products", { name: text(), endsIn: optional(number()) });
+  const sync = defineSync({ collections: { products: Product }, mutators: {} });
+  const Products = feature("products", { sync, state: {}, actions: {}, view: () => null });
+  const appDef = app({ title: "P", sync, features: [Products], view: () => null });
 
-test("an optional field can be missing from a reply, and other fields can't", () => {
-  const app = run(only(Products), () => ({ status: 200, body: [{ name: "Mug", other: 1 }, { name: "Pan", endsIn: 5 }] }));
-  app.settle();
-  expect(app.engine.data(Products).products.value).toEqual([{ name: "Mug", endsIn: null }, { name: "Pan", endsIn: 5 }]);
-
-  const wrong = run(only(Products), () => ({ status: 200, body: [{ endsIn: 5 }] }));
-  wrong.settle();
-  expect(wrong.engine.data(Products).products).toMatchObject({ status: "failed", error: expect.stringContaining("products.products reply[0].name must be text") });
+  const engine = new Engine(appDef);
+  engine.apply({
+    type: "sync:pulled",
+    response: {
+      cookie: 1,
+      lastMutationIds: {},
+      patch: [
+        { op: "put", collection: "products", value: { id: "p1", name: "Mug", extra: 99 } },
+        { op: "put", collection: "products", value: { id: "p2", name: "Pan", endsIn: 5 } },
+      ],
+    },
+    at: 10,
+    seed: 1,
+  });
+  expect(engine.db().products.get("p1")).toEqual({ id: "p1", name: "Mug", endsIn: null });
+  expect(engine.db().products.get("p2")).toEqual({ id: "p2", name: "Pan", endsIn: 5 });
 });
 
 test("a timer keeps its time when nobody waits", () => {
@@ -120,23 +100,30 @@ test("a timer keeps its time when nobody waits", () => {
     timers: { tick: { every: (s) => (s.on ? 1_000 : null), run: (s) => { s.ticks++; } } },
     view: () => null,
   });
-  const app = run(only(Clock));
-  app.act("clock.start", {});
-  app.wait(600);
-  app.wait(600);
-  expect(app.engine.state.clock.ticks).toBe(1);
+  const sim = run(only(Clock));
+  sim.act("clock.start", {});
+  sim.wait(600);
+  sim.wait(600);
+  expect(sim.engine.state.clock.ticks).toBe(1);
 });
 
 test("an action that throws, or leaves a value that doesn't fit, changes nothing", () => {
+  const Item = collection("items", { name: text() });
+  const sync = defineSync({
+    collections: { items: Item },
+    mutators: {
+      add: { input: { id: text(), name: text() }, run: (tx, { id, name }) => tx.items.put({ id, name }) },
+    },
+  });
   const Shop = feature("shop", {
+    sync,
     state: { count: number(), items: list(text()) },
-    writes: { save: { request: () => ({ post: "/" }) } },
     actions: {
       fail: {
-        run: (s, _, { writes }) => {
+        run: (s, _, { uid, mutate }) => {
           s.count++;
           s.items.push("a");
-          writes.save();
+          mutate.add({ id: uid(), name: "Ghost" });
           throw new Error("No");
         },
       },
@@ -144,74 +131,89 @@ test("an action that throws, or leaves a value that doesn't fit, changes nothing
     },
     view: () => null,
   });
-  const { engine, act } = run(only(Shop));
+  const { engine, act } = run(app({ title: "S", sync, features: [Shop], view: () => null }));
   act("shop.fail", {});
   act("shop.wrong", {});
   expect(engine.state.shop).toEqual({ count: 0, items: [] });
-  expect(engine.pending).toEqual([]);
+  expect(engine.pendingCount).toBe(0);
+  expect(engine.db().items.count()).toBe(0);
   expect(engine.log.map(({ error }) => error)).toEqual(["No (state unchanged)", expect.stringContaining("shop.count must be number")]);
 });
 
-test("the same entries always give the same state", () => {
+test("the same entries always give the same state and deterministic UIDs", () => {
   const Dice = feature("dice", {
-    state: { rolls: list(number()), at: number() },
+    state: { rolls: list(number()), ids: list(text()), at: number() },
     actions: {
       roll: {
-        run: (s, _, { random, now }) => {
+        run: (s, _, { random, uid, now }) => {
           s.rolls.push(Math.floor(random() * 6) + 1);
+          s.ids.push(uid());
           s.at = now;
         },
       },
     },
     view: () => null,
   });
-  const app = run(only(Dice));
-  for (let roll = 0; roll < 20; roll++) app.act("dice.roll", {});
+  const sim = run(only(Dice));
+  for (let roll = 0; roll < 20; roll++) sim.act("dice.roll", {});
   const again = new Engine(only(Dice));
-  for (const { entry } of app.engine.log) again.apply(entry);
-  expect(again.state).toEqual(app.engine.state);
+  for (const { entry } of sim.engine.log) again.apply(entry);
+  expect(again.state).toEqual(sim.engine.state);
   expect(new Set(again.state.dice.rolls).size).toBeGreaterThan(3);
+  expect(new Set(again.state.dice.ids).size).toBe(20);
 });
 
-test("the next version keeps the state that fits it, and the data and requests", () => {
+test("the next version keeps the state and synced records/outbox that fit it", () => {
+  const ProductOld = collection("products", { name: text() });
+  const syncOld = defineSync({
+    collections: { products: ProductOld },
+    mutators: { save: { input: { id: text(), name: text() }, run: (tx, { id, name }) => tx.products.put({ id, name }) } },
+  });
   const old = feature("shop", {
+    sync: syncOld,
     state: { query: text(), size: choice(["s", "m"]), cart: list(record({ id: text() })), gone: number(5) },
-    reads: { products: { value: list(text()), request: () => ({ get: "/products" }) } },
-    writes: { save: { request: () => ({ post: "/save" }), done: () => {} } },
     actions: {
       change: {
-        run: (s, _, { writes }) => {
+        run: (s, _, { mutate }) => {
           s.query = "pen";
           s.size = "m";
           s.cart.push({ id: "p1" });
-          writes.save();
+          mutate.save({ id: "p2", name: "Mug" });
         },
       },
     },
     view: () => null,
   });
+
+  const ProductNext = collection("products", { name: text(), stock: number(1) });
+  const syncNext = defineSync({
+    collections: { products: ProductNext },
+    mutators: { save: { input: { id: text(), name: text() }, run: (tx, { id, name }) => tx.products.put({ id, name, stock: 1 }) } },
+  });
   const next = feature("shop", {
+    sync: syncNext,
     state: { query: text(), size: choice(["l", "s"]), cart: list(record({ id: text(), quantity: number(1) })), saved: flag() },
-    reads: { products: { value: list(text()), request: () => ({ get: "/products" }) } },
-    writes: { save: { request: () => ({ post: "/save" }), done: (s) => { s.saved = true; } } },
     actions: {},
     view: () => null,
   });
-  const app = run(only(old), () => ({ status: 200, body: ["Pen"] }));
-  app.settle();
-  app.act("shop.change", {});
 
-  const engine = new Engine(only(next), app.engine.snapshot());
+  const srv = createSyncServer(syncOld, { backend: memorySyncBackend({ seed: { products: [{ id: "p1", name: "Pen" }] } }) });
+  const sim = new Simulation(app({ title: "S", sync: syncOld, features: [old], view: () => null }), srv, { seed: () => 1 }, undefined, { paused: true });
+  sim.pull();
+  sim.act("shop.change", {});
+
+  const engine = new Engine(app({ title: "S", sync: syncNext, features: [next], view: () => null }), sim.engine.snapshot());
   expect(engine.state.shop).toEqual({ query: "pen", size: "l", cart: [{ id: "p1", quantity: 1 }], saved: false });
-  expect(engine.data(next).products.value).toEqual(["Pen"]);
-  // Only the write, because the products are still there.
-  expect(engine.pending.map(({ name }) => name)).toEqual(["shop.save"]);
-  engine.apply({ type: "reply", id: engine.pending[0]!.id, ok: true, value: null, at: 0, seed: 1 });
-  expect(engine.state.shop.saved).toBe(true);
+  expect(engine.db().products.get("p1")).toEqual({ id: "p1", name: "Pen", stock: 1 });
+  expect(engine.db().products.get("p2")).toEqual({ id: "p2", name: "Mug", stock: 1 });
+  expect(engine.pendingCount).toBe(1);
 });
 
 test("random use types values that the server has, and finds the shortest way to a failed check", async () => {
+  const Code = collection("codes", { percent: number() });
+  const sync = defineSync({ collections: { codes: Code }, mutators: {} });
   const Codes = feature("codes", {
+    sync,
     state: { typed: text(), found: flag() },
     actions: {
       type: { input: { code: text() }, run: (s, { code }) => { s.typed = code; } },
@@ -225,8 +227,8 @@ test("random use types values that the server has, and finds the shortest way to
       <Press label="Other" onPress={() => a.other()} />,
     ],
   });
-  const definition = app({ title: "Codes", features: [Codes], view: () => <Codes /> });
-  const createServer = () => ({ data: { codes: { SAVE10: 10 } }, handle: () => ({ status: 200, body: null }) });
+  const definition = app({ title: "Codes", sync, features: [Codes], view: () => <Codes /> });
+  const createServer = () => createSyncServer(sync, { backend: memorySyncBackend({ seed: { codes: [{ id: "SAVE10", percent: 10 }] } }) });
   const result = await explore({ app: definition, createServer, directory: "" }, 300);
   expect(result?.found.problem).toBe("Check failed: codes: The code isn't found");
   expect(result?.found.steps).toEqual([
@@ -325,7 +327,6 @@ test("buffered timer recordings flush immediately on actions and on close, and r
     const action: Entry = { type: "action", name: "clock.mark", input: { note: "hi" }, by: "person", at: 48, seed: 6 };
     record(action);
     engine.apply(action);
-    // An action flushes all preceding buffered timers immediately.
     expect(readRecording(path).entries).toHaveLength(6);
 
     const trailing: Entry = { type: "timer", name: "clock.tick", at: 56, seed: 7 };

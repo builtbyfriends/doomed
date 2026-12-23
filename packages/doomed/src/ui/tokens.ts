@@ -1,5 +1,5 @@
-// The design values. Nothing on the screen has a color or a size that isn't here. An app can change the values, but
-// not add a name.
+// Pragmatic Material Design 3-aligned design tokens.
+// Closed vocabulary: apps override token values (or supply OKLCH colors) in `doomed.config.ts`, never invent ad-hoc CSS.
 
 /** 0xRRGGBB, for each theme. */
 export interface Color {
@@ -7,47 +7,110 @@ export interface Color {
   dark: number;
 }
 
+/** Converts CSS Color 4 OKLCH (`l` in 0..1, `c` >= 0, `h` in degrees) to packed `0xRRGGBB`. */
+export function oklch(l: number, c: number, h: number): number {
+  const rad = (h * Math.PI) / 180;
+  const a = c * Math.cos(rad);
+  const b = c * Math.sin(rad);
+  const l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = l - 0.0894841775 * a - 1.291485548 * b;
+  const L = l_ * l_ * l_;
+  const M = m_ * m_ * m_;
+  const S = s_ * s_ * s_;
+  const lr = +4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S;
+  const lg = -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S;
+  const lb = -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S;
+  const encode = (x: number) => {
+    const clamped = Math.max(0, Math.min(1, x));
+    const s = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055;
+    return Math.round(Math.max(0, Math.min(1, s)) * 255);
+  };
+  return (encode(lr) << 16) | (encode(lg) << 8) | encode(lb);
+}
+
+/** Composites an OKLCH color with opacity `alpha` (0..1) over an opaque `0xRRGGBB` base surface. */
+export const oklchOver = (l: number, c: number, h: number, alpha: number, onto: number): number => mix(onto, oklch(l, c, h), alpha);
+
 const COLORS = {
-  /** Behind everything. */
+  /** Base window surface (M3 `surface` / Seven Years `surface-0`). */
   background: { light: 0xf7f7f5, dark: 0x161615 },
-  /** Boxes and inputs. */
+  /** Recessed/secondary container such as sidebars (M3 `surfaceContainerLow`). */
+  surfaceLow: { light: 0xf0f0ec, dark: 0x1b1b19 },
+  /** Primary content cards and inputs (M3 `surfaceContainer`). */
   surface: { light: 0xffffff, dark: 0x20201e },
-  /** Buttons and choices. */
+  /** Elevated containers, wells, composer, popovers (M3 `surfaceContainerHigh`). */
+  surfaceHigh: { light: 0xf4f4f1, dark: 0x282825 },
+  /** Interactive neutral controls: buttons and segmented tracks. */
   control: { light: 0xebebe7, dark: 0x30302d },
-  /** Thin lines around and between things. */
+  /** Subtle hairline dividers and card borders (M3 `outlineVariant`). */
   border: { light: 0xdcdcd7, dark: 0x3a3a36 },
+  /** Emphasized borders for inputs and elevated edges (M3 `outline`). */
+  borderStrong: { light: 0xc4c4be, dark: 0x4d4d48 },
+  /** Primary foreground ink (M3 `onSurface`). */
   text: { light: 0x1d1d1b, dark: 0xededea },
-  /** Text that matters less. */
+  /** Secondary/supporting ink (M3 `onSurfaceVariant`). */
   muted: { light: 0x65655f, dark: 0xa3a39c },
-  /** The app's own color: the main action, what is selected, and the focus. */
+  /** Primary brand / action / AI role (M3 `primary`). */
   accent: { light: 0x2f5fd0, dark: 0x82a5f8 },
+  /** Informational / links / in-progress role (M3 `secondary`). */
+  info: { light: 0x1d68c4, dark: 0x6eb0ff },
+  /** Decision / pending / warning role (M3 `tertiary`). */
+  warning: { light: 0x9c6200, dark: 0xf0b44c },
+  /** Error / destructive role (M3 `error`). */
   danger: { light: 0xb3261e, dark: 0xf28b82 },
+  /** Success / live / online role. */
   success: { light: 0x19753c, dark: 0x6cc788 },
+  /** High-contrast monochrome solid fill (M3 `inverseSurface`: solid black in light, solid white in dark). */
+  contrast: { light: 0x1d1d1b, dark: 0xf4f4f2 },
+  /** Keyboard focus ring color (defaults to `accent` when omitted in custom designs). */
+  focusRing: { light: 0x2f5fd0, dark: 0x82a5f8 },
 } satisfies Record<string, Color>;
 
 const SPACE = { xs: 4, sm: 8, md: 16, lg: 24, xl: 36 };
-const TEXT = { sm: 13, md: 15, lg: 20, xl: 34 };
-/** Of controls, and of the boxes around them. */
-const RADIUS = { sm: 8, md: 12 };
+const TEXT = { xs: 12, sm: 13, md: 15, lg: 20, xl: 34 };
+/** Shape corner scale (M3 small / medium / large / full). */
+const RADIUS = { sm: 8, md: 12, lg: 16, full: 999 };
+/** Semantic pane widths (e.g. Seven Years 248px sidebar). */
+const LAYOUT = { sidebar: 248 };
 /** Animation durations in milliseconds. */
-const MOTION = { fast: 150, slow: 300 };
+const MOTION = { fast: 150, normal: 200, slow: 300 };
+
+/** M3-style spring physics presets (`spatial` for position/size, `effects` for fade/color, `gentle` for settle). */
+export interface SpringToken {
+  stiffness: number;
+  damping: number;
+}
+const SPRINGS: Record<"spatial" | "effects" | "gentle", SpringToken> = {
+  spatial: { stiffness: 400, damping: 28 },
+  effects: { stiffness: 500, damping: 45 },
+  gentle: { stiffness: 220, damping: 26 },
+};
 
 export type ColorName = keyof typeof COLORS;
-export type Signal = "accent" | "danger" | "success";
+export type SurfaceTone = "surface" | "surfaceLow" | "surfaceHigh";
+export type Signal = "accent" | "info" | "warning" | "danger" | "success";
+export type TextSize = keyof typeof TEXT;
+export type RadiusName = keyof typeof RADIUS;
 export type MotionName = keyof typeof MOTION;
 
 /** The names of the values, without the values. */
 export const spaceNames = Object.keys(SPACE);
 export const textSizeNames = Object.keys(TEXT);
+export const signalNames: readonly Signal[] = ["accent", "info", "warning", "danger", "success"];
+export const surfaceToneNames: readonly SurfaceTone[] = ["surface", "surfaceLow", "surfaceHigh"];
 
-/** What an app can change. Everything that is left out keeps its value. */
+/** What an app can change. Everything that is left out keeps its value (or derives from sibling tokens). */
 export interface Design {
   /** `system` follows the computer. That is also what happens without this. */
   theme?: "system" | "light" | "dark";
+  /** Outer margin around the screen in pixels (defaults to `space.lg`; set `0` for full-bleed desktop shells). */
+  page?: number;
   color?: Partial<Record<ColorName, Color>>;
   space?: Partial<typeof SPACE>;
   text?: Partial<typeof TEXT>;
   radius?: Partial<typeof RADIUS>;
+  layout?: Partial<typeof LAYOUT>;
   motion?: Partial<typeof MOTION>;
 }
 
@@ -71,61 +134,126 @@ export function contrast(a: number, b: number): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** Text on a color: white or almost black, whichever shows better. */
+/** Text on a solid fill: white or almost black, whichever has higher contrast. */
 const inkOn = (fill: number): number => (contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill) ? 0xffffff : 0x1d1d1b);
 
-/** How much of its color something tinted and its edge have. */
-const TINT = { fill: 0.1, border: 0.35 };
+/** Enough to read text of any size (WCAG AA). */
+const READABLE = 4.5;
 
-/** All values of one theme. */
+/**
+ * Derives an M3 `on*Container` / readable signal ink: preserves the exact signal color when already
+ * `>= 4.5:1` against all target backgrounds (`fill`, `surface`, `background`), and gently deepens/lightens
+ * along the hue only when a vivid color (like light-mode yellow, green, or blue) needs extra contrast for text.
+ */
+function readableInk(signal: number, backgrounds: number[], isDark: boolean, fallback: number): number {
+  const minContrast = (fg: number) => Math.min(...backgrounds.map((bg) => contrast(fg, bg)));
+  if (minContrast(signal) >= READABLE) return signal;
+  const target = isDark ? 0xffffff : 0x111111;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (low + high) / 2;
+    if (minContrast(mix(signal, target, mid)) >= READABLE) high = mid;
+    else low = mid;
+  }
+  const candidate = mix(signal, target, high);
+  return minContrast(candidate) >= READABLE ? candidate : fallback;
+}
+
+/** Tonal container mixing ratios (M3 container + outline). */
+const TINT = { fillLight: 0.12, fillDark: 0.18, border: 0.35 };
+
+export interface SignalContainer {
+  fill: number;
+  border: number;
+  /** M3 `on*Container` text color guaranteed readable against `fill`. */
+  ink: number;
+}
+
+/** All resolved tokens of one theme. */
 export type Look = ReturnType<typeof lookOf>;
 
 export function lookOf(design: Design = {}, systemIsDark = false) {
   const { theme = "system" } = design;
   const isDark = theme === "system" ? systemIsDark : theme === "dark";
-  const values = { ...COLORS, ...design.color };
+  const custom = design.color ?? {};
+  const values = { ...COLORS, ...custom };
   const color = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, isDark ? value.dark : value.light])) as Record<ColorName, number>;
-  const tint = (name: Signal) => ({ fill: mix(color.surface, color[name], TINT.fill), border: mix(color.surface, color[name], TINT.border) });
+
+  // Derive secondary tonal roles cleanly when an app only customizes the core colors.
+  if (!custom.surfaceLow) color.surfaceLow = mix(color.background, color.surface, 0.35);
+  if (!custom.surfaceHigh) color.surfaceHigh = isDark ? mix(color.surface, color.text, 0.06) : mix(color.surface, color.background, 0.45);
+  if (!custom.borderStrong) color.borderStrong = mix(color.border, color.text, 0.18);
+  if (!custom.focusRing && custom.accent) color.focusRing = color.accent;
+
+  const fillMix = isDark ? TINT.fillDark : TINT.fillLight;
+  const makeTint = (name: Signal): SignalContainer => {
+    const fill = mix(color.surface, color[name], fillMix);
+    const border = mix(color.surface, color[name], TINT.border);
+    const ink = readableInk(color[name], [fill, color.surface, color.background], isDark, color.text);
+    return { fill, border, ink };
+  };
   const space = { ...SPACE, ...design.space };
   return {
     color: {
       ...color,
-      // An app can't set these, because they follow from the others.
+      /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
       onAccent: inkOn(color.accent),
-      /** The selected one of several options, on the color of a control. */
+      /** High-contrast foreground on solid `contrast` fills (M3 `inverseOnSurface`). */
+      onContrast: inkOn(color.contrast),
+      /** Selected option pill inside a `Choice` control track. */
       raised: isDark ? mix(color.control, color.text, 0.16) : color.surface,
-      /** Selected text in an input. */
+      /** Selected text highlight inside an `Input`. */
       selection: mix(color.surface, color.accent, 0.28),
-      /** Where an agent is, so that nobody takes it for the person. */
+      /** Agent cursor/focus ring color. */
       agent: isDark ? 0xa877ff : 0x8b3dff,
     },
-    tint: { accent: tint("accent"), danger: tint("danger"), success: tint("success") },
+    tint: {
+      accent: makeTint("accent"),
+      info: makeTint("info"),
+      warning: makeTint("warning"),
+      danger: makeTint("danger"),
+      success: makeTint("success"),
+    },
     space,
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
+    layout: { ...LAYOUT, ...design.layout },
     motion: { ...MOTION, ...design.motion },
-    /** Around the whole screen. */
-    page: space.lg,
+    spring: SPRINGS,
+    /** Outer page margin around the whole screen. */
+    page: design.page ?? space.lg,
   };
 }
 
 /** What the window shows before the app draws. */
 export const backgroundOf = (design: Design = {}): Color => ({ light: lookOf(design, false).color.background, dark: lookOf(design, true).color.background });
 
-/** Enough to read text of any size, from the accessibility guidelines of the web. */
-const READABLE = 4.5;
-
 /** Each pair of colors that people couldn't read, with the correction. */
 export function unreadable(design: Design = {}): string[] {
   const themes = design.theme === "light" || design.theme === "dark" ? [design.theme] : (["light", "dark"] as const);
   return themes.flatMap((theme) => {
     const { color, tint } = lookOf(design, theme === "dark");
-    const inks = ["text", "muted", "accent", "danger", "success"] as const;
-    const pairs: [ColorName, string, number][] = inks.flatMap((ink) => [[ink, "background", color.background], [ink, "surface", color.surface]] as [ColorName, string, number][]);
-    pairs.push(["text", "control", color.control], ["muted", "control", color.control]);
-    for (const signal of ["accent", "danger", "success"] as const) pairs.push([signal, `its own tint`, tint[signal].fill]);
-    return pairs.flatMap(([ink, on, fill]) => {
-      const found = contrast(color[ink], fill);
+    const pairs: [string, string, number, number][] = [
+      ["text", "background", color.text, color.background],
+      ["text", "surface", color.text, color.surface],
+      ["text", "surfaceLow", color.text, color.surfaceLow],
+      ["text", "surfaceHigh", color.text, color.surfaceHigh],
+      ["text", "control", color.text, color.control],
+      ["muted", "background", color.muted, color.background],
+      ["muted", "surface", color.muted, color.surface],
+      ["muted", "surfaceLow", color.muted, color.surfaceLow],
+      ["muted", "surfaceHigh", color.muted, color.surfaceHigh],
+      ["muted", "control", color.muted, color.control],
+      ["onAccent", "accent", color.onAccent, color.accent],
+    ];
+    for (const signal of signalNames) {
+      pairs.push([`${signal}.ink`, `${signal} container`, tint[signal].ink, tint[signal].fill]);
+      pairs.push([`${signal}.ink`, "background", tint[signal].ink, color.background]);
+      pairs.push([`${signal}.ink`, "surface", tint[signal].ink, color.surface]);
+    }
+    return pairs.flatMap(([ink, on, fg, bg]) => {
+      const found = contrast(fg, bg);
       if (found >= READABLE) return [];
       return `color.${ink}.${theme} on ${on} has a contrast of ${found.toFixed(1)}, and people need ${READABLE}\n    Make it ${theme === "dark" ? "lighter" : "darker"}`;
     });

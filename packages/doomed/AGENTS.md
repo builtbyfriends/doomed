@@ -3,105 +3,106 @@
 This is for the agents that write the app. Apps are TypeScript. An app is made of features. A feature has all of its state, the only code that changes it, and a view. This isn't React: there are no hooks and no `fetch`, and app code never waits. The entry module, such as `src/app.tsx`, has an `app` as its default export. Put each feature in its own file.
 
 ```tsx
-import { feature, Input, list, optional, Press, record, Stack, Text, text } from "doomed";
+import { choice, collection, defineSync, feature, Input, optional, Press, Stack, Text, text } from "doomed";
 
-const Contact = record({ id: text(), name: text() });
+const Contact = collection("contacts", { name: text(), email: text() });
 
-export const Contacts = feature("contacts", {
-  state: { query: text(), selected: optional(text()), newName: text() },
-
-  reads: {
-    contacts: {
-      value: list(Contact),
-      request: (s) => ({ get: "/contacts", query: { q: s.query } }),
-      changed: (s, contacts) => {
-        if (!contacts.some((c) => c.id === s.selected)) s.selected = null;
-      },
-    },
+export const sync = defineSync({
+  collections: { contacts: Contact },
+  presence: {
+    cursors: true, // automatic 120 FPS live multiplayer cursors + pointer capture
+    state: { name: text("User"), color: choice(["accent", "info", "warning", "success", "danger"]) },
   },
-
-  writes: {
+  mutators: {
     rename: {
       input: { id: text(), name: text() },
-      request: ({ id, name }) => ({ post: `/contacts/${id}/rename`, body: { name } }),
-      done: (s) => { s.newName = ""; },
-      refresh: ["contacts"],
+      coalesceKey: ({ id }) => id,
+      run: (tx, { id, name }) => { tx.contacts.patch(id, { name }); },
     },
   },
+});
+
+export const Contacts = feature("contacts", {
+  sync,
+  state: { query: text(), selected: optional(text()), newName: text(), error: text() },
 
   actions: {
     search: { input: { query: text() }, run: (s, { query }) => { s.query = query; } },
-    select: {
-      input: { id: text() },
-      run: (s, { id }, { data, ignore }) => {
-        s.selected = id;
-        if (!data.rename.running) ignore("rename"); // clears its error
-      },
-    },
+    select: { input: { id: text() }, run: (s, { id }) => { s.selected = id; s.error = ""; } },
     typeName: { input: { name: text() }, run: (s, { name }) => { s.newName = name; } },
     save: {
-      run: (s, _, { data, writes }) => {
-        if (s.selected && !data.rename.running) writes.rename({ id: s.selected, name: s.newName });
+      run: (s, _, { mutate }) => {
+        if (!s.selected) return;
+        mutate.rename({ id: s.selected, name: s.newName });
+        s.newName = "";
+        s.error = "";
       },
     },
-    retry: { run: (_s, _, { refresh }) => refresh("contacts") },
+  },
+
+  onRejected: (s, rejection) => {
+    if (rejection.name === "rename") {
+      s.newName = rejection.input.name;
+      s.error = rejection.error;
+    }
   },
 
   checks: {
-    "The selected contact is in the list": (s, { contacts }) =>
-      s.selected === null || !contacts.ready || contacts.refreshing || contacts.value.some((c) => c.id === s.selected),
+    "The selected contact exists": (s, db) => s.selected === null || db.contacts.has(s.selected),
   },
 
-  view: (s, a, { contacts, rename }) => (
-    <Stack gap="md">
-      <Text size="lg" role="heading">Contacts</Text>
-      <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
-      {contacts.status === "loading" && <Text color="muted">Loading</Text>}
-      {contacts.status === "failed" && (
-        <Stack direction="row"><Text role="alert" color="danger">{contacts.error}</Text><Press label="Try again" onPress={() => a.retry()} /></Stack>
-      )}
-      {contacts.ready && (
+  view: (s, a, db) => {
+    const q = s.query.toLowerCase();
+    const shown = db.contacts.all().filter((c) => c.name.toLowerCase().includes(q));
+    return (
+      <Stack gap="md">
+        <Text size="lg" role="heading">Contacts</Text>
+        <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
+        {db.sync.status === "offline" && <Text color="warning">{`Offline · ${db.sync.pendingCount} pending`}</Text>}
         <Stack label="Results">
-          {contacts.value.map((c) => <Press key={c.id} label={c.name} selected={c.id === s.selected} onPress={() => a.select({ id: c.id })}><Text>{c.name}</Text></Press>)}
+          {shown.map((c) => (
+            <Press key={c.id} label={c.name} selected={c.id === s.selected} onPress={() => a.select({ id: c.id })}>
+              <Text>{c.name}</Text>
+            </Press>
+          ))}
         </Stack>
-      )}
-      {s.selected && (
-        <Stack direction="row">
-          <Input label="New name" value={s.newName} onChange={(name) => a.typeName({ name })} onSubmit={() => a.save()} />
-          <Press label="Save" color="accent" disabled={rename.running} onPress={() => a.save()} />
-        </Stack>
-      )}
-      {rename.error !== null && <Text role="alert" color="danger">{rename.error}</Text>}
-    </Stack>
-  ),
+        {s.selected && (
+          <Stack direction="row">
+            <Input label="New name" value={s.newName} onChange={(name) => a.typeName({ name })} onSubmit={() => a.save()} />
+            <Press label="Save" color="accent" onPress={() => a.save()} />
+          </Stack>
+        )}
+        {s.error && <Text role="alert" color="danger">{s.error}</Text>}
+      </Stack>
+    );
+  },
 });
 ```
 
 ```tsx
 // src/app.tsx
 import { app } from "doomed";
-import { Contacts } from "./contacts";
-export default app({ title: "Contacts", features: [Contacts], view: () => <Contacts /> });
+import { Contacts, sync } from "./contacts";
+export default app({ title: "Contacts", sync, features: [Contacts], view: () => <Contacts /> });
 ```
 
-## Parts of a feature
+## Parts of a feature & sync engine
 
-- **state** uses field types: `text()`, `number()`, `flag()`, `choice(["a", "b"])`, `optional(text())`, `list(...)`, `map(...)` (text keys) and `record({ ... })`. An argument is the first value: `number(25)`. Compute what you can in the view, rather than storing it.
-- **actions** are the only code that changes state. `run(s, input, { now, random, writes, data, uses, refresh, ignore })` changes `s` directly. `now` is the time in milliseconds. `random()` is a number from 0 to 1. If an action throws, its changes are undone.
-- **reads** are data from the server. `request(s, uses)` returns the request that the state needs, or null. Doomed sends it when it changes, keeps each reply under its request, and shows only the reply for the current request. A read is `{ status, ready, value, error, refreshing, last }`. Check `ready` before you use `value`. `last` is the most recent value, even while a different request is loading, so don't copy fetched data into state. An earlier request that is needed again shows its kept reply without a new request, until a `refresh` of that read clears the others. A failed read stays failed until `refresh("name")`. `changed(s, value, c)` is optional. It runs when the value is different, also for a kept reply, to correct state that depends on it. A field that can be missing from a reply is `optional`, and is then null.
-- **writes** change something on the server. `writes.name(input)` in an action starts one. Then `done(s, { input, result }, c)` or `failed(s, { input, error }, c)` runs, and can start other writes. `result` needs a field type in `result:`. `refresh` lists reads of this feature to fetch again after it succeeds. With `latest: true`, only the reply to the newest request counts. `ignore("name")` in an action drops the calls that aren't sent yet, makes the replies that are still on their way not count, and clears the status.
-  - Each write has a status in `data`, next to the reads: `{ running, sent, error, result }`. `running` is true from the call until the reply, and `sent` is true while it's on its way. `error` and `result` are from the last reply, and are null when there is none. So don't keep them in state. There is one status for each write, not for each input. To show which row is saving, keep that in state.
-  - `queue: "cart"` sends the writes with that queue one at a time, in the order of the calls. If one fails, the next is still sent.
-  - `wait: 1000` sends a write that long after its last call. A new call replaces the one that waits. `writes.name(input, { wait: 0 })` sends it without the wait.
-  - A write can't have the name of a read in the same feature.
-- **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Return `"frame"` to run once on each display refresh, or null to stop the timer. Ticks can be late.
-- **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code. Checks run in `start`, `test`, `explore`, and `check`, and are stripped automatically from production `build`, `dmg`, `publish`, and `web` bundles.
-- **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
-- **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements. It runs again only when its props change, so make each row of a long list a component with a `key`, and give it only what it shows: `<Row key={c.id} contact={c} selected={c.id === s.selected} onSelect={() => a.select({ id: c.id })} />`. A component must show the same for the same props.
+- **state** holds device-local UI state (`query`, `selected`, `draft`) using field types: `text()`, `number()`, `flag()`, `choice(["a", "b"])`, `optional(...)`, `list(...)`, `map(...)`, `record({ ... })`, and collaborative `richText()` (opt-in Eg-walker + FugueMax CRDT with `richTextFrom`, `richTextDiff`, `richTextInsert`, `richTextDelete`, `richTextSplice`, and `mergeRichText`, tree-shaken when unused). Compute what you can in the view rather than storing it.
+- **sync (`defineSync`)** holds normalized, server-synced domain `collections`, deterministic optimistic `mutators`, and optional ephemeral real-time `presence`:
+  - **collections**: `collection("issues", { title: text(), status: choice(...) }, { indexes: { byStatus: ["status"] } })`. Every record automatically has a string primary key `id: text()`. Read in views/actions/checks via `db.<col>.get(id)`, `.has(id)`, `.all()`, `.count()`, `.by(index, ...keys)` (O(1) indexed), and `.hasPending(id)`. Fields declared with `richText()` auto-merge concurrent offline edits via Eg-walker + FugueMax on both client rebase and server commit without character interleaving.
+  - **mutators**: Pure synchronous functions `(tx, input, { now, actor }) => void` that apply optimistically on the client in 0 ms via a copy-on-write overlay, persist immediately to SQLite WAL (desktop) or IndexedDB / optional `OpfsSqliteSyncStorage` (web), push idempotently over `POST /sync/push`, and rebase cleanly when confirmed deltas arrive from `POST /sync/pull` (zero flicker!). Optional `coalesceKey` coalesces consecutive unsent mutations; optional `inverse: (tx, input, ctx) => ({ name, input }) | null` enables origin-scoped selective collaborative `sync.undo()` / `sync.redo()` (`db.sync.canUndo`, `db.sync.canRedo`) without clobbering peers' concurrent edits.
+  - **presence & live cursors**: Set `presence: { cursors: true, state: { name: text(), color: choice(...) } }` to get automatic native + web pointer tracking and zero-relayout 120 FPS spring-interpolated remote cursors projected across window sizes via semantic anchors and Canvas bounds. Read peers via `db.presence.peers` and update custom ephemeral fields via `presence.set(...)` in actions (never written to disk or the mutation outbox).
+  - **sync status & rejections**: `db.sync` exposes `{ status, online, bootstrapped, pendingCount, lastSyncedAt, error, rejections, canUndo, canRedo }`. Permanent server rejections (`throw reject(code, msg)`) roll back the optimistic edit automatically without blocking subsequent outbox mutations, prune stale undo entries, and invoke `onRejected(state, rejection, ctx)` on features.
+- **actions** are the only code that changes state. `run(s, input, { now, random, uid, db, mutate, sync, presence, uses })` changes `s` directly and calls `mutate.<name>(input)` for synced mutations. `uid()` generates a deterministic sortable ID identical across replay and server execution. If an action throws, both state changes and optimistic mutations roll back atomically.
+- **timers** run an action repeatedly: `timers: { tick: { every: (s, db) => s.running ? 1000 : null, run: (s, { now, mutate }) => { ... } } }`. Return `"frame"` to run once on each display refresh, or null to stop the timer.
+- **checks** are invariants that must hold after every step (including optimistic and offline states): `(s, db, uses) => boolean`. Stripped automatically from production builds.
+- **uses** gives access to other features: `uses: { Contacts }` → `uses.Contacts.state` and `uses.Contacts.actions`.
+- **view(s, a, db, uses)** returns elements. Components rerun only when props change; untouched confirmed/overlay rows preserve exact object identity (`===`) so list rows stay 120 FPS.
 
 ## Elements & UI kit
 
-Foundations: `Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `align`: start, center, end; `start`, `end` composable slots; `label`, `divided`, `spread`), `Divider`, `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other foundations or arbitrary CSS styles.
+Foundations: `Text` (`size`: xs, sm, md, lg, xl; `color`: text, muted, accent, info, warning, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `align`: start, center, end; `start`, `end` composable slots; `label`, `divided`, `spread`), `Divider`, `Surface` (`color`: surface, surfaceLow, surfaceHigh, accent, info, warning, danger, success; `padding`: xs, sm, md; `radius`: sm, md, lg, full; `label`), `Press` (`label`, `onPress`, `disabled`, `selected`, `color`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). A `Stack` or `Surface` with a `label` is a group with that name. There are no other foundations or arbitrary CSS styles.
 
 Built-in token-constrained components (composed from foundations, zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, and `FieldRow`.
 
@@ -118,31 +119,31 @@ A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], str
 
 Checks are rules for every moment. Tests are for what must happen: keep one for each promise in the brief, in files that end in `.test.ts`. A test uses the app like a person. Nothing waits, so tests take milliseconds.
 
-`api.ts` next to the entry module is the server for tests and commands. It exports `createServer()`, which returns `{ data, handle(method, path, query, body) }`. `data` is everything that the server has, as plain data. `handle` returns `{ status, body }`. An error has the body `{ error: "..." }`.
+`api.ts` next to the entry module exports `createServer()` using `createSyncServer(sync, { backend: memorySyncBackend({ seed }), mutators? })` from `"doomed/server"` (if omitted, Doomed spins up an automatic in-memory `SyncServer` from `app.sync`).
 
 ```ts
 // contacts.test.ts
 import { test } from "doomed/test";
 
-test("A failed rename keeps the name", (t) => {
+test("A rejected rename rolls back optimistically and restores the draft", (t) => {
   t.press("Ann Lee");
   t.type("New name", "Ann Li");
-  t.fail("contacts.rename", "Server is down");
+  t.rejectNext("rename", "forbidden", "Read-only contact");
   t.press("Save");
-  t.sees("Server is down");
-  t.succeed("contacts.rename");
+  t.sees("Read-only contact");
+  t.sees("Ann Lee", "Results");
   t.press("Save");
-  t.sees("Ann Li", "Results"); // in the group labeled Results
+  t.sees("Ann Li", "Results");
 });
 ```
 
-`t` has `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app with nothing saved, for example after you changed `server`), `relaunch()` (quit, and open it again with its state), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
+`t` has `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)`, `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`, `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)` (spawn additional simulated clients on the same server!), `open()`, `relaunch()` (preserves SQLite/outbox & feature state across offline restarts), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)`, `db`, `server`, and `pushed`.
 
-## Saved state
+## Durable state & schema evolution
 
-Doomed saves the state on the computer, and the next launch continues with it. Reads are fetched again. A write that had no reply when the app closed gets `failed`, because nobody knows if the server did it, and its status has the error. A write that wasn't sent yet is sent.
+Doomed persists confirmed synced collections, pending outbox mutations, sync cookies, rejections, and versioned feature UI state to `bun:sqlite` WAL on desktop (and IndexedDB + `BroadcastChannel` multi-tab sync on `doomed web`). Offline mutations survive crashes and relaunches and retry idempotently via `(clientId, mutationId)` when back online.
 
-An open app also gets new versions of its code. It keeps its state, its data, its requests and what the person is typing. A new field gets its first value. `doomed publish` stops if a change would lose state that people have, and names each field. To keep it, tell the new version where it was:
+An open app also gets live updates without restarting: the window process keeps the WebSocket/SSE live stream and HTTP sync transport alive across hot swaps. `doomed publish` validates feature state, synced collections, and mutator input shapes against prior releases and blocks publishing if data would be lost unless migrated with `was(...)` or listed in `dropped`.
 
 ```ts
 import { app, choice, feature, number, text, was } from "doomed";
@@ -178,13 +179,14 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | `wait 5s`, `sleep 60s` | Let time pass. After `sleep`, timers run late |
 | `log`, `rewind 12` | Each step with what changed and what was sent. Go back to a step and continue from there |
 | `set shop '{"query":"pen"}'` | Put values into the state |
-| `data products.Mug.stock 0` | Change what the test server has, as another person or device could |
-| `hold shop.save`, `release shop.save`, `fail shop.save "Down"`, `succeed shop.save` | Make replies wait, arrive or fail |
+| `data products.Mug.stock 0` | Inspect or modify simulated sync server collections |
+| `sync`, `offline`, `online`, `push`, `pull`, `reject mutator "code" "msg"` | Inspect sync status/outbox/peers, simulate offline/online, step push/pull, or inject rejections |
 | `open` | Load the recording of the app's last run on this computer, and replay it |
 | `shot screen.jpg` | Render a PNG or JPEG snapshot at any tick (`--at 12 --theme dark`) without launching the app |
 | `clip flow.gif --from 0 --to 8 --fps 6` | Render an animated GIF across recorded ticks (`--theme dark`) |
 | `mcp` | Start a Model Context Protocol (MCP) stdio server exposing map, actions, assertions, test export, inline JPEG/PNG snapshots, and GIF clips |
 | `web` | Bundle the same app for browsers (`--out dist/web --serve --port 3000`) |
+| `chaos` | Multi-client deterministic chaos fuzzer (`--clients 4 --steps 150 --seed 1`), live HTTP/WS load simulator (`--http --profile flaky-wifi`), or dev chaos proxy (`--proxy --port 4100`) |
 | `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
 
 ### The open app

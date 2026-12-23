@@ -75,11 +75,11 @@ Doomed enforces this contract. An element can't use a style that isn't in the ap
 
 | Group | Tokens |
 | --- | --- |
-| `color` | `background`, `surface`, `control`, `border`, `text`, `muted`, `accent`, `danger`, `success` |
+| `color` | `background`, `surfaceLow`, `surface`, `surfaceHigh`, `control`, `border`, `borderStrong`, `text`, `muted`, `accent`, `info`, `warning`, `danger`, `success`, `focusRing` (supports `oklch()` / `oklchOver()`, with automatic M3 `on*Container` readable inks) |
 | `space` | `xs`, `sm`, `md`, `lg`, `xl` |
-| `text` | `sm`, `md`, `lg`, `xl` |
-| `radius` | `sm`, `md` |
-| `motion` | `fast` (150 ms), `slow` (300 ms) |
+| `text` | `xs`, `sm`, `md`, `lg`, `xl` |
+| `radius` | `sm`, `md`, `lg`, `full` |
+| `motion` | `fast` (150 ms), `normal` (200 ms), `slow` (300 ms) + `spring` presets (`spatial`, `effects`, `gentle`) |
 
 Each color has a value for the light theme and a value for the dark theme. The app follows the theme of the computer, or always uses one theme.
 
@@ -117,12 +117,17 @@ These rules apply:
 
 - State is plain data, and each field has a type. The app saves it, and the next launch continues with it.
 - Only the actions of a feature change its state. Other features can read the state and call the actions.
-- App code doesn't wait. A feature declares its requests as data, and Doomed sends them:
+- App code doesn't wait. Shared domain data uses `defineSync` normalized collections, synchronous optimistic mutators with rebase-on-sync, durable `bun:sqlite` (desktop) / IndexedDB (web) outbox persistence, and optional ephemeral real-time presence with 120 FPS multiplayer cursors:
 
 ```tsx
-reads: {
-  products: { value: list(Product), request: (s) => ({ get: "/products", query: { q: s.query } }) },
-},
+const Product = collection("products", { name: text(), stock: number() });
+const sync = defineSync({
+  collections: { products: Product },
+  presence: { cursors: true, state: { name: text() } },
+  mutators: {
+    rename: { input: { id: text(), name: text() }, run: (tx, { id, name }) => tx.products.patch(id, { name }) },
+  },
+});
 ```
 
 - A feature can have checks, which are rules that must always be true. Checks run during development, tests, and exploration, and are stripped automatically from production `build`, `dmg`, `publish`, and `web` bundles.

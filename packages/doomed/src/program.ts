@@ -1,7 +1,7 @@
 // Runs one version of the app's code, in a process of its own that an update replaces.
 import type { App, AppContext, AppVersion } from ".";
 import { Drawings } from "./drawings";
-import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
+import { RUN_APP_CODE, type FromProgram, type SyncEvent, type ToProgram } from "./messages";
 import { startApp, type AppOptions } from "./ui/start";
 import { setShmWriter, ShmWriter } from "./window/shm";
 
@@ -11,7 +11,7 @@ const sendError = (error: unknown) =>
   send({ type: "error", error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
 
 /** The CLI generates the program that calls this. */
-export function runProgram(entry: AppVersion | { default: App }, options: AppOptions): void {
+export function runProgram(entry: AppVersion | { default: App<any> }, options: AppOptions): void {
   const start = "default" in entry ? (context: AppContext, onTrial: boolean) => startApp(entry.default, options, context, onTrial) : entry.start;
   // Otherwise programs that the app starts would inherit it. See `AppProcess`.
   delete process.env[RUN_APP_CODE];
@@ -22,7 +22,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   let shmWriter: ShmWriter | undefined;
   let onEvent: Parameters<AppContext["window"]["onEvent"]>[0] = () => {};
   let onFrame: () => void = () => {};
-  let onReply: Parameters<AppContext["requests"]["onReply"]>[0] = () => {};
+  let onSyncEvent: (event: SyncEvent) => void = () => {};
 
   process.on("uncaughtException", sendError);
   process.on("unhandledRejection", sendError);
@@ -39,7 +39,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
     if (message.type === "event") return onEvent(message.event);
     if (message.type === "frame") return onFrame();
     if (message.type === "taken") return drawings.taken();
-    if (message.type === "reply") return onReply(message.id, message.reply);
+    if (message.type === "sync") return onSyncEvent(message.event);
     if (message.type === "start") {
       state = message.state;
       if (message.shm) {
@@ -47,22 +47,26 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
         setShmWriter(shmWriter);
       }
       try {
-        stop = start({
-          window: {
-            ...message.size,
-            draw: (shapes, page) => drawings.draw(shapes, page),
-            animate: (active) => send({ type: "animate", active }),
-            setTitle: (title) => send({ type: "title", title }),
-            copy: (text) => send({ type: "copy", text }),
-            onEvent: (handler) => void (onEvent = handler),
-            onFrame: (handler) => void (onFrame = handler),
+        stop = start(
+          {
+            window: {
+              ...message.size,
+              draw: (shapes, page) => drawings.draw(shapes, page),
+              animate: (active) => send({ type: "animate", active }),
+              trackPointer: (active) => send({ type: "trackPointer", active }),
+              setTitle: (title) => send({ type: "title", title }),
+              copy: (text) => send({ type: "copy", text }),
+              onEvent: (handler) => void (onEvent = handler),
+              onFrame: (handler) => void (onFrame = handler),
+            },
+            sync: {
+              send: (command) => send({ type: "sync", command }),
+              onEvent: (handler) => void (onSyncEvent = handler),
+            },
+            state,
           },
-          requests: {
-            send: (id, request) => send({ type: "request", id, request }),
-            onReply: (handler) => void (onReply = handler),
-          },
-          state,
-        }, message.onTrial);
+          message.onTrial,
+        );
         send({ type: "started" });
       } catch (error) {
         sendError(error);
