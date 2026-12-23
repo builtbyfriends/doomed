@@ -621,23 +621,34 @@ export class Engine {
     if (call !== this.lastCall) this.views.clear();
     this.lastCall = call;
     const placed = new Set<Feature>();
+    /** The elements of a feature, or the same element or one with other children. */
+    const fillOne = (element: Element): Element | Element[] => {
+      const feature: Feature = element.type;
+      if (feature.feature) {
+        const view = this.view(feature, call);
+        // Each place needs its own elements, because the focus is on one of them.
+        const inside = fill(placed.has(feature) ? copy(view) : view);
+        placed.add(feature);
+        return inside;
+      }
+      const { children } = element.props;
+      if (!children || this.complete.has(element)) return element;
+      const inside = fill(children);
+      if (inside === children && children.every((child: Element) => !child.type.feature && (!child.props.children || this.complete.has(child)))) this.complete.add(element);
+      return inside === children ? element : { ...element, props: { ...element.props, children: inside } };
+    };
+    /** The same list if nothing in it changed. */
     const fill = (elements: Element[]): Element[] => {
-      const filled = elements.flatMap((element) => {
-        const feature: Feature = element.type;
-        if (feature.feature) {
-          const view = this.view(feature, call);
-          // Each place needs its own elements, because the focus is on one of them.
-          const inside = fill(placed.has(feature) ? copy(view) : view);
-          placed.add(feature);
-          return inside;
-        }
-        const { children } = element.props;
-        if (!children || this.complete.has(element)) return element;
-        const inside = fill(children);
-        if (inside === children && children.every((child: Element) => !child.type.feature && (!child.props.children || this.complete.has(child)))) this.complete.add(element);
-        return inside === children ? element : { ...element, props: { ...element.props, children: inside } };
+      let filled: Element[] | undefined;
+      elements.forEach((element, index) => {
+        // Nothing on the last screen has a feature in it any more. Most rows of a long list are at the same place as then.
+        const inside = element === this.screen[filled?.length ?? index] ? element : fillOne(element);
+        if (inside === element) return void filled?.push(element);
+        filled ??= elements.slice(0, index);
+        if (Array.isArray(inside)) for (const one of inside) filled.push(one);
+        else filled.push(inside);
       });
-      return filled.length === elements.length && filled.every((element, index) => element === elements[index]) ? elements : filled;
+      return filled ?? elements;
     };
     return (this.screen = reuse(this.screen, fill(this.components.update(() => expand(this.app.view(), this.components)))));
   }

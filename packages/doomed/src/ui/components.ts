@@ -2,6 +2,7 @@
 import type { Element } from "./feature";
 
 interface Instance {
+  /** A copy, because the functions in it are replaced. */
   props: any;
   elements: Element[];
   /** The last run of the view that used it. */
@@ -48,11 +49,11 @@ export class Components {
     if (known?.usedIn === this.run) return make(props, [], {});
     if (known && !known.mustRun && same(known.props, props)) {
       known.usedIn = this.run;
-      // For the functions, which can be new ones.
-      known.props = props;
+      // Only the functions can be new. Another object for each row would make garbage collection slow.
+      for (const name in props) if (known.props[name] !== props[name]) known.props[name] = props[name];
       return known.elements;
     }
-    const instance: Instance = Object.assign(known ?? { elements: [] }, { props, usedIn: this.run, mustRun: false });
+    const instance: Instance = Object.assign(known ?? { elements: [] }, { props: { ...props }, usedIn: this.run, mustRun: false });
     instances.set(key, instance);
     this.running++;
     instance.elements = make(this.lasting(instance), instance.elements, instance);
