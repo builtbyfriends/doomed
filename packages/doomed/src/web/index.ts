@@ -246,6 +246,13 @@ export function designCss(design?: Design): string {
         ? `:root {\n  color-scheme: light;\n${tokenVars(light)}\n}`
         : `:root {\n  color-scheme: light dark;\n${tokenVars(light)}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${tokenVars(dark)}\n  }\n}`;
 
+  const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
+  const lhXs = evenPx(light.textSize.xs * 1.35);
+  const lhSm = evenPx(light.textSize.sm * 1.4);
+  const lhMd = evenPx(light.textSize.md * 1.45);
+  const lhLg = evenPx(light.textSize.lg * 1.3);
+  const lhXl = evenPx(light.textSize.xl * 1.25);
+  const fullBleed = design?.page === 0;
   return `${vars}
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -254,24 +261,30 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: var(--text-md);
-  line-height: 1.45;
+  line-height: ${lhMd}px;
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 #app {
   padding: var(--page);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
-  min-height: 100vh;
+  ${fullBleed ? "height: 100vh; overflow: hidden;" : "min-height: 100vh;"}
 }
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
-.dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
-.dm-w-fill { flex: 1 1 0%; min-width: 0; width: 100%; }
+.dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
+.dm-stack.dm-row.dm-has-end > :first-child { min-width: 0; }
+.dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
+.dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
+.dm-stack.dm-row > .dm-h-fill { align-self: stretch; height: auto; }
+.dm-w-sidebar, .dm-stack.dm-row > .dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
 .dm-gap-none { gap: 0; }
 .dm-gap-xs { gap: var(--space-xs); }
 .dm-gap-sm { gap: var(--space-sm); }
@@ -279,14 +292,14 @@ html, body {
 .dm-gap-lg { gap: var(--space-lg); }
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
+.dm-align-center > .dm-text { text-align: center; }
+.dm-align-center > .dm-btn { align-self: center; }
 .dm-align-end { align-items: flex-end; }
 .dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
 .dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
-.dm-end-first { margin-left: auto; }
-.dm-end-col { margin-top: auto; }
 .dm-surface {
   display: flex;
   flex-direction: column;
@@ -299,6 +312,8 @@ html, body {
 }
 .dm-surface.dm-pad-none { padding: 0; }
 .dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
+.dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
+.dm-surface.dm-pad-xs.dm-rad-full .dm-text { font-weight: 500; }
 .dm-surface.dm-pad-sm { padding: var(--space-sm); }
 .dm-surface.dm-rad-none { border-radius: 0; }
 .dm-surface.dm-rad-sm { border-radius: var(--radius-sm); }
@@ -318,11 +333,11 @@ html, body {
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; }
-.dm-size-xs { font-size: var(--text-xs); }
-.dm-size-sm { font-size: var(--text-sm); }
-.dm-size-md { font-size: var(--text-md); }
-.dm-size-lg { font-size: var(--text-lg); line-height: 1.25; }
-.dm-size-xl { font-size: var(--text-xl); line-height: 1.25; }
+.dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
+.dm-size-sm { font-size: var(--text-sm); line-height: ${lhSm}px; }
+.dm-size-md { font-size: var(--text-md); line-height: ${lhMd}px; }
+.dm-size-lg { font-size: var(--text-lg); line-height: ${lhLg}px; }
+.dm-size-xl { font-size: var(--text-xl); line-height: ${lhXl}px; }
 .dm-heading, .dm-bold { font-weight: 700; }
 .dm-medium { font-weight: 600; }
 .dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
@@ -363,8 +378,10 @@ html, body {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
+  text-align: left;
   gap: var(--space-xs);
   align-self: flex-start;
+  flex-shrink: 0;
   padding: 7px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -375,6 +392,7 @@ html, body {
   transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 .dm-btn-block { width: 100%; align-self: stretch; }
+.dm-btn-block > .dm-stack { width: 100%; }
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
 .dm-btn:focus-visible, .dm-input:focus-visible, .dm-option:focus-visible {
@@ -405,7 +423,7 @@ html, body {
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
-.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
+.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
   width: 220px;
@@ -417,7 +435,8 @@ html, body {
   color: var(--text);
   font: inherit;
 }
-.dm-textarea { width: 100%; resize: vertical; line-height: 1.45; }
+.dm-input.dm-w-fill { width: 100%; }
+.dm-textarea { width: 100%; resize: vertical; line-height: ${lhMd}px; }
 .dm-input.dm-plain { border: 0; background: transparent; }
 .dm-input.dm-plain:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) {
@@ -434,20 +453,23 @@ html, body {
   gap: 2px;
 }
 .dm-option {
-  padding: 5px 11px;
+  padding: 4px 8px;
   border-radius: calc(var(--radius-sm) - 1px);
   border: 0;
   background: transparent;
   color: var(--text);
-  font: inherit;
+  font-size: var(--text-xs);
+  font-family: inherit;
   cursor: pointer;
 }
-.dm-option[aria-checked="true"] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
-.dm-canvas { display: block; border-radius: var(--radius-sm); touch-action: none; }
+.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 1px var(--border); }
+.dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
 .dm-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
 .dm-peer-cursor { position: absolute; top: 0; left: 0; will-change: transform; display: flex; align-items: flex-start; gap: 4px; }
 .dm-peer-dot { width: 12px; height: 12px; border-radius: 2px 9px 9px 9px; border: 1.5px solid var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
 .dm-peer-pill { margin-top: 10px; padding: 2px 7px; border-radius: 999px; font-size: var(--text-xs); font-weight: 700; color: var(--on-accent); white-space: nowrap; }
+.dm-end-first { margin-left: auto; flex-shrink: 0; }
+.dm-end-col { margin-top: auto; }
 `;
 }
 
@@ -457,19 +479,23 @@ function inkHex(look: Look, ink: Ink | undefined): string {
 
 function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): void {
   const { width, height, shapes } = element.props as { width: number; height: number; shapes: readonly Drawing[] };
-  const targetW = Math.max(1, Math.round(width * dpr));
-  const targetH = Math.max(1, Math.round(height * dpr));
+  canvas.style.width = `${width}px`;
+  canvas.style.height = "auto";
+  canvas.style.aspectRatio = `${width} / ${height}`;
+  const rect = canvas.getBoundingClientRect();
+  const cssW = rect.width > 0 ? Math.min(width, rect.width) : width;
+  const cssH = rect.width > 0 ? (cssW * height) / Math.max(1, width) : height;
+  const targetW = Math.max(1, Math.round(cssW * dpr));
+  const targetH = Math.max(1, Math.round(cssH * dpr));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
   const ctx = (canvas.__dmCtx ??= canvas.getContext("2d"));
   if (!ctx) return;
 
   ctx.save();
-  ctx.scale(dpr, dpr);
+  ctx.scale(targetW / Math.max(1, width), targetH / Math.max(1, height));
   ctx.clearRect(0, 0, width, height);
   const palette = INKS.map((name) => hex(look.color[name]));
 
@@ -517,9 +543,9 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
     if ("text" in drawing) {
       const size = look.textSize[drawing.size ?? "md"];
       ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.font = `${size}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif`;
       ctx.textBaseline = "top";
-      ctx.fillText(drawing.text, drawing.x, drawing.y);
+      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
       continue;
     }
     const { points, stroke = 2, color, fill } = drawing;
@@ -1122,6 +1148,7 @@ function syncElement(
       if (isRow) {
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
+        if (props.endCount > 0 || (props.spread && props.children.length > 1)) classes.push("dm-has-end");
         if (props.divided) classes.push("dm-row-divided");
       }
       if (props.width === "fill") classes.push("dm-w-fill");
@@ -1737,11 +1764,15 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       syncingFromPopstate = false;
     }
   };
+  const onResize = () => {
+    scheduleRender();
+  };
   win.addEventListener?.("keydown", onKeyDown);
   win.addEventListener?.("popstate", onPopState);
   win.addEventListener?.("online", onOnline);
   win.addEventListener?.("offline", onOffline);
   win.addEventListener?.("pagehide", onPageHide);
+  win.addEventListener?.("resize", onResize);
 
   function ensureCoordinator(): void {
     if (!hasSync || !syncUrl || coordinator || disposed) return;
@@ -1862,6 +1893,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     win.removeEventListener?.("online", onOnline);
     win.removeEventListener?.("offline", onOffline);
     win.removeEventListener?.("pagehide", onPageHide);
+    win.removeEventListener?.("resize", onResize);
     if (cursorsBound) {
       options.root.removeEventListener?.("pointermove", onPointerMove);
       options.root.removeEventListener?.("pointerleave", onPointerLeave);
