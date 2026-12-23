@@ -21,6 +21,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextBeginPath: { args: ["ptr"], returns: "void" },
   CGContextMoveToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextAddArcToPoint: { args: ["ptr", "f64", "f64", "f64", "f64", "f64"], returns: "void" },
+  CGContextAddLineToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextClosePath: { args: ["ptr"], returns: "void" },
   CGContextFillPath: { args: ["ptr"], returns: "void" },
   CGContextClip: { args: ["ptr"], returns: "void" },
@@ -62,6 +63,14 @@ function addPath(context: ObjectPointer, x: number, y: number, width: number, he
   const [right, bottom] = [x + width, y + height];
   const corner = Math.max(0, Math.min(radius, width / 2, height / 2));
   graphics.CGContextBeginPath(context);
+  if (corner === 0) {
+    // CoreGraphics is much faster when it sees that this is a rectangle.
+    graphics.CGContextMoveToPoint(context, x, y);
+    graphics.CGContextAddLineToPoint(context, right, y);
+    graphics.CGContextAddLineToPoint(context, right, bottom);
+    graphics.CGContextAddLineToPoint(context, x, bottom);
+    return graphics.CGContextClosePath(context);
+  }
   graphics.CGContextMoveToPoint(context, x + width / 2, y);
   graphics.CGContextAddArcToPoint(context, right, y, right, bottom, corner);
   graphics.CGContextAddArcToPoint(context, right, bottom, x, bottom, corner);

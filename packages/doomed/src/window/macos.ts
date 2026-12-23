@@ -46,6 +46,7 @@ const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
 const EVENT = { mouseDown: 1, mouseUp: 2, mouseDragged: 6, keyDown: 10, scrollWheel: 22 };
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
+const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
 
 /** The characters that AppKit gives for keys that don't type anything. */
@@ -206,7 +207,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       refreshes = { at: 0, every: 1000 / fastest };
       setRange(link, selector("setPreferredFrameRateRange:"), fastest / 2, fastest, fastest);
       // The run loop keeps it.
-      addTo(link, selector("addToRunLoop:forMode:"), get(getClass("NSRunLoop"), selector("currentRunLoop")), nsString("kCFRunLoopCommonModes"));
+      addTo(link, selector("addToRunLoop:forMode:"), get(getClass("NSRunLoop"), selector("currentRunLoop")), nsString(RUN_LOOP_MODE));
     });
   }
   followDisplay();
@@ -253,7 +254,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
   function handlePendingEvents(): void {
     withAutoreleasePool(() => {
-      const mode = nsString("kCFRunLoopDefaultMode");
+      const mode = nsString(RUN_LOOP_MODE);
       const next = selector("nextEventMatchingMask:untilDate:inMode:dequeue:");
       // Without a date this does not wait: it returns null when nothing is pending.
       let event: ObjectPointer | null;

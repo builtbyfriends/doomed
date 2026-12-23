@@ -1,9 +1,10 @@
-// Gives the display one new picture for each refresh. A second one in the same refresh would never show, and the next
-// refresh could then have none, which looks choppy.
+// Gives the display one new picture for each refresh while something moves. A second one in the same refresh would never
+// show, and the next refresh could then have none, which looks choppy.
 
-/** Pictures have to be ready this long before a refresh to show in it. */
-const READY_MS = 1.5;
-
+/** After a refresh, macOS can still be busy with the picture before. */
+const AFTER_REFRESH_MS = 0.5;
+/** Something moves if the picture before is at most this many refreshes old. */
+const MOVING_REFRESHES = 3;
 const RETRY_MS = 1;
 
 export interface Refreshes {
@@ -13,6 +14,7 @@ export interface Refreshes {
 }
 
 export class Pace {
+  /** When the last picture was drawn. */
   private last = -Infinity;
   private waiting: Timer | undefined;
 
@@ -23,35 +25,38 @@ export class Pace {
     private readonly now: () => number,
   ) {}
 
-  /** Shows the newest picture now, or right after the refresh that already has one. */
+  /** Shows the newest picture, now or right after the next refresh. */
   request(): void {
-    if (this.waiting !== undefined) return;
-    const wait = this.untilFree();
-    if (wait <= 0) this.go();
-    else this.later(wait);
+    if (this.waiting === undefined) this.showOrWait();
   }
 
-  private later(ms: number): void {
+  private showOrWait(): void {
+    const now = this.now();
+    let wait = this.untilFree(now);
+    if (wait <= 0) {
+      if (this.show()) {
+        this.last = now;
+        return;
+      }
+      wait = RETRY_MS;
+    }
     this.waiting = setTimeout(() => {
       this.waiting = undefined;
       // Timers can be early.
-      const wait = this.untilFree();
-      if (wait > 0) this.later(wait);
-      else this.go();
-    }, ms);
+      this.showOrWait();
+    }, wait);
   }
 
-  private go(): void {
-    if (!this.show()) return this.later(RETRY_MS);
-    // After it, because drawing can take until the next refresh.
-    this.last = this.now();
-  }
-
-  private untilFree(): number {
+  private untilFree(now: number): number {
     const { at, every } = this.refreshes();
-    const refreshOf = (time: number) => Math.floor((time + READY_MS - at) / every);
-    const now = this.now();
-    if (refreshOf(now) > refreshOf(this.last)) return 0;
-    return at + (refreshOf(this.last) + 1) * every - READY_MS - now;
+    // Nothing to be in step with, so this doesn't have to wait.
+    if (now - this.last > MOVING_REFRESHES * every) return 0;
+    const start = at + AFTER_REFRESH_MS;
+    const refreshOf = (time: number) => Math.floor((time - start) / every);
+    const passed = (now - start) / every - refreshOf(now);
+    // In the second half, it could be ready just before the next refresh or just after it. Then the next one could show
+    // two, or none.
+    if (passed < 0.5 && refreshOf(now) > refreshOf(this.last)) return 0;
+    return start + (refreshOf(now) + 1) * every - now;
   }
 }

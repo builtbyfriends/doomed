@@ -93,8 +93,11 @@ function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
 
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
 export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void): void {
-  const ascent = coreText.CTFontGetAscent(fonts(keyOf(size, bold)));
+  const font = fonts(keyOf(size, bold));
+  // AppKit rounds these too, so text is sharp and lines are evenly spaced.
+  const ascent = Math.round(coreText.CTFontGetAscent(font));
+  const height = ascent + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
   linesOf(text, size, bold).forEach((line, index) => {
-    moveTo(ascent + index * textHeight(size, bold), () => coreText.CTLineDraw(line, context));
+    moveTo(ascent + index * height, () => coreText.CTLineDraw(line, context));
   });
 }

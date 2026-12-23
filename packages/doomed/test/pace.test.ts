@@ -3,31 +3,28 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Pace } from "../src/window/pace";
 
 const EVERY = 8;
-const AT = 3;
 
 beforeEach(() => void jest.useFakeTimers({ now: 0 }));
 afterEach(() => void jest.useRealTimers());
 
-function open({ drawing = 0, busy = 0 } = {}) {
+/** The display refreshes at 0, 8, 16 and so on. */
+function open({ busy = 0 } = {}) {
   const shown: { change: number; at: number }[] = [];
   let change = 0;
-  let extra = 0;
-  const now = () => Date.now() + extra;
   const pace = new Pace(
     () => {
       if (busy-- > 0) return false;
-      shown.push({ change, at: now() });
-      extra += drawing;
+      shown.push({ change, at: Date.now() });
       return true;
     },
-    () => ({ at: AT, every: EVERY }),
-    now,
+    () => ({ at: 0, every: EVERY }),
+    () => Date.now(),
   );
   return {
     shown,
     changeAt(times: number[], until: number) {
-      for (let time = Date.now(); time <= until; time++) {
-        for (const _ of times.filter((at) => at === time)) {
+      while (Date.now() <= until) {
+        for (const _ of times.filter((at) => at === Date.now())) {
           change++;
           pace.request();
         }
@@ -37,28 +34,30 @@ function open({ drawing = 0, busy = 0 } = {}) {
   };
 }
 
-const perRefresh = (shown: { at: number }[], from: number, count: number) =>
-  Array.from({ length: count }, (_, index) => shown.filter(({ at }) => at >= from + index * EVERY && at < from + (index + 1) * EVERY).length);
-
 test("a change after a pause shows at once", () => {
   const window = open();
-  window.changeAt([100, 205], 300);
-  expect(window.shown).toEqual([{ change: 1, at: 100 }, { change: 2, at: 205 }]);
+  window.changeAt([100, 207], 300);
+  expect(window.shown).toEqual([{ change: 1, at: 100 }, { change: 2, at: 207 }]);
 });
 
 test("changes that come early and late still give each refresh one picture", () => {
-  const window = open();
-  // Around the moment that one refresh ends and the next begins.
-  const times = Array.from({ length: 50 }, (_, index) => 10 + index * EVERY + [0, 2, -1, 1, -2][index % 5]!);
-  window.changeAt(times, 500);
-  expect(perRefresh(window.shown, 10, 50).filter((count) => count !== 1)).toEqual([]);
-  expect(window.shown.at(-1)!.change).toBe(50);
+  // Wherever they come between two refreshes.
+  for (let phase = 0; phase < EVERY; phase++) {
+    jest.setSystemTime(0);
+    const window = open();
+    const times = Array.from({ length: 50 }, (_, index) => 80 + phase + index * EVERY + [0, 2, -1, 1, -2][index % 5]!);
+    window.changeAt(times, 600);
+    // Without the first few, which find the moment that works.
+    const refreshes = window.shown.map(({ at }) => Math.floor(at / EVERY)).slice(5);
+    expect(refreshes.filter((refresh, index) => index > 0 && refresh !== refreshes[index - 1]! + 1)).toEqual([]);
+    expect(window.shown.at(-1)!.change).toBe(50);
+  }
 });
 
-test("many changes in one refresh only show the first and the last", () => {
+test("while something moves, no picture is drawn just before a refresh", () => {
   const window = open();
-  window.changeAt([101, 102, 103, 104, 105], 200);
-  expect(window.shown.map(({ change }) => change)).toEqual([1, 5]);
+  window.changeAt(Array.from({ length: 200 }, (_, index) => 80 + index * 3), 700);
+  expect(window.shown.slice(1).filter(({ at }) => at % EVERY > EVERY / 2 + 1)).toEqual([]);
 });
 
 test("a picture that isn't free yet shows as soon as it is", () => {
