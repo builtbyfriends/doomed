@@ -1,7 +1,8 @@
 // The process with the window. It stays open while updates replace the app's code,
 // keeping the native OS window and the SyncTransport (HTTP + live WebSocket/SSE) uninterrupted.
 import { launch, type Launch } from "./launch";
-import { FileAuthStorage } from "./sync/storage-sqlite";
+import type { MacKeychainConfig, MacKeychainMode } from "./sync/keychain-macos";
+import { createDesktopAuthStorage } from "./sync/storage-sqlite";
 import { SyncTransport } from "./sync/transport";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
@@ -19,6 +20,8 @@ export interface RuntimeOptions {
   window: WindowOptions;
   updates?: UpdateOptions;
   showUpdateSteps?: boolean;
+  /** Explicit macOS Keychain storage policy (guaranteed prompt-free by default). */
+  keychain?: MacKeychainMode | MacKeychainConfig;
 }
 
 const STEP_MS = 1_000;
@@ -51,7 +54,10 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   let animating = false;
   let trackingPointer = false;
   let showing = false;
-  const syncTransport = new SyncTransport((event) => updater.input({ type: "sync", event }), new FileAuthStorage(options.app));
+  const syncTransport = new SyncTransport(
+    (event) => updater.input({ type: "sync", event }),
+    createDesktopAuthStorage(options.app, { keychain: options.keychain }),
+  );
   let title = options.window.title;
   let resetTitle: Timer | undefined;
   const shm = ShmHost.create();

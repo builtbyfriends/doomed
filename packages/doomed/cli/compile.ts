@@ -56,7 +56,17 @@ async function unusedBy(entry: string, tsconfig?: string): Promise<Bun.Build.Tri
 /** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
 export async function windowContract(): Promise<string> {
   const hash = createHash("sha256").update(Bun.revision);
-  for (const file of ["messages.ts", "app-process.ts", "runtime.ts", "sync/protocol.ts", "sync/transport.ts", "window/index.ts", "window/batch.ts", "window/shm.ts"]) {
+  for (const file of [
+    "messages.ts",
+    "app-process.ts",
+    "runtime.ts",
+    "sync/keychain-macos.ts",
+    "sync/protocol.ts",
+    "sync/transport.ts",
+    "window/index.ts",
+    "window/batch.ts",
+    "window/shm.ts",
+  ]) {
     hash.update(await Bun.file(join(SOURCE, file)).text());
   }
   return hash.digest("hex").slice(0, 16);
@@ -81,6 +91,7 @@ export async function compile(project: Project, version: number, { stripChecks =
       ...(config.updates.channel ? { channel: config.updates.channel } : {}),
     },
     showUpdateSteps: config.updates?.showSteps,
+    ...(config.macos?.keychain !== undefined && { keychain: config.macos.keychain }),
   };
   const appOptions: AppOptions = { id: config.id, version, server: config.server, sync: config.sync, design: config.design };
   const entry = outputPath(project, "main.ts");

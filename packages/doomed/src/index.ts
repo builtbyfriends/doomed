@@ -1,6 +1,14 @@
 /// <reference types="bun" />
 // What an app imports from the framework.
 import type { SyncCommand, SyncEvent } from "./messages";
+import type {
+  MacCodeSignatureInfo,
+  MacKeychainBackend,
+  MacKeychainConfig,
+  MacKeychainDiagnostic,
+  MacKeychainMode,
+  MacKeychainPlan,
+} from "./sync/keychain-macos";
 import type { Design } from "./ui/tokens";
 import type { AppWindow, CursorKind, InputEvent } from "./window";
 
@@ -238,6 +246,14 @@ export type { IconName, IconPart } from "./ui/icons";
 export type { Field, Infer } from "./ui/fields";
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
 export type { Color, Design, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
+export type {
+  MacCodeSignatureInfo,
+  MacKeychainBackend,
+  MacKeychainConfig,
+  MacKeychainDiagnostic,
+  MacKeychainMode,
+  MacKeychainPlan,
+} from "./sync/keychain-macos";
 export type { CursorKind, ImageShape, InputEvent, Shape } from "./window";
 export type {
   AuthCredentials,
@@ -313,6 +329,24 @@ export interface SyncConfig {
   };
 }
 
+export interface MacOsConfig {
+  /**
+   * Explicit macOS Keychain storage policy (guaranteed prompt-free by default):
+   * - `"auto"` (default): Uses macOS Data Protection Keychain when signed with a provisioning profile +
+   *   `keychain-access-groups` entitlement; otherwise uses restricted `0600` file storage so dev, ad-hoc,
+   *   and un-provisioned builds never trigger legacy login Keychain password prompts.
+   * - `"data-protection"`: Strictly prefers Data Protection Keychain only, falling back to `0600` file storage.
+   * - `"legacy"`: Opt-in non-interactive legacy `login.keychain-db` for Developer ID builds matching `id`
+   *   without a provisioning profile (still blocks UI prompts and skips dev/ad-hoc/mismatched binaries).
+   * - `"file"`: Always uses restricted `0600` file storage (`auth.json`) and never touches macOS Keychain.
+   */
+  keychain?: MacKeychainMode | MacKeychainConfig;
+  /** Optional path to a macOS `.provisionprofile` (relative to project root or absolute) for Data Protection Keychain. */
+  provisioningProfile?: string;
+  /** Additional `keychain-access-groups` entitlements to include when signing with a provisioning profile. */
+  keychainAccessGroups?: string[];
+}
+
 export interface DoomedConfig {
   /** Identifies the app to the operating system, such as "com.example.notes". Never change it after a release. */
   id: string;
@@ -326,6 +360,8 @@ export interface DoomedConfig {
   server?: string;
   /** Optional sync transport overrides (custom sync path, token refresh endpoint). */
   sync?: SyncConfig;
+  /** Explicit macOS signing, provisioning profile, and prompt-free Keychain configuration. */
+  macos?: MacOsConfig;
   window: {
     width: number;
     height: number;

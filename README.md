@@ -83,6 +83,7 @@ doomed start    # compile and launch the app
 doomed build    # compile a standalone executable into dist/ (strips invariant checks)
 doomed web      # bundle the same app for browsers (--out dist/web --serve --port 3000)
 doomed dmg      # package a macOS .dmg installer into dist/
+doomed keychain # inspect macOS signing, provisioning profile, and prompt-free Keychain status
 doomed server   # run the update server
 doomed publish  # build, sign, and publish a binary delta update
 doomed mcp      # run the Model Context Protocol (MCP) stdio server for AI agents
@@ -151,16 +152,24 @@ Key guarantees:
 
 State is persisted to the app data directory within 250 ms of changes and flushed on exit. `doomed publish` validates state compatibility against every prior built or published release and blocks publishing if existing user state would be dropped, listing the affected fields and migration helpers (see [AGENTS.md](packages/doomed/AGENTS.md#saved-state)).
 
-## macOS signing & notarization
+## macOS signing, notarization & prompt-free Keychain
 
-Default builds are ad-hoc signed, so Gatekeeper will block them on other Macs until explicitly allowed. To sign and notarize with an Apple Developer ID certificate:
+Default builds are ad-hoc signed (`--sign -`) with a consistent `--identifier` matching `id` in `doomed.config.ts`. To sign and notarize with an Apple Developer ID certificate:
 
 ```sh
 xcrun notarytool store-credentials doomed   # one-time setup
 MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=doomed doomed dmg
 ```
 
-Set `MAC_SIGN_IDENTITY` when running `doomed publish` so live updates are signed with the same identity.
+Set `MAC_SIGN_IDENTITY` when running `doomed publish` so live updates are signed with the same identity and bundle identifier.
+
+Doomed handles macOS Keychain explicitly so the `"wants to use your confidential information"` password dialog never pops up during development, rebuilds, or live updates:
+
+- **Zero interactive prompts**: every `Security.framework` query enforces `LAContext.interactionNotAllowed = true` and `kSecUseAuthenticationUIFail`, and opt-in legacy calls scope `SecKeychainSetUserInteractionAllowed(false)` per call without mutating global process state.
+- **Safe default (`macos.keychain: "auto"`)**:
+  - Uses Apple's modern, prompt-free **Data Protection Keychain** (`kSecUseDataProtectionKeychain`) automatically when signed with `MAC_SIGN_IDENTITY` and a Developer ID provisioning profile (`MAC_PROVISIONING_PROFILE` or `macos.provisioningProfile`). Both `doomed dmg` and `doomed publish` seal complete `.app` bundles (`_CodeSignature/CodeResources` + `embedded.provisionprofile`) so live updates satisfy `amfid` and keep Keychain access without prompting, and read-verify migrated items before removing `auth.json`.
+  - Explicitly bypasses the legacy file-based `login.keychain-db` for `doomed dev`, ad-hoc (`--sign -`), unsigned, hidden test (`DOOMED_HIDDEN=1`), and un-provisioned builds — storing sync auth tokens in a `0600` file in Application Support instead so changing CDHashes never trigger password prompts.
+- Override per app with `macos: { keychain: "auto" | "data-protection" | "legacy" | "file", provisioningProfile?: "..." }` in `doomed.config.ts`, or `DOOMED_KEYCHAIN_MODE` at runtime. Run `doomed keychain` to inspect your project's signing and Keychain readiness.
 
 ## Constraints
 

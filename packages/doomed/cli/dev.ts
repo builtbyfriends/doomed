@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import type { AppContext, DoomedConfig } from "../src";
 import { AppProcess, type AppProcessEvents } from "../src/app-process";
 import { DRIVE, type Input } from "../src/messages";
-import { FileAuthStorage } from "../src/sync/storage-sqlite";
+import { createDesktopAuthStorage } from "../src/sync/storage-sqlite";
 import { SyncTransport } from "../src/sync/transport";
 import type { AppOptions } from "../src/ui/start";
 import { backgroundOf } from "../src/ui/tokens";
@@ -430,7 +430,10 @@ export async function devDesktop(project: Project): Promise<void> {
   let showing = false;
   let title = config.name;
   const shm = ShmHost.create();
-  const syncTransport = new SyncTransport((event) => host.input({ type: "sync", event }), new FileAuthStorage(config.id));
+  const syncTransport = new SyncTransport(
+    (event) => host.input({ type: "sync", event }),
+    createDesktopAuthStorage(config.id, { keychain: config.macos?.keychain, isDev: true }),
+  );
 
   const host = new DevHost(
     project,

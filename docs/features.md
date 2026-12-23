@@ -80,7 +80,7 @@
 - Consecutive unsent mutation coalescing (`coalesceKey`) and origin-scoped selective `sync.undo()` / `sync.redo()` via semantic `inverse` mutators
 - Opt-in `richText()` collaborative field backed by Eg-walker + FugueMax (non-interleaving concurrent text merges, zero stored tombstones, tree-shaken when unused)
 - Permanent server rejection rollback + `onRejected` hooks (non-blocking)
-- Bearer auth persistence (kept out of recordings) + single-flight 401 token refresh + `signOut()` wipe
+- Bearer auth persistence (kept out of recordings; explicit prompt-free macOS Data Protection Keychain with `0600` file fallback for dev/ad-hoc/un-provisioned builds) + single-flight 401 token refresh + `signOut()` wipe
 - Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`)
 - Renamed/converted state, synced collection, and mutator schemas validated by `doomed publish` (`was` & `dropped`)
 
@@ -267,6 +267,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `build` | Makes the app's executable |
 | `web` | Bundles (and optionally serves) the app for browsers |
 | `dmg` | Makes the macOS disk image |
+| `keychain` | Inspects macOS signing, provisioning profile, and prompt-free Keychain backend |
 | `publish` | Sends changes to installed apps |
 | `server` | Runs the update server |
 | `mcp` | Runs the MCP stdio server for AI agents |

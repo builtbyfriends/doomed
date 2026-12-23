@@ -1,17 +1,17 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createDelta } from "../src/delta";
 import { formatRecordingJsonl, type CrashIncident } from "../src/incidents";
 import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/receipt";
-import { createRelease, TARGET } from "../src/release";
+import { createRelease, TARGET, type Bundle } from "../src/release";
 import { computeProjectTreeSha } from "./agent/feature-cache";
 import { compile, windowContract } from "./compile";
-import { infoPlist } from "./info-plist";
 import { readPrivateKey, readPublicKey } from "./keys";
 import { outputPath, updateServerOf, type Project } from "./project";
 import { addLatest, latestVersions, readLatest, removeLatest } from "./releases";
 import { checkState, recordState } from "./saved-shape";
+import { assembleSignedAppBundle } from "./sign";
 
 export interface NextActionHint {
   command: string;
@@ -89,13 +89,36 @@ export async function publish(project: Project, options: PublishOptions = {}): P
 
   const latest = await latestVersions(project);
   const version = Date.now();
-  const executable = await Bun.file(await compile(project, version)).bytes();
+  const compiled = await compile(project, version);
+
+  let executable: Uint8Array;
+  let bundle: Bundle | undefined;
+  if (process.platform === "darwin") {
+    // Sign a real `.app` bundle so live updates carry sealed `_CodeSignature/CodeResources` (and optional
+    // `embedded.provisionprofile`) and match the `.dmg` bundle-signed executable for minimal deltas & amfid trust.
+    const staging = outputPath(project, "publish-bundle");
+    try {
+      const signed = await assembleSignedAppBundle(project, compiled, staging);
+      executable = await Bun.file(signed.executable).bytes();
+      bundle = {
+        name: config.name,
+        infoPlist: signed.infoPlist,
+        codeResources: signed.codeResources,
+        ...(signed.provisioningProfile && { provisioningProfile: signed.provisioningProfile }),
+      };
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  } else {
+    executable = await Bun.file(compiled).bytes();
+  }
+
   const release = {
     app: config.id,
     target: TARGET,
     version,
     contract: await windowContract(),
-    bundle: process.platform === "darwin" ? { name: config.name, infoPlist: infoPlist(config) } : undefined,
+    bundle,
   };
 
   // Usually there is one. Building an installer adds another, until the next update brings them together.

@@ -25,6 +25,10 @@ export interface Release {
 export interface Bundle {
   name: string;
   infoPlist: string;
+  /** Sealed `Contents/_CodeSignature/CodeResources` XML so live-updated `.app` bundles pass `codesign --verify --strict` and `amfid`. */
+  codeResources?: string;
+  /** Optional base64-encoded macOS `embedded.provisionprofile` so live updates retain Data Protection Keychain access. */
+  provisioningProfile?: string;
 }
 
 export interface SignedPayload {

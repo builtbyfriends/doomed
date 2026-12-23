@@ -120,6 +120,7 @@ export const CLI_COMMAND_SCHEMA: CommandSchemaEntry[] = [
   { name: "build", category: "lifecycle", summary: "Build standalone desktop executable", flags: [] },
   { name: "web", category: "lifecycle", summary: "Bundle app for browsers", flags: ["--out", "--serve", "--watch", "--port", "--host"] },
   { name: "dmg", category: "lifecycle", summary: "Package macOS app as disk image", flags: [] },
+  { name: "keychain", category: "lifecycle", summary: "Inspect macOS signing, provisioning profile, and prompt-free Keychain backend", flags: ["--json"] },
   { name: "keys", category: "delivery", summary: "Print app Ed25519 public key (PEM or Vein SSH allowed_signers)", flags: ["--ssh"] },
   { name: "server", category: "delivery", summary: "Run update and incident server", flags: ["--port", "--host", "--directory", "--require-receipt"] },
   { name: "publish", category: "delivery", summary: "Compile delta update and push to update server channel", flags: ["--channel", "--receipt", "--require-receipt", "--json"] },

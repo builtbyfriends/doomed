@@ -8,6 +8,7 @@ import { runGuideCommand } from "./agent/guide";
 import { build, start } from "./build";
 import { devDesktop, devWeb } from "./dev";
 import { buildDmg } from "./dmg";
+import { keychainCommand } from "./keychain";
 import { exportPublicKey, exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "./keys";
 import { runMcpServer } from "./mcp";
 import { loadProject, outputPath, type Project } from "./project";
@@ -23,6 +24,7 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
   build     Build the app as one executable
   web       Bundle the app for browsers (--out dist/web  --serve  --watch  --port 3000)
   dmg       Package the app for macOS as a disk image
+  keychain  Inspect macOS signing, provisioning profile, and prompt-free Keychain backend (--json)
   publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt  --json)
   promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force  --json)
   incidents List, save replay recordings from, or resolve crash incidents (--open  --id ID  --save file.jsonl  --resolve ID  --json)
@@ -137,6 +139,7 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
       ? devWeb(project, { out: values.out, port: numberOf(values.port), host: values.host })
       : webCommand(project, { out: values.out, serve: values.serve, port: numberOf(values.port), host: values.host }),
   dmg: buildDmg,
+  keychain: (project) => keychainCommand(project, { json: values.json }),
   publish: (project) =>
     publish(project, {
       channel: values.channel,

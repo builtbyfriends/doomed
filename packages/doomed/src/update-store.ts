@@ -1,5 +1,5 @@
 // The files that the app keeps between launches: the executables that updates made, and which one to run.
-import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDirectory } from "./data-directory";
 import { TARGET, type Release, type SignedPayload } from "./release";
@@ -60,8 +60,24 @@ export class UpdateStore {
     rmSync(join(this.directory, `${version}`), { recursive: true, force: true });
     mkdirSync(dirname(program), { recursive: true });
     writeFileSync(join(contents, "Info.plist"), bundle.infoPlist);
-    // The same file under another name, so it takes no time or space.
-    linkSync(executable, program);
+    if (bundle.provisioningProfile) {
+      writeFileSync(join(contents, "embedded.provisionprofile"), Buffer.from(bundle.provisioningProfile, "base64"));
+    }
+    if (bundle.codeResources) {
+      mkdirSync(join(contents, "_CodeSignature"), { recursive: true });
+      writeFileSync(join(contents, "_CodeSignature", "CodeResources"), bundle.codeResources);
+    }
+    if (bundle.codeResources || bundle.provisioningProfile) {
+      // Sealed bundles must keep st_nlink === 1 (amfid rejects multi-inode hard links on restricted bundles).
+      copyFileSync(executable, program);
+    } else {
+      // Unsealed legacy fallback: try zero-copy hard link, falling back to copy across volumes (EXDEV).
+      try {
+        linkSync(executable, program);
+      } catch {
+        copyFileSync(executable, program);
+      }
+    }
     return program;
   }
 

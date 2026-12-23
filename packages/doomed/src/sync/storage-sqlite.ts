@@ -5,6 +5,13 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDirectory } from "../data-directory";
+import {
+  MacKeychainAuthStorage,
+  type MacKeychainConfig,
+  type MacKeychainDriver,
+  type MacKeychainMode,
+  type MacCodeSignatureInfo,
+} from "./keychain-macos";
 import type { AuthCredentials, MutationRejection, OutboxMutation, PersistedSyncData } from "./protocol";
 import { randomDeviceId } from "./schema";
 import type { AuthStorage, PullPersistBatch, SyncStorage } from "./storage";
@@ -367,4 +374,37 @@ export class FileAuthStorage implements AuthStorage {
     } catch {}
     renameSync(tmp, this.file);
   }
+}
+
+export interface DesktopAuthStorageOptions {
+  /** Explicit macOS Keychain policy (defaults to `"auto"`, always prompt-free). */
+  keychain?: MacKeychainMode | MacKeychainConfig;
+  /** True when running under `doomed dev` (never touches macOS Keychain). */
+  isDev?: boolean;
+  /** Optional override path for the `0600` credential file fallback. */
+  filePath?: string;
+  /** Optional test hooks for macOS Keychain unit testing. */
+  driver?: MacKeychainDriver;
+  signature?: MacCodeSignatureInfo;
+  env?: Record<string, string | undefined>;
+}
+
+/**
+ * Creates the platform-appropriate desktop `AuthStorage`:
+ * - On macOS: returns a prompt-free `MacKeychainAuthStorage` (Data Protection Keychain when properly
+ *   signed & provisioned, restricted `0600` file storage for dev/ad-hoc/un-provisioned/hidden runs, and
+ *   strictly per-call non-interactive guards on opt-in legacy calls without mutating global process state).
+ * - On Windows / Linux: returns restricted-permission `FileAuthStorage`.
+ */
+export function createDesktopAuthStorage(appId: string, options: DesktopAuthStorageOptions = {}): AuthStorage {
+  const fileFallback = new FileAuthStorage(appId, options.filePath);
+  if (process.platform !== "darwin") return fileFallback;
+  return new MacKeychainAuthStorage(appId, {
+    config: options.keychain,
+    fallback: fileFallback,
+    isDev: options.isDev,
+    driver: options.driver,
+    signature: options.signature,
+    env: options.env,
+  });
 }

@@ -1,11 +1,10 @@
-import { cp, mkdir, rm, stat, symlink } from "node:fs/promises";
+import { rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { compile } from "./compile";
-import { infoPlist } from "./info-plist";
 import { outputPath, type Project } from "./project";
 import { addLatest } from "./releases";
 import { recordState } from "./saved-shape";
-import { signExecutable, signingIdentity } from "./sign";
+import { assembleSignedAppBundle, provisioningProfilePath, signingIdentity } from "./sign";
 
 /** Packages the app as a .app inside a disk image. */
 export async function buildDmg(project: Project): Promise<void> {
@@ -15,23 +14,19 @@ export async function buildDmg(project: Project): Promise<void> {
   // Both are needed for a public release. Without them the app only opens freely on the Mac that built it.
   const identity = signingIdentity();
   const notaryProfile = process.env.MAC_NOTARY_PROFILE;
+  const profilePath = provisioningProfilePath(project);
   if (notaryProfile && !identity) throw new Error("Apple only notarizes signed apps: set MAC_SIGN_IDENTITY too");
+  if (profilePath && !identity) {
+    throw new Error("A macOS provisioning profile requires MAC_SIGN_IDENTITY (restricted Data Protection Keychain entitlements cannot be ad-hoc signed)");
+  }
 
   const staging = outputPath(project, "dmg");
-  const contents = join(staging, `${config.name}.app`, "Contents");
   const image = outputPath(project, `${config.name}.dmg`);
 
   const version = Date.now();
   const compiled = await compile(project, version);
-  await rm(staging, { recursive: true, force: true });
-  await mkdir(join(contents, "MacOS"), { recursive: true });
-  const executable = join(contents, "MacOS", config.name);
-  await cp(compiled, executable);
-  await Bun.write(join(contents, "Info.plist"), infoPlist(config));
+  const { executable } = await assembleSignedAppBundle(project, compiled, staging);
 
-  const app = join(staging, `${config.name}.app`);
-  await signExecutable(project, app);
-  await Bun.$`codesign --verify --strict ${app}`;
   // Signing the app as a whole changed the executable, and updates have to start from what is on people's computers.
   await addLatest(project, { version, executable: await Bun.file(executable).bytes() });
 
