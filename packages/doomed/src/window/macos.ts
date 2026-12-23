@@ -2,7 +2,8 @@ import { CString, dlopen, type Pointer } from "bun:ffi";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import { Pace, type Refreshes } from "./pace";
+import { Pace, refreshOf, type Refreshes } from "./pace";
+import { Scrolling } from "./scroll";
 import type { AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
@@ -189,10 +190,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   });
 
   const pictures = new Pictures(layer, options.background);
+  const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
     () => pictures.show(shapes!, size(), getNumber(window, selector("backingScaleFactor"))),
     () => refreshes,
-    () => animation.CACurrentMediaTime() * 1000,
+    now,
   );
 
   /** Tells when the display refreshes. It also keeps a display with a changing rate at its fastest while the window is in use. */
@@ -224,11 +226,29 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let current = readSize();
   const size = () => current;
 
+  const scrolling = new Scrolling();
+  let scrolledIn: number | undefined;
+  function scrollBy(by: number): void {
+    if (by === 0) return;
+    lastUse = performance.now();
+    onEvent({ type: "scroll", by });
+  }
+  /** Once for each refresh. */
+  function scroll(): void {
+    if (!scrolling.moving) return;
+    const { count, start } = refreshOf(refreshes, now());
+    if (count === scrolledIn) return;
+    scrolledIn = count;
+    scrollBy(scrolling.step(start, refreshes.every));
+  }
+
   /** Tells the app about a click, a key or scrolling. Returns whether macOS should not handle it too. */
   function handle(event: ObjectPointer): boolean {
     const type = Number(getInteger(event, selector("type")));
     const flags = Number(getInteger(event, selector("modifierFlags")));
     const has = (modifier: number) => (flags & modifier) !== 0;
+    // What someone clicks or types is about where the content is in the end.
+    if (type === EVENT.keyDown || type === EVENT.mouseDown || type === EVENT.mouseUp || type === EVENT.mouseDragged) scrollBy(scrolling.rest());
     if (type === EVENT.keyDown) {
       const text = textOf(get(event, selector("characters")));
       const key = KEYS[text] ?? (has(MODIFIER.command) ? textOf(get(event, selector("charactersIgnoringModifiers"))).toLowerCase() : text);
@@ -246,7 +266,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     }
     if (type === EVENT.scrollWheel) {
       const by = getNumber(event, selector("scrollingDeltaY"));
-      if (by !== 0) onEvent({ type: "scroll", by: -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP) });
+      const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
+      if (by !== 0) scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
       return false;
     }
     if (type !== EVENT.mouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
@@ -319,13 +340,16 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       let wasInUse = true;
       while (open) {
         handlePendingEvents();
+        scroll();
         const inUse = performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
           wasInUse = inUse;
         }
-        await Bun.sleep(inUse ? CHECK_MS.inUse : CHECK_MS.idle);
+        // Also right after each refresh, so that the next picture has the most time.
+        const time = now();
+        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, refreshOf(refreshes, time).next - time) : CHECK_MS.idle);
       }
     },
   };

@@ -34,8 +34,8 @@ const run = message({ args: ["ptr", "ptr"], returns: "void" });
 /** "BGRA", 8 bits for each. */
 const PIXEL_FORMAT = 0x42475241;
 const BYTES_PER_PIXEL = 4;
-/** One that shows, one that the display may still be reading, and one to draw in. */
-const MAX_PICTURES = 3;
+/** One that shows, two that macOS may still be reading, and one to draw in. It only makes as many as it needs. */
+const MAX_PICTURES = 4;
 
 interface Picture {
   surface: ObjectPointer;
