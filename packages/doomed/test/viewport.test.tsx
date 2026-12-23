@@ -183,6 +183,21 @@ test("the keyboard scrolls to what it reaches", () => {
   expect(y).toBeLessThan(HEIGHT);
 });
 
+test("scrolling stops at whole pixels of the display, and a click there finds what shows", () => {
+  for (const scale of [1, 2]) {
+    const screen = open(100);
+    screen.viewport.scale = scale;
+    screen.scroll(101.3);
+    expect(screen.viewport.position).toBe(scale === 1 ? 101 : 101.5);
+    screen.deliver();
+    const y = yOf(screen.shapes, "Press 5")!;
+    expect((y * scale) % 1).toBe(0);
+    for (const type of ["down", "up"] as const) screen.viewport.tell({ type, x: 30, y, clicks: 1, shift: false });
+    screen.deliver();
+    expect(screen.presses).toEqual([5]);
+  }
+});
+
 test("an app that draws its own shapes gets the scrolling", () => {
   const events: InputEvent[] = [];
   const viewport = new Viewport((event) => void events.push(event));

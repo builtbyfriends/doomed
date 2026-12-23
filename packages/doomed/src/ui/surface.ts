@@ -99,9 +99,9 @@ export class Surface {
     return { width: this.width, height: this.height };
   }
 
-  /** Where the screen starts in the window, which only shows it at whole pixels. */
+  /** Where the screen starts in the window. Before a click, the window tells which position it really shows. */
   private get top(): number {
-    return page - Math.round(this.scroll * 2) / 2;
+    return page - this.scroll;
   }
 
   /** Draws soon. Several changes in a row are drawn once. */
