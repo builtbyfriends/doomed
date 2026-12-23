@@ -11,7 +11,7 @@ bun bench --rounds 4        # more measurements
 
 The apps open in front and the mouse moves, so leave the Mac alone while it runs. The program that you start it from needs the Screen Recording and Accessibility permissions.
 
-The app has two inputs and a list of 5,000 rows. One input changes the heading. The other filters the list.
+The app is dark and has two inputs and a list of 5,000 rows. One input changes the heading. The other filters the list.
 
 | Measurement | |
 | --- | --- |
