@@ -33,7 +33,7 @@ export class Simulation {
   readonly held = new Set<string>();
   /** Reads and writes that fail, with the error. */
   readonly failing = new Map<string, string>();
-  /** When each timer runs next. */
+  /** When each timer runs next, by its key. */
   readonly due = new Map<string, number>();
 
   constructor(
@@ -60,9 +60,9 @@ export class Simulation {
 
   /** A timer's time starts when the state starts the timer, not when someone next waits. */
   private updateDue(): void {
-    const timers = new Map(this.engine.timers().map(({ name, every }) => [name, every]));
-    for (const name of this.due.keys()) if (!timers.has(name)) this.due.delete(name);
-    for (const [name, every] of timers) if (!this.due.has(name)) this.due.set(name, this.now + every);
+    const timers = new Map(this.engine.timers().map(({ key, every }) => [key, every]));
+    for (const key of this.due.keys()) if (!timers.has(key)) this.due.delete(key);
+    for (const [key, every] of timers) if (!this.due.has(key)) this.due.set(key, this.now + every);
   }
 
   readonly act = (name: string, input: any): void => void this.apply({ type: "action", name, input, by: "person" });
@@ -102,7 +102,7 @@ export class Simulation {
       if (!next || next[1] > end) break;
       this.now = Math.max(this.now, next[1]);
       this.due.delete(next[0]);
-      this.apply({ type: "timer", name: next[0] });
+      this.apply({ type: "timer", name: next[0].split("#")[0]! });
       this.settle();
     }
     this.now = end;

@@ -19,6 +19,22 @@ export interface Pending {
   name: string;
   request: GetRequest | WriteRequest;
   input?: any;
+  /** Of the writes with the same one, only one is on its way at a time. */
+  queue?: string;
+}
+
+/** A write that wasn't sent yet. */
+interface Unsent extends Pending {
+  /** Milliseconds, while it waits for a later call to replace it. After that it only waits for its queue. */
+  wait?: number;
+}
+
+/** What `data` says about a write. */
+interface WriteStatus {
+  running: boolean;
+  sent: boolean;
+  error: string | null;
+  result: any;
 }
 
 /** What an entry did. */
@@ -42,6 +58,9 @@ export interface Snapshot {
   shown: [read: string, value: any][];
   oldestThatCounts: [write: string, id: number][];
   pending: Pending[];
+  /** Missing in what an earlier version of Doomed saved. */
+  unsent?: Unsent[];
+  results?: [write: string, result: Pick<WriteStatus, "error" | "result">][];
   nextId: number;
 }
 
@@ -57,6 +76,7 @@ interface View {
 
 const IDLE = { status: "idle", ready: false, value: undefined, error: undefined, refreshing: false };
 const LOADING = { ...IDLE, status: "loading" };
+const NO_RESULT = { error: null, result: null };
 /** `changed` can lead to other requests and values, but not forever. */
 const MAX_ROUNDS = 10;
 
@@ -100,6 +120,11 @@ export class Engine {
   /** The value of each read that `changed` last ran for. */
   private readonly shown = new Map<string, any>();
   private readonly oldestThatCounts = new Map<string, number>();
+  private unsent: Unsent[] = [];
+  /** How the last reply to each write turned out. */
+  private readonly results = new Map<string, Pick<WriteStatus, "error" | "result">>();
+  /** An object is the same one until the status changes. */
+  private readonly statuses = new Map<string, WriteStatus>();
   private nextId = 1;
   /** How many times the state of each feature changed. */
   private readonly stateChanges = new Map<string, number>();
@@ -123,12 +148,16 @@ export class Engine {
       this.state[feature.feature] = firstValues(feature.definition.state);
     }
     for (const { feature, definition } of app.features) {
+      const twice = Object.keys(definition.writes ?? {}).find((name) => definition.reads?.[name]);
+      if (twice) throw new Error(`${feature} has a read and a write named "${twice}". Both are in \`data\`, so rename one`);
       for (const [as, used] of Object.entries<Feature>(definition.uses ?? {})) {
         if (!this.features.has(used.feature)) throw new Error(`${feature} uses ${as}, but ${as} isn't in the app's features list`);
       }
     }
     if (from) this.continueFrom(structuredClone(from));
+    this.sendUnsent();
     this.sendNeeded(new Set());
+    this.updateStatuses();
   }
 
   snapshot(): Snapshot {
@@ -139,6 +168,8 @@ export class Engine {
       shown: [...this.shown],
       oldestThatCounts: [...this.oldestThatCounts],
       pending: this.pending,
+      unsent: this.unsent,
+      results: [...this.results],
       nextId: this.nextId,
     });
   }
@@ -152,6 +183,8 @@ export class Engine {
       shown: [...this.shown],
       oldestThatCounts: [...this.oldestThatCounts],
       pending: this.pending.filter(({ kind }) => kind === "write"),
+      unsent: this.unsent,
+      results: [...this.results],
       nextId: this.nextId,
     };
   }
@@ -172,6 +205,13 @@ export class Engine {
     this.nextId = from.nextId;
     this.pending = from.pending.filter(({ kind, name }) => this.definitionOf(kind, name));
     for (const [write, id] of from.oldestThatCounts) this.oldestThatCounts.set(write, id);
+    this.unsent = (from.unsent ?? []).filter(({ name }) => this.definitionOf("write", name));
+    for (const [name, { error, result }] of from.results ?? []) {
+      const write = this.definitionOf("write", name);
+      if (!write) continue;
+      const value = write.result && result !== null ? normalize(write.result, result) : null;
+      this.results.set(name, { error, result: value === null || problem(write.result, value, "") ? null : value });
+    }
 
     const waiting = new Set(this.pending.map(({ id }) => id));
     const newest = new Map(from.newest);
@@ -203,8 +243,13 @@ export class Engine {
     return [feature, part];
   }
 
-  /** The reads of a feature. */
-  data({ feature, definition }: Feature): Record<string, any> {
+  /** The reads and writes of a feature. */
+  data(feature: Feature): Record<string, any> {
+    const writes = Object.keys(feature.definition.writes ?? {}).map((write) => [write, this.statuses.get(`${feature.feature}.${write}`)]);
+    return { ...this.reads(feature), ...Object.fromEntries(writes) };
+  }
+
+  private reads({ feature, definition }: Feature): Record<string, any> {
     return Object.fromEntries(
       Object.keys(definition.reads ?? {}).map((read) => {
         const name = `${feature}.${read}`;
@@ -274,6 +319,35 @@ export class Engine {
     return started;
   }
 
+  /** Sends each write whose turn it is. */
+  private sendUnsent(): Pending[] {
+    const started: Pending[] = [];
+    this.unsent = this.unsent.filter((write) => {
+      const isBusy = write.queue !== undefined && this.pending.some(({ queue }) => queue === write.queue);
+      if (write.wait !== undefined || isBusy) return true;
+      this.pending.push(write);
+      started.push(write);
+      return false;
+    });
+    return started;
+  }
+
+  private updateStatuses(): void {
+    for (const { feature, definition } of this.features.values()) {
+      for (const write of Object.keys(definition.writes ?? {})) {
+        const name = `${feature}.${write}`;
+        const sent = this.pending.some((pending) => pending.name === name && this.counts(pending));
+        const running = sent || this.unsent.some((unsent) => unsent.name === name);
+        const status = { running, sent, ...(this.results.get(name) ?? NO_RESULT) };
+        const known = this.statuses.get(name);
+        if (known && known.running === running && known.sent === sent && known.error === status.error && known.result === status.result) continue;
+        this.statuses.set(name, status);
+      }
+    }
+  }
+
+  private counts = ({ id, name }: Pending): boolean => id >= (this.oldestThatCounts.get(name) ?? 0);
+
   private forgetOthers(read: string, slot: string): void {
     for (const other of [...this.replies.keys()]) {
       if (other === slot || !other.startsWith(`${read} `)) continue;
@@ -287,7 +361,7 @@ export class Engine {
     const changes = new Recorder();
     const refresh = new Set<string>();
     const ignore = new Set<string>();
-    let writes: Omit<Pending, "id">[] = [];
+    let writes: Omit<Unsent, "id">[] = [];
     const random = randomFrom(entry.seed);
 
     const refreshRead = ({ feature, definition }: Feature, read: string) => {
@@ -298,13 +372,20 @@ export class Engine {
       writes = writes.filter(({ name }) => name !== write);
       ignore.add(write);
     };
-    const startWrite = (feature: Feature, write: string, definition: any, given: any) => {
+    const startWrite = (feature: Feature, write: string, definition: any, given: any, { wait = definition.wait }: { wait?: number } = {}) => {
       const input = unwrap(given);
       const wrong = shapeProblem(definition.input ?? {}, input, `writes.${write} input`);
       if (wrong) throw new Error(wrong);
       const name = `${feature.feature}.${write}`;
       if (definition.latest) ignoreEarlier(name);
-      writes.push({ kind: "write", name, input, request: unwrap(definition.request(input)) });
+      writes.push({
+        kind: "write",
+        name,
+        input,
+        request: unwrap(definition.request(input)),
+        ...(definition.queue !== undefined && { queue: `${feature.feature}.${definition.queue}` }),
+        ...(wait > 0 && { wait }),
+      });
     };
     const context = (feature: Feature) => ({
       now: entry.at,
@@ -320,7 +401,7 @@ export class Engine {
       writes: Object.fromEntries(
         Object.entries<any>(feature.definition.writes ?? {}).map(([write, definition]) => [
           write,
-          (input: any = {}) => startWrite(feature, write, definition, input),
+          (input: any = {}, options?: { wait?: number }) => startWrite(feature, write, definition, input, options),
         ]),
       ),
     });
@@ -356,10 +437,18 @@ export class Engine {
         outcome.error = `${what}${error instanceof Error ? error.message : error} (state unchanged)`;
       }
       // The writes that start now have this id or a later one, so they do count.
-      for (const name of ignore) this.oldestThatCounts.set(name, this.nextId);
-      const started = writes.map((write): Pending => ({ id: this.nextId++, ...write }));
-      this.pending.push(...started);
-      outcome.started.push(...started, ...this.sendNeeded(refresh));
+      for (const name of ignore) {
+        this.oldestThatCounts.set(name, this.nextId);
+        this.results.delete(name);
+        this.unsent = this.unsent.filter((unsent) => unsent.name !== name);
+      }
+      for (const write of writes) {
+        if (this.definitionOf("write", write.name).wait !== undefined) this.unsent = this.unsent.filter(({ name }) => name !== write.name);
+        if (write.wait === undefined) this.results.delete(write.name);
+        this.unsent.push({ id: this.nextId++, ...write });
+      }
+      outcome.started.push(...this.sendUnsent(), ...this.sendNeeded(refresh));
+      this.updateStatuses();
     };
 
     switch (entry.type) {
@@ -374,7 +463,14 @@ export class Engine {
         const [name, part] = entry.name.split(".") as [string, string];
         const feature = this.features.get(name);
         const timer = feature?.definition.timers?.[part];
-        if (feature && timer) attempt(() => mustNotWait(timer.run(stateOf(feature), context(feature)), entry.name));
+        const unsent = this.unsent.find((write) => write.name === entry.name && write.wait !== undefined);
+        if (unsent) {
+          delete unsent.wait;
+          // Behind the writes that were called while it waited.
+          this.unsent = [...this.unsent.filter((other) => other !== unsent), unsent];
+          this.results.delete(unsent.name);
+          attempt(() => {});
+        } else if (feature && timer) attempt(() => mustNotWait(timer.run(stateOf(feature), context(feature)), entry.name));
         else outcome.ignored = "this version has no such timer";
         break;
       }
@@ -419,8 +515,10 @@ export class Engine {
     const error = entry.ok ? wrong : entry.error;
 
     if (pending.kind === "write") {
-      const counts = pending.id >= (this.oldestThatCounts.get(pending.name) ?? 0);
-      if (!counts) outcome.ignored = "the app no longer waits for this reply";
+      const counts = this.counts(pending);
+      if (counts) this.results.set(pending.name, { error: error ?? null, result: value ?? null });
+      else outcome.ignored = "the app no longer waits for this reply";
+      this.updateStatuses();
       attempt(this.find(pending.name)[0], (state, context, refresh) => {
         const { input } = pending;
         if (counts && error === undefined) mustNotWait(definition.done?.(state, { input, result: value }, context), `${pending.name} done`);
@@ -450,7 +548,7 @@ export class Engine {
       for (const feature of this.features.values()) {
         for (const [read, definition] of Object.entries<any>(feature.definition.reads ?? {})) {
           const name = `${feature.feature}.${read}`;
-          const data = this.data(feature)[read];
+          const data = this.reads(feature)[read];
           const last = this.shown.get(name);
           if (!data.ready || last === data.value) continue;
           this.shown.set(name, data.value);
@@ -476,14 +574,17 @@ export class Engine {
     );
   }
 
-  /** The timers that run now. */
-  timers(): { name: string; every: number }[] {
-    return [...this.features.values()].flatMap((feature) =>
+  /** The timers that run now, and the writes that wait. Two with the same name but another key are not the same one. */
+  timers(): { name: string; every: number; key: string }[] {
+    const waits = this.unsent.flatMap(({ name, id, wait }) => (wait === undefined ? [] : [{ name, every: wait, key: `${name}#${id}` }]));
+    const timers = [...this.features.values()].flatMap((feature) =>
       Object.entries<any>(feature.definition.timers ?? {}).flatMap(([timer, definition]) => {
         const every = definition.every(this.readableState(feature));
-        return every === null || every === undefined ? [] : [{ name: `${feature.feature}.${timer}`, every }];
+        const name = `${feature.feature}.${timer}`;
+        return every === null || every === undefined ? [] : [{ name, every, key: name }];
       }),
     );
+    return [...timers, ...waits];
   }
 
   /** Everything that a view of this feature can show. The values are other objects after each change. */
@@ -493,7 +594,8 @@ export class Engine {
       const request = this.needed.get(name);
       return [request, request && this.replies.get(`${name} ${request}`), this.shown.get(name)];
     });
-    return [this.stateChanges.get(feature), ...reads];
+    const writes = Object.keys(definition.writes ?? {}).map((write) => this.statuses.get(`${feature}.${write}`));
+    return [this.stateChanges.get(feature), ...reads, ...writes];
   }
 
   private view(feature: Feature, call: Call): Element[] {

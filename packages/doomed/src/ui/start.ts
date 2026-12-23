@@ -64,14 +64,14 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
   }
 
   function updateTimers(): void {
-    const now = new Map(engine.timers().map(({ name, every }) => [name, every]));
-    for (const [name, { every, timer }] of timers) {
-      if (now.get(name) === every) continue;
+    const now = new Map(engine.timers().map((timer) => [timer.key, timer]));
+    for (const [key, { every, timer }] of timers) {
+      if (now.get(key)?.every === every) continue;
       clearInterval(timer);
-      timers.delete(name);
+      timers.delete(key);
     }
-    for (const [name, every] of now) {
-      if (!timers.has(name)) timers.set(name, { every, timer: setInterval(() => apply({ type: "timer", name }), every) });
+    for (const [key, { name, every }] of now) {
+      if (!timers.has(key)) timers.set(key, { every, timer: setInterval(() => apply({ type: "timer", name }), every) });
     }
   }
 
