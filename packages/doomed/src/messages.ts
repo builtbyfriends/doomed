@@ -12,7 +12,8 @@ export const DRIVE = "DOOMED_DRIVE";
 /** What the app's code gets while it runs. */
 export type Input = { type: "event"; event: InputEvent } | { type: "reply"; id: number; reply: Reply };
 
-export type ToProgram = { type: "start"; state: AppContext["state"]; size: Size; onTrial: boolean } | { type: "stop" } | Input;
+/** `taken` is the answer to each `draw`. See `Drawings`. */
+export type ToProgram = { type: "start"; state: AppContext["state"]; size: Size; onTrial: boolean } | { type: "stop" } | { type: "taken" } | Input;
 
 export type FromProgram =
   | { type: "ready" }

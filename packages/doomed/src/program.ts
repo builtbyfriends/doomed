@@ -1,5 +1,6 @@
 // Runs one version of the app's code, in a process of its own that an update replaces.
 import type { App, AppContext, AppVersion } from ".";
+import { Drawings } from "./drawings";
 import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
 import { startApp, type AppOptions } from "./ui/start";
 
@@ -14,6 +15,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   // Otherwise programs that the app starts would inherit it. See `AppProcess`.
   delete process.env[RUN_APP_CODE];
 
+  const drawings = new Drawings((shapes, page) => send({ type: "draw", shapes, page }));
   let state = {};
   let stop: (() => void) | void;
   let onEvent: Parameters<AppContext["window"]["onEvent"]>[0] = () => {};
@@ -31,6 +33,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   });
   process.on("message", (message: ToProgram) => {
     if (message.type === "event") return onEvent(message.event);
+    if (message.type === "taken") return drawings.taken();
     if (message.type === "reply") return onReply(message.id, message.reply);
     if (message.type === "start") {
       state = message.state;
@@ -38,7 +41,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
         stop = start({
           window: {
             ...message.size,
-            draw: (shapes, page) => send({ type: "draw", shapes, page }),
+            draw: (shapes, page) => drawings.draw(shapes, page),
             setTitle: (title) => send({ type: "title", title }),
             copy: (text) => send({ type: "copy", text }),
             onEvent: (handler) => void (onEvent = handler),
