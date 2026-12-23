@@ -174,6 +174,7 @@ export const FRAMEWORKS: Record<string, Framework> = {
     file: "BenchBlood",
     async build() {
       const executable = join(BUILD, `${this.file}.bin`);
+      await Bun.$`blood pkg fetch`.cwd(app("blood")).quiet();
       await Bun.$`blood build -o ${executable}`.cwd(app("blood"));
       await wrap(this.file, executable);
     },
