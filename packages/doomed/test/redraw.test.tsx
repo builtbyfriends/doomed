@@ -351,11 +351,11 @@ test("painting only the changed areas gives the same picture as painting everyth
 test("scrolling only draws what comes into the window", () => {
   const screen = open(200);
   screen.cost(() => screen.surface.handle({ type: "scroll", by: 2_000 }));
-  for (const by of [20, -20, 7.5, 130]) {
+  for (const by of [20, -20, 7.5, 7.3, 0.3, 130]) {
     const before = screen.shapes;
     screen.cost(() => screen.surface.handle({ type: "scroll", by }));
     const { moved, areas } = repaint(before, screen.shapes, { width: WIDTH, height: HEIGHT }, 2);
-    expect(moved).toBe(-by);
+    expect(Math.abs(moved + by)).toBeLessThanOrEqual(0.5);
     const drawn = areas.reduce((sum, { width, height }) => sum + width * height, 0);
     expect(drawn).toBeLessThan(WIDTH * (Math.abs(by) + 10));
   }

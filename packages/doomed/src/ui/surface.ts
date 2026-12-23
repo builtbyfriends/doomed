@@ -76,6 +76,11 @@ export class Surface {
     return { width: this.width, height: this.height };
   }
 
+  /** Where the screen starts. Whole pixels on most displays, so that the window can move the picture instead of drawing it again. */
+  private get top(): number {
+    return page - Math.round(this.scroll * 2) / 2;
+  }
+
   /** Draws soon. Several changes in a row are drawn once. */
   changed(): void {
     this.stale = true;
@@ -100,7 +105,7 @@ export class Surface {
     this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.height));
     this.stale = false;
     // What is outside the window doesn't have to go to the other process, and neither does the same picture again.
-    const shapes = this.layout.draw(this.block, page, page - this.scroll, this.height);
+    const shapes = this.layout.draw(this.block, page, this.top, this.height);
     if (this.shown && Bun.deepEquals(shapes, this.shown)) return;
     this.shown = shapes;
     this.options.draw(shapes);
@@ -165,7 +170,7 @@ export class Surface {
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
     const near = (top: number, height: number) => y >= top && y < top + height;
     return this.layout
-      .targets(this.block!, page, page - this.scroll, (block, top) => near(top, block.height))
+      .targets(this.block!, page, this.top, (block, top) => near(top, block.height))
       .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
@@ -224,7 +229,7 @@ export class Surface {
   }
 
   private locate(control: Element): Target | undefined {
-    return this.layout.locate(control, this.block!, page, page - this.scroll);
+    return this.layout.locate(control, this.block!, page, this.top);
   }
 
   private use({ element: { type, props }, option }: Pick<Target, "element" | "option">): void {

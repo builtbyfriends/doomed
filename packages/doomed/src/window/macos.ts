@@ -208,7 +208,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       link = linkTo(screen, make, delegate, selector("refreshed:"))!;
       const fastest = Number(getInteger(screen, selector("maximumFramesPerSecond")));
       refreshes = { at: 0, every: 1000 / fastest };
-      setRange(link, selector("setPreferredFrameRateRange:"), fastest / 2, fastest, fastest);
+      // Not less, because a display that slows down for one missing picture takes long to speed up again.
+      setRange(link, selector("setPreferredFrameRateRange:"), fastest, fastest, fastest);
       // The run loop keeps it.
       addTo(link, selector("addToRunLoop:forMode:"), get(getClass("NSRunLoop"), selector("currentRunLoop")), nsString(RUN_LOOP_MODE));
     });
