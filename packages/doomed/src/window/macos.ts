@@ -225,7 +225,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const pictures = new Pictures(layer, options.background);
   const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
-    () => pictures.show(viewport.shapes(size().height), size(), getNumber(window, selector("backingScaleFactor"))),
+    () => {
+      // A picture for something else, such as new rows, is the only one for its refresh. Without this it would show the
+      // position before.
+      step();
+      return pictures.show(viewport.shapes(size().height), size(), getNumber(window, selector("backingScaleFactor")));
+    },
     () => refreshes,
     now,
   );
@@ -262,19 +267,23 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const scrolling = new Scrolling();
   /** The refresh that the last step was for. */
   let scrolledFor = -Infinity;
-  function scrollBy(by: number): void {
-    if (by === 0) return;
+  /** Returns whether the window has to show something else. */
+  function moveBy(by: number): boolean {
+    if (by === 0) return false;
     lastUse = performance.now();
-    if (viewport.scrollBy(by, size().height)) pace.request();
+    return viewport.scrollBy(by, size().height);
   }
-  /** Once for each refresh. */
-  function scroll(): void {
-    if (!scrolling.moving) return;
+  /** Scrolls once for each refresh. */
+  function step(): boolean {
+    if (!scrolling.moving) return false;
     const { start } = refreshOf(refreshes, now());
     // Not exactly the same time, because the display tells it a little differently each time.
-    if (start - scrolledFor < refreshes.every / 2) return;
+    if (start - scrolledFor < refreshes.every / 2) return false;
     scrolledFor = start;
-    scrollBy(scrolling.step(start, refreshes.every));
+    return moveBy(scrolling.step(start, refreshes.every));
+  }
+  function scrollBy(by: number): void {
+    if (moveBy(by)) pace.request();
   }
 
   /** Scrolls, and tells the app about a click or a key. Returns whether macOS should not handle it too. */
@@ -378,7 +387,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       let sleep: Sleep | undefined;
       while (open) {
         handlePendingEvents();
-        scroll();
+        if (step()) pace.request();
         const inUse = performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
