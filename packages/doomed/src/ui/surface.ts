@@ -1,9 +1,9 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
-import type { A11yNode, Area, CursorKind, InputEvent, Page, Shape, Size } from "../window";
+import type { A11yNode, Area, Box, CursorKind, InputEvent, Line, Page, Shape, Size, TextLine } from "../window";
 import { getShmWriter } from "../window/shm";
-import { Animator, type AnimatedSegment } from "./animator";
+import { Animator, type AnimatedSegment, type AnimatorSegmentState } from "./animator";
 import { captureCursorPoint, CursorOverlay } from "./cursors";
 import { normalizeShortcut } from "./engine";
 import type { Element, Point } from "./feature";
@@ -91,6 +91,8 @@ export interface SurfaceOptions {
   reducedMotion?: boolean;
   /** Optional clock source in ms (override for deterministic virtual-clock testing & GIF capture). */
   now?: () => number;
+  /** Starts the Surface directly on a deterministic 0ms virtual clock (advanced only by `advance(dtMs)`). */
+  virtualClock?: boolean;
   /** Fired whenever `surface.animating` transitions between active and idle (drives `window.animate`). */
   onAnimating?(active: boolean): void;
   /** Optional overrides for development performance warning thresholds. */
@@ -154,6 +156,14 @@ function sameA11y(a: A11yNode[], b: A11yNode[] | undefined): boolean {
   return true;
 }
 
+export interface AgentCursorState {
+  x: number;
+  y: number;
+  pressed?: boolean;
+  label?: string;
+  trail?: readonly Point[];
+}
+
 export class Surface {
   private readonly attention: Attention;
   private layout: Layout;
@@ -192,10 +202,14 @@ export class Surface {
   private selecting: { by: "character" } | { by: "all" } | { by: "word"; first: Range } | undefined;
   private readonly marks: Marks;
   private readonly cursors = new CursorOverlay();
+  private agentCursorState: AgentCursorState | null = null;
   private readonly animator: Animator;
   private readonly animationsEnabled: boolean;
+  private readonly reducedMotionFlag: boolean;
   readonly perf: PerfTracker;
   private virtualNowMs = 0;
+  private usingVirtualClock = false;
+  private lastClockMs = 0;
   private lastAnimating = false;
   private lastPointerEmitAt = -Infinity;
   private lastPointerX = NaN;
@@ -222,7 +236,9 @@ export class Surface {
     this.layout = new Layout(options.metrics, this.attention, this.look);
     this.marks = new Marks(() => this.changed(), options.state?.styles);
     this.animationsEnabled = Boolean(options.animate);
-    this.animator = new Animator(Boolean(options.reducedMotion));
+    this.reducedMotionFlag = Boolean(options.reducedMotion || this.look.reducedMotion);
+    this.usingVirtualClock = Boolean(options.virtualClock);
+    this.animator = new Animator(this.reducedMotionFlag);
     this.perf = new PerfTracker(options.perfThresholds);
   }
 
@@ -265,7 +281,9 @@ export class Surface {
   }
 
   private now(): number {
-    return this.options.now ? this.options.now() : performance.now();
+    const t = this.options.now ? this.options.now() : this.usingVirtualClock ? this.virtualNowMs : performance.now();
+    this.lastClockMs = t;
+    return t;
   }
 
   private notifyAnimating(): void {
@@ -372,7 +390,7 @@ export class Surface {
     const sceneShapes =
       markShapes.length > 0 || overlayShapes.length > 0 ? [...shapes, ...markShapes, ...overlayShapes] : shapes;
     this.baseShapes = sceneShapes;
-    const cursorShapes = this.cursors.shapes(this.look, from, to);
+    const cursorShapes = this.allCursorShapes(from, to);
     const fullShapes = cursorShapes.length > 0 ? [...sceneShapes, ...cursorShapes] : sceneShapes;
     const baseA11y = this.layout.a11y(this.block, page, page, from, to);
     const a11y = overlayA11y.length > 0 ? [...baseA11y, ...overlayA11y] : baseA11y;
@@ -464,17 +482,150 @@ export class Surface {
 
   /** Deterministic virtual-clock step (for tests and animated GIF clips). Advances time by `dtMs` and repaints. */
   advance(dtMs: number): boolean {
+    if (!this.options.now && !this.usingVirtualClock) {
+      this.usingVirtualClock = true;
+      this.virtualNowMs = this.lastClockMs;
+    }
     this.virtualNowMs += dtMs;
     const t = this.options.now ? this.options.now() : this.virtualNowMs;
+    this.lastClockMs = t;
     this.stepAnimations(t);
     return this.animating;
   }
 
-  /** Repaints only the remote cursor overlay on top of cached post-layout shapes (zero JSX/layout cost!). */
+  /** True if OS or design-preset reduced motion is active. */
+  get isReducedMotion(): boolean {
+    return this.reducedMotionFlag || Boolean(this.look.reducedMotion);
+  }
+
+  /** Live per-segment positions, velocities, alphas, and exit ghosts from the post-layout Animator. */
+  motionSnapshot(): AnimatorSegmentState[] {
+    return this.animationsEnabled ? this.animator.snapshot() : [];
+  }
+
+  /** Returns the live (in-flight animated) page-coordinate bounding box of `element`. */
+  liveTargetBox(element: Element): Area | undefined {
+    if (!this.block) this.draw();
+    const path = pathTo(this.elements, element);
+    if (!path) return undefined;
+    const base = this.areaOf(path);
+    if (!this.animationsEnabled) return base;
+    const { dx, dy } = this.animator.liveOffsetFor(base);
+    return { x: base.x + dx, y: base.y + dy, width: base.width, height: base.height };
+  }
+
+  /** Current Agent Cursor position and trail rendered in the post-layout overlay. */
+  get agentCursor(): AgentCursorState | null {
+    return this.agentCursorState;
+  }
+
+  /** Updates the visible Agent Cursor overlay with zero JSX/layout relayout cost. */
+  setAgentCursor(cursor: AgentCursorState | null): void {
+    this.agentCursorState = cursor;
+    this.drawOverlayOnly();
+  }
+
+  private allCursorShapes(fromY: number, toY: number): Shape[] {
+    const peerShapes = this.cursors.shapes(this.look, fromY, toY);
+    const agentShapes = this.agentCursorShapes(fromY, toY);
+    if (peerShapes.length === 0) return agentShapes;
+    if (agentShapes.length === 0) return peerShapes;
+    return [...peerShapes, ...agentShapes];
+  }
+
+  private agentCursorShapes(fromY: number, toY: number): Shape[] {
+    const c = this.agentCursorState;
+    if (!c) return [];
+    if (c.y + 40 < fromY || c.y - 12 > toY) return [];
+    const out: Shape[] = [];
+    const fill = this.look.color.agent;
+    const ink = this.look.color.onAccent;
+    const x = Math.round(c.x);
+    const y = Math.round(c.y);
+
+    // Subtle fading telepointer trail (Gutwin & Penner) while gliding
+    if (c.trail && c.trail.length >= 2) {
+      const n = c.trail.length;
+      for (let i = 1; i < n; i++) {
+        const a = c.trail[i - 1]!;
+        const b = c.trail[i]!;
+        const ratio = i / (n - 1);
+        const minX = Math.min(a.x, b.x);
+        const minY = Math.min(a.y, b.y);
+        out.push({
+          x: minX,
+          y: minY,
+          width: Math.max(1, Math.abs(b.x - a.x)),
+          height: Math.max(1, Math.abs(b.y - a.y)),
+          points: [a.x - minX, a.y - minY, b.x - minX, b.y - minY],
+          stroke: 1.5 + ratio * 1.5,
+          color: fill,
+          alpha: 0.08 + ratio * 0.32,
+        } satisfies Line);
+      }
+    }
+
+    if (c.pressed) {
+      out.push({
+        x: x - 7,
+        y: y - 7,
+        width: 14,
+        height: 14,
+        radius: 7,
+        color: this.look.tint.accent.fill,
+        border: fill,
+        borderWidth: 1.5,
+      } satisfies Box);
+    }
+
+    // Crisp vector cursor arrow polygon
+    out.push({
+      x,
+      y,
+      width: 16,
+      height: 18,
+      points: [0, 0, 0, 15, 4.5, 11.5, 9.5, 16, 12, 14.5, 7, 10, 13, 9.5, 0, 0],
+      stroke: 1.5,
+      color: this.look.color.surface,
+      fill,
+    } satisfies Line);
+
+    if (c.label) {
+      const badgeFontSize = this.look.textSize.xs;
+      const badgeHeight = Math.round(badgeFontSize * 1.45) + 4;
+      const estTextWidth = Math.max(24, Math.round(c.label.length * badgeFontSize * 0.62));
+      const pillW = estTextWidth + 12;
+      const pillX = x + 13;
+      const pillY = y + 14;
+      out.push(
+        {
+          x: pillX,
+          y: pillY,
+          width: pillW,
+          height: badgeHeight,
+          radius: Math.round(badgeHeight / 2),
+          color: fill,
+        } satisfies Box,
+        {
+          x: pillX + 6,
+          y: pillY + 2,
+          text: c.label,
+          size: badgeFontSize,
+          bold: true,
+          color: ink,
+          width: estTextWidth,
+          height: badgeHeight - 4,
+        } satisfies TextLine,
+      );
+    }
+    return out;
+  }
+
+  /** Repaints only the remote + agent cursor overlays on top of cached post-layout shapes (zero JSX/layout cost!). */
   private drawOverlayOnly(): void {
     if (!this.basePage) return;
     const { from, to } = this.basePage;
-    const cursorShapes = this.cursors.shapes(this.look, from, to);
+    const cursorShapes = this.allCursorShapes(from, to);
     const fullShapes = cursorShapes.length > 0 ? [...this.baseShapes, ...cursorShapes] : this.baseShapes;
     const page: Page = { ...this.basePage, position: this.scroll, jump: false };
     this.shown = { shapes: fullShapes, page };

@@ -76,6 +76,9 @@ const LAYOUT = { sidebar: 248 };
 /** Animation durations in milliseconds. */
 const MOTION = { fast: 150, normal: 200, slow: 300 };
 
+/** Calibrated motion personality presets selectable via `design.motion.preset` or `doomed_motion_gallery`. */
+export type MotionPersonality = "crisp" | "balanced" | "expressive" | "reduced";
+
 /** M3-style spring physics presets (`spatial` for position/size, `effects` for fade/color, `gentle` for settle). */
 export interface SpringToken {
   stiffness: number;
@@ -85,6 +88,40 @@ const SPRINGS: Record<"spatial" | "effects" | "gentle", SpringToken> = {
   spatial: { stiffness: 400, damping: 28 },
   effects: { stiffness: 500, damping: 45 },
   gentle: { stiffness: 220, damping: 26 },
+};
+
+export const MOTION_PERSONALITIES: Record<
+  MotionPersonality,
+  { spring: Record<"spatial" | "effects" | "gentle", SpringToken>; reducedMotion: boolean }
+> = {
+  crisp: {
+    spring: {
+      spatial: { stiffness: 720, damping: 54 },
+      effects: { stiffness: 820, damping: 58 },
+      gentle: { stiffness: 460, damping: 42 },
+    },
+    reducedMotion: false,
+  },
+  balanced: {
+    spring: SPRINGS,
+    reducedMotion: false,
+  },
+  expressive: {
+    spring: {
+      spatial: { stiffness: 280, damping: 16 },
+      effects: { stiffness: 440, damping: 42 },
+      gentle: { stiffness: 170, damping: 14 },
+    },
+    reducedMotion: false,
+  },
+  reduced: {
+    spring: {
+      spatial: { stiffness: 700, damping: 56 },
+      effects: { stiffness: 620, damping: 50 },
+      gentle: { stiffness: 620, damping: 50 },
+    },
+    reducedMotion: true,
+  },
 };
 
 export type ColorName = keyof typeof COLORS;
@@ -111,7 +148,7 @@ export interface Design {
   text?: Partial<typeof TEXT>;
   radius?: Partial<typeof RADIUS>;
   layout?: Partial<typeof LAYOUT>;
-  motion?: Partial<typeof MOTION>;
+  motion?: Partial<typeof MOTION> & { preset?: MotionPersonality };
 }
 
 export const mix = (from: number, to: number, amount: number): number =>
@@ -194,6 +231,8 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
     return { fill, border, ink };
   };
   const space = { ...SPACE, ...design.space };
+  const motionPreset: MotionPersonality = design.motion?.preset ?? "balanced";
+  const personality = MOTION_PERSONALITIES[motionPreset] ?? MOTION_PERSONALITIES.balanced;
   return {
     color: {
       ...color,
@@ -219,8 +258,14 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
     layout: { ...LAYOUT, ...design.layout },
-    motion: { ...MOTION, ...design.motion },
-    spring: SPRINGS,
+    motion: {
+      fast: design.motion?.fast ?? MOTION.fast,
+      normal: design.motion?.normal ?? MOTION.normal,
+      slow: design.motion?.slow ?? MOTION.slow,
+    },
+    motionPreset,
+    spring: personality.spring,
+    reducedMotion: personality.reducedMotion,
     /** Outer page margin around the whole screen. */
     page: design.page ?? space.lg,
   };

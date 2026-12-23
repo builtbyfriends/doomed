@@ -8,8 +8,9 @@ import type { Project } from "./project";
 import { agentCommands, type AgentOptions } from "./agent";
 import { driveOnce, renderPictureBytes } from "./agent/drive";
 import { loadApp, sourceFingerprint, type LoadedApp } from "./agent/load";
-import { formatOf, renderScreenshotBytes } from "./agent/screenshot";
+import { formatOf, renderMotionGallery, renderMotionXRay, renderScreenshotBytes } from "./agent/screenshot";
 import { Session } from "./agent/session";
+import { formatMotionReport } from "../src/ui/motion-inspect";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -243,6 +244,38 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "doomed_motion",
+    description:
+      "Render a Motion X-Ray of the transition into tick N: returns a composite chronophotograph + extrema filmstrip PNG and structured kinematic choreography metrics (entropy, clusters, crossings, overshoot, smoothness, reduced-motion).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        at: { type: "number", description: "Target tick/step index (defaults to latest)" },
+        theme: { type: "string", enum: ["light", "dark"] },
+        format: { type: "string", enum: ["png", "jpeg"], description: "Defaults to png" },
+        file: { type: "string", description: "Optional project-scoped output path for the X-Ray image" },
+        includeImage: { type: "boolean", description: "Include inline image bytes (default true on macOS)" },
+        json: { type: "boolean", description: "Emit structured JSON report instead of Markdown narrative" },
+      },
+    },
+  },
+  {
+    name: "doomed_motion_gallery",
+    description:
+      "Render a side-by-side Motion Taste Gallery comparing crisp, balanced, expressive, and reduced motion personalities with comparative settle/overshoot/displacement metrics.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        at: { type: "number", description: "Target tick/step index (defaults to latest)" },
+        theme: { type: "string", enum: ["light", "dark"] },
+        format: { type: "string", enum: ["png", "jpeg"], description: "Defaults to png" },
+        file: { type: "string", description: "Optional project-scoped output path for the gallery image" },
+        includeImage: { type: "boolean", description: "Include inline image bytes (default true on macOS)" },
+        json: { type: "boolean", description: "Emit structured JSON variants report" },
+      },
+    },
+  },
+  {
     name: "doomed_explore",
     description: "Fuzz the app (including offline/online, rejections, relaunches, canvas, and timers) or replay a dm1_ token.",
     inputSchema: {
@@ -282,7 +315,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "doomed_drive",
-    description: "Send a live command to a running `doomed start` window (screen, map, rev, diff, audit, perf, press, type, goto, flash, style, wait, shot). `shot` returns inline image bytes.",
+    description:
+      "Send a live command to a running `doomed start` window (screen, map, rev, diff, audit, perf, move, hover, drag, press, type, goto, flash, style, wait, shot). `shot` returns inline image bytes.",
     inputSchema: {
       type: "object",
       required: ["command"],
@@ -450,6 +484,52 @@ async function invokeTool(
         content: [
           { type: "image", data: Buffer.from(bytes).toString("base64"), mimeType },
           ...(safeFile ? [{ type: "text", text: `Saved ${a.file} (${bytes.byteLength} bytes)` }] : []),
+        ],
+      };
+    }
+
+    if (name === "doomed_motion") {
+      const safeFile = a.file ? resolveInsideProject(project, a.file) : undefined;
+      const format = a.format === "png" || a.format === "jpeg" ? a.format : safeFile ? formatOf(safeFile) : "png";
+      const includeImage = a.includeImage !== false;
+      const { report, image } = await renderMotionXRay(session, project.config, {
+        at: a.at,
+        isDark: a.theme === "dark",
+        format,
+        includeImage,
+      });
+      if (safeFile && image) await Bun.write(safeFile, image);
+      const mimeType = format === "jpeg" ? "image/jpeg" : "image/png";
+      const text = a.json ? JSON.stringify(report) : formatMotionReport(report);
+      return {
+        content: [
+          ...(image ? [{ type: "image", data: Buffer.from(image).toString("base64"), mimeType }] : []),
+          { type: "text", text },
+        ],
+      };
+    }
+
+    if (name === "doomed_motion_gallery") {
+      const safeFile = a.file ? resolveInsideProject(project, a.file) : undefined;
+      const format = a.format === "png" || a.format === "jpeg" ? a.format : safeFile ? formatOf(safeFile) : "png";
+      const includeImage = a.includeImage !== false;
+      const { variants, image } = await renderMotionGallery(session, project.config, {
+        at: a.at,
+        isDark: a.theme === "dark",
+        format,
+        includeImage,
+      });
+      if (safeFile && image) await Bun.write(safeFile, image);
+      const mimeType = format === "jpeg" ? "image/jpeg" : "image/png";
+      const text = a.json
+        ? JSON.stringify({ variants })
+        : variants
+            .map((v) => `- **${v.name}**: settle ${v.settleMs}ms, overshoot ${Math.round(v.overshootRatio * 100)}%, spatial ${v.spatialDisplacementPx}px, smoothness ${v.smoothness}`)
+            .join("\n");
+      return {
+        content: [
+          ...(image ? [{ type: "image", data: Buffer.from(image).toString("base64"), mimeType }] : []),
+          { type: "text", text },
         ],
       };
     }

@@ -32,10 +32,21 @@ export {
 } from "./ui/feature";
 export { registerIcon } from "./ui/icons";
 export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/audit";
+export {
+  buildMotionGallery,
+  captureMotionTrace,
+  composeMotionXRayShapes,
+  computeDirectionalMetrics,
+  computeSmoothnessLdlj,
+  formatMotionReport,
+  inspectTransition,
+} from "./ui/motion-inspect";
 export { formatPerf, PerfTracker } from "./ui/perf";
 export { Badge, Banner, Card, EmptyState, FieldRow, Modal, Popover, Progress, Section, Toast, Toggle } from "./ui/kit";
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
-export { oklch, oklchOver } from "./ui/tokens";
+export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/pointer";
+export type { PlannedPointerPath } from "./ui/pointer";
+export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";
 export { collection, defineSync, deterministicUid } from "./sync/schema";
 export {
   compactRichText,
@@ -52,11 +63,22 @@ export { OpfsSqliteSyncStorage, requestPersistentStorage } from "./sync/storage-
 export type { WebSqlExecutor } from "./sync/storage-idb";
 export type { Align, App, Drawing, Element, Feature, HeightRole, Ink, Node, Point, TextWeight, UiControls, WidthRole } from "./ui/feature";
 export type { AuditFinding, AuditOptions, AuditRule, AuditSeverity, MotionAuditOptions } from "./ui/audit";
+export type {
+  CapturedMotionFrame,
+  CrossingPoint,
+  GalleryVariantReport,
+  MotionCaptureOptions,
+  MotionCaptureResult,
+  MotionReport,
+  MoverKind,
+  MoverReport,
+  SceneMotionSummary,
+} from "./ui/motion-inspect";
 export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/perf";
 export type { IconName, IconPart } from "./ui/icons";
 export type { Field, Infer } from "./ui/fields";
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
-export type { Color, Design, MotionName, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
+export type { Color, Design, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
 export type { CursorKind, ImageShape, InputEvent, Shape } from "./window";
 export type {
   AuthCredentials,

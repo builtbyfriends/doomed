@@ -1,0 +1,16 @@
+{
+  "name": "motion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "doomed dev",
+    "start": "doomed start",
+    "web": "doomed web --serve --port 3000",
+    "check": "doomed check",
+    "test": "doomed test",
+    "mcp": "doomed mcp"
+  },
+  "dependencies": {
+    "doomed": "workspace:*"
+  }
+}

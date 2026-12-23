@@ -18,8 +18,9 @@ import { explore, replayExplore, stepsToTestSnippet } from "./explore";
 import { loadApp, type LoadedApp } from "./load";
 import { linesOf } from "./path";
 import { formatRuleViolations, inspectRules } from "./rules";
-import { saveClip, saveScreenshot } from "./screenshot";
+import { formatOf, renderMotionGallery, renderMotionXRay, saveClip, saveScreenshot } from "./screenshot";
 import { Session } from "./session";
+import { formatMotionReport } from "../../src/ui/motion-inspect";
 
 export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, features, dependency graph, and dead-code check
   map [--at N]                   Semantic Markdown UI map: screen controls, live state, sync status, and actions
@@ -47,6 +48,8 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   open [file]                    Load the recording of the app's last run on this computer, or another recording
   shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
+  motion [file.png] [--at N] [--theme dark] [--json]  Motion X-Ray chronophotograph + choreography report
+  motion-gallery [file.png] [--at N] [--theme dark] [--json]  Compare crisp, balanced, expressive, reduced presets
   explore [--runs 300] [--replay TOKEN] [--json]  Fuzz the app and emit a copy-pasteable dm1_ replay token
   chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --proxy)
   test ["part of a name"] [--json] Run the tests in files that end in .test.ts
@@ -419,6 +422,36 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
       fps: options.fps,
       isDark: options.theme === "dark",
     });
+  },
+  async motion({ project, session, args: [file], options }) {
+    const format = file ? formatOf(file) : "png";
+    const { report, image } = await renderMotionXRay(session, project.config, {
+      at: options.at,
+      isDark: options.theme === "dark",
+      format,
+      includeImage: Boolean(file),
+    });
+    if (file && image) await Bun.write(file, image);
+    console.log(options.json ? JSON.stringify(report) : formatMotionReport(report));
+    if (file && image) console.log(file);
+  },
+  async "motion-gallery"({ project, session, args: [file], options }) {
+    const format = file ? formatOf(file) : "png";
+    const { variants, image } = await renderMotionGallery(session, project.config, {
+      at: options.at,
+      isDark: options.theme === "dark",
+      format,
+      includeImage: Boolean(file),
+    });
+    if (file && image) await Bun.write(file, image);
+    console.log(
+      options.json
+        ? JSON.stringify({ variants })
+        : variants
+            .map((v) => `${v.name.padEnd(11)} settle=${v.settleMs}ms overshoot=${Math.round(v.overshootRatio * 100)}% spatial=${v.spatialDisplacementPx}px smoothness=${v.smoothness}`)
+            .join("\n"),
+    );
+    if (file && image) console.log(file);
   },
 
   explore: runExplore,

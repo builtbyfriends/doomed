@@ -16,6 +16,7 @@ export const DRIVE_USAGE = `  drive screen                   What the window sho
   drive goto "Name"              Scroll to an element at once, and flash it
   drive flash "Name"             Point out an element
   drive style "Name" color=danger  Change how it looks: color, size, gap or direction, or none
+  drive move|hover|drag          Glide the legible physics Agent Cursor to a control or "x,y", hover, or drag
   drive press|type|submit|choose|draw|do|state|outline   As above, but the person sees it happen
   drive wait [ms|--text "..."|--no-text "..."|--idle|--synced]  Wait for time or UI condition (--timeout ms)
   drive shot file.png|jpg        A picture of the window (macOS)

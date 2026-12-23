@@ -25,6 +25,24 @@ export interface AnimatedSegment {
   clipOnResize?: boolean;
 }
 
+export interface AnimatorSegmentState {
+  id: string;
+  kind: "element" | "press" | "choice";
+  preset: ActivePreset;
+  lifecycle: "enter" | "move" | "resize" | "exit" | "steady";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  targetX: number;
+  targetY: number;
+  targetWidth: number;
+  targetHeight: number;
+  vx: number;
+  vy: number;
+  alpha: number;
+}
+
 interface SpringScalar {
   /** Current offset or value. */
   value: number;
@@ -37,6 +55,8 @@ interface TrackedNode {
   preset: ActivePreset;
   /** Last committed target area. */
   targetArea: Area;
+  /** True while transitioning in from initial mount. */
+  entering: boolean;
   /** Current inertialized position/size offsets (`actual = target + offset`). */
   dx: SpringScalar;
   dy: SpringScalar;
@@ -58,6 +78,8 @@ interface TrackedNode {
 }
 
 interface ExitGhost {
+  id: string;
+  area: Area;
   shapes: Shape[];
   alpha: SpringScalar;
   dy: SpringScalar;
@@ -187,6 +209,86 @@ export class Animator {
     return this.active;
   }
 
+  private effectiveReduced(look?: Look): boolean {
+    return this.reducedMotion || Boolean(look?.reducedMotion);
+  }
+
+  /** Exposes exact per-segment live positions, velocities, alphas, and active exit ghosts for motion inspection. */
+  snapshot(): AnimatorSegmentState[] {
+    const out: AnimatorSegmentState[] = [];
+    for (const seg of this.segments) {
+      const node = this.nodes.get(seg.id);
+      if (!node) continue;
+      const moved = Math.abs(node.dx.value) > 0.05 || Math.abs(node.dy.value) > 0.05 || Math.hypot(node.dx.velocity, node.dy.velocity) > 0.5;
+      const resized = Math.abs(node.dw.value) > 0.05 || Math.abs(node.dh.value) > 0.05;
+      const lifecycle: AnimatorSegmentState["lifecycle"] = node.entering
+        ? "enter"
+        : moved
+          ? "move"
+          : resized
+            ? "resize"
+            : "steady";
+      out.push({
+        id: node.id,
+        kind: node.kind,
+        preset: node.preset,
+        lifecycle,
+        x: node.targetArea.x + node.dx.value,
+        y: node.targetArea.y + node.dy.value,
+        width: Math.max(0, node.targetArea.width + node.dw.value),
+        height: Math.max(0, node.targetArea.height + node.dh.value),
+        targetX: node.targetArea.x,
+        targetY: node.targetArea.y,
+        targetWidth: node.targetArea.width,
+        targetHeight: node.targetArea.height,
+        vx: node.dx.velocity,
+        vy: node.dy.velocity,
+        alpha: node.alpha.value,
+      });
+    }
+    for (const ghost of this.ghosts) {
+      if (ghost.behindId !== undefined) continue;
+      out.push({
+        id: ghost.id,
+        kind: "element",
+        preset: ghost.preset,
+        lifecycle: "exit",
+        x: ghost.area.x,
+        y: ghost.area.y + ghost.dy.value,
+        width: ghost.area.width,
+        height: ghost.area.height,
+        targetX: ghost.area.x,
+        targetY: ghost.area.y - 4,
+        targetWidth: ghost.area.width,
+        targetHeight: ghost.area.height,
+        vx: 0,
+        vy: ghost.dy.velocity,
+        alpha: ghost.alpha.value,
+      });
+    }
+    return out;
+  }
+
+  /** Returns the innermost active animated offset covering `area` (used for closed-loop cursor tracking). */
+  liveOffsetFor(area: Area): { dx: number; dy: number } {
+    let dx = 0;
+    let dy = 0;
+    const cx = area.x + area.width / 2;
+    const cy = area.y + area.height / 2;
+    for (const seg of this.segments) {
+      if (seg.kind !== "element") continue;
+      const a = seg.area;
+      if (cx >= a.x - 1 && cx <= a.x + a.width + 1 && cy >= a.y - 1 && cy <= a.y + a.height + 1) {
+        const node = this.nodes.get(seg.id);
+        if (node && (Math.abs(node.dx.value) > 0.05 || Math.abs(node.dy.value) > 0.05)) {
+          dx = node.dx.value;
+          dy = node.dy.value;
+        }
+      }
+    }
+    return { dx, dy };
+  }
+
   /** Snaps all spatial position/size offsets (used on window resize or jump-scroll so content stays 1:1 locked). */
   snapLayout(): void {
     for (const node of this.nodes.values()) {
@@ -212,6 +314,7 @@ export class Animator {
 
     const seen = new Set<string>();
     const allowMotion = this.initialized;
+    const reduced = this.effectiveReduced(look);
 
     for (const seg of segments) {
       seen.add(seg.id);
@@ -220,13 +323,14 @@ export class Animator {
 
       if (!existing) {
         const entering = allowMotion && seg.kind === "element";
-        const enterDy = entering && !this.reducedMotion && seg.preset !== "effects" ? -6 : 0;
-        const enterDh = entering && !this.reducedMotion && seg.clipOnResize && seg.preset !== "effects" ? -seg.area.height * 0.65 : 0;
+        const enterDy = entering && !reduced && seg.preset !== "effects" ? -6 : 0;
+        const enterDh = entering && !reduced && seg.clipOnResize && seg.preset !== "effects" ? -seg.area.height * 0.65 : 0;
         const node: TrackedNode = {
           id: seg.id,
           kind: seg.kind,
           preset: seg.preset,
           targetArea: { ...seg.area },
+          entering,
           dx: zero(0),
           dy: zero(enterDy),
           dw: zero(0),
@@ -249,7 +353,7 @@ export class Animator {
         const ddw = existing.targetArea.width - seg.area.width;
         const ddh = existing.targetArea.height - seg.area.height;
 
-        if (allowMotion && !this.reducedMotion && (seg.kind === "choice" || (seg.kind === "element" && seg.preset !== "effects"))) {
+        if (allowMotion && !reduced && (seg.kind === "choice" || (seg.kind === "element" && seg.preset !== "effects"))) {
           if (Math.abs(ddx) > 0.5) existing.dx.value += ddx;
           if (Math.abs(ddy) > 0.5) existing.dy.value += ddy;
           if (Math.abs(ddw) > 0.5) existing.dw.value += ddw;
@@ -275,7 +379,7 @@ export class Animator {
             existing.colorT = zero(1);
           } else if (!box && prevBox && allowMotion) {
             // Ghost button lost its hover/selected fill -> spawn a quick non-interactive fade-out box behind the button label
-            this.pushGhost([prevBox], "effects", false, seg.id);
+            this.pushGhost(seg.id, seg.area, [prevBox], "effects", false, seg.id);
             existing.alpha = zero(1);
             existing.fromColor = existing.toColor = undefined;
             existing.fromBorder = existing.toBorder = undefined;
@@ -307,7 +411,7 @@ export class Animator {
     for (const [id, node] of this.nodes) {
       if (seen.has(id)) continue;
       if (allowMotion && node.exitable && node.lastShapes && node.lastShapes.length > 0) {
-        this.pushGhost(node.lastShapes, "effects", !this.reducedMotion);
+        this.pushGhost(node.id, node.targetArea, node.lastShapes, "effects", !reduced);
       }
       this.nodes.delete(id);
     }
@@ -326,9 +430,11 @@ export class Animator {
     return this.compose();
   }
 
-  private pushGhost(shapes: Shape[], preset: ActivePreset, lift: boolean, behindId?: string): void {
+  private pushGhost(id: string, area: Area, shapes: Shape[], preset: ActivePreset, lift: boolean, behindId?: string): void {
     if (this.ghosts.length >= MAX_GHOSTS) this.ghosts.shift();
     this.ghosts.push({
+      id,
+      area: { ...area },
       shapes,
       alpha: zero(1),
       dy: { value: 0, velocity: lift ? -24 : 0 },
@@ -338,6 +444,7 @@ export class Animator {
   }
 
   private advanceScalars(dtMs: number, look: Look): void {
+    const reduced = this.effectiveReduced(look);
     for (const node of this.nodes.values()) {
       const sp = look.spring[node.preset];
       const ef = look.spring.effects;
@@ -371,6 +478,7 @@ export class Animator {
         node.colorT.value = clamp(s.value, 0, 1);
         node.colorT.velocity = s.done ? 0 : s.velocity;
       }
+      if (node.entering && !this.isNodeMoving(node)) node.entering = false;
     }
 
     if (this.ghosts.length > 0) {
@@ -383,7 +491,7 @@ export class Animator {
         const a = stepSpring(ghost.alpha.value, ghost.alpha.velocity, 0, dtMs, exitStiff, exitDamp, ALPHA_EPS, ALPHA_VEL_EPS);
         ghost.alpha.value = clamp(a.value, 0, 1);
         ghost.alpha.velocity = a.done ? 0 : a.velocity;
-        if (!this.reducedMotion) {
+        if (!reduced) {
           const d = stepSpring(ghost.dy.value, ghost.dy.velocity, -4, dtMs, exitStiff, exitDamp, POS_EPS, VEL_EPS);
           ghost.dy.value = d.value;
           ghost.dy.velocity = d.velocity;

@@ -17,6 +17,12 @@
         "doomed": "workspace:*",
       },
     },
+    "examples/motion": {
+      "name": "motion",
+      "dependencies": {
+        "doomed": "workspace:*",
+      },
+    },
     "examples/seven-years": {
       "name": "seven-years",
       "dependencies": {
@@ -101,6 +107,8 @@
     "doomed": ["doomed@workspace:packages/doomed"],
 
     "growing-shop": ["growing-shop@workspace:examples/growing-shop"],
+
+    "motion": ["motion@workspace:examples/motion"],
 
     "seven-years": ["seven-years@workspace:examples/seven-years"],
 

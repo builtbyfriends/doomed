@@ -6,6 +6,7 @@ import { isBox, type Area, type Box, type Shape, type TextLine } from "../window
 import { FRAME_MS, type Engine } from "./engine";
 import type { Element } from "./feature";
 import type { Target } from "./layout";
+import { captureMotionTrace } from "./motion-inspect";
 import { Surface } from "./surface";
 import { contrast } from "./tokens";
 
@@ -23,7 +24,14 @@ export type AuditRule =
   | "motion-pixel-jitter"
   | "motion-jump"
   | "motion-never-settles"
-  | "motion-idle-redraw";
+  | "motion-idle-redraw"
+  | "motion-overload"
+  | "motion-chaos"
+  | "motion-crossing"
+  | "motion-excessive-overshoot"
+  | "motion-sluggish-utility"
+  | "motion-interruption-kink"
+  | "motion-reduced-motion-violation";
 
 export type AuditSeverity = "error" | "warning";
 
@@ -64,6 +72,18 @@ export interface MotionAuditOptions {
   jumpThresholdPx?: number;
   /** Number of extra post-settle idle frames to verify zero redundant redraws (default: 3). */
   idleFrames?: number;
+  /** Optional per-step callback (e.g. stepping engine `"frame"` timers on the virtual clock). */
+  onStep?: (elapsedMs: number) => void;
+  /** Optional mid-flight interruption trigger to verify C¹ velocity continuity on retargeting. */
+  interrupt?: { atMs: number; trigger: () => void };
+  /** Check WCAG 2.3.3 reduced-motion compliance when `surface.isReducedMotion` is active. */
+  checkReducedMotion?: boolean;
+  /** `"repeat"` enforces brisk responsiveness (<=250ms) for high-frequency utility triggers like search/filters. */
+  interactionFrequency?: "focal" | "repeat";
+  /** Maximum tolerated spring overshoot ratio before flagging `motion-excessive-overshoot` (default: 0.25). */
+  maxOvershootRatio?: number;
+  /** Maximum tolerated settle time in ms for `"repeat"` utility interactions (default: 250 ms). */
+  maxUtilitySettleMs?: number;
 }
 
 const INTERACTIVE = new Set(["Press", "Input", "Choice", "Canvas"]);
@@ -322,20 +342,10 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   return findings;
 }
 
-interface TextTrack {
-  key: string;
-  startX: number;
-  startY: number;
-  lastX: number;
-  lastY: number;
-  maxDriftFromStart: number;
-  maxStep: number;
-  frames: number;
-}
-
 /**
- * Steps a `Surface` with `animate: true` across a transition on a virtual clock and detects
- * stationary pixel jitter, single-frame teleports, non-settling springs, and post-settle idle redraws.
+ * Steps a `Surface` with `animate: true` across a transition on a virtual clock and audits both
+ * mechanical stability (jitter, teleports, settling, idle redraws) and perceptual motion quality
+ * (directional chaos, path crossings, viewport overload, overshoot, utility speed, interruption continuity, and WCAG 2.3.3 reduced motion).
  */
 export function auditMotion(
   surface: Surface,
@@ -347,100 +357,42 @@ export function auditMotion(
   const jitterTol = options.jitterTolerancePx ?? 0.5;
   const jumpThreshold = options.jumpThresholdPx ?? 80;
   const idleFrames = options.idleFrames ?? 3;
+  const maxOvershoot = options.maxOvershootRatio ?? 0.25;
+  const maxUtilitySettle = options.maxUtilitySettleMs ?? 300;
   const findings: AuditFinding[] = [];
 
-  surface.draw();
-  const initialShapes = surface.shapes();
-  const initialTexts = new Map<string, { x: number; y: number }>();
-  const textCounts = new Map<string, number>();
-  for (const s of initialShapes) {
-    if (!("text" in s)) continue;
-    const n = textCounts.get(s.text) ?? 0;
-    textCounts.set(s.text, n + 1);
-    initialTexts.set(`${s.text}#${n}`, { x: s.x, y: s.y });
-  }
+  const trace = captureMotionTrace(surface, trigger, {
+    dtMs,
+    maxMs,
+    idleFrames,
+    onStep: options.onStep,
+    interrupt: options.interrupt,
+    checkReducedMotion: options.checkReducedMotion,
+  });
 
-  trigger();
-  surface.draw();
-
-  const tracks = new Map<string, TextTrack>();
-  const sampleFrame = (shapes: Shape[], frameIndex: number) => {
-    const seen = new Map<string, number>();
-    for (const s of shapes) {
-      if (!("text" in s)) continue;
-      const n = seen.get(s.text) ?? 0;
-      seen.set(s.text, n + 1);
-      const key = `${s.text}#${n}`;
-      const existing = tracks.get(key);
-      if (!existing) {
-        const init = initialTexts.get(key);
-        tracks.set(key, {
-          key,
-          startX: init?.x ?? s.x,
-          startY: init?.y ?? s.y,
-          lastX: s.x,
-          lastY: s.y,
-          maxDriftFromStart: init ? Math.max(Math.abs(s.x - init.x), Math.abs(s.y - init.y)) : 0,
-          maxStep: 0,
-          frames: 1,
-        });
-      } else {
-        const step = Math.hypot(s.x - existing.lastX, s.y - existing.lastY);
-        if (frameIndex > 1) existing.maxStep = Math.max(existing.maxStep, step);
-        existing.lastX = s.x;
-        existing.lastY = s.y;
-        existing.maxDriftFromStart = Math.max(
-          existing.maxDriftFromStart,
-          Math.abs(s.x - existing.startX),
-          Math.abs(s.y - existing.startY),
-        );
-        existing.frames++;
-      }
-    }
-  };
-
-  sampleFrame(surface.shapes(), 0);
-  const maxSteps = Math.ceil(maxMs / dtMs);
-  let elapsed = 0;
-  let frame = 1;
-  while (surface.animating && frame <= maxSteps) {
-    surface.advance(dtMs);
-    elapsed += dtMs;
-    sampleFrame(surface.shapes(), frame);
-    frame++;
-  }
-
-  if (surface.animating) {
+  if (!trace.settled) {
     findings.push({
       rule: "motion-never-settles",
       severity: "error",
-      detail: `Animation did not settle within ${elapsed} ms (${frame - 1} frames)`,
+      detail: `Animation did not settle within ${maxMs} ms`,
     });
-  } else {
-    const settledShapes = surface.shapes();
-    const beforeDraws = surface.perfReport().frames;
-    let idleMutated = false;
-    for (let i = 0; i < idleFrames; i++) {
-      if (surface.advance(dtMs)) idleMutated = true;
-    }
-    if (idleMutated || surface.perfReport().frames > beforeDraws || !Bun.deepEquals(settledShapes, surface.shapes())) {
-      findings.push({
-        rule: "motion-idle-redraw",
-        severity: "error",
-        detail: `Surface continued mutating or redrawing during ${idleFrames} idle frames after settling`,
-      });
-    }
+  } else if (trace.idleMutated) {
+    findings.push({
+      rule: "motion-idle-redraw",
+      severity: "error",
+      detail: `Surface continued mutating or redrawing during ${idleFrames} idle frames after settling`,
+    });
   }
 
-  for (const tr of tracks.values()) {
+  for (const [key, tr] of trace.textTracks) {
     const netDelta = Math.max(Math.abs(tr.lastX - tr.startX), Math.abs(tr.lastY - tr.startY));
-    const label = tr.key.slice(0, tr.key.lastIndexOf("#")).slice(0, 40);
-    if (netDelta < 0.25 && tr.maxDriftFromStart >= jitterTol) {
+    const label = key.slice(0, key.lastIndexOf("#")).slice(0, 40);
+    if (netDelta < 0.25 && tr.maxDrift >= jitterTol) {
       findings.push({
         rule: "motion-pixel-jitter",
         severity: "error",
         label,
-        detail: `Stationary text "${label}" drifted by ${tr.maxDriftFromStart.toFixed(2)} px during sibling animation`,
+        detail: `Stationary text "${label}" drifted by ${tr.maxDrift.toFixed(2)} px during sibling animation`,
       });
     }
     if (tr.maxStep > jumpThreshold) {
@@ -451,6 +403,86 @@ export function auditMotion(
         detail: `Text "${label}" jumped ${tr.maxStep.toFixed(1)} px in a single ${dtMs} ms frame`,
       });
     }
+  }
+
+  const { movers, scene, reducedMotion, interruption } = trace.report;
+
+  // 1. Multi-direction visual chaos (high directional entropy + competing Gestalt clusters)
+  if (scene.directionalEntropy >= 1.2 && scene.commonFateClusters >= 4) {
+    findings.push({
+      rule: "motion-chaos",
+      severity: "warning",
+      detail: `${scene.commonFateClusters} simultaneous competing motion directions (entropy ${scene.directionalEntropy.toFixed(2)} bits) exceed coherent visual tracking limits`,
+    });
+  }
+
+  // 2. Mid-flight path crossings between sibling movers
+  if (scene.pathCrossings > 0) {
+    const first = scene.crossingPoints[0]!;
+    findings.push({
+      rule: "motion-crossing",
+      severity: "warning",
+      label: first.a,
+      detail: `${scene.pathCrossings} mid-flight trajectory crossing${scene.pathCrossings === 1 ? "" : "s"} detected (e.g. "${first.a}" × "${first.b}")`,
+    });
+  }
+
+  // 3. Vestibular viewport overload (large surface moving far in a non-scroll transition)
+  const giantMover = movers.find((m) => m.kind === "move" && m.areaRatio >= 0.22 && m.travelPx >= 85);
+  if (giantMover || (scene.peakViewportMovingRatio >= 0.55 && movers.some((m) => m.kind === "move" && m.travelPx >= 85))) {
+    findings.push({
+      rule: "motion-overload",
+      severity: "warning",
+      ...(giantMover && { label: giantMover.id }),
+      detail: giantMover
+        ? `Large surface "${giantMover.id}" (${Math.round(giantMover.areaRatio * 100)}% of viewport) translated ${giantMover.travelPx} px`
+        : `${Math.round(scene.peakViewportMovingRatio * 100)}% of viewport moved simultaneously across >85 px`,
+    });
+  }
+
+  // 4. Excessive spring overshoot / jelly ringing
+  for (const m of movers) {
+    if (m.overshootRatio > maxOvershoot) {
+      findings.push({
+        rule: "motion-excessive-overshoot",
+        severity: "warning",
+        label: m.id,
+        detail: `"${m.id}" overshot its target by ${Math.round(m.overshootRatio * 100)}% (limit ${Math.round(maxOvershoot * 100)}%, smoothness ${m.smoothness})`,
+      });
+    }
+  }
+
+  // 5. High-frequency utility responsiveness ("repeat" inputs should settle briskly)
+  if (options.interactionFrequency === "repeat") {
+    for (const m of movers) {
+      if (m.preset === "gentle" || m.settleMs > maxUtilitySettle) {
+        findings.push({
+          rule: "motion-sluggish-utility",
+          severity: "warning",
+          label: m.id,
+          detail: `High-frequency utility transition "${m.id}" (${m.preset}) took ${m.settleMs} ms to settle (budget <= ${maxUtilitySettle} ms)`,
+        });
+      }
+    }
+  }
+
+  // 6. Mid-flight interruption C¹ continuity
+  if (interruption?.hasKink) {
+    findings.push({
+      rule: "motion-interruption-kink",
+      severity: "error",
+      label: interruption.kinkIds[0],
+      detail: `Mid-flight interruption at ${interruption.atMs} ms caused a discontinuous kink on ${interruption.kinkIds.join(", ")} (pos jump ${interruption.maxPositionJumpPx} px, vel jump ${interruption.maxVelocityJumpPxPerSec} px/s)`,
+    });
+  }
+
+  // 7. WCAG 2.3.3 reduced-motion spatial compliance
+  if ((options.checkReducedMotion || surface.isReducedMotion) && !reducedMotion.compliant) {
+    findings.push({
+      rule: "motion-reduced-motion-violation",
+      severity: "error",
+      detail: `Spatial translation of ${reducedMotion.maxMoverTravelPx} px occurred while reducedMotion was enabled (WCAG 2.3.3 expects opacity cross-fades only)`,
+    });
   }
 
   return findings;

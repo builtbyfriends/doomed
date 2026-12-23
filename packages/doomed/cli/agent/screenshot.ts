@@ -1,6 +1,13 @@
 import type { DoomedConfig } from "../../src";
 import { loadTextMetrics } from "../../src/text";
 import type { Engine } from "../../src/ui/engine";
+import {
+  buildMotionGallery,
+  composeMotionXRayShapes,
+  inspectTransition,
+  type GalleryVariantReport,
+  type MotionReport,
+} from "../../src/ui/motion-inspect";
 import { Surface } from "../../src/ui/surface";
 import type { Shape } from "../../src/window";
 import type { Session } from "./session";
@@ -80,4 +87,47 @@ export async function saveClip(
   const gif = framesToGif(frames, { width, height: maxHeight }, 1 / Math.max(1, fps));
   await Bun.write(file, gif);
   console.log(`${file} (${frames.length} frames)`);
+}
+
+/** Captures a Motion X-Ray report and optional composite PNG/JPEG image for transition `step-1 -> step`. */
+export async function renderMotionXRay(
+  session: Session,
+  config: DoomedConfig,
+  options: { at?: number; isDark?: boolean; format?: ImageFormat; includeImage?: boolean } = {},
+): Promise<{ report: MotionReport; image?: Uint8Array }> {
+  const targetStep = Math.max(0, Math.min(options.at ?? session.count, session.count));
+  const prevStep = Math.max(0, targetStep - 1);
+  const prevEngine = session.replay(prevStep);
+  const nextEngine = session.replay(targetStep);
+  const includeImage = options.includeImage !== false && process.platform === "darwin";
+  const metrics = includeImage ? await loadTextMetrics() : undefined;
+  const capture = inspectTransition(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
+  let image: Uint8Array | undefined;
+  if (includeImage) {
+    const { shapesToImage } = await import("../../src/window/macos-draw");
+    const composed = composeMotionXRayShapes(capture);
+    image = shapesToImage(composed.shapes, composed.size, composed.background, options.format ?? "png");
+  }
+  return { report: capture.report, image };
+}
+
+/** Captures a 4-personality Motion Taste Gallery (crisp, balanced, expressive, reduced) and composite PNG/JPEG. */
+export async function renderMotionGallery(
+  session: Session,
+  config: DoomedConfig,
+  options: { at?: number; isDark?: boolean; format?: ImageFormat; includeImage?: boolean } = {},
+): Promise<{ variants: GalleryVariantReport[]; image?: Uint8Array }> {
+  const targetStep = Math.max(0, Math.min(options.at ?? session.count, session.count));
+  const prevStep = Math.max(0, targetStep - 1);
+  const prevEngine = session.replay(prevStep);
+  const nextEngine = session.replay(targetStep);
+  const includeImage = options.includeImage !== false && process.platform === "darwin";
+  const metrics = includeImage ? await loadTextMetrics() : undefined;
+  const gallery = buildMotionGallery(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
+  let image: Uint8Array | undefined;
+  if (includeImage) {
+    const { shapesToImage } = await import("../../src/window/macos-draw");
+    image = shapesToImage(gallery.shapes, gallery.size, gallery.background, options.format ?? "png");
+  }
+  return { variants: gallery.variants, image };
 }
