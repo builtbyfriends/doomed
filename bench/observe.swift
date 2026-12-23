@@ -294,7 +294,9 @@ let SETTLE = 1_500.0
 let REST = 6_000.0
 let SCROLL_SECONDS = 2.5
 let SCROLL_STEP: Int32 = 20
-let EVENTS_PER_SECOND = 120.0
+/// How many refreshes the events fall behind the display while scrolling. In step with it, the result would depend on
+/// when in a refresh the first event happens to come, which differs in each run.
+let REFRESHES_BEHIND = 2.0
 let KEYS = 20
 
 @main
@@ -480,11 +482,12 @@ struct Observe {
         await sleep(200)
         ofWindow.read { changes.removeAll() }
         let beforeScroll = Cost(roots)
+        let eventsPerSecond = Double(screen.maximumFramesPerSecond) - REFRESHES_BEHIND / SCROLL_SECONDS
         let scrolling = now()
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let thread = Thread {
-                for index in 0..<Int(SCROLL_SECONDS * EVENTS_PER_SECOND) {
-                    let at = scrolling + Double(index) * 1_000 / EVENTS_PER_SECOND
+                for index in 0..<Int(SCROLL_SECONDS * eventsPerSecond) {
+                    let at = scrolling + Double(index) * 1_000 / eventsPerSecond
                     mach_wait_until(UInt64(at / millisecondsPerTick))
                     let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -SCROLL_STEP, wheel2: 0, wheel3: 0)!
                     event.location = middle
