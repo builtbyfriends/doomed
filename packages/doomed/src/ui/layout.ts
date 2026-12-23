@@ -615,12 +615,13 @@ export class Layout {
     const shapes: readonly Drawing[] = props.shapes;
     return [
       box,
-      ...shapes.flatMap((drawing) => {
-        if ("points" in drawing && drawing.points.length < 2) return [];
-        let shape = this.drawings.get(drawing);
-        if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
-        return { ...shape, clip };
-      }),
+      ...shapes
+        .filter((drawing) => !("points" in drawing) || drawing.points.length >= 2)
+        .map((drawing) => {
+          let shape = this.drawings.get(drawing);
+          if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+          return { ...shape, clip };
+        }),
     ];
   }
 

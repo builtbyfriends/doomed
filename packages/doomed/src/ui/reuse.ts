@@ -55,6 +55,8 @@ function sameValue(one: any, other: any): boolean {
   if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
   // State changes in place, so the old object has the new values too. It only is another object after a change.
   if (isReadOnly(one) || isReadOnly(other)) return false;
+  // Without a list of its indexes, which is slow to make for a drawing with thousands of shapes.
+  if (Array.isArray(one) && Array.isArray(other)) return one.length === other.length && one.every((value, index) => sameValue(value, other[index]));
   const names = Object.keys(one);
   return names.length === Object.keys(other).length && names.every((name) => sameValue(one[name], other[name]));
 }

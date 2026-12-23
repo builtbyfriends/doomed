@@ -5,6 +5,8 @@ import type { Area, Shape, Size } from ".";
 const MARGIN = 2;
 /** With more areas than this, keeping them apart costs more than it saves. */
 const MAX_AREAS = 8;
+/** With more shapes than this between the first and the last change, finding the ones that stayed costs more than drawing them. */
+const MAX_COMPARED = 200;
 
 export interface Repaint {
   /** How far down what is there can move before the areas are drawn. */
@@ -46,19 +48,33 @@ function movedBy(before: Shape[], after: Shape[]): number {
 const rounded = (value: number) => Math.round(value * 1_000) / 1_000;
 const keyOf = (shape: Shape) => JSON.stringify(shape, (_, value) => (typeof value === "number" ? rounded(value) : value));
 
+/** The same as comparing the keys, but faster. */
+function isSame(one: any, other: any): boolean {
+  if (one === other) return true;
+  if (typeof one === "number" && typeof other === "number") return rounded(one) === rounded(other);
+  if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
+  for (const name in one) if (!isSame(one[name], other[name])) return false;
+  for (const name in other) if (one[name] === undefined && other[name] !== undefined) return false;
+  return true;
+}
+
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */
 export function changedAreas(before: Shape[], after: Shape[], size: Size, drawn?: Area): Area[] {
-  const old = before.map(keyOf);
-  const now = after.map(keyOf);
   let start = 0;
-  while (start < old.length && start < now.length && old[start] === now[start]) start++;
-  let [oldEnd, nowEnd] = [old.length, now.length];
-  while (oldEnd > start && nowEnd > start && old[oldEnd - 1] === now[nowEnd - 1]) {
+  while (start < before.length && start < after.length && isSame(before[start], after[start])) start++;
+  let [oldEnd, nowEnd] = [before.length, after.length];
+  while (oldEnd > start && nowEnd > start && isSame(before[oldEnd - 1], after[nowEnd - 1])) {
     oldEnd--;
     nowEnd--;
   }
-  const oldMiddle = old.slice(start, oldEnd);
-  const nowMiddle = now.slice(start, nowEnd);
+  if (Math.max(oldEnd, nowEnd) - start > MAX_COMPARED) {
+    const whole = { x: 0, y: 0, ...size };
+    const rooms = [...before.slice(start, oldEnd), ...after.slice(start, nowEnd)].map((shape) => common(roomOf(shape), whole));
+    const visible = rooms.filter(({ width, height }) => width > 0 && height > 0);
+    return visible.length > 0 ? [visible.reduce(around)] : [];
+  }
+  const oldMiddle = before.slice(start, oldEnd).map(keyOf);
+  const nowMiddle = after.slice(start, nowEnd).map(keyOf);
   const inBoth = new Set(oldMiddle).intersection(new Set(nowMiddle));
   const kept = (keys: string[]) => keys.filter((key) => inBoth.has(key));
   // Shapes that are in both only look the same if they also cover each other in the same order.

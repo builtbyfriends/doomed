@@ -344,7 +344,8 @@ test("painting only the changed areas gives the same picture as painting everyth
   let before = Array.from({ length: 8 }, shape);
   let small = 0;
   for (let round = 0; round < 500; round++) {
-    const after = [...before];
+    // Now and then, so many that they aren't compared one by one.
+    const after = round % 50 === 0 ? Array.from({ length: 400 }, shape) : [...before];
     for (let change = random(3); change >= 0; change--) {
       if (after.length < 4) after.push(shape());
       const at = random(after.length);
