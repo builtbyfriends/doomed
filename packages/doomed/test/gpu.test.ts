@@ -48,9 +48,11 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
   });
 
   /** The colors of the pixels, row by row. */
-  function pixels(manyLines: number): number[] {
+  async function pixels(manyLines: number): Promise<number[]> {
     const layer = get(getClass("CALayer"), selector("new"))!;
-    new Pictures(layer, 0x101010, manyLines).show(shapes(), SIZE, SCALE);
+    const pictures = new Pictures(layer, 0x101010, manyLines);
+    await pictures.prepareGpu();
+    pictures.show(shapes(), SIZE, SCALE);
     const surface = get(layer, selector("contents"))!;
     const row = Number(symbols.IOSurfaceGetBytesPerRow(surface));
     const bytes = new Uint8Array(toArrayBuffer(symbols.IOSurfaceGetBaseAddress(surface)!, 0, row * SIZE.height * SCALE));
@@ -60,7 +62,7 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
     return found;
   }
 
-  const [cpu, gpu] = [pixels(Infinity), pixels(1)];
+  const [cpu, gpu] = [await pixels(Infinity), await pixels(1)];
   const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
   // Only the smooth edges can differ, because the two find in another way how much of a pixel a line covers.
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(2);

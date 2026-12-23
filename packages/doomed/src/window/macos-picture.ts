@@ -3,7 +3,7 @@
 import { dlopen, type Pointer } from "bun:ffi";
 import { repaint } from "./changes";
 import { bitmapContext, drawArea, releaseContext, srgb } from "./macos-draw";
-import { Gpu } from "./macos-gpu";
+import { Gpu, startGpu } from "./macos-gpu";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { Area, Line, Shape, Size } from ".";
 
@@ -57,8 +57,9 @@ export class Pictures {
   private all: Picture[] = [];
   private shown: Picture | undefined;
   private size: Size & { scale: number } = { width: 0, height: 0, scale: 0 };
-  /** Nothing until there is a lot to draw, and null if this Mac can't. */
-  private gpu: Gpu | null | undefined;
+  /** Nothing until it is ready, or if this Mac can't. */
+  private gpu: Gpu | undefined;
+  private starting: Promise<void> | undefined;
 
   constructor(
     private readonly layer: ObjectPointer,
@@ -112,10 +113,15 @@ export class Pictures {
     return true;
   }
 
+  prepareGpu(): Promise<void> {
+    return (this.starting ??= startGpu().then((gpu) => void (this.gpu = gpu), console.error));
+  }
+
   /** Draws lines on the GPU if there are many. */
   private drawMany(picture: Picture, lines: Line[], area: Area): boolean {
     if (lines.length < this.manyLines || !lines.every(Gpu.canDraw)) return false;
-    if (this.gpu === undefined) this.gpu = Gpu.start() ?? null;
+    void this.prepareGpu();
+    // Until then, the CPU does it.
     if (!this.gpu) return false;
     const { scale } = this.size;
     const size = { width: Math.ceil(this.size.width * scale), height: Math.ceil(this.size.height * scale) };

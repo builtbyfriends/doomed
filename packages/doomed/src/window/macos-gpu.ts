@@ -99,50 +99,67 @@ interface Shared {
   integers: Uint32Array;
 }
 
+/** What takes long to make. Any thread can use it, and it stays for as long as the program runs. */
+interface Prepared {
+  device: ObjectPointer;
+  state: ObjectPointer;
+}
+
+/** Returns nothing if this Mac has no GPU for this, such as some virtual machines. */
+export function prepareGpu(): Prepared | undefined {
+  const { symbols } = dlopen("/System/Library/Frameworks/Metal.framework/Metal", {
+    MTLCreateSystemDefaultDevice: { args: [], returns: "ptr" },
+  });
+  const device = symbols.MTLCreateSystemDefaultDevice();
+  if (!device) return undefined;
+  return withAutoreleasePool(() => {
+    const problem = new BigUint64Array(1);
+    const library = compile(device, selector("newLibraryWithSource:options:error:"), nsString(SHADERS), null, problem);
+    if (!library) throw new Error("Metal could not compile the shaders");
+    const description = get(getClass("MTLRenderPipelineDescriptor"), selector("new"))!;
+    const shader = (name: string) => getObject(library, selector("newFunctionWithName:"), nsString(name));
+    setObject(description, selector("setVertexFunction:"), shader("corner"));
+    setObject(description, selector("setFragmentFunction:"), shader("pixel"));
+    const color = getAt(get(description, selector("colorAttachments")), selector("objectAtIndexedSubscript:"), 0);
+    setInteger(color, selector("setPixelFormat:"), BGRA8);
+    setBool(color, selector("setBlendingEnabled:"), true);
+    for (const part of ["RGB", "Alpha"]) {
+      setInteger(color, selector(`setSource${part}BlendFactor:`), BLEND_ONE);
+      setInteger(color, selector(`setDestination${part}BlendFactor:`), BLEND_ONE_MINUS_ALPHA);
+    }
+    const state = makeState(device, selector("newRenderPipelineStateWithDescriptor:error:"), description, problem);
+    run(description, selector("release"));
+    run(library, selector("release"));
+    if (!state) throw new Error("Metal could not prepare the shaders");
+    return { device, state };
+  });
+}
+
+/** Takes up to a tenth of a second, so it happens in another thread, where it can't hold up the window. */
+export async function startGpu(): Promise<Gpu | undefined> {
+  const worker = new Worker(new URL("./macos-gpu-worker.ts", import.meta.url).href);
+  try {
+    const prepared = await new Promise<Prepared | undefined>((resolve, reject) => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = ({ message }) => reject(new Error(message));
+    });
+    return prepared && new Gpu(prepared);
+  } finally {
+    worker.terminate();
+  }
+}
+
 export class Gpu {
-  private readonly queue: ObjectPointer;
+  private readonly device: ObjectPointer;
   private readonly state: ObjectPointer;
+  private readonly queue: ObjectPointer;
   private lines: Shared | undefined;
   private points: Shared | undefined;
 
-  private constructor(private readonly device: ObjectPointer) {
+  constructor({ device, state }: Prepared) {
+    this.device = device;
+    this.state = state;
     this.queue = get(device, selector("newCommandQueue"))!;
-    this.state = withAutoreleasePool(() => {
-      const problem = new BigUint64Array(1);
-      const library = compile(device, selector("newLibraryWithSource:options:error:"), nsString(SHADERS), null, problem);
-      if (!library) throw new Error("Metal could not compile the shaders");
-      const description = get(getClass("MTLRenderPipelineDescriptor"), selector("new"))!;
-      const shader = (name: string) => getObject(library, selector("newFunctionWithName:"), nsString(name));
-      setObject(description, selector("setVertexFunction:"), shader("corner"));
-      setObject(description, selector("setFragmentFunction:"), shader("pixel"));
-      const color = getAt(get(description, selector("colorAttachments")), selector("objectAtIndexedSubscript:"), 0);
-      setInteger(color, selector("setPixelFormat:"), BGRA8);
-      setBool(color, selector("setBlendingEnabled:"), true);
-      for (const part of ["RGB", "Alpha"]) {
-        setInteger(color, selector(`setSource${part}BlendFactor:`), BLEND_ONE);
-        setInteger(color, selector(`setDestination${part}BlendFactor:`), BLEND_ONE_MINUS_ALPHA);
-      }
-      const state = makeState(device, selector("newRenderPipelineStateWithDescriptor:error:"), description, problem);
-      run(description, selector("release"));
-      run(library, selector("release"));
-      if (!state) throw new Error("Metal could not prepare the shaders");
-      return state;
-    });
-  }
-
-  /** Returns nothing if this Mac can't, such as in some virtual machines. */
-  static start(): Gpu | undefined {
-    const { symbols } = dlopen("/System/Library/Frameworks/Metal.framework/Metal", {
-      MTLCreateSystemDefaultDevice: { args: [], returns: "ptr" },
-    });
-    const device = symbols.MTLCreateSystemDefaultDevice();
-    if (!device) return undefined;
-    try {
-      return new Gpu(device);
-    } catch (error) {
-      console.error(error);
-      return undefined;
-    }
   }
 
   static canDraw(line: Line): boolean {
