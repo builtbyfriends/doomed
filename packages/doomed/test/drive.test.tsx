@@ -236,7 +236,7 @@ test("a style of a button that every row has stays with its row", async () => {
 
 test("an agent and a person draw in the same way", async () => {
   const screen = open();
-  await screen.run(`draw Sketch "M10 10 h24 v12"`);
+  expect((await screen.run(`draw Sketch "M90 90 h5 M10 10 h24 v12"`)).text).toStartWith("Drew 2 lines. The last step:\n#");
   expect(screen.state.line).toEqual([10, 10, 22, 10, 34, 10, 34, 22]);
   const line = screen.shapes.find((shape): shape is Line => "points" in shape && shape.color === color.danger)!;
   expect(line).toMatchObject({ width: 26, height: 14, stroke: 2, points: [1, 1, 13, 1, 25, 1, 25, 13] });
