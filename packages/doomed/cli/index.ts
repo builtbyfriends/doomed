@@ -6,10 +6,10 @@ import { DRIVE_USAGE, drive } from "./agent/drive";
 import { build, start } from "./build";
 import { devDesktop, devWeb } from "./dev";
 import { buildDmg } from "./dmg";
-import { readPublicKey } from "./keys";
+import { exportPublicKey, exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "./keys";
 import { runMcpServer } from "./mcp";
 import { loadProject, outputPath, type Project } from "./project";
-import { publish } from "./publish";
+import { incidentsCommand, promote, publish } from "./publish";
 import { webCommand } from "./web";
 
 const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
@@ -19,9 +19,12 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
   build     Build the app as one executable
   web       Bundle the app for browsers (--out dist/web  --serve  --watch  --port 3000)
   dmg       Package the app for macOS as a disk image
-  publish   Push what changed in the app's code to every installed app
+  publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt)
+  promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force)
+  incidents List, save replay recordings from, or resolve crash incidents (--open  --id ID  --save file.jsonl  --resolve ID)
+  keys      Print the app's Ed25519 public key (--ssh for Vein allowed_signers format)
   server    Run the update server
-              --port 4000  --host localhost  --directory dist/server
+              --port 4000  --host localhost  --directory dist/server  --require-receipt
   mcp       Run a Model Context Protocol (MCP) server over stdio for AI agents
 
 For agents, without a window or a real server:
@@ -71,6 +74,23 @@ const { positionals, values } = parseArgs({
     "no-text": { type: "string" },
     idle: { type: "boolean" },
     synced: { type: "boolean" },
+    channel: { type: "string" },
+    receipt: { type: "string" },
+    "sign-receipt": { type: "boolean" },
+    "require-receipt": { type: "boolean" },
+    "no-cache": { type: "boolean" },
+    "bundle-id": { type: "string" },
+    "check-name": { type: "string" },
+    "tree-sha": { type: "string" },
+    "test-suite-sha": { type: "string" },
+    "runner-id": { type: "string" },
+    version: { type: "string" },
+    force: { type: "boolean" },
+    open: { type: "boolean" },
+    id: { type: "string" },
+    save: { type: "string" },
+    resolve: { type: "string" },
+    ssh: { type: "boolean" },
   },
 });
 const [name = "", ...args] = positionals;
@@ -83,8 +103,16 @@ async function serve(project: Project): Promise<void> {
     directory: values.directory ?? outputPath(project, "server"),
     port: Number(values.port ?? 4000),
     hostname: values.host,
+    publishToken: process.env.DOOMED_PUBLISH_TOKEN,
+    requireReceipt: values["require-receipt"],
   });
   console.log(`Pushing updates from ${url}`);
+}
+
+async function showKeys(project: Project): Promise<void> {
+  const priv = await readOrCreatePrivateKey(project);
+  if (values.ssh) console.log(exportPublicKeySsh(priv, project.config.id));
+  else process.stdout.write(exportPublicKey(priv));
 }
 
 const commands: Record<string, (project: Project) => Promise<unknown>> = {
@@ -99,7 +127,29 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
       ? devWeb(project, { out: values.out, port: numberOf(values.port), host: values.host })
       : webCommand(project, { out: values.out, serve: values.serve, port: numberOf(values.port), host: values.host }),
   dmg: buildDmg,
-  publish,
+  publish: (project) =>
+    publish(project, {
+      channel: values.channel,
+      receipt: values.receipt,
+      requireReceipt: values["require-receipt"],
+    }),
+  promote: (project) =>
+    promote(project, {
+      from: values.from,
+      to: values.to,
+      version: numberOf(values.version),
+      force: values.force,
+      json: values.json,
+    }),
+  incidents: (project) =>
+    incidentsCommand(project, {
+      openOnly: values.open,
+      id: values.id,
+      save: values.save,
+      resolveId: values.resolve,
+      json: values.json,
+    }),
+  keys: showKeys,
   server: serve,
   mcp: runMcpServer,
 };
@@ -156,6 +206,14 @@ try {
       motion: values.motion,
       replay: values.replay,
       strict: values.strict,
+      noCache: values["no-cache"],
+      receipt: values.receipt,
+      signReceipt: values["sign-receipt"],
+      bundleId: values["bundle-id"],
+      checkName: values["check-name"],
+      treeSha: values["tree-sha"],
+      testSuiteSha: values["test-suite-sha"],
+      runnerId: values["runner-id"],
     };
     process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
   }

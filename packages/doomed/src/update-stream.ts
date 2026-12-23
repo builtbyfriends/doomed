@@ -17,7 +17,12 @@ export interface ReleaseListener {
 }
 
 /** Stays connected to the update server, and passes on each release that it sends. */
-export async function listenForReleases(server: string, listener: ReleaseListener, signal: AbortSignal): Promise<void> {
+export async function listenForReleases(
+  server: string,
+  listener: ReleaseListener,
+  signal: AbortSignal,
+  channel?: string,
+): Promise<void> {
   let retry = FIRST_RETRY_MS;
   while (!signal.aborted) {
     const connection = new AbortController();
@@ -25,7 +30,8 @@ export async function listenForReleases(server: string, listener: ReleaseListene
     let silence = setTimeout(hangUp, LONGEST_SILENCE_MS);
     try {
       const base = server.replace(/\/+$/, "");
-      const url = `${base}/updates?target=${encodeURIComponent(TARGET)}&after=${listener.version()}`;
+      const channelParam = channel ? `&channel=${encodeURIComponent(channel)}` : "";
+      const url = `${base}/updates?target=${encodeURIComponent(TARGET)}&after=${listener.version()}${channelParam}`;
       const response = await fetch(url, { signal: AbortSignal.any([signal, connection.signal]) });
       if (!response.ok || !response.body) throw new Error(`The update server answered ${response.status}`);
       const decoder = new TextDecoder();

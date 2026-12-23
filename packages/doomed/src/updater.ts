@@ -1,5 +1,6 @@
 import type { AppContext } from ".";
 import { AppProcess, type AppProcessEvents } from "./app-process";
+import { readCrashRecordingTail, reportCrashIncident, type IncidentStage } from "./incidents";
 import { usable, type Launch } from "./launch";
 import type { Input } from "./messages";
 import { rebuild } from "./rebuild";
@@ -14,6 +15,8 @@ export interface UpdateOptions {
   server: string;
   /** Checks that updates come from whoever built this app. */
   publicKey: string;
+  /** Optional update channel (`canary`, `lkgr`, `stable`). Defaults to `stable`. */
+  channel?: string;
 }
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
@@ -85,6 +88,7 @@ export class Updater {
         onNewest: () => this.enqueue(() => this.update()),
       },
       this.closing.signal,
+      this.options.channel,
     );
   }
 
@@ -126,8 +130,25 @@ export class Updater {
     this.store.keepOnly([this.own, this.running, this.newest.version]);
   }
 
+  private reportRollback(version: number, fallbackVersion: number | undefined, stage: IncidentStage, error: unknown): void {
+    if (!this.options?.server) return;
+    const recording = readCrashRecordingTail(this.app);
+    void reportCrashIncident(this.options.server, {
+      app: this.app,
+      target: TARGET,
+      version,
+      fallbackVersion,
+      channel: this.options.channel ?? "stable",
+      reason: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      stage,
+      timestamp: Date.now(),
+      recording,
+    });
+  }
+
   private failOpening(error: unknown): never {
     console.error(`Version ${this.own} failed, so the version before it opens.`, error);
+    this.reportRollback(this.own, undefined, "opening", error);
     this.process?.kill();
     this.launch.goBack();
   }
@@ -193,6 +214,7 @@ export class Updater {
         // It didn't even load, so the version before it is still running.
         this.process = previous;
         console.error(`Update ${version} could not be loaded.`, error);
+        this.reportRollback(version, this.running, "load", error);
       } else if (this.trial) {
         await this.fallBack(error);
       }
@@ -241,8 +263,10 @@ export class Updater {
   private async fallBack(error: unknown, failed = this.process): Promise<void> {
     // Several errors can arrive for the same failure.
     if (!this.trial || this.process !== failed) return;
+    const failedVersion = this.running;
     const { fallback, state, timer } = this.trial;
-    console.error(`Update ${this.running} failed, so the version before it is back.`, error);
+    console.error(`Update ${failedVersion} failed, so the version before it is back.`, error);
+    this.reportRollback(failedVersion, fallback, "trial", error);
     clearTimeout(timer);
     this.trial = undefined;
     this.events.onAnimate?.(false);

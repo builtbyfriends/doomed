@@ -1,11 +1,15 @@
-// Static + runtime dependency graph and dead-code analyzer for Doomed apps (`doomed outline --deps --dead`).
+// Static + runtime dependency graph, feature content hashes, and dead-code analyzer (`doomed outline --deps --dead`).
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { App, Feature } from "../../src/ui/feature";
 import { tokenizeTs } from "./rules";
 
 export interface FeatureGraphNode {
   name: string;
+  file?: string;
+  contentHash: string;
+  transitiveHash: string;
   uses: string[];
   stateFields: string[];
   actions: string[];
@@ -23,21 +27,47 @@ export interface DeadCodeItem {
 
 export interface AppAnalysis {
   title: string;
+  featureGraphHash: string;
   features: FeatureGraphNode[];
   collections: string[];
   mutators: string[];
   dead: DeadCodeItem[];
 }
 
-function scanSources(directory?: string): { corpus: string; tokens: ReturnType<typeof tokenizeTs> } {
-  if (!directory || !existsSync(directory)) return { corpus: "", tokens: [] };
-  const files = readdirSync(directory, { recursive: true })
+function sha256Text(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function scanSources(directory?: string, rootDir?: string): { corpus: string; tokens: ReturnType<typeof tokenizeTs>; files: Map<string, string> } {
+  if (!directory || !existsSync(directory)) return { corpus: "", tokens: [], files: new Map() };
+  const base = rootDir ?? directory;
+  const fileNames = readdirSync(directory, { recursive: true })
     .map(String)
-    .filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules") && !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"))
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules") && !f.startsWith("dist/") && !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"))
     .sort();
-  const chunks = files.map((f) => readFileSync(join(directory, f), "utf8"));
+  const files = new Map<string, string>();
+  const chunks: string[] = [];
+  for (const f of fileNames) {
+    const abs = join(directory, f);
+    const content = readFileSync(abs, "utf8");
+    const rel = relative(base, abs).replaceAll("\\", "/");
+    files.set(rel, content);
+    chunks.push(content);
+  }
   const corpus = chunks.join("\n");
-  return { corpus, tokens: tokenizeTs(corpus) };
+  return { corpus, tokens: tokenizeTs(corpus), files };
+}
+
+function locateFeatureFiles(files: Map<string, string>): Map<string, { file: string; content: string }> {
+  const located = new Map<string, { file: string; content: string }>();
+  for (const [file, content] of files) {
+    const matches = content.matchAll(/\bfeature\(\s*(["'`])([^"'`]+)\1/g);
+    for (const match of matches) {
+      const name = match[2]!;
+      if (!located.has(name)) located.set(name, { file, content });
+    }
+  }
+  return located;
 }
 
 function extractDotTargets(source: string, receiver: string): string[] {
@@ -65,12 +95,18 @@ function featureCodeBlob(f: Feature): string {
 }
 
 /** Builds a feature dependency graph and dead-code report from a loaded Doomed app and its source directory. */
-export function analyzeApp(app: App<any>, sourceDir?: string): AppAnalysis {
+export function analyzeApp(app: App<any>, sourceDir?: string, rootDir?: string): AppAnalysis {
   const collections = Object.keys(app.sync?.collections ?? {});
   const mutators = Object.keys(app.sync?.mutators ?? {});
   const collectionSet = new Set(collections);
   const mutatorSet = new Set(mutators);
-  const { tokens: allTokens } = scanSources(sourceDir);
+  const { tokens: allTokens, files: sourceFiles } = scanSources(sourceDir, rootDir);
+  const featureFiles = locateFeatureFiles(sourceFiles);
+  const sharedHashInput: string[] = [];
+  if (app.sync) sharedHashInput.push(`sync:${app.sync.schemaHash}`);
+  const cfgContent = sourceFiles.get("doomed.config.ts");
+  if (cfgContent) sharedHashInput.push(`config:${sha256Text(cfgContent)}`);
+  const sharedBaseHash = sha256Text(sharedHashInput.join("\n"));
 
   // Count `.prop` references across all non-test app source files as a fallback when functions call helper modules.
   const dotPropCounts = new Map<string, number>();
@@ -110,8 +146,14 @@ export function analyzeApp(app: App<any>, sourceDir?: string): AppAnalysis {
       }
     }
 
+    const located = featureFiles.get(f.feature);
+    const contentHash = sha256Text(located ? `${located.file}\n${located.content}` : `${f.feature}\n${blob}`);
+
     featureNodes.push({
       name: f.feature,
+      file: located?.file,
+      contentHash,
+      transitiveHash: contentHash,
       uses,
       stateFields,
       actions,
@@ -121,6 +163,35 @@ export function analyzeApp(app: App<any>, sourceDir?: string): AppAnalysis {
       collectionsRead: [...collectionsRead].sort(),
     });
   }
+
+  // Compute transitive dependency hashes (feature content + shared sync/config + all `uses` features).
+  const nodeByName = new Map(featureNodes.map((n) => [n.name, n]));
+  const computedTransitive = new Map<string, string>();
+  const visiting = new Set<string>();
+  const computeTransitive = (name: string): string => {
+    const cached = computedTransitive.get(name);
+    if (cached) return cached;
+    const node = nodeByName.get(name);
+    if (!node) return sha256Text(`missing:${name}`);
+    if (visiting.has(name)) return node.contentHash;
+    visiting.add(name);
+    const depHashes = [...node.uses].sort().map((dep) => `${dep}:${computeTransitive(dep)}`);
+    visiting.delete(name);
+    const h = sha256Text([node.name, node.contentHash, sharedBaseHash, ...depHashes].join("\n"));
+    computedTransitive.set(name, h);
+    return h;
+  };
+  for (const node of featureNodes) {
+    node.transitiveHash = computeTransitive(node.name);
+  }
+  const featureGraphHash = sha256Text(
+    [
+      sharedBaseHash,
+      ...featureNodes
+        .map((n) => `${n.name}:${n.transitiveHash}:[${[...n.uses].sort().join(",")}]`)
+        .sort(),
+    ].join("\n"),
+  );
 
   // Also scan mutator bodies for collection writes (`tx.<col>.put/patch/delete`).
   for (const mut of Object.values<any>(app.sync?.mutators ?? {})) {
@@ -193,15 +264,17 @@ export function analyzeApp(app: App<any>, sourceDir?: string): AppAnalysis {
     }
   }
 
-  return { title: app.title, features: featureNodes, collections, mutators, dead };
+  return { title: app.title, featureGraphHash, features: featureNodes, collections, mutators, dead };
 }
 
 export function formatAnalysis(analysis: AppAnalysis, options: { deps?: boolean; dead?: boolean }): string {
   const sections: string[] = [];
   if (options.deps) {
-    const lines = ["dependencies:"];
+    const lines = [`dependencies (graph ${analysis.featureGraphHash.slice(0, 12)}):`];
     for (const f of analysis.features) {
       const parts = [
+        f.file && `file=${f.file}`,
+        `hash=${f.transitiveHash.slice(0, 12)}`,
         f.uses.length > 0 && `uses=[${f.uses.join(", ")}]`,
         f.collectionsRead.length > 0 && `reads=[${f.collectionsRead.join(", ")}]`,
         f.mutatorsCalled.length > 0 && `mutates=[${f.mutatorsCalled.join(", ")}]`,

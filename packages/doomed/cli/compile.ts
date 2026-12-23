@@ -78,6 +78,7 @@ export async function compile(project: Project, version: number, { stripChecks =
     updates: config.updates && {
       server: config.updates.server,
       publicKey: exportPublicKey(await readOrCreatePrivateKey(project)),
+      ...(config.updates.channel ? { channel: config.updates.channel } : {}),
     },
     showUpdateSteps: config.updates?.showSteps,
   };

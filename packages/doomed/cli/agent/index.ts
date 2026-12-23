@@ -11,10 +11,19 @@ import { recordingPath } from "../../src/ui/recording";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { Surface } from "../../src/ui/surface";
 import { unreadable } from "../../src/ui/tokens";
-import type { Project } from "../project";
+import { outputPath, type Project } from "../project";
 import { analyzeApp, formatAnalysis } from "./analyze";
 import { runChaosCli } from "./chaos";
 import { explore, replayExplore, stepsToTestSnippet } from "./explore";
+import {
+  buildSignedCheckReceipt,
+  computeDoomedTestSuiteSha,
+  computeTestFileConeHash,
+  exploreCacheKey,
+  inspectSavedShapeCompatibility,
+  loadFeatureCache,
+  saveFeatureCache,
+} from "./feature-cache";
 import { loadApp, type LoadedApp } from "./load";
 import { linesOf } from "./path";
 import { formatRuleViolations, inspectRules } from "./rules";
@@ -53,7 +62,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   explore [--runs 300] [--replay TOKEN] [--json]  Fuzz the app and emit a copy-pasteable dm1_ replay token
   chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --proxy)
   test ["part of a name"] [--json] Run the tests in files that end in .test.ts
-  check [--strict] [--json]      Types, rules, frame audit, tests and explore. Run this after each change
+  check [--strict] [--no-cache] [--receipt [file]] [--json]  Types, rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt
   reset                          Start again cleanly`;
 
 export interface AgentOptions {
@@ -80,6 +89,14 @@ export interface AgentOptions {
   motion?: boolean;
   replay?: string;
   strict?: boolean;
+  noCache?: boolean;
+  receipt?: string;
+  signReceipt?: boolean;
+  bundleId?: string;
+  checkName?: string;
+  treeSha?: string;
+  testSuiteSha?: string;
+  runnerId?: string;
 }
 
 interface Context {
@@ -242,9 +259,9 @@ function runAudit({ project, session, options }: Context): { ok: boolean; findin
 
 /** Each returns false if it found a problem. */
 export const agentCommands: Record<string, (context: Context) => Promise<boolean | void> | boolean | void> = {
-  outline({ loaded, options }) {
+  outline({ project, loaded, options }) {
     if (options.json || options.deps || options.dead) {
-      const analysis = analyzeApp(loaded.app, loaded.directory);
+      const analysis = analyzeApp(loaded.app, loaded.directory, project.directory);
       if (options.json) {
         console.log(JSON.stringify({ outline: outline(loaded.app), ...analysis }, null, 2));
         return;
@@ -458,49 +475,164 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   chaos: ({ loaded, options }) => runChaosCli(loaded, options),
   test: runTests,
   async check(context) {
+    const startedAt = Date.now();
+    const { project, loaded, session, options } = context;
+    const analysis = analyzeApp(loaded.app, loaded.directory, project.directory);
+    const doomedTestSuiteSha = computeDoomedTestSuiteSha(project, loaded);
+    const useCache = !options.noCache && !options.strict;
+    const cache = useCache
+      ? loadFeatureCache(project, doomedTestSuiteSha)
+      : { version: 1 as const, testSuiteSha: doomedTestSuiteSha, tests: {} };
+
     const types = await checkTypes(context);
     const rules = checkRules(context);
     const audit = runAudit(context);
+    const savedShape = await inspectSavedShapeCompatibility(project, loaded);
 
-    if (context.options.json) {
-      cases.length = 0;
-      const files = readdirSync(context.loaded.directory, { recursive: true }).map(String);
-      for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) {
-        await import(resolve(context.loaded.directory, file));
+    // Run tests with feature-cone incremental caching (invalidated automatically when testSuiteSha changes).
+    const testFiles = readdirSync(loaded.directory, { recursive: true })
+      .map(String)
+      .map((f) => f.replaceAll("\\", "/"))
+      .filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules"))
+      .sort();
+
+    const testFailures: { name: string; error: string }[] = [];
+    let totalTests = 0;
+    let passedTests = 0;
+    let cachedTests = 0;
+    const cachedFeatures = new Set<string>();
+
+    for (const file of testFiles) {
+      const { coneHash, coveredFeatures } = computeTestFileConeHash(project, loaded.directory, file, analysis, doomedTestSuiteSha);
+      const cached = useCache ? cache.tests[file] : undefined;
+      if (cached && cached.coneHash === coneHash && cached.passed === cached.total) {
+        totalTests += cached.total;
+        passedTests += cached.passed;
+        cachedTests += cached.passed;
+        for (const feat of coveredFeatures) cachedFeatures.add(feat);
+        continue;
       }
-      const testFailures: { name: string; error: string }[] = [];
+
+      cases.length = 0;
+      const abs = resolve(loaded.directory, file);
+      await import(`${abs}?doomed_cone=${coneHash}`);
+      let fileFailures = 0;
+      const fileTotal = cases.length;
       for (const { name, run } of cases) {
         try {
-          run(new AppTest(context.loaded.app, context.loaded.createServer));
+          run(new AppTest(loaded.app, loaded.createServer));
         } catch (error) {
-          testFailures.push({ name, error: (error as Error).message });
+          fileFailures++;
+          const msg = (error as Error).message;
+          testFailures.push({ name, error: msg });
+          if (!options.json) console.log(`FAILED ${name}\n    ${msg.replaceAll("\n", "\n    ")}`);
         }
       }
-      const exploreRuns = context.options.runs ?? 300;
-      const exploreFound = await explore(context.loaded, exploreRuns);
-      if (exploreFound) await context.session.load(exploreFound.found.entries);
-      const ok = types.ok && rules.ok && audit.ok && testFailures.length === 0 && !exploreFound;
+      const filePassed = fileTotal - fileFailures;
+      totalTests += fileTotal;
+      passedTests += filePassed;
+      if (fileFailures === 0) {
+        cache.tests[file] = { coneHash, passed: filePassed, total: fileTotal, timestamp: Date.now() };
+      } else {
+        delete cache.tests[file];
+      }
+    }
+
+    const exploreRuns = options.runs ?? 300;
+    const expKey = exploreCacheKey(analysis, doomedTestSuiteSha, exploreRuns);
+    let exploreCached = false;
+    let exploreFound: Awaited<ReturnType<typeof explore>> = undefined;
+    if (useCache && cache.explore?.key === expKey && cache.explore.runs >= exploreRuns) {
+      exploreCached = true;
+    } else {
+      exploreFound = await explore(loaded, exploreRuns);
+      if (exploreFound) {
+        await session.load(exploreFound.found.entries);
+        delete cache.explore;
+      } else {
+        cache.explore = { key: expKey, runs: exploreRuns, timestamp: Date.now() };
+      }
+    }
+
+    if (types.ok && rules.ok && audit.ok) {
+      await saveFeatureCache(project, cache);
+    }
+
+    const testsOk = testFailures.length === 0;
+    const exploreOk = !exploreFound;
+    const ok = types.ok && rules.ok && audit.ok && savedShape.compatible && testsOk && exploreOk;
+    const durationMs = Date.now() - startedAt;
+
+    const wantReceipt = Boolean(options.receipt || options.signReceipt);
+    const receiptPath = options.receipt || outputPath(project, "check-receipt.json");
+    const logLines: string[] = [
+      types.output,
+      rules.ok ? "rules: ok" : rules.broken.join("\n"),
+      formatAudit(audit.findings),
+      savedShape.compatible ? "saved-shape: ok" : `saved-shape: ${savedShape.issues.join("; ")}`,
+      `tests: ${passedTests} of ${totalTests} passed${cachedTests > 0 ? ` (${cachedTests} cached)` : ""}`,
+      exploreOk
+        ? `explore: ${exploreRuns} runs, no failed checks or errors${exploreCached ? " (cached)" : ""}`
+        : `explore: ${exploreFound!.found.problem} (replay: doomed explore --replay ${exploreFound!.token})`,
+    ];
+
+    let signedReceipt: Awaited<ReturnType<typeof buildSignedCheckReceipt>> | undefined;
+    if (wantReceipt) {
+      signedReceipt = await buildSignedCheckReceipt({
+        project,
+        analysis,
+        doomedTestSuiteSha,
+        cachedFeatures,
+        savedShape,
+        checks: {
+          types: { ok: types.ok },
+          rules: { ok: rules.ok, violations: rules.ruleViolations.length, contrast: rules.contrastIssues.length },
+          audit: {
+            ok: audit.ok,
+            errors: audit.findings.filter((f) => f.severity === "error").length,
+            warnings: audit.findings.filter((f) => f.severity === "warning").length,
+          },
+          tests: { ok: testsOk, passed: passedTests, total: totalTests, cached: cachedTests },
+          explore: { ok: exploreOk, runs: exploreRuns, cached: exploreCached, token: exploreFound?.token ?? null },
+        },
+        ok,
+        durationMs,
+        logTail: logLines.join("\n"),
+        bundleId: options.bundleId,
+        checkName: options.checkName,
+        treeShaOverride: options.treeSha,
+        testSuiteShaOverride: options.testSuiteSha,
+        runnerId: options.runnerId,
+      });
+      await mkdir(dirname(resolve(project.directory, receiptPath)), { recursive: true });
+      await Bun.write(resolve(project.directory, receiptPath), JSON.stringify(signedReceipt, null, 2));
+    }
+
+    if (options.json) {
       console.log(
         JSON.stringify({
           ok,
+          featureGraphHash: analysis.featureGraphHash,
+          testSuiteSha: doomedTestSuiteSha,
           types,
           rules: { ok: rules.ok, violations: rules.ruleViolations, contrast: rules.contrastIssues },
           audit,
-          tests: { ok: testFailures.length === 0, passed: cases.length - testFailures.length, total: cases.length, failures: testFailures },
+          savedShape,
+          tests: { ok: testsOk, passed: passedTests, total: totalTests, cached: cachedTests, failures: testFailures },
           explore: exploreFound
-            ? { ok: false, run: exploreFound.run, problem: exploreFound.found.problem, token: exploreFound.token }
-            : { ok: true, runs: exploreRuns },
+            ? { ok: false, run: exploreFound.run, problem: exploreFound.found.problem, token: exploreFound.token, cached: false }
+            : { ok: true, runs: exploreRuns, cached: exploreCached },
+          ...(signedReceipt ? { receiptPath, receipt: signedReceipt } : {}),
         }),
       );
       return ok;
     }
 
-    console.log(types.output);
-    console.log(rules.ok ? "rules: ok" : rules.broken.join("\n"));
-    console.log(formatAudit(audit.findings));
-    const testsOk = await runTests({ ...context, args: [] });
-    const exploreOk = await runExplore(context);
-    return types.ok && rules.ok && audit.ok && testsOk && exploreOk;
+    for (const line of logLines) console.log(line);
+    if (signedReceipt) {
+      console.log(`receipt: signed (${signedReceipt.veinReceipt.id}) -> ${receiptPath}`);
+    }
+    return ok;
   },
 };
 
