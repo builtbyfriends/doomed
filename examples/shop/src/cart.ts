@@ -1,5 +1,4 @@
 import { flag, number, record, text } from "doomed";
-import type { Delivery } from "./delivery";
 
 export const Product = record({ id: text(), name: text(), category: text(), price: number(), stock: number(), favorite: flag() });
 /** A cart line, as the server saves it. Names, prices and stock come from the products. */
@@ -14,17 +13,16 @@ export const sameItems = (a: Items, b: Items) => a.length === b.length && a.ever
 
 export const copy = (items: Items) => items.map(({ id, quantity }) => ({ id, quantity }));
 
-/** What checkout sends. The coupon is the one there was when Check out was pressed; delivery can't change while placing. */
-export const orderOf = (s: { cart: Items; orderCoupon: string | null; delivery: Delivery }) => ({ items: copy(s.cart), coupon: s.orderCoupon, delivery: s.delivery });
+interface Saving {
+  data: { saveCart: { sent: boolean } };
+  writes: { saveCart(input: { items: Items }): void };
+  ignore(write: "saveCart"): void;
+}
 
 /** Call after the user changes the cart: it gets saved, and what was said about the last Order again no longer holds. */
-export const cartChanged = (s: { changedAt: number | null; someNotAdded: boolean }, now: number) => {
-  s.changedAt = now;
+export const cartChanged = (s: { cart: Items; onServer: Items | null; someNotAdded: boolean }, { data, writes, ignore }: Saving) => {
   s.someNotAdded = false;
-};
-
-export const startSaving = (s: { changedAt: number | null; saveFailed: boolean; saving: boolean }) => {
-  s.changedAt = null;
-  s.saveFailed = false;
-  s.saving = true;
+  // Changed and changed back: there's nothing to save.
+  if (!data.saveCart.sent && s.onServer && sameItems(s.cart, s.onServer)) ignore("saveCart");
+  else writes.saveCart({ items: copy(s.cart) });
 };

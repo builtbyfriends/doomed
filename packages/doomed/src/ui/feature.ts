@@ -19,32 +19,45 @@ export type Data<T> =
   | { status: "failed"; ready: false; value: undefined; error: string; refreshing: false; last: T | undefined }
   | { status: "ready"; ready: true; value: T; error: undefined; refreshing: boolean; last: T };
 
-type AllData<Reads> = { [Name in keyof Reads]: Data<Reads[Name]> };
+/** A write. `error` and `result` are of its last reply, until it's tried again. */
+export interface WriteStatus<Result = unknown> {
+  /** From the call until the reply, also while it isn't sent yet. */
+  running: boolean;
+  /** On its way to the server. */
+  sent: boolean;
+  error: string | null;
+  result: Result | null;
+}
+
+type AllData<Reads, WriteResults> = { [Name in keyof Reads]: Data<Reads[Name]> } & { [Name in keyof WriteResults]: WriteStatus<WriteResults[Name]> };
 type Call<Input> = {} extends Input ? (input?: {}) => void : (input: Input) => void;
+type StartWrite<Input> = {} extends Input ? (input?: {}, options?: { wait: number }) => void : (input: Input, options?: { wait: number }) => void;
+type StartWrites<Inputs> = { [Name in keyof Inputs]: StartWrite<Infer<Inputs[Name]>> };
 type Calls<Inputs> = { [Name in keyof Inputs]: Call<Infer<Inputs[Name]>> };
 
 /** Other features, as a view, a check or a request sees them. */
 type Uses<Used> = {
-  [As in keyof Used]: Used[As] extends Feature<infer State, infer Reads, infer Inputs>
-    ? { state: Infer<State>; data: AllData<Reads>; actions: Calls<Inputs> }
+  [As in keyof Used]: Used[As] extends Feature<infer State, infer Reads, infer Inputs, infer WriteResults>
+    ? { state: Infer<State>; data: AllData<Reads, WriteResults>; actions: Calls<Inputs> }
     : never;
 };
 /** In an action they can also be told to fetch again. */
 type UsesInAction<Used> = {
-  [As in keyof Used]: Used[As] extends Feature<any, infer Reads, any> ? Uses<Used>[As] & { refresh(read: keyof Reads & string): void } : never;
+  [As in keyof Used]: Used[As] extends Feature<any, infer Reads, any, any> ? Uses<Used>[As] & { refresh(read: keyof Reads & string): void } : never;
 };
 
-export interface Context<Reads, WriteInputs, Used> {
+export interface Context<Reads, WriteInputs, WriteResults, Used> {
   /** The time of this action, in milliseconds. */
   now: number;
   /** A number from 0 to 1. */
   random(): number;
-  writes: Calls<WriteInputs>;
-  data: AllData<Reads>;
+  /** Each starts a write. `{ wait: 0 }` as the second input sends it without its wait. */
+  writes: StartWrites<WriteInputs>;
+  data: AllData<Reads, WriteResults>;
   uses: UsesInAction<Used>;
   /** Fetches a read again. The old value stays until the new one arrives. */
   refresh(read: keyof Reads & string): void;
-  /** Replies that are still on their way to this write no longer count: neither `done` nor `failed` runs. */
+  /** Stops this write: what isn't sent yet never is, and neither `done` nor `failed` runs for the rest. Clears its status. */
   ignore(write: keyof WriteInputs & string): void;
 }
 
@@ -63,7 +76,7 @@ export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, Writ
       value: Field<Reads[Name]>;
       request: (state: Infer<State>, uses: Uses<Used>) => GetRequest | null;
       /** Runs when the app gets a different value: a new reply, or the kept reply of an earlier request. */
-      changed?: (state: Infer<State>, value: Reads[Name], context: Context<Reads, WriteInputs, Used>) => void;
+      changed?: (state: Infer<State>, value: Reads[Name], context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
     };
   };
   /** Changes outside the app. Actions start them with `writes.name(input)`. */
@@ -77,8 +90,12 @@ export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, Writ
       result?: Field<WriteResults[Name]>;
       /** Only the reply to the newest request counts. For the others, neither `done` nor `failed` runs. */
       latest?: boolean;
-      done?: (state: Infer<State>, reply: { input: any; result: WriteResults[Name] }, context: Context<Reads, WriteInputs, Used>) => void;
-      failed?: (state: Infer<State>, reply: { input: any; error: string }, context: Context<Reads, WriteInputs, Used>) => void;
+      /** Writes of this feature with the same queue are sent one at a time, in the order of the calls. A failed one doesn't stop the others. */
+      queue?: string;
+      /** Milliseconds from the call until it's sent. Until then, another call replaces it. */
+      wait?: number;
+      done?: (state: Infer<State>, reply: { input: any; result: WriteResults[Name] }, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
+      failed?: (state: Infer<State>, reply: { input: any; error: string }, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
       /** Reads of this feature to fetch again after the write succeeds. */
       refresh?: (keyof Reads & string)[];
     };
@@ -86,7 +103,7 @@ export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, Writ
   actions: {
     [Name in keyof Inputs]: {
       input?: Inputs[Name];
-      run: (state: Infer<State>, input: Infer<Inputs[Name]>, context: Context<Reads, WriteInputs, Used>) => void;
+      run: (state: Infer<State>, input: Infer<Inputs[Name]>, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
     };
   } & { [Name in Names]: unknown };
   timers?: Record<
@@ -94,21 +111,21 @@ export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, Writ
     {
       /** Milliseconds, or null to stop the timer. */
       every: (state: Infer<State>) => number | null;
-      run: (state: Infer<State>, context: Context<Reads, WriteInputs, Used>) => void;
+      run: (state: Infer<State>, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
     }
   >;
   /** What must be true after every step. */
-  checks?: Record<string, (state: Infer<State>, data: AllData<Reads>, uses: Uses<Used>) => boolean>;
-  view: (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, data: AllData<Reads>, uses: Uses<Used>) => Node;
+  checks?: Record<string, (state: Infer<State>, data: AllData<Reads, WriteResults>, uses: Uses<Used>) => boolean>;
+  view: (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, data: AllData<Reads, WriteResults>, uses: Uses<Used>) => Node;
 }
 
 /** It is also an element: `<Contacts />`. */
-export interface Feature<State = any, Reads = any, Inputs = any> {
+export interface Feature<State = any, Reads = any, Inputs = any, WriteResults = any> {
   (props: {}): Element;
   feature: string;
   definition: FeatureDefinition<any, any, any, any, any, any, any>;
   /** Only for the types of features that use this one. */
-  types?: [State, Reads, Inputs];
+  types?: [State, Reads, Inputs, WriteResults];
 }
 
 function drawnByDoomed(): never {
@@ -118,7 +135,7 @@ function drawnByDoomed(): never {
 export function feature<State extends Shape, Reads = {}, WriteInputs = {}, WriteResults = {}, Inputs = {}, Used = {}, Names extends PropertyKey = never>(
   name: string,
   definition: FeatureDefinition<State, Reads, WriteInputs, WriteResults, Inputs, Used, Names>,
-): Feature<State, Reads, AllInputs<Inputs, Names>> {
+): Feature<State, Reads, AllInputs<Inputs, Names>, WriteResults> {
   return Object.assign(() => drawnByDoomed(), { feature: name, definition: definition as FeatureDefinition<any, any, any, any, any, any, any> });
 }
 

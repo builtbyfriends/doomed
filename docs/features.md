@@ -107,7 +107,11 @@
 - `refresh` fetches a read again
 - Writes refresh reads after success
 - `latest` counts only newest write
-- `ignore` drops replies in progress
+- `ignore` drops writes in progress
+- Each write has a status
+- `queue` sends writes in order
+- `wait` delays and combines writes
+- Unsent writes survive a relaunch
 - Requests stop after 30 seconds
 
 ## UI
