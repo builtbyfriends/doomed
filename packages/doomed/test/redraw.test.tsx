@@ -6,7 +6,7 @@ import { Engine } from "../src/ui/engine";
 import { controls, toText } from "../src/ui/screen";
 import { Surface, type SurfaceState } from "../src/ui/surface";
 import type { InputEvent, Shape } from "../src/window";
-import { changedAreas } from "../src/window/changes";
+import { changedAreas, repaint } from "../src/window/changes";
 
 const WIDTH = 500;
 const HEIGHT = 400;
@@ -346,4 +346,56 @@ test("painting only the changed areas gives the same picture as painting everyth
     before = after.slice(0, 12);
   }
   expect(small).toBeGreaterThan(200);
+});
+
+test("scrolling only draws what comes into the window", () => {
+  const screen = open(200);
+  screen.cost(() => screen.surface.handle({ type: "scroll", by: 2_000 }));
+  for (const by of [20, -20, 7.5, 130]) {
+    const before = screen.shapes;
+    screen.cost(() => screen.surface.handle({ type: "scroll", by }));
+    const { moved, areas } = repaint(before, screen.shapes, { width: WIDTH, height: HEIGHT }, 2);
+    expect(moved).toBe(-by);
+    const drawn = areas.reduce((sum, { width, height }) => sum + width * height, 0);
+    expect(drawn).toBeLessThan(WIDTH * (Math.abs(by) + 10));
+  }
+});
+
+test("moving the picture and painting the areas gives the same as painting everything", () => {
+  const size = { width: 60, height: 40 };
+  const row = (y: number) => Array.from({ length: size.width }, (_, x) => y * size.width + x);
+  const paint = (pixels: number[], shapes: Shape[], inside: (x: number, y: number) => boolean) => {
+    for (let y = 0; y < size.height; y++) {
+      for (let x = 0; x < size.width; x++) {
+        if (!inside(x, y)) continue;
+        const top = shapes.findLast((shape) => x >= shape.x && y >= shape.y && x < shape.x + shape.width! && y < shape.y + shape.height!);
+        pixels[y * size.width + x] = top?.color ?? 0;
+      }
+    }
+    return pixels;
+  };
+  const random = numbers(7);
+  let moves = 0;
+  for (let round = 0; round < 500; round++) {
+    const content: Shape[] = Array.from({ length: 40 }, (_, index) => {
+      const place = { x: random(50), y: index * 3, width: 1 + random(25), height: 1 + random(6), color: 1 + random(9) };
+      return random(4) === 0 ? place : { ...place, text: `Text ${index}`, size: 5, bold: false };
+    });
+    const at = (scroll: number, changed = -1) =>
+      content
+        .map((shape, index) => ({ ...shape, y: shape.y - scroll, ...(index === changed && { color: 10 }) }))
+        .filter(({ y, height }) => y < size.height && y + height! > 0);
+    const from = random(80);
+    // Something that stays in place while the rest scrolls.
+    const fixed: Shape[] = random(2) === 0 ? [{ x: 5, y: random(35), width: 8, height: 4, color: 11 }] : [];
+    const before = [...at(from), ...fixed];
+    const after = [...at(from + random(30) - 15, random(80)), ...fixed];
+    const { moved, areas } = repaint(before, after, size, 1);
+    const old = paint([], before, () => true);
+    const pixels = Array.from({ length: size.height }, (_, y) => row(y - moved >= 0 && y - moved < size.height ? y - moved : y).map((index) => old[index]!)).flat();
+    paint(pixels, after, (x, y) => areas.some((area) => x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height));
+    expect(pixels).toEqual(paint([], after, () => true));
+    if (moved !== 0) moves++;
+  }
+  expect(moves).toBeGreaterThan(300);
 });

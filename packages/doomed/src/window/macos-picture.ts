@@ -1,7 +1,7 @@
 // Draws the window's content into pictures of our own, and gives them to macOS. When a view draws itself, macOS keeps
 // about 100 MB of pictures for it while it changes.
 import { dlopen, type Pointer } from "bun:ffi";
-import { changedAreas } from "./changes";
+import { repaint } from "./changes";
 import { bitmapContext, drawArea, releaseContext, srgb } from "./macos-draw";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { Shape, Size } from ".";
@@ -17,6 +17,10 @@ const { symbols: surfaces } = dlopen("/System/Library/Frameworks/IOSurface.frame
 });
 const { symbols: colors } = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", {
   CGColorSpaceCopyPropertyList: { args: ["ptr"], returns: "ptr" },
+});
+
+const { symbols: memory } = dlopen("/usr/lib/libSystem.B.dylib", {
+  memmove: { args: ["ptr", "ptr", "u64"], returns: "ptr" },
 });
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
@@ -36,6 +40,10 @@ const MAX_PICTURES = 3;
 interface Picture {
   surface: ObjectPointer;
   context: ObjectPointer;
+  /** The first of its pixels. It stays there for as long as the picture exists. */
+  pixels: Pointer;
+  bytesPerRow: number;
+  rows: number;
   /** What it has now. Nothing in a new one. */
   shapes?: Shape[];
 }
@@ -66,9 +74,10 @@ export class Pictures {
     if (!picture) return false;
 
     // Each picture has what it had when it last showed, which isn't always what shows now.
-    const areas = picture.shapes ? changedAreas(picture.shapes, shapes, size) : [{ x: 0, y: 0, ...size }];
+    const { moved, areas } = picture.shapes ? repaint(picture.shapes, shapes, size, scale) : { moved: 0, areas: [{ x: 0, y: 0, ...size }] };
     withAutoreleasePool(() => {
       surfaces.IOSurfaceLock(picture.surface, 0, null);
+      if (moved !== 0) move(picture, Math.round(moved * scale));
       for (const area of areas) drawArea(picture.context, shapes, area, this.background);
       surfaces.IOSurfaceUnlock(picture.surface, 0, null);
       picture.shapes = shapes;
@@ -119,10 +128,16 @@ function create(width: number, height: number, scale: number): Picture {
     const space = colors.CGColorSpaceCopyPropertyList(srgb());
     surfaces.IOSurfaceSetValue(surface, nsString("IOSurfaceColorSpace"), space);
     get(space, selector("autorelease"));
-    // It stays at this address for as long as it exists.
     const pixels = surfaces.IOSurfaceGetBaseAddress(surface) as Pointer;
-    return { surface, context: bitmapContext(pixels, width, height, Number(surfaces.IOSurfaceGetBytesPerRow(surface)), scale) };
+    const bytesPerRow = Number(surfaces.IOSurfaceGetBytesPerRow(surface));
+    return { surface, pixels, bytesPerRow, rows: height, context: bitmapContext(pixels, width, height, bytesPerRow, scale) };
   });
+}
+
+/** Moves all pixels down, or up. The rows that nothing moves to keep what they have. */
+function move({ pixels, bytesPerRow, rows }: Picture, by: number): void {
+  const at = (row: number) => (pixels + row * bytesPerRow) as Pointer;
+  memory.memmove(at(Math.max(0, by)), at(Math.max(0, -by)), (rows - Math.abs(by)) * bytesPerRow);
 }
 
 function release({ surface, context }: Picture): void {

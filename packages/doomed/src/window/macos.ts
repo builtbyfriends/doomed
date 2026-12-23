@@ -129,7 +129,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
     "windowDidResize:": {
       returns: "void",
-      call: () => onEvent({ type: "resize", ...size() }),
+      call: () => {
+        current = readSize();
+        onEvent({ type: "resize", ...current });
+      },
     },
     // A display with other pixels, such as when the window moves to another one.
     "windowDidChangeBackingProperties:": { returns: "void", call: () => shapes && pace.request() },
@@ -212,10 +215,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
   followDisplay();
 
-  function size(): Size {
+  function readSize(): Size {
     const [, , width, height] = withAutoreleasePool(() => structOf(contentView, "frame", 4)) as [number, number, number, number];
     return { width, height };
   }
+  /** Kept, because asking macOS for each picture takes long. */
+  let current = readSize();
+  const size = () => current;
 
   /** Tells the app about a click, a key or scrolling. Returns whether macOS should not handle it too. */
   function handle(event: ObjectPointer): boolean {
