@@ -104,6 +104,7 @@ export class Layout {
   private readonly estimates = new WeakMap<Element, Size>();
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
+  private readonly baselines = new Map<number, number>();
 
   constructor(
     private readonly metrics: TextMetrics,
@@ -290,13 +291,8 @@ export class Layout {
       default: {
         const gap = space[(props.gap ?? "sm") as Space];
         if (props.direction !== "row") return below(props.children, gap);
-        let [width, height] = [0, 0];
-        for (const child of props.children) {
-          const size = this.estimate(child);
-          width += size.width + gap;
-          height = Math.max(height, size.height);
-        }
-        return { width, height };
+        const sizes: Size[] = props.children.map((child: Element) => this.estimate(child));
+        return { width: sizes.reduce((sum, { width }) => sum + width + gap, 0), height: this.sideBySide(props.children, sizes).height };
       }
     }
   }
@@ -366,12 +362,46 @@ export class Layout {
     }
     let y = 0;
     const inside = lines.flatMap((line) => {
-      const height = Math.max(...line.map(({ block }) => block.height));
+      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block));
       const top = y;
       y += height + gap;
-      return line.map((placed) => ({ ...placed, y: top + Math.round((height - placed.block.height) / 2) }));
+      return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
     });
     return { inside, height: Math.max(0, y - gap) };
+  }
+
+  /** Where things on one line go. Single lines of text stand on the same line, whatever their size, and the rest is in the middle. */
+  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[]): { height: number; tops: number[] } {
+    const baselines = elements.map((element, index) => this.baselineOf(element, sizes[index]!.height));
+    let [above, below, height] = [0, 0, 0];
+    for (const [index, baseline] of baselines.entries()) {
+      const own = sizes[index]!.height;
+      height = Math.max(height, own);
+      if (baseline === undefined) continue;
+      above = Math.max(above, baseline);
+      below = Math.max(below, own - baseline);
+    }
+    height = Math.max(height, above + below);
+    const top = Math.round((height - above - below) / 2);
+    return { height, tops: baselines.map((baseline, index) => (baseline === undefined ? Math.round((height - sizes[index]!.height) / 2) : top + above - baseline)) };
+  }
+
+  /** From the top of an element to the line that its letters stand on, if it has one line of text. */
+  private baselineOf({ type, props }: Element, height: number): number | undefined {
+    if (type === "text" || type === "Text") {
+      const size = textSize[(props.size ?? "md") as keyof typeof textSize];
+      const line = Math.round(size * LINE_HEIGHT);
+      return height === line ? this.baselineIn(line, size, props.role === "heading") : undefined;
+    }
+    const isControl = type === "Input" || type === "Choice" || (type === "Press" && props.children.length === 0);
+    return isControl && height === this.controlHeight() ? this.baselineIn(height, textSize.md, false) : undefined;
+  }
+
+  private baselineIn(height: number, size: number, bold: boolean): number {
+    const key = (height * 100 + size) * (bold ? -1 : 1);
+    let baseline = this.baselines.get(key);
+    if (baseline === undefined) this.baselines.set(key, (baseline = Math.round((height - this.metrics.height(size, bold)) / 2) + this.metrics.ascent(size, bold)));
+    return baseline;
   }
 
   private text(text: string, width: number, size: number, bold: boolean, fill: number): { shapes: Shape[]; height: number } {
@@ -457,13 +487,13 @@ export class Layout {
     });
   }
 
-  private widthBefore = (element: Element, index: number) => Math.round(this.metrics.widthBefore(element.props.value, index, textSize.md, false));
+  private widthBefore = (element: Element, index: number) => this.metrics.widthBefore(element.props.value, index, textSize.md, false);
 
   /** Where the text of an input starts. This keeps the caret in view when the text is longer than the input. */
   private textX(element: Element, width: number): number {
     const caret = this.caretIn(element);
     if (caret === undefined) return CONTROL_PADDING_X;
-    return CONTROL_PADDING_X - Math.max(0, this.widthBefore(element, caret) - (width - 2 * CONTROL_PADDING_X));
+    return CONTROL_PADDING_X - Math.ceil(Math.max(0, this.widthBefore(element, caret) - (width - 2 * CONTROL_PADDING_X)));
   }
 
   private caretIn(element: Element): number | undefined {

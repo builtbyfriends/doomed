@@ -71,6 +71,9 @@ export function textHeight(size: number, bold: boolean): number {
   return coreText.CTFontGetAscent(font) + coreText.CTFontGetDescent(font) + coreText.CTFontGetLeading(font);
 }
 
+/** AppKit rounds it too, so text is sharp. */
+export const textAscent = (size: number, bold: boolean): number => Math.round(coreText.CTFontGetAscent(fonts(keyOf(size, bold))));
+
 /** More than one window shows. */
 const MAX_LINES = 2_000;
 let lines = new Map<string, ObjectPointer[]>();
@@ -104,8 +107,8 @@ export function widthBefore(text: string, index: number, size: number, bold: boo
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
 export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void): void {
   const font = fonts(keyOf(size, bold));
-  // AppKit rounds these too, so text is sharp and lines are evenly spaced.
-  const ascent = Math.round(coreText.CTFontGetAscent(font));
+  const ascent = textAscent(size, bold);
+  // Rounded like the ascent, so that lines are evenly spaced.
   const height = ascent + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
   linesOf(text, size, bold).forEach((line, index) => {
     moveTo(ascent + index * height, () => coreText.CTLineDraw(line, context));

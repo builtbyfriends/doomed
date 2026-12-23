@@ -132,11 +132,28 @@ test("the caret is between two letters, as high as their line, and gone while te
   form.down("Name");
   form.type("Hello");
   // Each letter is 8.25 wide.
-  expect(caret()).toMatchObject({ x: name().x + 41 - 1, y: name().y, height: Math.round(name().height!) });
+  expect(caret()).toMatchObject({ x: name().x + 41.25 - 1, y: name().y, height: Math.round(name().height!) });
   form.key("ArrowLeft");
   expect(caret()).toMatchObject({ x: name().x + 33 - 1 });
   form.key("ArrowLeft", { shift: true });
   expect(caret()).toBeUndefined();
+});
+
+test("texts of any size on one line stand on the same line", () => {
+  const elements = new Engine(app({ title: "Row", features: [], view: () => (
+    <Stack direction="row">
+      <Text size="xl" role="heading">Large</Text>
+      <Text size="sm">Small</Text>
+      <Press label="Button" onPress={() => {}} />
+      <Choice label="Kind" value="Option" options={["Option"]} onChange={() => {}} />
+    </Stack>
+  ) })).render(() => {});
+  let shapes: Shape[] = [];
+  const surface = new Surface({ metrics: estimatedMetrics, width: 800, height: 300, render: () => elements, draw: (drawn) => void (shapes = drawn), copy() {} });
+  surface.draw();
+  const texts = shapes.filter((shape): shape is TextLine => "text" in shape);
+  expect(texts.map(({ text }) => text)).toEqual(["Large", "Small", "Button", "Option"]);
+  expect(new Set(texts.map(({ y, size, bold }) => y + estimatedMetrics.ascent(size, bold))).size).toBe(1);
 });
 
 test("boxes and the lines that letters stand on are on whole pixels", () => {
@@ -144,6 +161,8 @@ test("boxes and the lines that letters stand on are on whole pixels", () => {
   form.down("Name");
   form.type("Hello");
   for (const shape of form.shapes) {
+    // The window puts the caret on the pixels of the display.
+    if (shape.width === 2) continue;
     expect([shape.x, shape.y].map((value) => value % 1)).toEqual([0, 0]);
     if (!("text" in shape)) expect([shape.width, shape.height].map((value) => value % 1)).toEqual([0, 0]);
   }

@@ -92,7 +92,12 @@ function fill(context: ObjectPointer, x: number, y: number, width: number, heigh
   graphics.CGContextFillPath(context);
 }
 
-function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1 }: Box): void {
+function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1 }: Box, scale: number): void {
+  if (border === undefined && radius === 0) {
+    // To the closest pixels of the display. A caret is where its letter is, and would be blurred between two pixels.
+    const [left, top, right, bottom] = [x, y, x + width, y + height].map((value) => Math.round(value * scale) / scale) as [number, number, number, number];
+    return fill(context, left, top, right - left, bottom - top, 0, color);
+  }
   if (border === undefined) return fill(context, x, y, width, height, radius, color);
   fill(context, x, y, width, height, radius, border);
   fill(context, x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth, radius - borderWidth, color);
@@ -145,8 +150,8 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip 
   graphics.CGContextRestoreGState(context);
 }
 
-/** Draws one part of a picture again, from the background up. */
-export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number): void {
+/** Draws one part of a picture again, from the background up. `scale` is how many pixels of the display one of ours has. */
+export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number): void {
   // To whole pixels, because half a pixel would mix with what was there.
   const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
   const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
@@ -158,7 +163,7 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
     if (!reaches(shape, whole)) continue;
     if ("text" in shape) drawText(context, shape);
     else if ("points" in shape) drawLine(context, shape);
-    else drawBox(context, shape);
+    else drawBox(context, shape, scale);
   }
   graphics.CGContextRestoreGState(context);
 }
@@ -169,7 +174,7 @@ export function shapesToPng(shapes: Shape[], size: Size, background: number): Ui
     const [width, height] = [Math.ceil(size.width * SCREENSHOT_SCALE), Math.ceil(size.height * SCREENSHOT_SCALE)];
     const pixels = new Uint8Array(width * height * 4);
     const context = bitmapContext(pixels, width, height, width * 4, SCREENSHOT_SCALE);
-    drawArea(context, shapes, { x: 0, y: 0, ...size }, background);
+    drawArea(context, shapes, { x: 0, y: 0, ...size }, background, SCREENSHOT_SCALE);
     const image = graphics.CGBitmapContextCreateImage(context);
     const bitmap = getObject(get(getClass("NSBitmapImageRep"), selector("alloc")), selector("initWithCGImage:"), image);
     const png = imageData(bitmap, selector("representationUsingType:properties:"), FILE_TYPE_PNG, get(getClass("NSDictionary"), selector("dictionary")));
