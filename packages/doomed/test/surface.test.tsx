@@ -1,10 +1,11 @@
 // Clicks and keys, from their positions to what the app does. Text has estimated widths, so this runs everywhere.
 import { expect, test } from "bun:test";
-import { app, Choice, choice, feature, Input, number, Press, Stack, Surface as Box, Text, text } from "../src";
+import { app, Choice, choice, feature, Input, number, Press, Stack, Surface as Box, Text, text, type Element } from "../src";
 import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface, type SurfaceState } from "../src/ui/surface";
-import type { Shape, TextLine } from "../src/window";
+import { contrast, lookOf, unreadable, type Design } from "../src/ui/tokens";
+import type { Box as BoxShape, Shape, TextLine } from "../src/window";
 import { Viewport } from "../src/window/viewport";
 
 const Form = feature("form", {
@@ -158,4 +159,90 @@ test("the next version continues with the same input, caret and scroll position"
   expect(after.line("Ann")!.y).toBe(before.line("Ann")!.y);
   after.type("n");
   expect(after.state.name).toBe("Annn");
+});
+
+/** What a screen that doesn't change shows. */
+function show(content: Element, design?: Design) {
+  let shapes: Shape[] = [];
+  let background: number | undefined;
+  const surface = new Surface({
+    metrics: estimatedMetrics,
+    width: 400,
+    height: 300,
+    design,
+    render: () => screen,
+    draw: (drawn, page) => ([shapes, background] = [drawn, page.background]),
+    copy() {},
+  });
+  const screen = [content];
+  surface.draw();
+  return {
+    surface,
+    text: (content: string) => shapes.find((shape): shape is TextLine => "text" in shape && shape.text === content)!,
+    get boxes() {
+      return shapes.filter((shape): shape is BoxShape => !("text" in shape) && !("points" in shape));
+    },
+    get background() {
+      return background;
+    },
+  };
+}
+const words = (value: string): Element => ({ type: "Text", props: { children: [{ type: "text", props: { value } }] } });
+const element = (type: string, props: any, ...children: Element[]): Element => ({ type, props: { ...props, children } });
+
+test("the theme of the computer changes every color, unless the app has only one theme", () => {
+  const button = () => element("Press", { label: "Save", onPress() {} });
+  const [light, dark] = [lookOf({}, false), lookOf({}, true)];
+  const screen = show(button());
+  expect([screen.background, screen.boxes[0]!.color, screen.text("Save").color]).toEqual([light.color.background, light.color.control, light.color.text]);
+  screen.surface.handle({ type: "theme", isDark: true });
+  screen.surface.draw();
+  expect([screen.background, screen.boxes[0]!.color, screen.text("Save").color]).toEqual([dark.color.background, dark.color.control, dark.color.text]);
+
+  const always = show(button(), { theme: "light" });
+  always.surface.handle({ type: "theme", isDark: true });
+  always.surface.draw();
+  expect(always.background).toBe(light.color.background);
+});
+
+test("an app's own values replace the ones that it names", () => {
+  const accent = { light: 0x7a1fa2, dark: 0xd9a6f0 };
+  const screen = show(element("Press", { label: "Save", color: "accent", onPress() {} }), { color: { accent }, radius: { sm: 3 } });
+  expect(screen.boxes[0]).toMatchObject({ color: accent.light, radius: 3 });
+  expect(screen.text("Save").color).toBe(0xffffff);
+});
+
+test("everything can be read in both themes, and a color that can't gets a correction", () => {
+  expect(unreadable()).toEqual([]);
+  const wrong = unreadable({ color: { muted: { light: 0xbbbbbb, dark: 0xa3a39c } } });
+  expect(wrong[0]).toContain("color.muted.light on background");
+  expect(wrong[0]).toContain("Make it darker");
+  // White text wouldn't show on a light accent.
+  expect(contrast(lookOf({}, true).color.onAccent, lookOf({}, true).color.accent)).toBeGreaterThan(4.5);
+});
+
+test("a button is only as wide as its text, and only that part can be clicked", () => {
+  let presses = 0;
+  const screen = show(element("Press", { label: "Add Mug", onPress: () => presses++ }, { type: "text", props: { value: "Add" } }));
+  const [{ x, y, width, height }] = screen.boxes as [BoxShape];
+  expect(width).toBeLessThan(80);
+  expect(screen.text("Add").x).toBeGreaterThan(x);
+  for (const at of [x + width - 1, x + width + 1]) {
+    screen.surface.handle({ type: "down", x: at, y: y + height / 2, clicks: 1, shift: false });
+    screen.surface.handle({ type: "up", x: at, y: y + height / 2 });
+  }
+  expect(presses).toBe(1);
+});
+
+test("a spread row reaches both ends, and a divided list has a line between its rows", () => {
+  const row = (name: string) => element("Stack", { direction: "row", spread: true }, words(name), words("$1"));
+  const screen = show(element("Stack", { divided: true }, row("Mug"), row("Pan"), row("Pen")));
+  const { x, width } = screen.text("$1");
+  expect(screen.text("Mug").x).toBe(24);
+  expect(x + width!).toBeCloseTo(400 - 24);
+  const lines = screen.boxes.filter(({ height }) => height === 1);
+  expect(lines).toHaveLength(2);
+  const [mug, pan] = [screen.text("Mug"), screen.text("Pan")];
+  // As much room above the line as below it.
+  expect(lines[0]!.y + 0.5).toBeCloseTo((mug.y + mug.height! + pan.y) / 2);
 });

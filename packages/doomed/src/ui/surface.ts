@@ -5,7 +5,7 @@ import type { Element, Point } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
-import { page, textSize } from "./tokens";
+import { lookOf, type Design, type Look } from "./tokens";
 
 /** Finds a control again after a change or an update: the `nth` one of its type with its label. */
 interface Name {
@@ -26,6 +26,9 @@ export interface SurfaceOptions {
   metrics: TextMetrics;
   width: number;
   height: number;
+  design?: Design;
+  /** The computer uses its dark theme. */
+  isDark?: boolean;
   state?: SurfaceState;
   render(): Element[];
   draw(shapes: Shape[], page: Page): void;
@@ -55,7 +58,8 @@ const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
 
 export class Surface {
   private readonly attention: Attention;
-  private readonly layout: Layout;
+  private layout: Layout;
+  look: Look;
   /** The window decides this, except when something here has to show. */
   private scroll: number;
   private jump = false;
@@ -86,7 +90,8 @@ export class Surface {
     this.scroll = options.state?.scroll ?? 0;
     this.width = options.width;
     this.height = options.height;
-    this.layout = new Layout(options.metrics, this.attention);
+    this.look = lookOf(options.design, options.isDark);
+    this.layout = new Layout(options.metrics, this.attention, this.look);
     this.marks = new Marks(() => this.changed(), options.state?.styles);
   }
 
@@ -101,7 +106,7 @@ export class Surface {
 
   /** Where the screen starts in the window, which only shows it at whole pixels. */
   private get top(): number {
-    return page - Math.round(this.scroll * 2) / 2;
+    return this.look.page - Math.round(this.scroll * 2) / 2;
   }
 
   /** Draws soon. Several changes in a row are drawn once. */
@@ -124,6 +129,7 @@ export class Surface {
       this.marks.update(this.elements);
     }
     const { elements } = this;
+    const { page, color: { background } } = this.look;
     const width = this.width - 2 * page;
     if (this.block?.width !== width || this.laidOut !== elements) this.block = this.layout.screen(elements, width);
     this.laidOut = elements;
@@ -134,12 +140,12 @@ export class Surface {
     const from = Math.max(0, position - EXTRA * this.height);
     const to = Math.min(height, position + (1 + EXTRA) * this.height);
     const shapes = this.layout.draw(this.block, page, page, from, to);
-    shapes.push(...this.marks.shapes((path) => this.areaOf(path)));
+    shapes.push(...this.marks.shapes((path) => this.areaOf(path), this.look));
     this.jump = false;
     // The window has the same content already.
     const known = this.shown?.page;
-    if (!jump && known?.height === height && known.from === from && known.to === to && Bun.deepEquals(shapes, this.shown!.shapes)) return;
-    this.shown = { shapes, page: { height, from, to, position, jump } };
+    if (!jump && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(shapes, this.shown!.shapes)) return;
+    this.shown = { shapes, page: { height, from, to, position, jump, background } };
     this.options.draw(shapes, this.shown.page);
   }
 
@@ -179,6 +185,12 @@ export class Surface {
         this.width = event.width;
         this.height = event.height;
         break;
+      case "theme":
+        this.look = lookOf(this.options.design, event.isDark);
+        // The one before it remembers colors.
+        this.layout = new Layout(this.options.metrics, this.attention, this.look);
+        this.block = undefined;
+        break;
       case "scroll":
         this.scrollTo(this.scroll + event.by);
         break;
@@ -211,11 +223,12 @@ export class Surface {
   }
 
   private areaOf(path: Element[]): Area {
-    return this.layout.areaOf(path, this.block!, page, page);
+    return this.layout.areaOf(path, this.block!, this.look.page, this.look.page);
   }
 
   /** Scrolls to an element: into the middle, or only as far as it takes to show it. */
   reveal(element: Element, to: "middle" | "nearest"): void {
+    const { page } = this.look;
     const { y, height } = this.areaOf(pathTo(this.elements, element) ?? []);
     // Something taller than the window shows from its start.
     if (to === "middle") return this.scrollTo(y - Math.max(page, (this.height - height) / 2));
@@ -246,7 +259,7 @@ export class Surface {
   /** What the window shows, without the rest of a long screen. */
   get visible(): { elements: Element[]; from: number; to: number; height: number } {
     const [from, to] = [this.scroll, Math.min(this.contentHeight, this.scroll + this.height)];
-    return { elements: this.layout.visible(this.block!, page, from, to), from, to, height: this.contentHeight };
+    return { elements: this.layout.visible(this.block!, this.look.page, from, to), from, to, height: this.contentHeight };
   }
 
   /** The shapes in the window, for a picture of it. */
@@ -263,7 +276,7 @@ export class Surface {
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
     const near = (top: number, height: number) => y >= top && y < top + height;
     return this.layout
-      .targets(this.block!, page, this.top, (block, top) => near(top, block.height))
+      .targets(this.block!, this.look.page, this.top, (block, top) => near(top, block.height))
       .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
@@ -334,7 +347,7 @@ export class Surface {
   }
 
   private locate(control: Element): Target | undefined {
-    return this.layout.locate(control, this.block!, page, this.top);
+    return this.layout.locate(control, this.block!, this.look.page, this.top);
   }
 
   private use({ element: { type, props }, option }: Pick<Target, "element" | "option">): void {
@@ -351,7 +364,7 @@ export class Surface {
   /** The position in an input's text that is closest to a click. */
   private indexAt({ element, textX = 0 }: Target, x: number): number {
     const { value } = element.props;
-    const distance = (index: number) => Math.abs(textX + this.options.metrics.width(value.slice(0, index), textSize.md, false) - x);
+    const distance = (index: number) => Math.abs(textX + this.options.metrics.width(value.slice(0, index), this.look.textSize.md, false) - x);
     return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
   }
 

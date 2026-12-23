@@ -55,10 +55,18 @@ export class Pictures {
 
   constructor(
     private readonly layer: ObjectPointer,
-    private readonly background: number,
+    private background: number,
   ) {
     // While someone resizes the window, the picture stays where it is instead of stretching.
     withAutoreleasePool(() => setObject(layer, selector("setContentsGravity:"), nsString("topLeft")));
+  }
+
+  /** The next picture has another color behind its shapes. */
+  setBackground(color: number): void {
+    if (color === this.background) return;
+    this.background = color;
+    // No shape says that everything has to be drawn again.
+    for (const picture of this.all) picture.shapes = undefined;
   }
 
   /** Shows shapes. Returns false if the display still uses every picture. */

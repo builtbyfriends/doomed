@@ -127,6 +127,13 @@
 | `Canvas` | Lines, shapes and text freely |
 
 - Fixed colors, spacing and sizes
+- Light and dark themes
+- Follows the computer's theme
+- Apps change token values
+- Unreadable colors fail the check
+- Lists with lines between rows
+- Rows that reach both ends
+- One button for the main action
 - Elements accept no custom styles
 - Controls must have labels
 - Text and rows wrap automatically

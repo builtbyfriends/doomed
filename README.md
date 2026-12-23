@@ -18,7 +18,7 @@ export default defineConfig({
   version: "1.0.0",
   entry: "src/app.tsx",
   server: "https://api.example.com",
-  window: { width: 640, height: 480, background: 0xf7f7f5 },
+  window: { width: 640, height: 480 },
   updates: { server: "https://updates.example.com" },
 });
 ```

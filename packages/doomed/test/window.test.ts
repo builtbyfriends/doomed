@@ -1,6 +1,7 @@
 // An app made of features, in its real window: clicks, typing, requests, and an update in the middle of them.
 import { dlopen } from "bun:ffi";
 import { expect, test } from "bun:test";
+import { lookOf } from "../src/ui/tokens";
 import { Computer } from "./app";
 import { TestProject } from "./project";
 import { waitFor } from "./wait";
@@ -8,15 +9,15 @@ import { waitFor } from "./wait";
 const TIMEOUT_MS = 60_000;
 const APP = "dev.doomed.sample";
 
-const SURFACE = 0xffffff;
-const ACCENT_SURFACE = 0xe9effd;
-const TEXT_SELECTED = 0x2f5fd0;
+const SURFACE = lookOf().color.surface;
+const ACCENT_SURFACE = lookOf().tint.accent.fill;
+const SELECTED = lookOf().tint.accent.fill;
 
 // Where things are, from the sizes in `tokens.ts`.
-const BUTTON = [100, 40] as const;
+/** Left of its text, because it's only as wide as that. */
+const BUTTON = [30, 42] as const;
 const INPUT = [100, 85] as const;
-/** The right end of the button and of the box below the input, where there is no text. */
-const BUTTON_END = [600, 42] as const;
+/** The right end of the box below the input, where there is no text. */
 const BOX_END = [600, 139] as const;
 
 /** `Save` sends the name. The box has another color once the reply is there. */
@@ -80,7 +81,7 @@ test("typing, clicks and requests continue through an update", async () => {
     await app.click(...INPUT);
 
     await project.publish(form({ label: "Save now", selected: true }));
-    await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
+    await app.waitForColor(SELECTED, ...BUTTON);
     await app.waitForColor(SURFACE, ...BOX_END);
     // Without another click, because the update kept the caret where it was.
     await app.type("a");
@@ -103,7 +104,7 @@ test("keys that are typed while an update takes over aren't lost", async () => {
   await app.click(...INPUT);
   let expected = "";
   let updated = false;
-  const publishing = project.publish(form({ selected: true })).then(() => app.waitForColor(TEXT_SELECTED, ...BUTTON_END)).then(() => (updated = true));
+  const publishing = project.publish(form({ selected: true })).then(() => app.waitForColor(SELECTED, ...BUTTON)).then(() => (updated = true));
   while (!updated) {
     const key = "abcdefgh"[expected.length % 8]!;
     expected += key;
@@ -136,7 +137,7 @@ test("an update whose view fails is undone, and nothing is lost", async () => {
     const { from } = await computer.recording(APP);
     return from?.state.form.name === "Ann" || undefined;
   });
-  await app.waitForColor(SURFACE, ...BUTTON_END);
+  await app.waitForColor(SURFACE, ...BUTTON);
   server.reply();
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   expect(server.requests).toHaveLength(1);
@@ -283,7 +284,7 @@ test.skipIf(process.platform !== "darwin")("a window at rest sleeps, and wakes f
 
   await Bun.sleep(2_500);
   await project.publish(form({ selected: true }));
-  await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
+  await app.waitForColor(SELECTED, ...BUTTON);
 }, TIMEOUT_MS);
 
 const board = (title: string) => `

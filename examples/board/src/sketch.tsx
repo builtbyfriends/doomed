@@ -40,7 +40,7 @@ export const Sketch = feature("sketch", {
     <Stack gap="sm">
       <Stack direction="row" gap="md">
         <Text size="lg" role="heading">Sketch</Text>
-        <Choice label="Color" value={s.color} options={[{ value: "text", label: "Black" }, { value: "muted", label: "Gray" }, { value: "accent", label: "Blue" }, { value: "danger", label: "Red" }, { value: "success", label: "Green" }]} onChange={(color) => a.color({ color: color as typeof s.color })} />
+        <Choice label="Color" value={s.color} options={[{ value: "text", label: "Plain" }, { value: "muted", label: "Gray" }, { value: "accent", label: "Blue" }, { value: "danger", label: "Red" }, { value: "success", label: "Green" }]} onChange={(color) => a.color({ color: color as typeof s.color })} />
         <Choice label="Width" value={s.width} options={["thin", "medium", "thick"]} onChange={(width) => a.width({ width: width as typeof s.width })} />
         <Press label="Undo" disabled={s.lines.length === 0} onPress={() => a.undo()} />
         <Press label="Clear" disabled={s.lines.length + s.notes.length === 0} onPress={() => a.clear()} />

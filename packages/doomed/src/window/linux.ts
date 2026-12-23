@@ -49,7 +49,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const atom = (name: string) => x11.XInternAtom(display, cstring(name), false);
   const root = x11.XDefaultRootWindow(display);
   const { width, height, background } = options;
-  const window = x11.XCreateSimpleWindow(display, root, 0, 0, width, height, 0, 0, background);
+  const window = x11.XCreateSimpleWindow(display, root, 0, 0, width, height, 0, 0, background.light);
   const graphics = x11.XCreateGC(display, window, 0, null);
 
   function setTitle(text: string): void {

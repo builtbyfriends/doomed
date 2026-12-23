@@ -1,4 +1,5 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
+import { macosIsDark } from "./appearance";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos-wait";
@@ -34,6 +35,7 @@ const run = message({ args: ["ptr", "ptr"], returns: "void" });
 const setObject = message({ args: ["ptr", "ptr", "ptr"], returns: "void" });
 const setBool = message({ args: ["ptr", "ptr", "bool"], returns: "void" });
 const setInteger = message({ args: ["ptr", "ptr", "i64"], returns: "void" });
+const observe = message({ args: ["ptr", "ptr", "ptr", "ptr", "u64", "ptr"], returns: "void" });
 const setPair = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "void" });
 
 const { symbols: animation } = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", {
@@ -104,6 +106,13 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
 
 const isDark = (rgb: number): boolean => ((rgb >> 16) & 0xff) * 0.299 + ((rgb >> 8) & 0xff) * 0.587 + (rgb & 0xff) * 0.114 < 128;
 
+/** The title bar follows the window's color. Otherwise it can be light above a dark app. */
+function setBackground(window: ObjectPointer, color: number): void {
+  const appearance = nsString(isDark(color) ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua");
+  setObject(window, selector("setBackgroundColor:"), nsColor(color));
+  setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), appearance));
+}
+
 /** Adds the application menu, which is what makes Cmd-Q work. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const quit = initMenuItem(
@@ -126,6 +135,7 @@ function addQuitMenu(app: ObjectPointer, title: string): void {
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
   const viewport = new Viewport(onEvent);
+  let background = macosIsDark() ? options.background.dark : options.background.light;
   let lastUse = performance.now();
   let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
 
@@ -168,6 +178,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         followDisplay();
       },
     },
+    // The app's `effectiveAppearance`, which is the only thing that this observes.
+    "observeValueForKeyPath:ofObject:change:context:": {
+      returns: "void",
+      call: () => {
+        used();
+        const name = withAutoreleasePool(() => textOf(get(get(app, selector("effectiveAppearance"))!, selector("name"))));
+        viewport.tell({ type: "theme", isDark: name.includes("Dark") });
+      },
+    },
     "refreshed:": {
       returns: "void",
       call: () => {
@@ -203,9 +222,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     // macOS moves a window with a title bar back onto the display.
     setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
-    setObject(window, selector("setBackgroundColor:"), nsColor(options.background));
-    // Otherwise the title bar follows the system, and can be light above a dark app.
-    if (isDark(options.background)) setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), nsString("NSAppearanceNameDarkAqua")));
+    setBackground(window, background);
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     if (HIDDEN) {
@@ -218,11 +235,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     }
     // Not before this, because setting the size and showing the window can both resize it.
     setObject(window, selector("setDelegate:"), delegate);
+    observe(app, selector("addObserver:forKeyPath:options:context:"), delegate, nsString("effectiveAppearance"), 0, null);
 
     return { app, window, contentView, delegate, layer };
   });
 
-  const pictures = new Pictures(layer, options.background);
+  const pictures = new Pictures(layer, background);
   const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
     () => pictures.show(viewport.shapes(size().height), size(), getNumber(window, selector("backingScaleFactor"))),
@@ -331,6 +349,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
   return {
     draw(shapes, page) {
+      if (page?.background !== undefined && page.background !== background) {
+        background = page.background;
+        withAutoreleasePool(() => setBackground(window, background));
+        pictures.setBackground(background);
+      }
       viewport.draw(shapes, page, size().height);
       lastUse = performance.now();
       pace.request();

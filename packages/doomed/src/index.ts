@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 // What an app imports from the framework.
+import type { Design } from "./ui/tokens";
 import type { HttpRequest, Reply } from "./requests";
 import type { AppWindow, InputEvent } from "./window";
 
@@ -7,6 +8,7 @@ export { choice, flag, list, map, number, optional, record, text, was } from "./
 export { app, Canvas, Choice, feature, Input, Press, Stack, Surface, Text } from "./ui/feature";
 export type { App, Data, Drawing, Element, Feature, Node, Point, WriteStatus } from "./ui/feature";
 export type { Field, Infer } from "./ui/fields";
+export type { Color, Design } from "./ui/tokens";
 export type { InputEvent, Shape } from "./window";
 
 /** What an entry module without features works with. */
@@ -46,9 +48,11 @@ export interface DoomedConfig {
   window: {
     width: number;
     height: number;
-    /** 0xRRGGBB */
-    background: number;
+    /** 0xRRGGBB. Only for an entry module that draws its own shapes. The background of an `app` is a color of its design. */
+    background?: number;
   };
+  /** The app's own values for colors, spacing and sizes. */
+  design?: Design;
   /** Leave this out for an app that never updates itself. */
   updates?: {
     /** Where installed apps listen for updates. It becomes part of the app when it is built. */

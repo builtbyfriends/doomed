@@ -62,13 +62,13 @@ export const Contacts = feature("contacts", {
       )}
       {contacts.ready && (
         <Stack label="Results">
-          {contacts.value.map((c) => <Press key={c.id} label={c.name} selected={c.id === s.selected} onPress={() => a.select({ id: c.id })} />)}
+          {contacts.value.map((c) => <Press key={c.id} label={c.name} selected={c.id === s.selected} onPress={() => a.select({ id: c.id })}><Text>{c.name}</Text></Press>)}
         </Stack>
       )}
       {s.selected && (
         <Stack direction="row">
           <Input label="New name" value={s.newName} onChange={(name) => a.typeName({ name })} onSubmit={() => a.save()} />
-          <Press label="Save" disabled={rename.running} onPress={() => a.save()} />
+          <Press label="Save" color="accent" disabled={rename.running} onPress={() => a.save()} />
         </Stack>
       )}
       {rename.error !== null && <Text role="alert" color="danger">{rename.error}</Text>}
@@ -101,7 +101,11 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
 
 ## Elements
 
-`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`, `divided`, `spread`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+
+- **Buttons:** Give the main action of a screen `color="accent"`, and only that one. Give one that destroys something `color="danger"`. A button is as wide as its text. In a list, name the row in the `label` and keep the text short: `<Press label="Add Mug" onPress={…}>Add</Press>`. A `Press` with elements in it, such as `<Press label={c.name} …><Text>{c.name}</Text></Press>`, takes the whole width.
+- **Lists:** Put `<Stack divided>` in a `<Surface>`. It has a line between its children. Make each row a `<Stack direction="row" spread>`: the first child is at the start, and the others are at the end.
+- **Colors and sizes:** `design` in `doomed.config.ts` has the app's own values: `theme` ("system", "light" or "dark"), `color` with a light and a dark value for each name, `space`, `text` and `radius`. You can't add names. `check` finds colors that people can't read.
 
 A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], stroke, color, fill }`, and text, `{ x, y, text, size, color }`, from the top left of the canvas. `onStart` and `onMove` get the points when someone draws a line in it.
 
@@ -169,7 +173,7 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | `data products.Mug.stock 0` | Change what the test server has, as another person or device could |
 | `hold shop.save`, `release shop.save`, `fail shop.save "Down"`, `succeed shop.save` | Make replies wait, arrive or fail |
 | `open` | Load the recording of the app's last run on this computer, and replay it |
-| `shot screen.png` | A picture of the screen |
+| `shot screen.png` | A picture of the screen. `--theme dark` shows it in the dark theme |
 | `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
 
 ### The open app

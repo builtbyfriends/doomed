@@ -3,7 +3,8 @@ export interface WindowOptions {
   title: string;
   width: number;
   height: number;
-  background: number;
+  /** Until the app draws a page. That can have another one. */
+  background: { light: number; dark: number };
 }
 
 export interface Size {
@@ -67,6 +68,8 @@ export interface Page {
   position: number;
   /** The window has to go to that position. */
   jump: boolean;
+  /** The color behind the shapes. */
+  background?: number;
 }
 
 export type InputEvent =
@@ -90,6 +93,8 @@ export type InputEvent =
       command: boolean;
     }
   | { type: "paste"; text: string }
+  /** Someone changed the computer to its light or dark theme. */
+  | { type: "theme"; isDark: boolean }
   | ({ type: "resize" } & Size);
 
 export interface AppWindow {
@@ -116,6 +121,11 @@ async function loadPlatform(): Promise<{ openWindow(options: WindowOptions, onEv
     default:
       throw new Error(`Windows can't be opened on ${process.platform}`);
   }
+}
+
+/** Whether the computer uses its dark theme now. */
+export async function systemIsDark(): Promise<boolean> {
+  return process.platform === "darwin" && (await import("./appearance")).macosIsDark();
 }
 
 /** Opens the window. */

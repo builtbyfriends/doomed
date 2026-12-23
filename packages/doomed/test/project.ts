@@ -59,6 +59,8 @@ export class TestProject {
         entry,
         server,
         window: { width: 640, height: 480, background: 0x14141a },
+        // Whatever the computer that runs the tests uses.
+        design: { theme: "light" },
         updates: { server: project.network.url },
       })};`,
     );

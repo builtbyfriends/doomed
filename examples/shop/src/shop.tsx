@@ -200,32 +200,38 @@ export const Shop = feature("shop", {
       : [];
     return (
       <Stack gap="md">
-        <Text size="lg" role="heading">Shop</Text>
-        <Text role="status">{`Cart: ${items} ${items === 1 ? "item" : "items"}`}</Text>
-        <Choice label="Category" value={s.category} options={categories} onChange={(category) => a.filter({ category })} />
-        <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
-        <Favorites />
+        <Stack direction="row" spread>
+          <Text size="lg" role="heading">Shop</Text>
+          <Text role="status" color="muted">{`Cart: ${items} ${items === 1 ? "item" : "items"}`}</Text>
+        </Stack>
+        <Stack direction="row">
+          <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
+          <Choice label="Category" value={s.category} options={categories} onChange={(category) => a.filter({ category })} />
+          <Favorites />
+        </Stack>
         {!products.last && products.status === "loading" && <Text color="muted">Loading</Text>}
         {!products.last && products.status === "failed" && (
           <Problem text={products.error} correction="Try again" onPress={() => a.reloadProducts()} />
         )}
         {products.last && (
-          <Stack label="Products">
-            {shown.length === 0 && <Text color="muted">No products</Text>}
-            {shown.map((p) => {
-              const favorite = isFavorite(favorites.state, p);
-              return (
-                <ProductRow
-                  key={p.id}
-                  product={p}
-                  favorite={favorite}
-                  canAdd={s.loaded && !checkout.running && (s.cart.find((l) => l.id === p.id)?.quantity ?? 0) < p.stock}
-                  onAdd={() => a.add({ id: p.id })}
-                  onFavorite={() => favorites.actions.set({ id: p.id, favorite: !favorite })}
-                />
-              );
-            })}
-          </Stack>
+          <Surface>
+            <Stack label="Products" divided>
+              {shown.length === 0 && <Text color="muted">No products</Text>}
+              {shown.map((p) => {
+                const favorite = isFavorite(favorites.state, p);
+                return (
+                  <ProductRow
+                    key={p.id}
+                    product={p}
+                    favorite={favorite}
+                    canAdd={s.loaded && !checkout.running && (s.cart.find((l) => l.id === p.id)?.quantity ?? 0) < p.stock}
+                    onAdd={() => a.add({ id: p.id })}
+                    onFavorite={() => favorites.actions.set({ id: p.id, favorite: !favorite })}
+                  />
+                );
+              })}
+            </Stack>
+          </Surface>
         )}
         <Surface label="Cart">
           {savedCart.status === "failed" && !s.loaded && (
@@ -247,7 +253,7 @@ export const Shop = feature("shop", {
           <Choice label="Delivery" value={s.delivery} options={[...deliveries]} disabled={checkout.running} onChange={(delivery) => a.chooseDelivery({ delivery })} />
           <Text>{`Delivery: ${money(delivery)}`}</Text>
           <Text>{`Total: ${money(subtotal - discount + delivery)}`}</Text>
-          <Press label="Check out" disabled={checkout.running || lines.length === 0} onPress={() => a.checkOut()} />
+          <Press label="Check out" color="accent" disabled={checkout.running || lines.length === 0} onPress={() => a.checkOut()} />
         </Surface>
         {checkout.result && <Text role="status" color="success">{`Order ${checkout.result.order} placed`}</Text>}
         {checkout.error !== null && <Text role="alert" color="danger">{checkout.error}</Text>}

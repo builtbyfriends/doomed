@@ -14,15 +14,13 @@ interface RowProps {
 }
 
 const Row = ({ task, onNext, onTop, onRemove }: RowProps) => (
-  <Surface label={task.title}>
-    <Stack direction="row" gap="md">
-      <Text>{task.title}</Text>
-      <Text color={task.status === "Done" ? "success" : "muted"}>{task.status}</Text>
-      <Press label={NEXT[task.status]} onPress={onNext} />
-      <Press label="To the top" onPress={onTop} />
-      <Press label="Remove" onPress={onRemove} />
-    </Stack>
-  </Surface>
+  <Stack label={task.title} direction="row" spread>
+    <Text>{task.title}</Text>
+    <Text color={task.status === "Done" ? "success" : "muted"}>{task.status}</Text>
+    <Press label={NEXT[task.status]} onPress={onNext} />
+    <Press label="To the top" onPress={onTop} />
+    <Press label="Remove" onPress={onRemove} />
+  </Stack>
 );
 
 export const Tasks = feature("tasks", {
@@ -72,13 +70,15 @@ export const Tasks = feature("tasks", {
         </Stack>
         <Stack direction="row">
           <Input label="New task" value={s.title} onChange={(title) => a.type({ title })} onSubmit={() => a.add()} />
-          <Press label="Add" disabled={!s.title.trim()} onPress={() => a.add()} />
+          <Press label="Add" color="accent" disabled={!s.title.trim()} onPress={() => a.add()} />
         </Stack>
-        <Stack label="Task list" gap="xs">
-          {shown.map((task) => (
-            <Row key={task.id} task={task} onNext={() => a.next({ id: task.id })} onTop={() => a.toTop({ id: task.id })} onRemove={() => a.remove({ id: task.id })} />
-          ))}
-        </Stack>
+        <Surface>
+          <Stack label="Task list" divided>
+            {shown.map((task) => (
+              <Row key={task.id} task={task} onNext={() => a.next({ id: task.id })} onTop={() => a.toTop({ id: task.id })} onRemove={() => a.remove({ id: task.id })} />
+            ))}
+          </Stack>
+        </Surface>
       </Stack>
     );
   },

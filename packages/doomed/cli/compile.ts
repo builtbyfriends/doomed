@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { RUN_APP_CODE } from "../src/messages";
 import type { RuntimeOptions } from "../src/runtime";
 import type { AppOptions } from "../src/ui/start";
+import { backgroundOf } from "../src/ui/tokens";
 import { exportPublicKey, readOrCreatePrivateKey } from "./keys";
 import { outputPath, type Project } from "./project";
 import { signExecutable } from "./sign";
@@ -50,18 +51,23 @@ export async function windowContract(): Promise<string> {
 /** Compiles the framework and the app's code into one executable, and returns its path. */
 export async function compile(project: Project, version: number): Promise<string> {
   const { config, directory } = project;
+  const { background, ...size } = config.window;
   const options: RuntimeOptions = {
     version,
     contract: await windowContract(),
     app: config.id,
-    window: { title: config.name, ...config.window },
+    window: {
+      title: config.name,
+      ...size,
+      background: background === undefined ? backgroundOf(config.design) : { light: background, dark: background },
+    },
     updates: config.updates && {
       server: config.updates.server,
       publicKey: exportPublicKey(await readOrCreatePrivateKey(project)),
     },
     showUpdateSteps: config.updates?.showSteps,
   };
-  const appOptions: AppOptions = { id: config.id, version, server: config.server };
+  const appOptions: AppOptions = { id: config.id, version, server: config.server, design: config.design };
   const entry = outputPath(project, "main.ts");
   await Bun.write(
     entry,

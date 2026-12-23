@@ -62,17 +62,19 @@ export const History = feature("history", {
         const key = String(o.number);
         const items = o.items.reduce((n, i) => n + i.quantity, 0);
         return (
-          <Stack key={key} label={`Order ${o.number}`} direction="row">
+          <Stack key={key} label={`Order ${o.number}`} direction="row" spread>
             <Text>{`Order ${o.number}`}</Text>
-            <Text>{`${items} ${items === 1 ? "item" : "items"}, ${money(o.total)}`}</Text>
+            <Text color="muted">{`${items} ${items === 1 ? "item" : "items"}, ${money(o.total)}`}</Text>
             {o.status === "cancelled"
               ? <Text color="muted">Cancelled</Text>
-              : <Press label={`Cancel order ${o.number}`} disabled={!!s.cancelling[key]} onPress={() => a.cancelOrder({ number: o.number })} />}
+              : <Press label={`Cancel order ${o.number}`} disabled={!!s.cancelling[key]} onPress={() => a.cancelOrder({ number: o.number })}>Cancel</Press>}
             <Press
               label={`Order again ${o.number}`}
               disabled={!shop.state.loaded || shop.data.checkout.running || !shop.data.products.last}
               onPress={() => shop.actions.orderAgain({ items: o.items.map(({ id, quantity }) => ({ id, quantity })) })}
-            />
+            >
+              Order again
+            </Press>
             {s.errors[key] && o.status !== "cancelled" && <Text role="alert" color="danger">{s.errors[key]}</Text>}
           </Stack>
         );
