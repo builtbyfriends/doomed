@@ -99,7 +99,7 @@ function open(rows: number) {
   const height = (): number => surface?.size.height ?? HEIGHT;
   const shapes = () => viewport.shapes(height());
   const surface: Surface = new Surface({
-    metrics: { width: (...args) => (measured++, estimatedMetrics.width(...args)), height: estimatedMetrics.height },
+    metrics: { ...estimatedMetrics, width: (...args) => (measured++, estimatedMetrics.width(...args)) },
     width: WIDTH,
     height: HEIGHT,
     render: () => engine.render(act),

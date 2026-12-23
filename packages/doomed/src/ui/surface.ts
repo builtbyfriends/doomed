@@ -351,7 +351,7 @@ export class Surface {
   /** The position in an input's text that is closest to a click. */
   private indexAt({ element, textX = 0 }: Target, x: number): number {
     const { value } = element.props;
-    const distance = (index: number) => Math.abs(textX + this.options.metrics.width(value.slice(0, index), textSize.md, false) - x);
+    const distance = (index: number) => Math.abs(textX + this.options.metrics.widthBefore(value, index, textSize.md, false) - x);
     return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
   }
 

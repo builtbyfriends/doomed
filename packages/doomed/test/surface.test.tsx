@@ -54,6 +54,10 @@ function open(engine = new Engine(form), state?: SurfaceState) {
     surface,
     copied,
     line,
+    get shapes() {
+      surface.draw();
+      return shapes;
+    },
     down(content: string, clicks = 1) {
       const { x, y } = line(content)!;
       surface.handle({ type: "down", x: x + 1, y: y + 5, clicks, shift: false });
@@ -119,6 +123,30 @@ test("selected text is replaced, copied and cut", () => {
   screen.key("a", { command: true });
   screen.key("Backspace");
   expect(screen.state.name).toBe("");
+});
+
+test("the caret is between two letters, as high as their line, and gone while text is selected", () => {
+  const form = open();
+  const name = () => form.line("Hello")!;
+  const caret = () => form.shapes.find((shape) => shape.width === 2);
+  form.down("Name");
+  form.type("Hello");
+  // Each letter is 8.25 wide.
+  expect(caret()).toMatchObject({ x: name().x + 41 - 1, y: name().y, height: Math.round(name().height!) });
+  form.key("ArrowLeft");
+  expect(caret()).toMatchObject({ x: name().x + 33 - 1 });
+  form.key("ArrowLeft", { shift: true });
+  expect(caret()).toBeUndefined();
+});
+
+test("boxes and the lines that letters stand on are on whole pixels", () => {
+  const form = open();
+  form.down("Name");
+  form.type("Hello");
+  for (const shape of form.shapes) {
+    expect([shape.x, shape.y].map((value) => value % 1)).toEqual([0, 0]);
+    if (!("text" in shape)) expect([shape.width, shape.height].map((value) => value % 1)).toEqual([0, 0]);
+  }
 });
 
 test("an emoji is one character", () => {

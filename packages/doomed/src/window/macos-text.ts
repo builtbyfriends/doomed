@@ -12,6 +12,7 @@ const { symbols: coreText } = dlopen("/System/Library/Frameworks/CoreText.framew
   CTFontGetLeading: { args: ["ptr"], returns: "f64" },
   CTLineDraw: { args: ["ptr", "ptr"], returns: "void" },
   CTLineCreateWithAttributedString: { args: ["ptr"], returns: "ptr" },
+  CTLineGetOffsetForStringIndex: { args: ["ptr", "i64", "ptr"], returns: "f64" },
   CTLineGetTypographicBounds: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "f64" },
 });
 
@@ -89,6 +90,15 @@ function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
   older.delete(key);
   lines.set(key, found);
   return found;
+}
+
+/** Where a position in a text is, from the start of its line. */
+export function widthBefore(text: string, index: number, size: number, bold: boolean): number {
+  return withAutoreleasePool(() => {
+    const before = text.slice(0, index).split(LINE_BREAK);
+    const line = linesOf(text, size, bold)[before.length - 1]!;
+    return coreText.CTLineGetOffsetForStringIndex(line, before.at(-1)!.length, null);
+  });
 }
 
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
