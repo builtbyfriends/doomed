@@ -104,6 +104,9 @@ export class Recorder {
   }
 }
 
+/** Whether this is part of the state or of fetched data, as views get it. */
+export const isReadOnly = (value: any): boolean => value[RAW] !== undefined;
+
 /** The same data, but changing it is an error. */
 export function readOnly(value: any, what: string, proxies = new WeakMap<object, any>()): any {
   if (typeof value !== "object" || value === null) return value;

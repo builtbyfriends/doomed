@@ -65,6 +65,10 @@ export class AppTest {
   type(label: string, text: string): void {
     this.simulation.use(label, "Input", (props) => props.onChange(text));
   }
+  /** Draws one line in a `Canvas`. Each x is followed by its y. */
+  draw(label: string, points: number[]): void {
+    this.simulation.draw(label, [points]);
+  }
   /** Presses Enter in an input. */
   submit(label: string): void {
     this.simulation.use(label, "Input", (props) => props.onSubmit?.());

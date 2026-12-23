@@ -1,6 +1,6 @@
 // Uses X11, which Wayland desktops also support, through XWayland.
 import { dlopen, FFIType } from "bun:ffi";
-import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
+import { isBox, type AppWindow, type Box, type InputEvent, type WindowOptions } from ".";
 import { Viewport } from "./viewport";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
@@ -98,7 +98,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // A size of 0 clears the whole window.
       x11.XClearArea(display, window, 0, 0, 0, 0, false);
       viewport.draw(shapes, page, options.height);
-      current = viewport.shapes(options.height).filter((shape): shape is Box => !("text" in shape));
+      current = viewport.shapes(options.height).filter(isBox);
       paint();
       x11.XFlush(display);
     },

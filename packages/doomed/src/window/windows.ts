@@ -1,5 +1,5 @@
 import { dlopen, JSCallback, ptr, type Pointer } from "bun:ffi";
-import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
+import { isBox, type AppWindow, type Box, type InputEvent, type WindowOptions } from ".";
 import { Viewport } from "./viewport";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
@@ -126,7 +126,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   return {
     draw(shapes, page) {
       viewport.draw(shapes, page, options.height);
-      current = viewport.shapes(options.height).filter((shape): shape is Box => !("text" in shape));
+      current = viewport.shapes(options.height).filter(isBox);
       user32.InvalidateRect(window, null, 1);
     },
 

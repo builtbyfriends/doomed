@@ -101,7 +101,9 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
 
 ## Elements
 
-`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`). A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+`Text` (`size`, `color`: text, muted, danger, success; `role`: heading, status, alert), `Stack` (`direction`, `gap`, `label`), `Surface` (`color`, `label`), `Press` (`label`, `onPress`, `disabled`, `selected`), `Input` (`label`, `value`, `onChange(value)`, `onSubmit`, `disabled`), `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`), `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`). `Press` and `Surface` also have a `color` that says what they mean: accent, danger or success. A `Stack` or `Surface` with a `label` is a group with that name. There are no other elements or styles.
+
+A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], stroke, color, fill }`, and text, `{ x, y, text, size, color }`, from the top left of the canvas. `onStart` and `onMove` get the points when someone draws a line in it.
 
 ## Tests
 
@@ -125,7 +127,7 @@ test("A failed rename keeps the name", (t) => {
 });
 ```
 
-`t` has `press`, `type`, `choose`, `submit`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app with nothing saved, for example after you changed `server`), `relaunch()` (quit, and open it again with its state), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
+`t` has `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)` (timers run late), `hold(name)`, `release(name, which)`, `fail(name, error)`, `succeed(name)`, `open()` (start the app with nothing saved, for example after you changed `server`), `relaunch()` (quit, and open it again with its state), `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `screen(group)` (as text, with buttons as `[Label]`), `server` (the server's data, which you can change) and `sent` (requests so far).
 
 ## Saved state
 
@@ -159,7 +161,7 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | --- | --- |
 | `outline` | The features: state, actions, reads, writes, timers and checks |
 | `screen`, `state shop.cart` | What the app shows and has. `--at 12` is after step 12 |
-| `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"` | Use the app as a person does |
+| `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"`, `draw "Sketch" "M10 10 L90 40"` | Use the app as a person does. `--in "Mug"` picks the control in that group, and `--nth 2` the second one. `draw` takes the path of an SVG |
 | `do shop.add '{"id":"p1"}'` | Run an action |
 | `wait 5s`, `sleep 60s` | Let time pass. After `sleep`, timers run late |
 | `log`, `rewind 12` | Each step with what changed and what was sent. Go back to a step and continue from there |
@@ -169,6 +171,23 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | `open` | Load the recording of the app's last run on this computer, and replay it |
 | `shot screen.png` | A picture of the screen |
 | `test`, `explore`, `check` | Tests, random use, and both with the types and the rules |
+
+### The open app
+
+The commands above work on a copy without a window. With `drive` in front, a command works on the app that `doomed start` opened, next to the person who uses it. They see text come in character by character, lines grow, and a ring around what you use. The answer has what changed since your last command, also through the person.
+
+| Command | |
+| --- | --- |
+| `drive screen` | What the window shows. With `--in "Results"`, all of that group |
+| `drive find "ann"` | What has this text anywhere on the screen |
+| `drive goto "Ann Lee"` | Scroll to it at once, however long the list is, and flash it |
+| `drive flash "Ann Lee"` | Point it out |
+| `drive style "Ann Lee" color=danger` | Change how it looks, with the names that elements take: `color`, `size`, `gap`, `direction`. `none` undoes it. It isn't part of the state |
+| `drive press`, `type`, `submit`, `choose`, `draw`, `do`, `state`, `outline` | As above. `--pace 30` is the milliseconds between characters or points, and 0 does it at once |
+| `drive shot window.png` | A picture of the window |
+| `drive` | Does each line of its input as soon as it arrives, so you can write many steps without waiting |
+
+Give each row a `label`, such as `<Surface label={task.title}>`, so that you can name it. For many changes, use one action that takes a list instead of many steps.
 
 To investigate a problem, start with `doomed open`. Each step in `log` has the state before and after it, so find the first step that is wrong. Then use `rewind` to try the corrected code from just before that step.
 

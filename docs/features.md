@@ -124,6 +124,7 @@
 | `Press` | Button with a label |
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
+| `Canvas` | Lines, shapes and text freely |
 
 - Fixed colors, spacing and sizes
 - Elements accept no custom styles
@@ -176,6 +177,7 @@
 | `press` | Presses a button by label |
 | `type` | Changes the text in inputs |
 | `submit` | Presses Enter in an input |
+| `draw` | Draws an SVG path |
 | `choose` | Picks an option by value |
 | `wait` | Lets simulated time pass |
 | `sleep` | Simulates a sleeping computer |
@@ -192,6 +194,27 @@
 | `explore` | Uses the app at random |
 | `test` | Runs the app's tests |
 | `check` | Types, rules, tests and explore |
+
+### In the open app
+
+- Agents use the running app
+- Person sees each agent step
+- Person and agent work together
+- Agents hear what people did
+- Text appears character by character
+- Lines grow while being drawn
+- Agents stream steps without waiting
+- Continues after an app update
+- Only apps from `doomed start`
+
+| Command | |
+| --- | --- |
+| `drive screen` | Shows what the window shows |
+| `drive find` | Finds text in long lists |
+| `drive goto` | Jumps to any item instantly |
+| `drive flash` | Points out one element |
+| `drive style` | Changes how one element looks |
+| `drive shot` | Pictures the open window (macOS) |
 
 ### Tests and checks
 

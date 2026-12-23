@@ -1,9 +1,10 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { TextMetrics } from "../text";
-import type { InputEvent, Page, Shape, Size } from "../window";
-import type { Element } from "./feature";
+import type { Area, InputEvent, Page, Shape, Size } from "../window";
+import type { Element, Point } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
-import { controls, findControl, optionsOf } from "./screen";
+import { Marks, type Style } from "./marks";
+import { controls, findControl, optionsOf, pathTo } from "./screen";
 import { page, textSize } from "./tokens";
 
 /** Finds a control again after a change or an update: the `nth` one of its type with its label. */
@@ -17,6 +18,8 @@ interface Name {
 export interface SurfaceState {
   attention: Pick<Attention, "ring" | "anchor" | "caret"> & { focused?: Name };
   scroll: number;
+  /** Missing in what an earlier version of Doomed gives. */
+  styles?: Style[];
 }
 
 export interface SurfaceOptions {
@@ -28,6 +31,9 @@ export interface SurfaceOptions {
   draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
 }
+
+/** While someone uses the app, an agent that uses it too doesn't scroll away what they look at. */
+const IN_USE_MS = 2_000;
 
 /** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
 const EXTRA = 1;
@@ -41,6 +47,12 @@ const after = (text: string, index: number) => boundaries(text).find((at) => at 
 const wordBefore = (text: string, index: number) => /\S*\s*$/.exec(text.slice(0, index))!.index;
 const wordAfter = (text: string, index: number) => index + /^\s*\S*/.exec(text.slice(index))![0].length;
 
+/** Where the mouse is in a drawing. A line ends at the edge. */
+const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
+  x: Math.max(0, Math.min(width, at.x - x)),
+  y: Math.max(0, Math.min(height, at.y - y)),
+});
+
 export class Surface {
   private readonly attention: Attention;
   private readonly layout: Layout;
@@ -51,16 +63,21 @@ export class Surface {
   private height: number;
   /** The height of the whole screen, also the part that doesn't fit in the window. */
   contentHeight = 0;
-  private elements: Element[] = [];
+  /** What the app shows. */
+  private rendered: Element[] | undefined;
+  /** The same with the styles that an agent gave. */
+  elements: Element[] = [];
   private block: Block | undefined;
   /** The elements that `block` is made of. */
   private laidOut: Element[] | undefined;
   private shown: { shapes: Shape[]; page: Page } | undefined;
-  private names: { focused?: Name; pressed?: Name };
+  private names: { focused?: Name; pressed?: Name; typing?: Name; drawnIn?: Name };
   private stale = true;
   private drawing = false;
   /** The mouse is selecting text in the input that has the focus. */
   private selecting = false;
+  private readonly marks: Marks;
+  private lastUsed = -Infinity;
 
   constructor(private readonly options: SurfaceOptions) {
     const { focused, ...attention } = options.state?.attention ?? { anchor: 0, caret: 0 };
@@ -70,11 +87,12 @@ export class Surface {
     this.width = options.width;
     this.height = options.height;
     this.layout = new Layout(options.metrics, this.attention);
+    this.marks = new Marks(() => this.changed(), options.state?.styles);
   }
 
   get state(): SurfaceState {
     const { ring, anchor, caret } = this.attention;
-    return { attention: { ring, anchor, caret, focused: this.names.focused }, scroll: this.scroll };
+    return { attention: { ring, anchor, caret, focused: this.names.focused }, scroll: this.scroll, styles: this.marks.state };
   }
 
   get size(): Size {
@@ -98,11 +116,14 @@ export class Surface {
   }
 
   draw(): void {
-    const elements = this.options.render();
-    if (elements !== this.elements) {
-      this.elements = elements;
+    const rendered = this.options.render();
+    if (rendered !== this.rendered) {
+      this.rendered = rendered;
+      this.elements = this.marks.apply(rendered);
       this.keepAttention();
+      this.marks.update(this.elements);
     }
+    const { elements } = this;
     const width = this.width - 2 * page;
     if (this.block?.width !== width || this.laidOut !== elements) this.block = this.layout.screen(elements, width);
     this.laidOut = elements;
@@ -113,6 +134,7 @@ export class Surface {
     const from = Math.max(0, position - EXTRA * this.height);
     const to = Math.min(height, position + (1 + EXTRA) * this.height);
     const shapes = this.layout.draw(this.block, page, page, from, to);
+    shapes.push(...this.marks.shapes((path) => this.areaOf(path)));
     this.jump = false;
     // The window has the same content already.
     const known = this.shown?.page;
@@ -123,7 +145,8 @@ export class Surface {
 
   /** The app can change or remove what someone was using. */
   private keepAttention(): void {
-    const { focused, pressed } = this.names;
+    const { focused, pressed, typing } = this.names;
+    this.attention.typing = this.find(typing);
     this.attention.pressed = this.find(pressed);
     const element = (this.attention.focused = this.find(focused));
     if (!element) this.names.focused = undefined;
@@ -150,6 +173,7 @@ export class Surface {
   handle(event: InputEvent): void {
     // The screen must show what earlier events did, because this one is about that.
     if (this.stale) this.draw();
+    this.lastUsed = performance.now();
     switch (event.type) {
       case "resize":
         this.width = event.width;
@@ -165,7 +189,8 @@ export class Surface {
         this.down(event);
         break;
       case "move":
-        this.dragTo(event.x);
+        if (this.names.drawnIn) this.drawTo(event);
+        else this.dragTo(event.x);
         break;
       case "up":
         this.up(event);
@@ -183,6 +208,56 @@ export class Surface {
   private scrollTo(position: number): void {
     this.scroll = position;
     this.jump = true;
+  }
+
+  private areaOf(path: Element[]): Area {
+    return this.layout.areaOf(path, this.block!, page, page);
+  }
+
+  /** Scrolls to an element: into the middle, or only as far as it takes to show it. */
+  reveal(element: Element, to: "middle" | "nearest"): void {
+    const { y, height } = this.areaOf(pathTo(this.elements, element) ?? []);
+    // Something taller than the window shows from its start.
+    if (to === "middle") return this.scrollTo(y - Math.max(page, (this.height - height) / 2));
+    if (y < this.scroll) this.scrollTo(y - page);
+    else if (y + height > this.scroll + this.height) this.scrollTo(Math.min(y - page, y + height - this.height + page));
+  }
+
+  /** Shows the person which element an agent uses, or which one it means. */
+  point(element: Element, isUsed: boolean): void {
+    if (performance.now() - this.lastUsed > IN_USE_MS) this.reveal(element, "nearest");
+    this.marks.flash(this.elements, element, isUsed);
+    this.changed();
+  }
+
+  style(element: Element, values: string[]): void {
+    this.marks.style(this.elements, element, values);
+    this.rendered = undefined;
+    this.changed();
+  }
+
+  /** The input that an agent types in shows the end of its text. */
+  showTyping(element: Element | undefined): void {
+    this.attention.typing = element;
+    this.names.typing = element && this.nameOf(element);
+    this.changed();
+  }
+
+  /** What the window shows, without the rest of a long screen. */
+  get visible(): { elements: Element[]; from: number; to: number; height: number } {
+    const [from, to] = [this.scroll, Math.min(this.contentHeight, this.scroll + this.height)];
+    return { elements: this.layout.visible(this.block!, page, from, to), from, to, height: this.contentHeight };
+  }
+
+  /** The shapes in the window, for a picture of it. */
+  get picture(): { shapes: Shape[]; page: Page; size: Size } {
+    const { shapes, page } = this.shown!;
+    return { shapes, page: { ...page, position: this.scroll }, size: this.size };
+  }
+
+  /** Before the process ends. */
+  close(): void {
+    this.marks.close();
   }
 
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
@@ -216,6 +291,11 @@ export class Surface {
       return;
     }
     const { element } = target;
+    if (element.type === "Canvas") {
+      this.focus(undefined, false);
+      this.names.drawnIn = this.nameOf(element);
+      return element.props.onStart?.(pointIn(target, event));
+    }
     // Before the focus changes, because the text can move when it does.
     const index = element.type === "Input" ? this.indexAt(target, event.x) : 0;
     const wasFocused = this.attention.focused === element;
@@ -231,6 +311,12 @@ export class Surface {
     else this.select(event.shift && wasFocused ? this.attention.anchor : index, index);
   }
 
+  private drawTo(event: Point): void {
+    const element = this.find(this.names.drawnIn);
+    const target = element && this.locate(element);
+    if (target && !element.props.disabled) element.props.onMove?.(pointIn(target, event));
+  }
+
   private dragTo(x: number): void {
     if (!this.selecting || this.focused?.type !== "Input") return;
     const target = this.locate(this.focused);
@@ -241,6 +327,7 @@ export class Surface {
     const { pressed } = this.attention;
     this.press(undefined);
     this.selecting = false;
+    this.names.drawnIn = undefined;
     const target = this.targetAt(event);
     // Moving away before letting go is how a person changes their mind.
     if (target && target.element === pressed) this.use(target);
@@ -286,12 +373,10 @@ export class Surface {
     const stops = controls(this.elements).filter(({ props }) => !props.disabled);
     const current = stops.indexOf(this.attention.focused!);
     const element = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
-    const next = element && this.locate(element);
-    if (!next) return;
+    if (!element) return;
     this.focus(element, true);
     if (element.type === "Input") this.select(0, element.props.value.length);
-    if (next.y < 0) this.scrollTo(this.scroll + next.y - page);
-    if (next.y + next.height > this.height) this.scrollTo(this.scroll + next.y + next.height - this.height + page);
+    this.reveal(element, "nearest");
   }
 
   private edit(event: Extract<InputEvent, { type: "key" }>, props: any): void {

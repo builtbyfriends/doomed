@@ -3,7 +3,7 @@ import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "./changes";
 import { drawLines } from "./macos-text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Area, Box, Shape, Size, TextLine } from ".";
+import type { Area, Box, Line, Shape, Size, TextLine } from ".";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -24,6 +24,11 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextAddLineToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextClosePath: { args: ["ptr"], returns: "void" },
   CGContextFillPath: { args: ["ptr"], returns: "void" },
+  CGContextStrokePath: { args: ["ptr"], returns: "void" },
+  CGContextSetLineWidth: { args: ["ptr", "f64"], returns: "void" },
+  CGContextSetLineCap: { args: ["ptr", "i32"], returns: "void" },
+  CGContextSetLineJoin: { args: ["ptr", "i32"], returns: "void" },
+  CGContextSetStrokeColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
   CGContextClip: { args: ["ptr"], returns: "void" },
   CGContextSetFillColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
 });
@@ -37,6 +42,7 @@ const imageData = message({ args: ["ptr", "ptr", "u64", "ptr"], returns: "ptr" }
 // Values from the CoreGraphics and AppKit headers.
 const ALPHA_NONE_SKIP_FIRST = 6;
 const BYTE_ORDER_32_LITTLE = 2 << 12;
+const ROUND = 1;
 const FILE_TYPE_PNG = 4n;
 const SCREENSHOT_SCALE = 2;
 
@@ -92,6 +98,34 @@ function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 
   fill(context, x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth, radius - borderWidth, color);
 }
 
+function drawLine(context: ObjectPointer, { x, y, points, stroke, color, fill, clip }: Line): void {
+  graphics.CGContextSaveGState(context);
+  if (clip) {
+    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+    graphics.CGContextClip(context);
+  }
+  const addPoints = () => {
+    graphics.CGContextBeginPath(context);
+    graphics.CGContextMoveToPoint(context, x + points[0]!, y + points[1]!);
+    // One point is a line to itself, which shows as a dot.
+    for (let index = Math.min(2, points.length - 2); index < points.length; index += 2) {
+      graphics.CGContextAddLineToPoint(context, x + points[index]!, y + points[index + 1]!);
+    }
+  };
+  if (fill !== undefined) {
+    addPoints();
+    graphics.CGContextSetFillColorWithColor(context, get(nsColor(fill), selector("CGColor")));
+    graphics.CGContextFillPath(context);
+  }
+  addPoints();
+  graphics.CGContextSetLineWidth(context, stroke);
+  graphics.CGContextSetLineCap(context, ROUND);
+  graphics.CGContextSetLineJoin(context, ROUND);
+  graphics.CGContextSetStrokeColorWithColor(context, get(nsColor(color), selector("CGColor")));
+  graphics.CGContextStrokePath(context);
+  graphics.CGContextRestoreGState(context);
+}
+
 function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip }: TextLine): void {
   graphics.CGContextSaveGState(context);
   if (clip) {
@@ -123,6 +157,7 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
   for (const shape of shapes) {
     if (!reaches(shape, whole)) continue;
     if ("text" in shape) drawText(context, shape);
+    else if ("points" in shape) drawLine(context, shape);
     else drawBox(context, shape);
   }
   graphics.CGContextRestoreGState(context);

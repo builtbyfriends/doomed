@@ -62,7 +62,7 @@ export class Viewport {
     for (const shape of content) {
       const y = shape.y - position;
       if (y >= height || y + ("text" in shape ? shape.size * 2 : shape.height) <= 0) continue;
-      shown.push("text" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
+      shown.push("clip" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
     }
     return shown;
   }

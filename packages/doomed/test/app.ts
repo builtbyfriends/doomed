@@ -50,9 +50,9 @@ export class Computer {
     return { from: first.from, entries };
   }
 
-  async launch(project: TestProject): Promise<RunningApp> {
+  async launch(project: TestProject, environment: Record<string, string> = {}): Promise<RunningApp> {
     const child = Bun.spawn([project.executable], {
-      env: { ...process.env, ...this.environment },
+      env: { ...process.env, ...this.environment, ...environment },
       stdio: ["pipe", "ignore", "pipe"],
     });
     try {
