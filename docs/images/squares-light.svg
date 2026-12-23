@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 216" width="760" height="216" role="img" aria-label="Doomed moving squares throughput: 120 FPS through 128,000 squares with packed Metal batches and zero-copy shared memory, compared to 13 FPS at 32,000 squares before.">
+<style>
+svg{--card:#f6f8fa;--stroke:#d0d7de;--div:#e1e7ed;--text:#1f2328;--muted:#59636e;--doomed:#e8502e;--other:#9aa4b0}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--text)}
+.ctitle{font-size:13px;font-weight:600}
+.csub{font-size:11px;fill:var(--muted)}
+.val{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;fill:var(--muted)}
+.doomed-txt{fill:var(--doomed);font-weight:700}
+.end{text-anchor:end}
+.mid{text-anchor:middle}
+.card{fill:var(--card);stroke:var(--stroke);stroke-width:1}
+.div{stroke:var(--div);stroke-width:1}
+.doomed{fill:var(--doomed)}
+.other{fill:var(--other)}
+.line-new{fill:none;stroke:var(--doomed);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.line-old{fill:none;stroke:var(--other);stroke-width:2;stroke-dasharray:5 4;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<rect class="card" x="8" y="6" width="744" height="204" rx="10"/>
+<text class="ctitle" x="22" y="29">Dense Canvas Animation (Moving Squares)</text>
+<line class="line-new" x1="454" y1="25" x2="472" y2="25"/>
+<text class="csub" x="478" y="29" style="fill:var(--text);font-weight:600">Metal + zero-copy shm</text>
+<line class="line-old" x1="620" y1="25" x2="638" y2="25"/>
+<text class="csub end" x="738" y="29">Before (per-shape)</text>
+<line class="div" x1="22" y1="40" x2="738" y2="40"/>
+<text class="csub end" x="48" y="55" style="font-size:10px">FPS</text>
+<line class="div" x1="58" y1="162.0" x2="724" y2="162.0" /><text class="val end" x="48" y="165.5">0</text>
+<line class="div" x1="58" y1="115.0" x2="724" y2="115.0" stroke-dasharray="3 4"/><text class="val end" x="48" y="118.5">60</text>
+<line class="div" x1="58" y1="68.0" x2="724" y2="68.0" /><text class="val end" x="48" y="71.5">120</text>
+<text class="val mid" x="58.0" y="180">250</text>
+<text class="val mid" x="132.0" y="180">500</text>
+<text class="val mid" x="206.0" y="180">1k</text>
+<text class="val mid" x="280.0" y="180">2k</text>
+<text class="val mid" x="354.0" y="180">4k</text>
+<text class="val mid" x="428.0" y="180">8k</text>
+<text class="val mid" x="502.0" y="180">16k</text>
+<text class="val mid" x="576.0" y="180">32k</text>
+<text class="val mid" x="650.0" y="180">64k</text>
+<text class="val mid" x="724.0" y="180">128k</text>
+<path class="line-old" d="M58.0 68.0 L132.0 68.0 L206.0 68.0 L280.0 68.0 L354.0 75.0 L428.0 113.4 L502.0 140.1 L576.0 151.8"/>
+<path class="line-new" d="M58.0 68.0 L428.0 68.0 L576.0 68.8 L650.0 68.0 L724.0 68.0"/>
+<circle class="other" cx="58.0" cy="68.0" r="3.2"/>
+<circle class="other" cx="132.0" cy="68.0" r="3.2"/>
+<circle class="other" cx="206.0" cy="68.0" r="3.2"/>
+<circle class="other" cx="280.0" cy="68.0" r="3.2"/>
+<circle class="other" cx="354.0" cy="75.0" r="3.2"/>
+<circle class="other" cx="428.0" cy="113.4" r="3.2"/>
+<circle class="other" cx="502.0" cy="140.1" r="3.2"/>
+<circle class="other" cx="576.0" cy="151.8" r="3.2"/><text class="val" x="584.0" y="155.3">13 fps</text>
+<circle class="doomed" cx="58.0" cy="68.0" r="3.8"/>
+<circle class="doomed" cx="428.0" cy="68.0" r="3.8"/>
+<circle class="doomed" cx="576.0" cy="68.8" r="3.8"/>
+<circle class="doomed" cx="650.0" cy="68.0" r="3.8"/>
+<circle class="doomed" cx="724.0" cy="68.0" r="3.8"/><text class="val doomed-txt end" x="724.0" y="56.0">120 fps · 0.14 ms draw</text>
+<text class="csub mid" x="391.0" y="204">Moving squares per frame (log₂ scale) · Apple M5 Pro 120 Hz · bun run bench:fast</text>
+</svg>

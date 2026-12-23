@@ -1,0 +1,257 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 752" width="760" height="752" role="img" aria-label="Cross-framework benchmark comparison across Doomed, Electron, Tauri, Electrobun, SwiftUI, Rune, and Blood on Apple M5 Pro at 120 Hz.">
+<style>
+svg{--card:#f6f8fa;--stroke:#d0d7de;--div:#e1e7ed;--track:#eaeef2;--text:#1f2328;--muted:#59636e;--doomed:#e8502e;--other:#9aa4b0}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--text)}
+.htitle{font-size:15px;font-weight:600}
+.hsub{font-size:11.5px;fill:var(--muted)}
+.ctitle{font-size:13px;font-weight:600}
+.csub{font-size:11px;fill:var(--muted)}
+.fw{font-size:11.5px;fill:var(--muted)}
+.doomed-txt{fill:var(--text);font-weight:600}
+.val{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;fill:var(--muted)}
+.val.best{fill:var(--text);font-weight:600}
+.val.doomed-txt{fill:var(--doomed);font-weight:700}
+.end{text-anchor:end}
+.card{fill:var(--card);stroke:var(--stroke);stroke-width:1}
+.div{stroke:var(--div);stroke-width:1}
+.track{fill:var(--track)}
+.doomed{fill:var(--doomed)}
+.other{fill:var(--other)}
+.tail{fill-opacity:0.32}
+</style>
+<text class="htitle" x="8" y="20">Cross-Framework Benchmarks</text>
+<text class="hsub" x="8" y="35">Apple M5 Pro · 120 Hz · Display-timed (5,000-row list app)</text>
+<rect class="doomed" x="568" y="12" width="10" height="10" rx="3"/><text class="hsub" x="583" y="21" style="fill:var(--text);font-weight:600">Doomed</text>
+<rect class="other" x="642" y="12" width="10" height="10" rx="3"/><text class="hsub" x="657" y="21">Other frameworks</text>
+<rect class="card" x="8" y="44" width="366" height="166" rx="10"/>
+<text class="ctitle" x="22" y="65">Cold Launch</text>
+<text class="csub end" x="360" y="64">ms · lower is better</text>
+<line class="div" x1="22" y1="74" x2="360" y2="74"/>
+<text class="fw" x="22" y="87.0">Blood</text>
+<rect class="track" x="94" y="79.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="79.5" width="97.3" height="9" rx="4.0"/>
+<text class="val best end" x="360" y="87.0">189 ms</text>
+<text class="fw doomed-txt" x="22" y="105.5">Doomed</text>
+<rect class="track" x="94" y="98.0" width="206" height="9" rx="4"/>
+<rect class="doomed" x="94" y="98.0" width="102.5" height="9" rx="4.0"/>
+<text class="val doomed-txt end" x="360" y="105.5">199 ms</text>
+<text class="fw" x="22" y="124.0">Rune</text>
+<rect class="track" x="94" y="116.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="116.5" width="141.1" height="9" rx="4.0"/>
+<text class="val end" x="360" y="124.0">274 ms</text>
+<text class="fw" x="22" y="142.5">Electron</text>
+<rect class="track" x="94" y="135.0" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="135.0" width="158.6" height="9" rx="4.0"/>
+<text class="val end" x="360" y="142.5">308 ms</text>
+<text class="fw" x="22" y="161.0">Tauri</text>
+<rect class="track" x="94" y="153.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="153.5" width="181.3" height="9" rx="4.0"/>
+<text class="val end" x="360" y="161.0">352 ms</text>
+<text class="fw" x="22" y="179.5">SwiftUI</text>
+<rect class="track" x="94" y="172.0" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="172.0" width="198.3" height="9" rx="4.0"/>
+<text class="val end" x="360" y="179.5">385 ms</text>
+<text class="fw" x="22" y="198.0">Electrobun</text>
+<rect class="track" x="94" y="190.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="190.5" width="201.4" height="9" rx="4.0"/>
+<text class="val end" x="360" y="198.0">391 ms</text>
+<rect class="card" x="386" y="44" width="366" height="166" rx="10"/>
+<text class="ctitle" x="400" y="65">Memory After Use</text>
+<text class="csub end" x="738" y="64">MB · lower is better</text>
+<line class="div" x1="400" y1="74" x2="738" y2="74"/>
+<text class="fw" x="400" y="87.0">SwiftUI</text>
+<rect class="track" x="472" y="79.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="79.5" width="18.0" height="9" rx="4.0"/>
+<text class="val best end" x="738" y="87.0">35 MB</text>
+<text class="fw doomed-txt" x="400" y="105.5">Doomed</text>
+<rect class="track" x="472" y="98.0" width="206" height="9" rx="4"/>
+<rect class="doomed" x="472" y="98.0" width="48.4" height="9" rx="4.0"/>
+<text class="val doomed-txt end" x="738" y="105.5">94 MB</text>
+<text class="fw" x="400" y="124.0">Rune</text>
+<rect class="track" x="472" y="116.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="116.5" width="86.5" height="9" rx="4.0"/>
+<text class="val end" x="738" y="124.0">168 MB</text>
+<text class="fw" x="400" y="142.5">Blood</text>
+<rect class="track" x="472" y="135.0" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="135.0" width="87.0" height="9" rx="4.0"/>
+<text class="val end" x="738" y="142.5">169 MB</text>
+<text class="fw" x="400" y="161.0">Electron</text>
+<rect class="track" x="472" y="153.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="153.5" width="133.9" height="9" rx="4.0"/>
+<text class="val end" x="738" y="161.0">260 MB</text>
+<text class="fw" x="400" y="179.5">Electrobun</text>
+<rect class="track" x="472" y="172.0" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="172.0" width="197.8" height="9" rx="4.0"/>
+<text class="val end" x="738" y="179.5">384 MB</text>
+<text class="fw" x="400" y="198.0">Tauri</text>
+<rect class="track" x="472" y="190.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="190.5" width="198.3" height="9" rx="4.0"/>
+<text class="val end" x="738" y="198.0">385 MB</text>
+<rect class="card" x="8" y="222" width="366" height="166" rx="10"/>
+<text class="ctitle" x="22" y="243">Filter 5,000 Rows</text>
+<text class="csub end" x="360" y="242">ms · lower is better</text>
+<line class="div" x1="22" y1="252" x2="360" y2="252"/>
+<text class="fw" x="22" y="265.0">Blood</text>
+<rect class="track" x="94" y="257.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="257.5" width="87.5" height="9" rx="4.0"/>
+<text class="val best end" x="360" y="265.0">17 ms</text>
+<text class="fw doomed-txt" x="22" y="283.5">Doomed</text>
+<rect class="track" x="94" y="276.0" width="206" height="9" rx="4"/>
+<rect class="doomed" x="94" y="276.0" width="97.8" height="9" rx="4.0"/>
+<text class="val doomed-txt end" x="360" y="283.5">19 ms</text>
+<text class="fw" x="22" y="302.0">Rune</text>
+<rect class="track" x="94" y="294.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="294.5" width="103.0" height="9" rx="4.0"/>
+<text class="val end" x="360" y="302.0">20 ms</text>
+<text class="fw" x="22" y="320.5">Tauri</text>
+<rect class="track" x="94" y="313.0" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="313.0" width="123.6" height="9" rx="4.0"/>
+<text class="val end" x="360" y="320.5">24 ms</text>
+<text class="fw" x="22" y="339.0">Electron</text>
+<rect class="track" x="94" y="331.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="331.5" width="128.8" height="9" rx="4.0"/>
+<text class="val end" x="360" y="339.0">25 ms</text>
+<text class="fw" x="22" y="357.5">Electrobun</text>
+<rect class="track" x="94" y="350.0" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="350.0" width="133.9" height="9" rx="4.0"/>
+<text class="val end" x="360" y="357.5">26 ms</text>
+<text class="fw" x="22" y="376.0">SwiftUI</text>
+<rect class="track" x="94" y="368.5" width="206" height="9" rx="4"/>
+<rect class="other" x="94" y="368.5" width="185.4" height="9" rx="4.0"/>
+<text class="val end" x="360" y="376.0">36 ms</text>
+<rect class="card" x="386" y="222" width="366" height="166" rx="10"/>
+<text class="ctitle" x="400" y="243">Key Press to Screen</text>
+<text class="csub end" x="738" y="242">p50 solid · p95 tail</text>
+<line class="div" x1="400" y1="252" x2="738" y2="252"/>
+<text class="fw" x="400" y="265.0">Rune</text>
+<rect class="track" x="472" y="257.5" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="257.5" width="120.0" height="9" rx="4"/>
+<rect class="other" x="472" y="257.5" width="102.0" height="9" rx="4"/>
+<text class="val best end" x="738" y="265.0">17 / 20 ms</text>
+<text class="fw" x="400" y="283.5">Blood</text>
+<rect class="track" x="472" y="276.0" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="276.0" width="126.0" height="9" rx="4"/>
+<rect class="other" x="472" y="276.0" width="102.0" height="9" rx="4"/>
+<text class="val end" x="738" y="283.5">17 / 21 ms</text>
+<text class="fw" x="400" y="302.0">Electron</text>
+<rect class="track" x="472" y="294.5" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="294.5" width="126.0" height="9" rx="4"/>
+<rect class="other" x="472" y="294.5" width="114.0" height="9" rx="4"/>
+<text class="val end" x="738" y="302.0">19 / 21 ms</text>
+<text class="fw doomed-txt" x="400" y="320.5">Doomed</text>
+<rect class="track" x="472" y="313.0" width="180" height="9" rx="4"/>
+<rect class="doomed tail" x="472" y="313.0" width="168.0" height="9" rx="4"/>
+<rect class="doomed" x="472" y="313.0" width="120.0" height="9" rx="4"/>
+<text class="val doomed-txt end" x="738" y="320.5">20 / 28 ms</text>
+<text class="fw" x="400" y="339.0">Tauri</text>
+<rect class="track" x="472" y="331.5" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="331.5" width="162.0" height="9" rx="4"/>
+<rect class="other" x="472" y="331.5" width="132.0" height="9" rx="4"/>
+<text class="val end" x="738" y="339.0">22 / 27 ms</text>
+<text class="fw" x="400" y="357.5">Electrobun</text>
+<rect class="track" x="472" y="350.0" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="350.0" width="156.0" height="9" rx="4"/>
+<rect class="other" x="472" y="350.0" width="144.0" height="9" rx="4"/>
+<text class="val end" x="738" y="357.5">24 / 26 ms</text>
+<text class="fw" x="400" y="376.0">SwiftUI</text>
+<rect class="track" x="472" y="368.5" width="180" height="9" rx="4"/>
+<rect class="other tail" x="472" y="368.5" width="168.0" height="9" rx="4"/>
+<rect class="other" x="472" y="368.5" width="144.0" height="9" rx="4"/>
+<text class="val end" x="738" y="376.0">24 / 28 ms</text>
+<rect class="card" x="8" y="400" width="366" height="166" rx="10"/>
+<text class="ctitle" x="22" y="421">120 Hz Scroll Late Frames</text>
+<text class="csub end" x="360" y="420">% late · FPS</text>
+<line class="div" x1="22" y1="430" x2="360" y2="430"/>
+<text class="fw doomed-txt" x="22" y="443.0">Doomed</text>
+<rect class="track" x="94" y="435.5" width="164" height="9" rx="4"/>
+<circle class="doomed" cx="98.5" cy="440.0" r="3.5"/>
+<text class="val doomed-txt end" x="360" y="443.0">0.0% · 120 fps</text>
+<text class="fw" x="22" y="461.5">Electron</text>
+<rect class="track" x="94" y="454.0" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="454.0" width="16.4" height="9" rx="4.0"/>
+<text class="val end" x="360" y="461.5">0.4% · 120 fps</text>
+<text class="fw" x="22" y="480.0">Blood</text>
+<rect class="track" x="94" y="472.5" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="472.5" width="28.7" height="9" rx="4.0"/>
+<text class="val end" x="360" y="480.0">0.7% · 119 fps</text>
+<text class="fw" x="22" y="498.5">Electrobun</text>
+<rect class="track" x="94" y="491.0" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="491.0" width="114.8" height="9" rx="4.0"/>
+<text class="val end" x="360" y="498.5">2.8% · 117 fps</text>
+<text class="fw" x="22" y="517.0">Rune</text>
+<rect class="track" x="94" y="509.5" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="509.5" width="131.2" height="9" rx="4.0"/>
+<text class="val end" x="360" y="517.0">3.2% · 116 fps</text>
+<text class="fw" x="22" y="535.5">SwiftUI</text>
+<rect class="track" x="94" y="528.0" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="528.0" width="131.2" height="9" rx="4.0"/>
+<text class="val end" x="360" y="535.5">3.2% · 116 fps</text>
+<text class="fw" x="22" y="554.0">Tauri</text>
+<rect class="track" x="94" y="546.5" width="164" height="9" rx="4"/>
+<rect class="other" x="94" y="546.5" width="151.7" height="9" rx="4.0"/>
+<text class="val end" x="360" y="554.0">3.7% · 116 fps</text>
+<rect class="card" x="386" y="400" width="366" height="166" rx="10"/>
+<text class="ctitle" x="400" y="421">Scrolling CPU</text>
+<text class="csub end" x="738" y="420">% total · lower is better</text>
+<line class="div" x1="400" y1="430" x2="738" y2="430"/>
+<text class="fw" x="400" y="443.0">Blood</text>
+<rect class="track" x="472" y="435.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="435.5" width="47.5" height="9" rx="4.0"/>
+<text class="val best end" x="738" y="443.0">15%</text>
+<text class="fw" x="400" y="461.5">Rune</text>
+<rect class="track" x="472" y="454.0" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="454.0" width="85.6" height="9" rx="4.0"/>
+<text class="val end" x="738" y="461.5">27%</text>
+<text class="fw" x="400" y="480.0">SwiftUI</text>
+<rect class="track" x="472" y="472.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="472.5" width="95.1" height="9" rx="4.0"/>
+<text class="val end" x="738" y="480.0">30%</text>
+<text class="fw doomed-txt" x="400" y="498.5">Doomed</text>
+<rect class="track" x="472" y="491.0" width="206" height="9" rx="4"/>
+<rect class="doomed" x="472" y="491.0" width="104.6" height="9" rx="4.0"/>
+<text class="val doomed-txt end" x="738" y="498.5">33%</text>
+<text class="fw" x="400" y="517.0">Electron</text>
+<rect class="track" x="472" y="509.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="509.5" width="171.1" height="9" rx="4.0"/>
+<text class="val end" x="738" y="517.0">54%</text>
+<text class="fw" x="400" y="535.5">Electrobun</text>
+<rect class="track" x="472" y="528.0" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="528.0" width="174.3" height="9" rx="4.0"/>
+<text class="val end" x="738" y="535.5">55%</text>
+<text class="fw" x="400" y="554.0">Tauri</text>
+<rect class="track" x="472" y="546.5" width="206" height="9" rx="4"/>
+<rect class="other" x="472" y="546.5" width="199.7" height="9" rx="4.0"/>
+<text class="val end" x="738" y="554.0">63%</text>
+<rect class="card" x="8" y="578" width="744" height="166" rx="10"/>
+<text class="ctitle" x="22" y="599">Download Size (.dmg)</text>
+<text class="csub end" x="738" y="598">MB · smaller is better</text>
+<line class="div" x1="22" y1="608" x2="738" y2="608"/>
+<text class="fw" x="22" y="621.0">SwiftUI</text>
+<rect class="track" x="94" y="613.5" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="613.5" width="4.0" height="9" rx="2.0"/>
+<text class="val best end" x="738" y="621.0">0.07 MB</text>
+<text class="fw" x="22" y="639.5">Blood</text>
+<rect class="track" x="94" y="632.0" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="632.0" width="4.2" height="9" rx="2.1"/>
+<text class="val end" x="738" y="639.5">1.0 MB</text>
+<text class="fw" x="22" y="658.0">Tauri</text>
+<rect class="track" x="94" y="650.5" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="650.5" width="8.0" height="9" rx="4.0"/>
+<text class="val end" x="738" y="658.0">1.9 MB</text>
+<text class="fw" x="22" y="676.5">Rune</text>
+<rect class="track" x="94" y="669.0" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="669.0" width="64.6" height="9" rx="4.0"/>
+<text class="val end" x="738" y="676.5">15.3 MB</text>
+<text class="fw doomed-txt" x="22" y="695.0">Doomed</text>
+<rect class="track" x="94" y="687.5" width="570" height="9" rx="4"/>
+<rect class="doomed" x="94" y="687.5" width="79.8" height="9" rx="4.0"/>
+<text class="val doomed-txt end" x="738" y="695.0">18.9 MB</text>
+<text class="fw" x="22" y="713.5">Electrobun</text>
+<rect class="track" x="94" y="706.0" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="706.0" width="141.4" height="9" rx="4.0"/>
+<text class="val end" x="738" y="713.5">33.5 MB</text>
+<text class="fw" x="22" y="732.0">Electron</text>
+<rect class="track" x="94" y="724.5" width="570" height="9" rx="4"/>
+<rect class="other" x="94" y="724.5" width="551.4" height="9" rx="4.0"/>
+<text class="val end" x="738" y="732.0">130.6 MB</text>
+</svg>

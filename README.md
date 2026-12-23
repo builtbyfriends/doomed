@@ -14,23 +14,21 @@ Live update demo: `examples/growing-shop` upgrading from v1 to v10 in place with
 
 ## Benchmarks
 
-Identical app (two text inputs and a 5,000-row filterable list) across frameworks, measured from display capture on an Apple M5 Pro (120 Hz). Lower is better except FPS; best per row is bold.
+Identical app (two text inputs and a 5,000-row filterable list) across frameworks, display-timed on an Apple M5 Pro (120 Hz):
 
-| Metric | Doomed | Electron | Tauri | Electrobun | SwiftUI | Rune | Blood |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Launch | 199 ms | 308 ms | 352 ms | 391 ms | 385 ms | 274 ms | **189 ms** |
-| Key press to screen (p50) | 20 ms | 19 ms | 22 ms | 24 ms | 24 ms | **17 ms** | **17 ms** |
-| Key press to screen (p95) | 28 ms | 21 ms | 27 ms | 26 ms | 28 ms | **20 ms** | 21 ms |
-| Filter 5,000 rows | 19 ms | 25 ms | 24 ms | 26 ms | 36 ms | 20 ms | **17 ms** |
-| Scrolling (FPS) | **120** | **120** | 116 | 117 | 116 | 116 | 119 |
-| Scrolling (late frames) | **0%** | 0.4% | 3.7% | 2.8% | 3.2% | 3.2% | 0.7% |
-| Scrolling CPU | 33% | 54% | 63% | 55% | 30% | 27% | **15%** |
-| Memory after use | 94 MB | 260 MB | 385 MB | 384 MB | **35 MB** | 168 MB | 169 MB |
-| Download (`.dmg`) | 18.9 MB | 130.6 MB | 1.9 MB | 33.5 MB | **0.07 MB** | 15.3 MB | 1.0 MB |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmarks-dark.svg">
+  <img src="docs/images/benchmarks-light.svg" alt="Cross-framework benchmark comparison across Doomed, Electron, Tauri, Electrobun, SwiftUI, Rune, and Blood on Apple M5 Pro at 120 Hz.">
+</picture>
 
-For dense animations, packed `Canvas` batches (`rects`, `circles`, `lines`) write directly into zero-copy shared memory rendered via Metal instancing, holding 120 FPS up through 128,000 moving squares (`bun run bench:fast`).
+For dense animations, packed `Canvas` batches (`rects`, `circles`, `lines`) write directly into zero-copy shared memory rendered via Metal instancing:
 
-Blood was captured in a separate run, and differences of a few milliseconds are within display-capture noise. See [bench/README.md](bench/README.md) for methodology and [bench/results/](bench/results) for raw runs.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/squares-dark.svg">
+  <img src="docs/images/squares-light.svg" alt="Moving squares throughput holding 120 FPS through 128,000 squares with Metal and zero-copy shared memory, compared to 13 FPS at 32,000 squares before.">
+</picture>
+
+Blood was captured in a separate run, and single-digit millisecond differences are within display-capture noise. See [bench/README.md](bench/README.md) for methodology and [bench/results/](bench/results) for raw runs.
 
 ## Getting started
 
@@ -80,14 +78,14 @@ Humans, agents, and screen readers interact with the same semantic labels:
 
 Configure `tsconfig.json` with `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
 
-| Command | Description |
-| --- | --- |
-| `doomed start` | Compile and launch the app |
-| `doomed build` | Compile a standalone executable into `dist/` |
-| `doomed dmg` | Package a macOS `.dmg` installer into `dist/` |
-| `doomed server` | Run the update server |
-| `doomed publish` | Build, sign, and publish a binary delta update |
-| `doomed check` | Run type checking, lint rules, tests, and randomized exploration |
+```sh
+doomed start    # compile and launch the app
+doomed build    # compile a standalone executable into dist/
+doomed dmg      # package a macOS .dmg installer into dist/
+doomed server   # run the update server
+doomed publish  # build, sign, and publish a binary delta update
+doomed check    # run type checking, lint rules, tests, and randomized exploration
+```
 
 Run `doomed` with no arguments to see all headless inspection and driving commands. See [docs/features.md](docs/features.md) for the full feature list.
 
