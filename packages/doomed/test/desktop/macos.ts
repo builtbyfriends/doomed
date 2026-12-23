@@ -33,6 +33,8 @@ const NORMAL_WINDOW_LAYER = 0;
 const INCLUDING_WINDOW = 8;
 const IGNORE_SHADOW = 1;
 const ONE_PIXEL_PER_POINT = 16;
+/** As many pixels as the display has. */
+export const BEST_RESOLUTION = 8;
 const RGBA = 1;
 
 export function findWindow(pid: number, id?: number): DesktopWindow | undefined {
@@ -58,10 +60,10 @@ export function findWindow(pid: number, id?: number): DesktopWindow | undefined 
   });
 }
 
-/** Unlike the `screencapture` command, this can capture windows that are outside every display. */
-export async function capture({ id }: DesktopWindow, contentHeight: number): Promise<Capture> {
+/** The window's pixels as RGBA. Unlike the `screencapture` command, this can capture windows that are outside every display. */
+export function pixelsOf({ id }: DesktopWindow, resolution = ONE_PIXEL_PER_POINT): { width: number; height: number; pixels: Buffer } {
   // CGRectNull, which means the bounds of the window.
-  const image = coreGraphics.CGWindowListCreateImage(Infinity, Infinity, 0, 0, INCLUDING_WINDOW, id, IGNORE_SHADOW | ONE_PIXEL_PER_POINT);
+  const image = coreGraphics.CGWindowListCreateImage(Infinity, Infinity, 0, 0, INCLUDING_WINDOW, id, IGNORE_SHADOW | resolution);
   if (!image) throw new Error("Could not capture the window. Does this terminal have the Screen Recording permission?");
   const width = Number(coreGraphics.CGImageGetWidth(image));
   const height = Number(coreGraphics.CGImageGetHeight(image));
@@ -75,7 +77,11 @@ export async function capture({ id }: DesktopWindow, contentHeight: number): Pro
   coreGraphics.CGContextDrawImage(context, 0, 0, width, height, image);
   coreGraphics.CGContextRelease(context);
   coreGraphics.CGImageRelease(image);
+  return { width, height, pixels };
+}
 
+export async function capture(window: DesktopWindow, contentHeight: number): Promise<Capture> {
+  const { width, height, pixels } = pixelsOf(window);
   return {
     // The title bar is part of the capture, so measure from the bottom.
     colorAt: (x, y) => pixels.readUIntBE(((height - contentHeight + y) * width + x) * 4, 3),
