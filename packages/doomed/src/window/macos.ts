@@ -74,8 +74,8 @@ const COMMAND_KEYS = new Set(["a", "c", "x", "Backspace", "ArrowLeft", "ArrowRig
 const WHEEL_STEP = 16;
 
 /**
- * How often the window looks for clicks and keys. While someone uses it, that is twice for each picture of a 120 Hz
- * display. At rest it sleeps until something happens, or looks this often if it can't.
+ * How often the window looks for clicks and keys if it can't sleep until something happens. While something moves, that
+ * is twice for each picture of a 120 Hz display.
  */
 const CHECK_MS = { inUse: 1000 / 240, atRest: 1000 / 60 };
 /** The longest sleep. Timers don't end it, so at rest they can be this late, such as the one for the next try to reach the update server. */
@@ -391,8 +391,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
             continue;
           }
         }
-        if (!inUse && sleep) {
-          sleep(SLEEP_MS);
+        // While something moves, what counts is the time of the next refresh, and that is a timer.
+        if (sleep && !scrolling.moving && !pace.busy) {
+          sleep(inUse ? CHECK_MS.atRest : SLEEP_MS);
           // Lets Bun do what ended the sleep.
           await Bun.sleep(0);
           continue;
