@@ -4,7 +4,8 @@ import { Pictures } from "./macos-picture";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";
-import type { AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
+import { Viewport } from "./viewport";
+import type { AppWindow, InputEvent, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
@@ -118,8 +119,7 @@ function addQuitMenu(app: ObjectPointer, title: string): void {
 /** Opens the window. */
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
-  /** What the window should show. */
-  let shapes: Shape[] | undefined;
+  const viewport = new Viewport(onEvent);
   let lastUse = performance.now();
   let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
 
@@ -134,11 +134,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       returns: "void",
       call: () => {
         current = readSize();
-        onEvent({ type: "resize", ...current });
+        viewport.resize(current.height);
+        viewport.tell({ type: "resize", ...current });
+        if (viewport.drawn) pace.request();
       },
     },
     // A display with other pixels, such as when the window moves to another one.
-    "windowDidChangeBackingProperties:": { returns: "void", call: () => shapes && pace.request() },
+    "windowDidChangeBackingProperties:": { returns: "void", call: () => viewport.drawn && pace.request() },
     "windowDidChangeScreen:": { returns: "void", call: () => followDisplay() },
     "refreshed:": {
       returns: "void",
@@ -196,7 +198,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const pictures = new Pictures(layer, options.background);
   const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
-    () => pictures.show(shapes!, size(), getNumber(window, selector("backingScaleFactor"))),
+    () => pictures.show(viewport.shapes(size().height), size(), getNumber(window, selector("backingScaleFactor"))),
     () => refreshes,
     now,
   );
@@ -236,7 +238,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   function scrollBy(by: number): void {
     if (by === 0) return;
     lastUse = performance.now();
-    onEvent({ type: "scroll", by });
+    if (viewport.scrollBy(by, size().height)) pace.request();
   }
   /** Once for each refresh. */
   function scroll(): void {
@@ -248,7 +250,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     scrollBy(scrolling.step(start, refreshes.every));
   }
 
-  /** Tells the app about a click, a key or scrolling. Returns whether macOS should not handle it too. */
+  /** Scrolls, and tells the app about a click or a key. Returns whether macOS should not handle it too. */
   function handle(event: ObjectPointer): boolean {
     const type = Number(getInteger(event, selector("type")));
     const flags = Number(getInteger(event, selector("modifierFlags")));
@@ -260,13 +262,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       const key = KEYS[text] ?? (has(MODIFIER.command) ? textOf(get(event, selector("charactersIgnoringModifiers"))).toLowerCase() : text);
       if (has(MODIFIER.command) && key === "v") {
         const pasteboard = get(getClass("NSPasteboard"), selector("generalPasteboard"))!;
-        onEvent({ type: "paste", text: textOf(getObject(pasteboard, selector("stringForType:"), nsString(PASTEBOARD_TEXT))) });
+        viewport.tell({ type: "paste", text: textOf(getObject(pasteboard, selector("stringForType:"), nsString(PASTEBOARD_TEXT))) });
         return true;
       }
       if (has(MODIFIER.command) && !COMMAND_KEYS.has(key)) return false;
       // Control characters, and the keys that AppKit gives private characters, don't type anything.
       const types = !KEYS[text] && !has(MODIFIER.command) && !has(MODIFIER.control) && !/[\u0000-\u001f\uf700-\uf8ff]/.test(text);
-      onEvent({ type: "key", key, text: types ? text : "", shift: has(MODIFIER.shift), option: has(MODIFIER.option), command: has(MODIFIER.command) });
+      viewport.tell({ type: "key", key, text: types ? text : "", shift: has(MODIFIER.shift), option: has(MODIFIER.option), command: has(MODIFIER.command) });
       // AppKit beeps for a key that no native control takes.
       return true;
     }
@@ -279,10 +281,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     if (type !== EVENT.mouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
     const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
     const y = size().height - fromBottom;
-    if (type === EVENT.mouseUp) onEvent({ type: "up", x, y });
-    else if (type === EVENT.mouseDragged) onEvent({ type: "move", x, y });
+    if (type === EVENT.mouseUp) viewport.tell({ type: "up", x, y });
+    else if (type === EVENT.mouseDragged) viewport.tell({ type: "move", x, y });
     // The title bar is above 0.
-    else if (y >= 0) onEvent({ type: "down", x, y, clicks: Number(getInteger(event, selector("clickCount"))), shift: has(MODIFIER.shift) });
+    else if (y >= 0) viewport.tell({ type: "down", x, y, clicks: Number(getInteger(event, selector("clickCount"))), shift: has(MODIFIER.shift) });
     return false;
   }
 
@@ -300,8 +302,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
 
   return {
-    draw(changed) {
-      shapes = changed;
+    draw(shapes, page) {
+      viewport.draw(shapes, page, size().height);
       lastUse = performance.now();
       pace.request();
     },
@@ -334,7 +336,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           post(keyEvent(type, create, EVENT.keyDown, 0, 0, flags, 0, number, null, text, text, false, 0));
         } else if (event.type === "resize") {
           setPair(window, selector("setContentSize:"), event.width, event.height);
-        } else onEvent(event);
+        } else if (event.type === "scroll") scrollBy(event.by);
+        else viewport.tell(event);
       });
     },
 

@@ -5,8 +5,9 @@ import { estimatedMetrics, remembered } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { controls, toText } from "../src/ui/screen";
 import { Surface, type SurfaceState } from "../src/ui/surface";
-import type { InputEvent, Shape } from "../src/window";
+import type { InputEvent, Page, Shape } from "../src/window";
 import { changedAreas, repaint } from "../src/window/changes";
+import { Viewport } from "../src/window/viewport";
 
 const WIDTH = 500;
 const HEIGHT = 400;
@@ -80,21 +81,30 @@ const Around = feature("around", {
 
 const definition = app({ title: "Rows", features: [Search, Rows, Around], view: () => <Stack><Around /><Rows /></Stack> });
 
+/** What a window that opens with this content shows. */
+function shownAt(shapes: Shape[], page: Page, height: number): Shape[] {
+  const viewport = new Viewport(() => {});
+  viewport.draw(shapes, page, height);
+  return viewport.shapes(height);
+}
+
 function open(rows: number) {
   const engine = new Engine(definition);
   let asked: unknown[] | undefined;
   const act = (name: string, input: any) => void (asked ? asked.push([name, input]) : engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 }));
   act("rows.fill", { count: rows });
   let measured = 0;
-  let shapes: Shape[] = [];
   let draws = 0;
-  const surface = new Surface({
+  const viewport = new Viewport(() => {});
+  const height = (): number => surface?.size.height ?? HEIGHT;
+  const shapes = () => viewport.shapes(height());
+  const surface: Surface = new Surface({
     metrics: { width: (...args) => (measured++, estimatedMetrics.width(...args)), height: estimatedMetrics.height },
     width: WIDTH,
     height: HEIGHT,
     render: () => engine.render(act),
-    draw: (drawn) => {
-      shapes = drawn;
+    draw: (drawn, page) => {
+      viewport.draw(drawn, page, height());
       draws++;
     },
     copy() {},
@@ -103,9 +113,10 @@ function open(rows: number) {
   return {
     engine,
     surface,
+    viewport,
     act,
     get shapes() {
-      return shapes;
+      return shapes();
     },
     /** Which action each button asks for, without running it. */
     get asks() {
@@ -119,12 +130,12 @@ function open(rows: number) {
     },
     /** What one thing that happens costs. */
     cost(body: () => void) {
-      const before = shapes;
+      const before = shapes();
       views = [];
       measured = draws = 0;
       body();
       surface.draw();
-      return { views, measured, draws, areas: changedAreas(before, shapes, { width: WIDTH, height: HEIGHT }) };
+      return { views, measured, draws, areas: changedAreas(before, shapes(), { width: WIDTH, height: HEIGHT }) };
     },
   };
 }
@@ -297,14 +308,17 @@ test("after any changes, the screen and what each control does are the same as w
         default:
           events.push({ type: "down", ...at, clicks: 1, shift: false }, { type: "up", ...at });
       }
-      for (const event of events) screen.surface.handle(event);
+      for (const event of events) {
+        screen.surface.handle(event);
+        screen.viewport.resize(screen.surface.size.height);
+      }
       screen.surface.draw();
 
       const engine = new Engine(definition, screen.engine.snapshot());
       let shapes: Shape[] = [];
       const state = structuredClone(screen.surface.state) as SurfaceState;
       const { width, height } = screen.surface.size;
-      new Surface({ metrics: estimatedMetrics, width, height, state, render: () => engine.render(() => {}), draw: (drawn) => void (shapes = drawn), copy() {} }).draw();
+      new Surface({ metrics: estimatedMetrics, width, height, state, render: () => engine.render(() => {}), draw: (drawn, page) => void (shapes = shownAt(drawn, page, height)), copy() {} }).draw();
       expect(screen.shapes).toEqual(shapes);
       const asks: unknown[] = [];
       for (const { props } of controls(new Engine(definition, screen.engine.snapshot()).render((name, input) => asks.push([name, input])))) props.onPress?.();

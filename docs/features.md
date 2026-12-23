@@ -146,6 +146,7 @@
 - Text drawn with system font
 - One picture for each refresh
 - Scrolling moves the finished picture
+- Scrolls while the app's busy
 - Each refresh scrolls equally far
 - Resizes with the layout
 - Quits with Cmd-Q

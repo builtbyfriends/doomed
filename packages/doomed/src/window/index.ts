@@ -42,6 +42,18 @@ export interface TextLine {
 
 export type Shape = Box | TextLine;
 
+/** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
+export interface Page {
+  height: number;
+  /** The shapes are all that is between these two. That is more than the window shows, so that it can scroll on its own. */
+  from: number;
+  to: number;
+  /** Where the app thinks that the window is. */
+  position: number;
+  /** The window has to go to that position. */
+  jump: boolean;
+}
+
 export type InputEvent =
   /** `clicks` is 2 for the second press of a double click. */
   | { type: "down"; x: number; y: number; clicks: number; shift: boolean }
@@ -50,6 +62,8 @@ export type InputEvent =
   | { type: "up"; x: number; y: number }
   /** `by` is how far the content moves up. */
   | { type: "scroll"; by: number }
+  /** The window scrolled to this position of a `Page`. */
+  | { type: "scrolled"; to: number }
   | {
       type: "key";
       /** The character, or a name such as "Enter" or "ArrowLeft". The names are those of the web. */
@@ -64,8 +78,8 @@ export type InputEvent =
   | ({ type: "resize" } & Size);
 
 export interface AppWindow {
-  /** Replaces everything in the window with these shapes. Later ones cover earlier ones. */
-  draw(shapes: Shape[]): void;
+  /** Replaces everything in the window with these shapes. Later ones cover earlier ones. With a page, the window scrolls it. */
+  draw(shapes: Shape[], page?: Page): void;
   setTitle(title: string): void;
   size(): Size;
   /** Puts text on the clipboard. */

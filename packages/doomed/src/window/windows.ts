@@ -1,5 +1,6 @@
 import { dlopen, JSCallback, ptr, type Pointer } from "bun:ffi";
 import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
+import { Viewport } from "./viewport";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
   GetModuleHandleW: { args: ["ptr"], returns: "ptr" },
@@ -51,6 +52,7 @@ const createBrush = (rgb: number): Pointer | bigint =>
 
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
   let open = true;
+  const viewport = new Viewport(onEvent);
   let current: Box[] = [];
 
   function paint(window: Pointer): void {
@@ -122,8 +124,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
 
   return {
-    draw(shapes) {
-      current = shapes.filter((shape): shape is Box => !("text" in shape));
+    draw(shapes, page) {
+      viewport.draw(shapes, page, options.height);
+      current = viewport.shapes(options.height).filter((shape): shape is Box => !("text" in shape));
       user32.InvalidateRect(window, null, 1);
     },
 
@@ -133,7 +136,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     size: () => ({ width: options.width, height: options.height }),
     copy() {},
-    post: onEvent,
+    post(event) {
+      viewport.tell(event);
+    },
 
     async run() {
       while (open) {

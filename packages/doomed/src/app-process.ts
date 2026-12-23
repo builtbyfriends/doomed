@@ -50,7 +50,7 @@ export class AppProcess {
     // Whatever a version still does while it is being replaced no longer counts.
     if (this.phase !== "running") return;
     if (message.type === "started") this.started.resolve();
-    if (message.type === "draw") this.events.onDraw(message.shapes);
+    if (message.type === "draw") this.events.onDraw(message.shapes, message.page);
     if (message.type === "copy") this.events.onCopy(message.text);
     if (message.type === "request") this.events.onRequest(message.id, message.request);
     if (message.type === "title") this.events.onTitle(message.title);

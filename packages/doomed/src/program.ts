@@ -38,7 +38,7 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
         stop = start({
           window: {
             ...message.size,
-            draw: (shapes) => send({ type: "draw", shapes }),
+            draw: (shapes, page) => send({ type: "draw", shapes, page }),
             setTitle: (title) => send({ type: "title", title }),
             copy: (text) => send({ type: "copy", text }),
             onEvent: (handler) => void (onEvent = handler),
@@ -70,5 +70,5 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   });
   send({ type: "ready" });
   // Frozen code never gets to see the disconnect.
-  new Worker(new URL("./watchdog.ts", import.meta.url).href);
+  new Worker(new URL("./watchdog.ts", import.meta.url).href, { argv: [String(process.ppid)] });
 }

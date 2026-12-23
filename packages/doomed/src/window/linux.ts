@@ -1,6 +1,7 @@
 // Uses X11, which Wayland desktops also support, through XWayland.
 import { dlopen, FFIType } from "bun:ffi";
 import type { AppWindow, Box, InputEvent, WindowOptions } from ".";
+import { Viewport } from "./viewport";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -70,6 +71,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   x11.XFlush(display);
 
   let open = true;
+  const viewport = new Viewport(onEvent);
   let current: Box[] = [];
 
   function paint(): void {
@@ -91,11 +93,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
 
   return {
-    draw(shapes) {
+    draw(shapes, page) {
       if (!open) return;
       // A size of 0 clears the whole window.
       x11.XClearArea(display, window, 0, 0, 0, 0, false);
-      current = shapes.filter((shape): shape is Box => !("text" in shape));
+      viewport.draw(shapes, page, options.height);
+      current = viewport.shapes(options.height).filter((shape): shape is Box => !("text" in shape));
       paint();
       x11.XFlush(display);
     },
@@ -108,7 +111,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     size: () => ({ width: options.width, height: options.height }),
     copy() {},
-    post: onEvent,
+    post(event) {
+      viewport.tell(event);
+    },
 
     async run() {
       while (open) {
