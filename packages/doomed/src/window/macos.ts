@@ -94,6 +94,8 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
   return [...numbers];
 }
 
+const isDark = (rgb: number): boolean => ((rgb >> 16) & 0xff) * 0.299 + ((rgb >> 8) & 0xff) * 0.587 + (rgb & 0xff) * 0.114 < 128;
+
 /** Adds the application menu, which is what makes Cmd-Q work. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const quit = initMenuItem(
@@ -169,6 +171,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setObject(window, selector("setBackgroundColor:"), nsColor(options.background));
+    // Otherwise the title bar follows the system, and can be light above a dark app.
+    if (isDark(options.background)) setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), nsString("NSAppearanceNameDarkAqua")));
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     if (HIDDEN) {
