@@ -2,6 +2,7 @@
 // It only looks from outside, so every framework is measured in the same way. Prints JSON.
 //
 //   observe <App.app> <launches> <tab-first|focused> <folder for pictures>
+//   observe <App.app> fps <tab-first|focused> <folder for pictures>
 import AppKit
 import CoreMedia
 import ScreenCaptureKit
@@ -291,6 +292,19 @@ struct Result: Encodable {
     let scroll: Scroll
 }
 
+struct Level: Encodable {
+    let squares: Int
+    let framesPerSecond: Double
+    /// The longest time without a new frame, in ms.
+    let longest: Double
+    let cpuPercent: Double
+}
+
+struct Moving: Encodable {
+    let refreshRate: Int
+    let levels: [Level]
+}
+
 let SETTLE = 1_500.0
 let REST = 6_000.0
 let SCROLL_SECONDS = 2.5
@@ -300,11 +314,19 @@ let SCROLL_STEP: Int32 = 20
 let REFRESHES_BEHIND = 2.0
 let KEYS = 20
 
+/// How often the number of moving squares doubles, from 250.
+let LEVELS = 8
+/// At fewer frames than this, more squares say nothing new.
+let UNUSABLE_FPS = 10.0
+let START_MOVING = 700.0
+let MOVING = 2_000.0
+let REST_BETWEEN = 3_000.0
+
 @main
 struct Observe {
     static func main() async {
         do {
-            let result = try await observe()
+            let result: any Encodable = CommandLine.arguments.dropFirst(2).first == "fps" ? try await observeMoving() : try await observe()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             print(String(data: try encoder.encode(result), encoding: .utf8)!)
@@ -338,6 +360,74 @@ struct Observe {
         opened = nil
         await sleep(300)
         if findWindow() != nil { throw Problem("The window is still there after quitting the app") }
+    }
+
+    /// Doubles how many squares move, until the app can't show them any more. A heading of only sevens shows them.
+    static func observeMoving() async throws -> Moving {
+        let arguments = CommandLine.arguments
+        guard arguments.count == 5 else { throw Problem("observe <App.app> fps <tab-first|focused> <folder>") }
+        guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
+            throw Problem("Allow Screen Recording and Accessibility for the app that runs this, in System Settings > Privacy & Security")
+        }
+        if findWindow() != nil { throw Problem("Close the window named Bench first") }
+        try checkCpuUnit()
+        let inputBefore = inputByHand()
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }), let screen = NSScreen.screens.first else { throw Problem("There is no display") }
+
+        let running = try await open(URL(fileURLWithPath: arguments[1]))
+        let start = now()
+        while findWindow() == nil, now() < start + 20_000 { await sleep(20) }
+        await sleep(2 * SETTLE)
+        let window = try windowInFront()
+        let roots: Set<pid_t> = [running.processIdentifier, window.pid]
+        if arguments[3] == "tab-first" { press(.tab, window.pid) }
+        await sleep(300)
+
+        // The squares are below the inputs.
+        let titleBar = Int(NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height)
+        let area = (titleBar + 170)..<(titleBar + 640)
+        let columns = 24..<Int(window.bounds.width) - 24
+        var levels: [Level] = []
+        for index in 0..<LEVELS {
+            press(.seven, window.pid)
+            await sleep(START_MOVING)
+            _ = try windowInFront()
+            if inputByHand() != inputBefore { throw Problem("Someone used the keyboard or the mouse, so the times aren't valid") }
+            var shown: [Double] = []
+            var previous: Frame?
+            let capture = try await Capture(display, area: window.bounds, width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
+                if let previous, frame.changes(from: previous, rows: area, columns: columns) > 300 { shown.append(frame.time) }
+                previous = frame
+            }
+            // The capture needs a moment to get up to speed.
+            await sleep(300)
+            let before = Cost(roots)
+            let from = now()
+            await sleep(MOVING)
+            let after = Cost(roots)
+            // The newest frames can still be on their way here.
+            await sleep(200)
+            let until = from + MOVING
+            let times = capture.read { shown }.filter { $0 >= from && $0 < until }
+            capture.read { previous }?.save(to: "\(arguments[4])/squares-\(250 << index).png")
+            await capture.stop()
+            let edges = [from] + times + [until]
+            let level = Level(
+                squares: 250 << index,
+                framesPerSecond: rounded(Double(times.count) / MOVING * 1_000),
+                longest: rounded(zip(edges.dropFirst(), edges).map { $0 - $1 }.max() ?? MOVING),
+                cpuPercent: rounded(after.percent(since: before)))
+            levels.append(level)
+            if level.framesPerSecond < UNUSABLE_FPS { break }
+            // Another letter stops the squares. macOS shows fewer new frames after many seconds of changes, and recovers
+            // when nothing happens.
+            press(.a, window.pid)
+            await sleep(REST_BETWEEN)
+            press(.delete, window.pid)
+        }
+        try await close(running, window)
+        return Moving(refreshRate: screen.maximumFramesPerSecond, levels: levels)
     }
 
     static func observe() async throws -> Result {

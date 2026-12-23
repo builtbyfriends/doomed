@@ -61,6 +61,30 @@ struct Field: View {
     }
 }
 
+/// For `bun bench:fps`: a heading of only sevens shows moving squares, and each seven doubles how many.
+func squareCount(_ echo: String) -> Int {
+    !echo.isEmpty && echo.allSatisfy { $0 == "7" } ? 125 << echo.count : 0
+}
+
+struct Squares: View {
+    let count: Int
+    private let start = Date()
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            Canvas { context, _ in
+                let step = Int(timeline.date.timeIntervalSince(start) * 120)
+                let colors = [accent, ink, muted].map { GraphicsContext.Shading.color($0) }
+                for i in 0..<count {
+                    let square = CGRect(x: (i * 37 + step * (1 + i % 5)) % 840, y: (i * 59 + step * (1 + i % 3)) % 488, width: 12, height: 12)
+                    context.fill(Path(square), with: colors[i % 3])
+                }
+            }
+        }
+        .frame(width: 852, height: 500)
+    }
+}
+
 struct Bench: View {
     enum Input { case echo, filter }
 
@@ -69,6 +93,7 @@ struct Bench: View {
     @State private var shown = allRows
     @State private var picked: Int?
     @FocusState private var focus: Input?
+    private var squares: Int { squareCount(echo) }
 
     var body: some View {
         ScrollView {
@@ -79,11 +104,15 @@ struct Bench: View {
                         Field(label: "Echo", text: $echo, focused: focus == .echo).focused($focus, equals: .echo)
                         Field(label: "Filter", text: $query, focused: focus == .filter).focused($focus, equals: .filter)
                     }
-                    Text(verbatim: "\(shown.count) rows").frame(height: 22)
+                    Text(verbatim: squares > 0 ? "\(squares) squares" : "\(shown.count) rows").frame(height: 22)
                 }
                 .padding(.bottom, 8)
-                ForEach(shown) { row in
-                    RowView(row: row, picked: row.id == picked) { picked = row.id }
+                if squares > 0 {
+                    Squares(count: squares).id(squares)
+                } else {
+                    ForEach(shown) { row in
+                        RowView(row: row, picked: row.id == picked) { picked = row.id }
+                    }
                 }
             }
             .padding(24)

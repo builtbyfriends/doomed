@@ -22,9 +22,12 @@ struct State {
     echo: str = ""
     query: str = ""
     picked: Option<u64> = .None
+    step: u64 = 0
+    /// A `Tick` is on its way.
+    ticking: bool = false
 }
 
-enum Msg { Open, Echo(str), Filter(str), Pick(u64), Scroll(f32) }
+enum Msg { Open, Tick, Echo(str), Filter(str), Pick(u64), Scroll(f32) }
 
 fn list_of(count: u64) -> ui.VList {
     let heights = Vec.with_capacity<i64>(count + 2)
@@ -50,11 +53,49 @@ fn initial() -> State {
     State { rows, shown, list: list_of(ROWS) }
 }
 
+/// For `bun bench:fps`: a heading of only sevens shows moving squares, and each seven doubles how many.
+fn square_count(echo: str) -> u64 {
+    if echo.is_empty() { return 0 }
+    let count: u64 = 125
+    for i in 0..echo.len() {
+        if echo[i..i + 1] != "7" { return 0 }
+        count = count * 2
+    }
+    count
+}
+
+fn squares(count: u64, step: u64) -> Vec<ui.engine.TriInst> {
+    let colors = [ui.Color.from_rgb(0x3b6bdc, 1.0), ui.Color.from_rgb(0xededea, 1.0), ui.Color.from_rgb(0xa0a09a, 1.0)]
+    let tris = Vec.with_capacity<ui.engine.TriInst>(count * 2)
+    for i in 0..count {
+        let x = ((i * 37 + step * (1 + i % 5)) % 840).to_f32()
+        let y = ((i * 59 + step * (1 + i % 3)) % 488).to_f32()
+        let color = colors[i % 3]
+        tris.push(ui.engine.tri_solid(x, y, x + 12.0, y, x, y + 12.0, color, 1.0, ui.engine.NO_CLIP, 0u32))
+        tris.push(ui.engine.tri_solid(x + 12.0, y, x + 12.0, y + 12.0, x, y + 12.0, color, 1.0, ui.engine.NO_CLIP, 0u32))
+    }
+    tris
+}
+
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         // Without this, the first Tab goes to the page, because it handles the wheel.
         .Open => cmds.focus(ui.key("page").child("list").child("top").child("inputs").child("echo"))
-        .Echo(text) => s.echo = text
+        .Echo(text) => {
+            s.echo = text
+            if square_count(s.echo) > 0 && !s.ticking {
+                s.ticking = true
+                cmds.after(std.time.nanos(0), .Tick)
+            }
+        }
+        // One for each frame.
+        .Tick => {
+            s.ticking = square_count(s.echo) > 0
+            if s.ticking {
+                s.step = s.step + 1
+                cmds.after(std.time.nanos(0), .Tick)
+            }
+        }
         .Filter(text) => {
             s.query = text
             s.shown.clear()
@@ -88,6 +129,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let picked = v.style(ui.Style { bg: .Some(accent), border: .Some(accent), ..control })
     let at = s.list.shown()
     let last = s.shown.len() + 1
+    let count = square_count(s.echo)
 
     v.col("page", ui.Box { h: .Fill, style: page }) { mut v =>
         v.list("list", ui.Box { h: .Fill }, at) { mut v =>
@@ -99,7 +141,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                             v.field("echo", "Echo", s.echo, field) { move t => .Echo(move t) }
                             v.field("filter", "Filter", s.query, field) { move t => .Filter(move t) }
                         }
-                        v.text_box("count", "${s.shown.len()} rows", .Fill, .Fixed(22.0), text)
+                        v.text_box("count", if count > 0 { "${count} squares" } else { "${s.shown.len()} rows" }, .Fill, .Fixed(22.0), text)
+                    }
+                } else if count > 0 {
+                    if i == 1 {
+                        v.col("squares", ui.Box { w: .Fixed(852.0), h: .Fixed(500.0) }) { mut v => v.tris(squares(count, s.step)) }
                     }
                 } else if i == last {
                     v.rect("bottom", ui.Box { h: .Fixed(BOTTOM_HEIGHT) })

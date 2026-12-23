@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use rune::{AppSpec, Color, Cx, El, GrowthSpec, ScrollSpec, TextEdit, TextStyle, col, row, text, text_input};
+use rune::{AppSpec, Color, Cx, El, GrowthSpec, ScrollSpec, Shape, TextEdit, TextStyle, Tx, canvas, col, row, text, text_input};
 
 const BODY: TextStyle = TextStyle::new(15.0, 400.0);
 // An input starts at the top, so its line is as high as the input.
@@ -22,6 +22,7 @@ struct State {
     echo: TextEdit,
     query: TextEdit,
     picked: Option<usize>,
+    step: usize,
 }
 
 impl Default for State {
@@ -35,7 +36,7 @@ impl Default for State {
                 pick: format!("Pick {id}"),
             })
             .collect();
-        State { shown: (0..rows.len()).collect(), rows, echo: TextEdit::new(""), query: TextEdit::new(""), picked: None }
+        State { shown: (0..rows.len()).collect(), rows, echo: TextEdit::new(""), query: TextEdit::new(""), picked: None, step: 0 }
     }
 }
 
@@ -86,6 +87,32 @@ fn list_row(s: &State, index: usize) -> El {
         .child(button)
 }
 
+/// For `bun bench:fps`: a heading of only sevens shows moving squares, and each seven doubles how many.
+fn square_count(s: &State) -> usize {
+    let echo = s.echo.text.to_string();
+    if !echo.is_empty() && echo.bytes().all(|byte| byte == b'7') { 125 << echo.len() } else { 0 }
+}
+
+fn squares(count: usize, step: usize) -> El {
+    let colors = [rgb(0x3b6bdc), rgb(0xededea), rgb(0xa0a09a)];
+    let shape = (0..count).fold(Shape::new(), |shape, i| {
+        let x = (i * 37 + step * (1 + i % 5)) % 840;
+        let y = (i * 59 + step * (1 + i % 3)) % 488;
+        shape.rect([x as f32, y as f32, 12.0, 12.0], colors[i % 3])
+    });
+    canvas(shape).key("squares").size(852.0, 500.0)
+}
+
+/// Rune calls this for each frame.
+fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    if square_count(s) == 0 {
+        return false;
+    }
+    s.step += 1;
+    tx.wake_at(0.0);
+    true
+}
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let heading = if s.echo.text.is_empty() { "Bench".to_string() } else { s.echo.text.to_string() };
     let inputs = row()
@@ -101,14 +128,15 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         |s: &State, index| Cow::Borrowed(s.rows[s.shown[index]].key.as_str()),
         list_row,
     );
+    let count = square_count(s);
     let page = col()
         .w_full()
         .padding(24.0)
         .gap(8.0)
         .child(text(heading).key("heading").font(TextStyle::new(34.0, 600.0)).color(rgb(0xededea)).h(49.0))
         .child(inputs)
-        .child(text(format!("{} rows", s.shown.len())).font(BODY).color(rgb(0xededea)).h(22.0))
-        .child(rows);
+        .child(text(if count > 0 { format!("{count} squares") } else { format!("{} rows", s.shown.len()) }).font(BODY).color(rgb(0xededea)).h(22.0))
+        .child(if count > 0 { squares(count, s.step) } else { rows });
     col()
         .w_full()
         .h_full()
@@ -122,6 +150,7 @@ fn main() {
     rune::prewarm_gpu();
     rune::run(AppSpec::<State> {
         scenes: &[("default", |_| {})],
+        poll: Some(poll),
         ..AppSpec::new("Bench", (900.0, 700.0 + TITLE_BAR), State::default, view)
     });
 }
