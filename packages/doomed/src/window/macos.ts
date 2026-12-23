@@ -1,7 +1,7 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
-import { findSleep, WOKEN, type Sleep } from "./macos-wait";
+import { findSleep, wake, WOKEN, type Sleep } from "./macos-wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";
@@ -78,7 +78,7 @@ const WHEEL_STEP = 16;
  * display. At rest it sleeps until something happens, or looks this often if it can't.
  */
 const CHECK_MS = { inUse: 1000 / 240, atRest: 1000 / 60 };
-/** The longest sleep. Timers don't end it, so at rest they can be this late. */
+/** The longest sleep. Timers don't end it, so at rest they can be this late, such as the one for the next try to reach the update server. */
 const SLEEP_MS = 1_000;
 /** How long after the last event or change it counts as in use. */
 const IN_USE_MS = 1_000;
@@ -129,16 +129,24 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let lastUse = performance.now();
   let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
 
+  /** For what macOS tells the delegate. That can happen during a sleep, and doesn't end it. */
+  function used(): void {
+    lastUse = performance.now();
+    wake();
+  }
+
   const delegateClass = defineClass("DoomedDelegate", "NSObject", {
     "windowWillClose:": {
       returns: "void",
       call: () => {
         open = false;
+        wake();
       },
     },
     "windowDidResize:": {
       returns: "void",
       call: () => {
+        used();
         current = readSize();
         viewport.resize(current.height);
         viewport.tell({ type: "resize", ...current });
@@ -146,8 +154,20 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       },
     },
     // A display with other pixels, such as when the window moves to another one.
-    "windowDidChangeBackingProperties:": { returns: "void", call: () => viewport.drawn && pace.request() },
-    "windowDidChangeScreen:": { returns: "void", call: () => followDisplay() },
+    "windowDidChangeBackingProperties:": {
+      returns: "void",
+      call: () => {
+        used();
+        if (viewport.drawn) pace.request();
+      },
+    },
+    "windowDidChangeScreen:": {
+      returns: "void",
+      call: () => {
+        used();
+        followDisplay();
+      },
+    },
     "refreshed:": {
       returns: "void",
       call: () => {
@@ -159,6 +179,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       returns: "u64",
       call: () => {
         open = false;
+        wake();
         return TERMINATE_CANCEL;
       },
     },

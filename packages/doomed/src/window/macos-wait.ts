@@ -16,6 +16,7 @@ const { symbols: system } = dlopen("/usr/lib/libSystem.B.dylib", {
   poll: { args: ["ptr", "u32", "i32"], returns: "i32" },
 });
 
+const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const dateIn = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
 const nextEvent = message({ args: ["ptr", "ptr", "u64", "ptr", "ptr", "bool"], returns: "ptr" });
 const otherEvent = message({ args: ["ptr", "ptr", "u64", "f64", "f64", "u64", "f64", "i64", "ptr", "i16", "i64", "i64"], returns: "ptr" });
@@ -32,21 +33,26 @@ const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 export const WOKEN = 15;
 const MAX_FILES = 4_096;
 const FIND_MS = 20;
+const STAYS_MS = 2;
 
 /** Sleeps until there is an event, Bun has something to do, or the time is up. Timers don't end it. */
 export type Sleep = (ms: number) => void;
+
+/** Ends the sleep, now or as soon as it starts. For what macOS only tells the window's delegate, because no event follows that. */
+export function wake(): void {
+  withAutoreleasePool(() => {
+    const app = get(getClass("NSApplication"), selector("sharedApplication"));
+    const create = selector("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:");
+    postEvent(app, selector("postEvent:atStart:"), otherEvent(getClass("NSEvent"), create, WOKEN, 0, 0, 0, 0, 0, null, 0, 0, 0), false);
+  });
+}
+// macOS calls it for as long as the program runs, so keep it alive.
+const woken = new JSCallback(wake, { args: ["ptr", "u64", "ptr"], returns: "void" });
 
 /** Returns nothing if Bun's queue can't be told apart, for example because something else happens right now. */
 export async function findSleep(app: ObjectPointer, mode: string): Promise<Sleep | undefined> {
   const queue = await findQueue();
   if (queue === undefined) return undefined;
-  const woken = new JSCallback(
-    () => {
-      const create = selector("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:");
-      postEvent(app, selector("postEvent:atStart:"), otherEvent(getClass("NSEvent"), create, WOKEN, 0, 0, 0, 0, 0, null, 0, 0, 0), false);
-    },
-    { args: ["ptr", "u64", "ptr"], returns: "void" },
-  );
   const watched = loop.CFFileDescriptorCreate(null, queue, false, woken.ptr, null);
   const source = loop.CFFileDescriptorCreateRunLoopSource(null, watched, 0);
   withAutoreleasePool(() => loop.CFRunLoopAddSource(loop.CFRunLoopGetMain(), source, nsString(mode)));
@@ -67,6 +73,9 @@ async function findQueue(): Promise<number | undefined> {
   const end = performance.now() + FIND_MS;
   let found: number[] = [];
   while (found.length === 0 && performance.now() < end) found = empty.filter(hasSomething);
+  // Another thread empties its own queue at once. This thread's stays as it is while this waits.
+  if (found.length > 0) Bun.sleepSync(STAYS_MS);
+  found = found.filter(hasSomething);
   await operation;
   return found.length === 1 ? found[0] : undefined;
 }
@@ -81,5 +90,6 @@ function queues(): number[] {
 
 function hasSomething(queue: number): boolean {
   const asked = new Int32Array([queue, POLLIN]);
-  return system.poll(asked, 1, 0) === 1;
+  // The upper half is what it found, which can also be that another thread just closed the queue.
+  return system.poll(asked, 1, 0) === 1 && asked[1]! >> 16 === POLLIN;
 }
