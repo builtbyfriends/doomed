@@ -22,7 +22,56 @@ export interface RuleViolation {
   line: number;
   snippet: string;
   correction: string;
+  fixExample: string;
+  guideTopic: string;
 }
+
+const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string }> = {
+  "no-clock": {
+    guideTopic: "sync",
+    fixExample: "run: (s, input, { now }) => { s.updatedAt = now; }",
+  },
+  "no-random": {
+    guideTopic: "sync",
+    fixExample: "run: (s, input, { uid, random }) => { mutate.add({ id: uid(), roll: random() }); }",
+  },
+  "no-raw-network": {
+    guideTopic: "sync",
+    fixExample: "const sync = defineSync({ collections: { items }, mutators: { save: { input, run: (tx, v) => tx.items.put(v) } } });",
+  },
+  "no-imperative-timer": {
+    guideTopic: "ui",
+    fixExample: "timers: { tick: { every: (s) => (s.active ? 1000 : null), run: (s, { now }) => { s.last = now; } } }",
+  },
+  "no-async": {
+    guideTopic: "sync",
+    fixExample: "actions: { save: { run: (s, _, { mutate }) => { mutate.save({ id: s.id }); } } }",
+  },
+  "no-react": {
+    guideTopic: "ui",
+    fixExample: 'import { feature, Stack, Text, Press, text } from "doomed";',
+  },
+  "no-hooks": {
+    guideTopic: "ui",
+    fixExample: 'feature("search", { state: { query: text() }, actions: { set: { input: { q: text() }, run: (s, { q }) => { s.query = q; } } }, ... })',
+  },
+  "no-aot-dynamic": {
+    guideTopic: "cli",
+    fixExample: "Replace eval()/new Function()/Function.prototype.toString with static switch/map dispatch.",
+  },
+  "no-console-log": {
+    guideTopic: "testing",
+    fixExample: "Remove console.log and inspect live/replay state with `doomed log` or `doomed state <feature>`.",
+  },
+  "layer-pure-component": {
+    guideTopic: "ui",
+    fixExample: "export function Row(props: { label: string; onPress: () => void }) { return <Press label={props.label} onPress={props.onPress} />; }",
+  },
+  "max-lines": {
+    guideTopic: "ui",
+    fixExample: "Split independent state into a sibling feature (wired via `uses: { Other }`) or extract pure JSX into `src/components/`.",
+  },
+};
 
 interface Token {
   kind: "ident" | "string" | "punct";
@@ -161,7 +210,16 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
     const key = `${rule}:${line}`;
     if (seen.has(key)) return;
     seen.add(key);
-    violations.push({ rule, file, line, snippet: (lines[line - 1] ?? "").trim(), correction });
+    const meta = RULE_REMEDIATION[rule];
+    violations.push({
+      rule,
+      file,
+      line,
+      snippet: (lines[line - 1] ?? "").trim(),
+      correction,
+      fixExample: meta.fixExample,
+      guideTopic: meta.guideTopic,
+    });
   };
 
   for (let i = 0; i < tokens.length; i++) {
@@ -243,12 +301,15 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
   }
 
   if (lines.length > MAX_LINES && !isTest) {
+    const meta = RULE_REMEDIATION["max-lines"];
     violations.push({
       rule: "max-lines",
       file,
       line: lines.length,
       snippet: `${file} has ${lines.length} lines, and the limit is ${MAX_LINES}`,
       correction: "Move part of its state to another feature, or part of its view to a component",
+      fixExample: meta.fixExample,
+      guideTopic: meta.guideTopic,
     });
   }
 
@@ -264,12 +325,12 @@ export function inspectRules(directory: string): RuleViolation[] {
   return files.flatMap((file) => checkSourceRules(file, readFileSync(join(directory, file), "utf8")));
 }
 
-/** Formats structured violations into human/agent-readable strings. */
+/** Formats structured violations into human/agent-readable strings with copy-paste fix hints. */
 export function formatRuleViolations(violations: RuleViolation[]): string[] {
   return violations.map((v) =>
     v.rule === "max-lines"
-      ? `${v.snippet}\n    ${v.correction}`
-      : `${v.file}:${v.line} ${v.snippet}\n    ${v.correction}`,
+      ? `${v.snippet}\n    ${v.correction}\n    fix: ${v.fixExample} (see: doomed guide ${v.guideTopic})`
+      : `${v.file}:${v.line} ${v.snippet}\n    ${v.correction}\n    fix: ${v.fixExample} (see: doomed guide ${v.guideTopic})`,
   );
 }
 

@@ -1,0 +1,25 @@
+# Elements, UI Kit, Tokens, Motion & Canvas
+
+## Foundations (No Raw CSS)
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`; `role`: `heading|status|alert`)
+- `Stack` (`direction`, `gap`, `align`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`)
+- `Divider`
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`)
+- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`)
+- `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
+- `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
+- `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`)
+
+Built-in token-constrained components (zero external styles): `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+
+## Layout, Design Tokens & Accessibility
+- Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
+- Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can target controls deterministically with `--in`.
+- Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` slots to pin opposing controls.
+- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens, `space`, `text`, `radius`, and `motion` (`fast`, `slow`). `doomed check` rejects unreadable contrast automatically.
+- Every `label` and `role` maps automatically to macOS VoiceOver (`NSAccessibility`) and web ARIA (`doomed web`).
+- Pure views under `src/components/` MUST NOT call `feature()` or `defineSync()`.
+
+## Deterministic Motion & Canvas Batches
+- Motion helpers: `clamp`, `lerp`, `ease` (`linear|in|out|inOut`), `tween`, and closed-form `spring` (paired with `motion` tokens and `"frame"` timers). Inspect choreography with `doomed audit --motion`, `doomed motion`, and `doomed motion-gallery`.
+- `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`.

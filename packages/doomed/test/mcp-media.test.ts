@@ -15,7 +15,7 @@ test.if(process.platform === "darwin")("MCP server exposes semantic markdown map
     const init = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} })) as any;
     expect(init.result.serverInfo.name).toBe("doomed");
 
-    const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 2, method: "tools/list" })) as any;
+    const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { mode: "full" })) as any;
     const names = listed.result.tools.map((t: any) => t.name);
     expect(names).toContain("doomed_map");
     expect(names).toContain("doomed_shot");

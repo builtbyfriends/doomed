@@ -438,7 +438,7 @@ test("PerfTracker catches slow renders, large shape counts, idle redraws, and ru
 test("MCP server exposes expanded tool catalog (audit, sync, explore, chaos, outline --deps --dead)", async () => {
   const project = await loadProject(SHOP_DIR);
   try {
-    const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as any;
+    const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { mode: "full" })) as any;
     const names = listed.result.tools.map((t: any) => t.name);
     for (const expected of [
       "doomed_audit",

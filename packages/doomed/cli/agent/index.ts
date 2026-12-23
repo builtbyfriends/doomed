@@ -609,6 +609,72 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     }
 
     if (options.json) {
+      const remediation: string[] = [];
+      const next_actions: { command: string; description: string }[] = [];
+      if (ok) {
+        if (signedReceipt) {
+          next_actions.push(
+            {
+              command: `vein land --config train.json --doomed-receipt ${receiptPath} --intent "<summary>" --sync`,
+              description: "Land verified commit through Vein using the signed Doomed receipt",
+            },
+            {
+              command: "doomed publish --channel canary --require-receipt --json",
+              description: "Publish receipt-verified delta update to the canary channel",
+            },
+          );
+        } else {
+          next_actions.push(
+            {
+              command: "doomed check --sign-receipt --json",
+              description: "Sign an Ed25519/SSHSIG check receipt for Vein landing or canary publish",
+            },
+            {
+              command: "doomed dev",
+              description: "Launch desktop app with instant state-preserving HMR",
+            },
+          );
+        }
+      } else {
+        if (!types.ok) {
+          remediation.push("Fix TypeScript compiler errors reported in `types.output`.");
+        }
+        if (!rules.ok) {
+          for (const v of rules.ruleViolations.slice(0, 5)) {
+            remediation.push(`${v.file}:${v.line} [${v.rule}] ${v.correction} — example: ${v.fixExample}`);
+          }
+          for (const c of rules.contrastIssues.slice(0, 3)) {
+            remediation.push(c);
+          }
+          const topics = [...new Set(rules.ruleViolations.map((v) => v.guideTopic))];
+          for (const t of topics.slice(0, 2)) {
+            next_actions.push({ command: `doomed guide ${t} --json`, description: `Read ${t} rules and worked examples` });
+          }
+        }
+        if (!audit.ok) {
+          remediation.push("Fix blocking layout/a11y/contrast findings from `audit.findings`.");
+          next_actions.push({ command: "doomed audit --json", description: "Inspect detailed layout and contrast findings" });
+        }
+        if (!savedShape.compatible) {
+          remediation.push(`Add \`was(...)\` migrations or \`dropped\` entries: ${savedShape.issues.join("; ")}`);
+          next_actions.push({ command: "doomed guide evolution --json", description: "Read schema evolution (`was` / `dropped`) guide" });
+        }
+        if (!testsOk) {
+          remediation.push(`Fix ${testFailures.length} failing test(s) in \`tests.failures\`.`);
+          next_actions.push({ command: "doomed test --json", description: "Re-run deterministic test suite" });
+        }
+        if (!exploreOk && exploreFound) {
+          remediation.push(`Invariant failure during explore: ${exploreFound.found.problem}`);
+          next_actions.push({
+            command: `doomed explore --replay ${exploreFound.token}`,
+            description: "Deterministically replay the minimized invariant failure",
+          });
+        }
+        if (next_actions.length === 0) {
+          next_actions.push({ command: "doomed guide cli --json", description: "Review CLI verification commands" });
+        }
+      }
+
       console.log(
         JSON.stringify({
           ok,
@@ -623,6 +689,8 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
             ? { ok: false, run: exploreFound.run, problem: exploreFound.found.problem, token: exploreFound.token, cached: false }
             : { ok: true, runs: exploreRuns, cached: exploreCached },
           ...(signedReceipt ? { receiptPath, receipt: signedReceipt } : {}),
+          ...(remediation.length > 0 ? { remediation } : {}),
+          next_actions,
         }),
       );
       return ok;

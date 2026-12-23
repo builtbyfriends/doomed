@@ -7,10 +7,17 @@ import { createInterface } from "node:readline";
 import type { Project } from "./project";
 import { agentCommands, type AgentOptions } from "./agent";
 import { driveOnce, renderPictureBytes } from "./agent/drive";
+import { getGuideTopic, GUIDE_TOPICS } from "./agent/guide";
 import { loadApp, sourceFingerprint, type LoadedApp } from "./agent/load";
 import { formatOf, renderMotionGallery, renderMotionXRay, renderScreenshotBytes } from "./agent/screenshot";
 import { Session } from "./agent/session";
 import { formatMotionReport } from "../src/ui/motion-inspect";
+
+export type McpToolMode = "compact" | "full";
+
+export interface McpOptions {
+  mode?: McpToolMode;
+}
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -25,7 +32,65 @@ interface ToolDef {
   inputSchema: Record<string, any>;
 }
 
-const TOOLS: ToolDef[] = [
+const COMPACT_TOOLS: ToolDef[] = [
+  {
+    name: "doomed_guide",
+    description: "Read Doomed guides (list|sync|ui|testing|evolution|delivery|drive|cli|mcp|all).",
+    inputSchema: {
+      type: "object",
+      properties: { topic: { type: "string" }, json: { type: "boolean" } },
+    },
+  },
+  {
+    name: "doomed_inspect",
+    description: "Headless inspect/media (op: map|screen|state|outline|audit|log|sync|shot|clip|motion|motion_gallery; opts: path,at,from,to,fps,last,theme,format,file,deps,dead,motion,strict,includeImage,json).",
+    inputSchema: {
+      type: "object",
+      required: ["op"],
+      additionalProperties: true,
+      properties: {
+        op: { type: "string", enum: ["map", "screen", "state", "outline", "audit", "log", "sync", "shot", "clip", "motion", "motion_gallery"] },
+      },
+    },
+  },
+  {
+    name: "doomed_act",
+    description: "Drive headless session (op: press|type|submit|choose|draw|do|set|wait|offline|online|push|pull|reject|data|open|rewind|reset|assert|save_test; opts: label,text,value,path,action,input,feature,values,duration,mutator,code,message,step,file,name,in,nth).",
+    inputSchema: {
+      type: "object",
+      required: ["op"],
+      additionalProperties: true,
+      properties: {
+        op: {
+          type: "string",
+          enum: ["press", "type", "submit", "choose", "draw", "do", "set", "wait", "offline", "online", "push", "pull", "reject", "data", "open", "rewind", "reset", "assert", "save_test"],
+        },
+      },
+    },
+  },
+  {
+    name: "doomed_verify",
+    description: "Run checks/fuzzers (op: check|explore|chaos; opts: runs,clients,steps,seed,replay,strict,json).",
+    inputSchema: {
+      type: "object",
+      required: ["op"],
+      additionalProperties: true,
+      properties: { op: { type: "string", enum: ["check", "explore", "chaos"] } },
+    },
+  },
+  {
+    name: "doomed_drive",
+    description: "Drive live window (command: screen|map|rev|diff|audit|perf|press|type|goto|flash|style|wait|shot; opts: args,in,nth,pace,revision,sinceRevision,timeout,text,noText,idle,synced,format,file,json).",
+    inputSchema: {
+      type: "object",
+      required: ["command"],
+      additionalProperties: true,
+      properties: { command: { type: "string" }, args: { type: "array", items: { type: "string" } } },
+    },
+  },
+];
+
+const FULL_TOOLS: ToolDef[] = [
   {
     name: "doomed_outline",
     description: "List features, state fields, actions, timers, checks, and optional dependency graph (--deps) and dead-code findings (--dead).",
@@ -401,7 +466,11 @@ async function captureLog<T>(body: () => Promise<T>): Promise<{ value: T; output
 }
 
 /** Handles one MCP JSON-RPC request and returns a response payload (or undefined for notifications). */
-export async function handleMcpRequest(project: Project, req: JsonRpcRequest): Promise<Record<string, unknown> | undefined> {
+export async function handleMcpRequest(
+  project: Project,
+  req: JsonRpcRequest,
+  options: McpOptions = {},
+): Promise<Record<string, unknown> | undefined> {
   if (req.method === "notifications/initialized" || req.method.startsWith("notifications/")) return undefined;
   const ok = (result: unknown) => ({ jsonrpc: "2.0", id: req.id ?? null, result });
   const err = (code: number, message: string) => ({ jsonrpc: "2.0", id: req.id ?? null, error: { code, message } });
@@ -417,7 +486,7 @@ export async function handleMcpRequest(project: Project, req: JsonRpcRequest): P
       case "ping":
         return ok({});
       case "tools/list":
-        return ok({ tools: TOOLS });
+        return ok({ tools: options.mode === "full" ? FULL_TOOLS : COMPACT_TOOLS });
       case "tools/call": {
         const toolName: string = req.params?.name ?? "";
         const a: Record<string, any> = req.params?.arguments ?? {};
@@ -438,6 +507,37 @@ async function invokeTool(
   a: Record<string, any>,
 ): Promise<{ content: Record<string, unknown>[]; isError?: boolean }> {
   try {
+    // Compact coarse tools delegate cleanly to the unified handlers below (keeping legacy aliases 100% compatible).
+    if (name === "doomed_guide") {
+      const topic = typeof a.topic === "string" && a.topic.length > 0 ? a.topic : "list";
+      if (topic === "list") {
+        const topics = GUIDE_TOPICS.map(({ id, title, summary }) => ({ id, title, summary }));
+        const text = a.json
+          ? JSON.stringify({ ok: true, topics })
+          : topics.map((t) => `- **${t.id}**: ${t.title} — ${t.summary}`).join("\n");
+        return { content: [{ type: "text", text }] };
+      }
+      if (topic === "all") {
+        const docs = GUIDE_TOPICS.map((t) => getGuideTopic(t.id)).filter(Boolean);
+        const text = a.json ? JSON.stringify({ ok: true, topics: docs }) : docs.map((d) => d!.content).join("\n\n---\n\n");
+        return { content: [{ type: "text", text }] };
+      }
+      const doc = getGuideTopic(topic);
+      if (!doc) {
+        return {
+          content: [{ type: "text", text: `Unknown guide topic: ${topic}. Valid: ${GUIDE_TOPICS.map((t) => t.id).join(", ")}` }],
+          isError: true,
+        };
+      }
+      return { content: [{ type: "text", text: a.json ? JSON.stringify({ ok: true, ...doc }) : doc.content }] };
+    }
+
+    if (name === "doomed_inspect" || name === "doomed_act" || name === "doomed_verify") {
+      const op = String(a.op ?? "");
+      const rest = { ...a };
+      delete rest.op;
+      return invokeTool(project, `doomed_${op}`, rest);
+    }
     if (name === "doomed_drive") {
       const reply = await driveOnce(project, [a.command, ...(a.args ?? [])], {
         in: a.in,
@@ -623,7 +723,7 @@ async function invokeTool(
 }
 
 /** Starts the newline-delimited JSON-RPC 2.0 MCP server on stdin/stdout. */
-export async function runMcpServer(project: Project): Promise<void> {
+export async function runMcpServer(project: Project, options: McpOptions = {}): Promise<void> {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     const trimmed = line.trim();
@@ -635,7 +735,7 @@ export async function runMcpServer(project: Project): Promise<void> {
       process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
       continue;
     }
-    const response = await handleMcpRequest(project, req);
+    const response = await handleMcpRequest(project, req, options);
     if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
   }
 }

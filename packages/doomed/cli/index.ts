@@ -2,30 +2,34 @@
 import { parseArgs } from "node:util";
 import { startUpdateServer } from "../src/server";
 import { AGENT_USAGE, agentCommands, runAgentCommand } from "./agent";
+import { lintAgentDocs } from "./agent/doc-lint";
 import { DRIVE_USAGE, drive } from "./agent/drive";
+import { runGuideCommand } from "./agent/guide";
 import { build, start } from "./build";
 import { devDesktop, devWeb } from "./dev";
 import { buildDmg } from "./dmg";
 import { exportPublicKey, exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "./keys";
 import { runMcpServer } from "./mcp";
 import { loadProject, outputPath, type Project } from "./project";
-import { incidentsCommand, promote, publish } from "./publish";
+import { CliActionError, incidentsCommand, promote, publish } from "./publish";
 import { webCommand } from "./web";
 
 const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
 
+  guide     Self-teaching topic manuals and CLI schema (doomed guide [topic] [--schema] [--json])
+  doc-lint  Verify AGENTS.md/SKILL.md budgets, local paths, commands, and hidden-Unicode hygiene
   dev       Run with instant state-preserving HMR (--web  --port 3000  --host 127.0.0.1)
   start     Build the app and open it
   build     Build the app as one executable
   web       Bundle the app for browsers (--out dist/web  --serve  --watch  --port 3000)
   dmg       Package the app for macOS as a disk image
-  publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt)
-  promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force)
-  incidents List, save replay recordings from, or resolve crash incidents (--open  --id ID  --save file.jsonl  --resolve ID)
+  publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt  --json)
+  promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force  --json)
+  incidents List, save replay recordings from, or resolve crash incidents (--open  --id ID  --save file.jsonl  --resolve ID  --json)
   keys      Print the app's Ed25519 public key (--ssh for Vein allowed_signers format)
   server    Run the update server
               --port 4000  --host localhost  --directory dist/server  --require-receipt
-  mcp       Run a Model Context Protocol (MCP) server over stdio for AI agents
+  mcp       Run a Model Context Protocol (MCP) server over stdio (--full-tools for legacy 34-tool catalog)
 
 For agents, without a window or a real server:
 
@@ -91,6 +95,12 @@ const { positionals, values } = parseArgs({
     save: { type: "string" },
     resolve: { type: "string" },
     ssh: { type: "boolean" },
+    schema: { type: "boolean" },
+    "full-tools": { type: "boolean" },
+    "max-lines": { type: "string" },
+    "max-bytes": { type: "string" },
+    "skills-dir": { type: "string" },
+    "docs-dir": { type: "string" },
   },
 });
 const [name = "", ...args] = positionals;
@@ -132,6 +142,7 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
       channel: values.channel,
       receipt: values.receipt,
       requireReceipt: values["require-receipt"],
+      json: values.json,
     }),
   promote: (project) =>
     promote(project, {
@@ -151,12 +162,53 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
     }),
   keys: showKeys,
   server: serve,
-  mcp: runMcpServer,
+  mcp: (project) => runMcpServer(project, { mode: values["full-tools"] ? "full" : "compact" }),
 };
+
+if (name === "guide") {
+  process.exit(runGuideCommand(args, { json: values.json, schema: values.schema }) ? 0 : 1);
+}
+
+if (name === "doc-lint") {
+  const report = lintAgentDocs({
+    rootDir: args[0] ?? ".",
+    maxAgentsLines: numberOf(values["max-lines"]),
+    maxAgentsBytes: numberOf(values["max-bytes"]),
+    skillsDir: values["skills-dir"],
+    docsDir: values["docs-dir"],
+  });
+  if (values.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else if (report.ok) {
+    console.log(`doc-lint: ok (AGENTS.md ${report.stats.agentsLines} lines / ${report.stats.agentsBytes} B, ${report.stats.skillsChecked} skills, ${report.stats.docsChecked} guides)`);
+  } else {
+    for (const issue of report.issues) {
+      const loc = issue.line ? `${issue.file}:${issue.line}` : issue.file;
+      console.error(`[${issue.code}] ${loc}: ${issue.message}\n  fix: ${issue.remediation}`);
+    }
+  }
+  process.exit(report.ok ? 0 : 1);
+}
 
 const isAgentCommand = Object.hasOwn(agentCommands, name);
 if (!isAgentCommand && name !== "drive" && !Object.hasOwn(commands, name)) {
-  console.error(USAGE);
+  if (values.json) {
+    console.log(
+      JSON.stringify({
+        ok: false,
+        command: name || "(none)",
+        error_code: "unknown_command",
+        message: name ? `Unknown command: ${name}` : "No command provided",
+        remediation: "Run `doomed guide --schema --json` to inspect valid commands and flags.",
+        next_actions: [
+          { command: "doomed guide --schema --json", description: "List all CLI commands and flags" },
+          { command: "doomed guide --json", description: "Browse self-teaching Doomed topic guides" },
+        ],
+      }),
+    );
+  } else {
+    console.error(USAGE);
+  }
   process.exit(1);
 }
 try {
@@ -219,6 +271,28 @@ try {
   }
   await commands[name]!(project);
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
+  if (values.json) {
+    const payload =
+      error instanceof CliActionError
+        ? {
+            ok: false,
+            command: name,
+            error_code: error.errorCode,
+            message: error.message,
+            remediation: error.remediation,
+            next_actions: error.nextActions,
+          }
+        : {
+            ok: false,
+            command: name,
+            error_code: "command_failed",
+            message: error instanceof Error ? error.message : String(error),
+            remediation: "Inspect the error message or run `doomed guide --json` for valid usage.",
+            next_actions: [{ command: "doomed guide --json", description: "Browse self-teaching topic guides" }],
+          };
+    console.log(JSON.stringify(payload, null, 2));
+  } else {
+    console.error(error instanceof Error ? error.message : error);
+  }
   process.exit(1);
 }

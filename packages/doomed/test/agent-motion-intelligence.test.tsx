@@ -172,7 +172,7 @@ export default app({ title: "MotionLab", features: [MotionLab], view: () => <Mot
     "MCP exposes doomed_motion returning a deterministic composite X-Ray PNG distinct from static shot, plus accurate kinematic JSON & Markdown narrative",
     async () => {
       await withTempProject(MOTION_LAB_SOURCE, { width: 520, height: 480 }, async (project) => {
-        const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as any;
+        const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { mode: "full" })) as any;
         const toolNames: string[] = listed.result.tools.map((t: any) => t.name);
         expect(toolNames).toContain("doomed_motion");
 
@@ -1195,7 +1195,7 @@ export default app({ title: "Gallery", features: [Demo], view: () => <Demo /> })
     "MCP exposes doomed_motion_gallery rendering side-by-side preset personalities with ordered metrics, theme support, and path safety",
     async () => {
       await withTempProject(GALLERY_APP_SOURCE, { width: 420, height: 280 }, async (project, projDir, parentDir) => {
-        const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as any;
+        const listed = (await handleMcpRequest(project, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { mode: "full" })) as any;
         const toolNames: string[] = listed.result.tools.map((t: any) => t.name);
         expect(toolNames).toContain("doomed_motion_gallery");
 
