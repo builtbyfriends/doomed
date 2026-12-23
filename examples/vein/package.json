@@ -1,0 +1,20 @@
+{
+  "name": "vein-console",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "doomed dev",
+    "dev:web": "doomed dev --web --port 3000",
+    "start": "doomed start",
+    "build": "doomed build",
+    "web": "doomed web",
+    "check": "doomed check",
+    "receipt": "doomed check --sign-receipt --json",
+    "outline": "doomed outline --deps --dead",
+    "doc:lint": "doomed doc-lint . --max-lines 80 --max-bytes 4000",
+    "api": "bun api-server.ts"
+  },
+  "dependencies": {
+    "doomed": "workspace:*"
+  }
+}
