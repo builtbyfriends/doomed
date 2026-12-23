@@ -6,6 +6,9 @@ import type { InputEvent, Page, Shape, Size } from "./window";
 /** The environment variable that makes the app's executable run the app's code instead of opening the window. */
 export const RUN_APP_CODE = "DOOMED_RUN_APP_CODE";
 
+/** The environment variable that lets agents on this computer use the running app. `doomed start` sets it. */
+export const DRIVE = "DOOMED_DRIVE";
+
 /** What the app's code gets while it runs. */
 export type Input = { type: "event"; event: InputEvent } | { type: "reply"; id: number; reply: Reply };
 

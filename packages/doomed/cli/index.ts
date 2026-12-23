@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { startUpdateServer } from "../src/server";
 import { AGENT_USAGE, agentCommands, runAgentCommand } from "./agent";
+import { DRIVE_USAGE, drive } from "./agent/drive";
 import { build, start } from "./build";
 import { buildDmg } from "./dmg";
 import { readPublicKey } from "./keys";
@@ -19,7 +20,11 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
 
 For agents, without a window or a real server:
 
-${AGENT_USAGE}`;
+${AGENT_USAGE}
+
+For agents, in the app that \`doomed start\` opened:
+
+${DRIVE_USAGE}`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -31,6 +36,8 @@ const { positionals, values } = parseArgs({
     nth: { type: "string" },
     last: { type: "string" },
     runs: { type: "string" },
+    in: { type: "string" },
+    pace: { type: "string" },
   },
 });
 const [name = "", ...args] = positionals;
@@ -56,15 +63,16 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
 };
 
 const isAgentCommand = Object.hasOwn(agentCommands, name);
-if (!isAgentCommand && !Object.hasOwn(commands, name)) {
+if (!isAgentCommand && name !== "drive" && !Object.hasOwn(commands, name)) {
   console.error(USAGE);
   process.exit(1);
 }
 try {
   const project = await loadProject(".");
+  const { at, nth, last, runs, pace } = values;
+  if (name === "drive") process.exit((await drive(project, args, { in: values.in, nth: numberOf(nth), pace: numberOf(pace) })) ? 0 : 1);
   if (isAgentCommand) {
-    const { at, nth, last, runs } = values;
-    const options = { at: numberOf(at), nth: numberOf(nth), last: numberOf(last), runs: numberOf(runs) };
+    const options = { in: values.in, at: numberOf(at), nth: numberOf(nth), last: numberOf(last), runs: numberOf(runs) };
     process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
   }
   await commands[name]!(project);

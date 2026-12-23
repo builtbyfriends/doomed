@@ -46,13 +46,18 @@ export class Computer {
   /** What the app that runs now wrote down. */
   async recording(app: string): Promise<Recording> {
     const directory = process.platform === "darwin" ? join(this.home, "Library", "Application Support") : this.home;
-    const [first, ...entries] = (await Bun.file(join(directory, app, "recording.jsonl")).text()).trimEnd().split("\n").map((line) => JSON.parse(line));
+    // The app can be in the middle of a line.
+    const text = await waitFor("a complete recording", async () => {
+      const text = await Bun.file(join(directory, app, "recording.jsonl")).text();
+      return text.endsWith("\n") ? text : undefined;
+    });
+    const [first, ...entries] = text.trimEnd().split("\n").map((line) => JSON.parse(line));
     return { from: first.from, entries };
   }
 
-  async launch(project: TestProject): Promise<RunningApp> {
+  async launch(project: TestProject, environment: Record<string, string> = {}): Promise<RunningApp> {
     const child = Bun.spawn([project.executable], {
-      env: { ...process.env, ...this.environment },
+      env: { ...process.env, ...this.environment, ...environment },
       stdio: ["pipe", "ignore", "pipe"],
     });
     try {

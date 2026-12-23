@@ -1,6 +1,8 @@
 // Lets app code change plain state directly, and writes down each change so that it can be shown and undone.
 
 const RAW = Symbol("raw");
+/** More items than this are only counted. */
+const SOME_ITEMS = 3;
 
 interface Change {
   object: any;
@@ -97,12 +99,64 @@ export class Recorder {
   describe(show: (value: any) => string): string[] {
     const firsts = new Map<string, Change>();
     for (const change of this.changes) if (!firsts.has(change.path)) firsts.set(change.path, change);
+    const lists = new Map<object, [path: string, changes: Change[]]>();
+    for (const [path, change] of firsts) {
+      if (!Array.isArray(change.object)) continue;
+      const known = lists.get(change.object);
+      if (known) known[1].push(change);
+      else lists.set(change.object, [path.slice(0, path.lastIndexOf(".")), [change]]);
+    }
+    const shown = new Map([...lists].map(([list, [path, changes]]) => [list, describeList(path, before(list as any[], changes), list as any[], show)]));
     return [...firsts].flatMap(([path, { object, key, old }]) => {
+      const inList = shown.get(object);
+      if (inList) return inList.splice(0);
+      const now = object[key];
+      const asList = Array.isArray(old) && Array.isArray(now) ? describeList(path, old, now, show) : undefined;
+      if (asList) return asList;
       if (key === "length" || JSON.stringify(old) === JSON.stringify(object[key])) return [];
       return [`${path}: ${show(old)} → ${show(object[key])}`];
     });
   }
 }
+
+/** The list as it was before these changes. */
+function before(list: any[], changes: Change[]): any[] {
+  const old = [...list];
+  for (const { key, existed, old: value } of changes) {
+    if (key === "length") continue;
+    if (existed) old[Number(key)] = value;
+    else delete old[Number(key)];
+  }
+  // An item can be added before the length changes, so the length alone doesn't say it.
+  const added = changes.filter(({ key, existed }) => key !== "length" && !existed).map(({ key }) => Number(key));
+  old.length = Math.min(changes.find(({ key }) => key === "length")?.old ?? old.length, ...added);
+  return old;
+}
+
+/** What was added to a list of records, removed from it or moved in it. Undefined if it's something else. */
+function describeList(path: string, old: any[], now: any[], show: (value: any) => string): string[] | undefined {
+  const isRecord = (item: any) => typeof item === "object" && item !== null;
+  if (!old.every(isRecord) || !now.every(isRecord)) return undefined;
+  const [was, is] = [old.map((item) => JSON.stringify(item)), now.map((item) => JSON.stringify(item))];
+  let start = 0;
+  while (start < was.length && start < is.length && was[start] === is[start]) start++;
+  let [oldEnd, end] = [was.length, is.length];
+  while (oldEnd > start && end > start && was[oldEnd - 1] === is[end - 1]) [oldEnd, end] = [oldEnd - 1, end - 1];
+  if (start === oldEnd && start === end) return [];
+  const line = (what: string, from: any[], to: number) =>
+    to - start > SOME_ITEMS ? [`${path}: ${what} ${to - start} items at [${start}]`] : from.slice(start, to).map((item, index) => `${path}: ${what} [${start + index}] ${show(item)}`);
+  if (start === oldEnd) return line("added", now, end);
+  if (start === end) return line("removed", old, oldEnd);
+  if (oldEnd !== end) return undefined;
+  const last = end - 1;
+  const isSame = (from: number, to: number) => was[from] === is[to] && was.slice(start, end).toSpliced(from - start, 1).toSpliced(to - start, 0, was[from]!).every((item, index) => item === is[start + index]);
+  if (isSame(last, start)) return [`${path}: moved [${last}] to [${start}] ${show(now[start])}`];
+  if (isSame(start, last)) return [`${path}: moved [${start}] to [${last}] ${show(now[last])}`];
+  return undefined;
+}
+
+/** Whether this is part of the state or of fetched data, as views get it. */
+export const isReadOnly = (value: any): boolean => value[RAW] !== undefined;
 
 /** The same data, but changing it is an error. */
 export function readOnly(value: any, what: string, proxies = new WeakMap<object, any>()): any {

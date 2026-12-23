@@ -661,7 +661,7 @@ function expand(node: Node, components: Components, by: object = components, ele
   else if (typeof type === "function") {
     const shown = components.elements(type, props, (props, before, by) => reuse(before, expand(type(props), components, by)));
     for (const element of shown) elements.push(element);
-  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice`);
+  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Stack, Surface, Press, Input, Choice, Canvas`);
   return elements;
 }
 

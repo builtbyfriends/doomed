@@ -40,7 +40,22 @@ export interface TextLine {
   clip?: Area;
 }
 
-export type Shape = Box | TextLine;
+/** Lines from point to point, with round ends. They can enclose a filled area. */
+export interface Line extends Area {
+  /** Each x is followed by its y. They start from the top left of the area, which has all of the line in it. */
+  points: number[];
+  /** How thick it is. */
+  stroke: number;
+  color: number;
+  fill?: number;
+  /** Only the part in this area shows. */
+  clip?: Area;
+}
+
+export type Shape = Box | TextLine | Line;
+
+/** Linux and Windows only draw boxes for now. */
+export const isBox = (shape: Shape): shape is Box => !("text" in shape) && !("points" in shape);
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
 export interface Page {

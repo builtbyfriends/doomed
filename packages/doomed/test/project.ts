@@ -87,6 +87,19 @@ export class TestProject {
     if (exitCode !== 0) throw new Error(`doomed ${command.join(" ")} failed:\n${stdout}${stderr}`);
   }
 
+  /** What a command of the CLI prints, also if it fails. */
+  async command(args: string[], { env = {}, input = "" }: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
+    const child = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), ...args], {
+      cwd: this.directory,
+      env: { ...process.env, ...env },
+      stdin: new Blob([input]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+    return stdout + stderr;
+  }
+
   async startServer(): Promise<void> {
     await this.stopServer();
     this.server = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), "server", "--port", `${this.network.serverPort}`], {

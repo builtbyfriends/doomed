@@ -1,7 +1,7 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
 import type { Area, Box, Shape, Size } from "../window";
-import type { Element, Space } from "./feature";
+import type { Drawing, Element, Ink, Space } from "./feature";
 import { findControl, optionsOf, textOf } from "./screen";
 import { color, radius, space, textSize } from "./tokens";
 
@@ -27,6 +27,8 @@ export interface Attention {
   /** The selected part of the focused `Input`. `caret` is the end that moves. */
   anchor: number;
   caret: number;
+  /** The `Input` that an agent types in. The person can use another one at the same time. */
+  typing?: Element;
 }
 
 /** An element with a size. It doesn't know where it is, so it stays the same when only something else changes. */
@@ -63,7 +65,10 @@ const KERNING = 1.05;
 /** In a longer list only this many of the widest items are measured. The list can then be a little wider than it has to be. */
 const MEASURED_ITEMS = 20;
 
-const mix = (from: number, to: number, amount: number) =>
+/** How much of its color a tinted surface and its edge have. */
+const TINT = { fill: 0.08, border: 0.35 };
+
+export const mix = (from: number, to: number, amount: number) =>
   [16, 8, 0].reduce((result, shift) => {
     const [a, b] = [(from >> shift) & 0xff, (to >> shift) & 0xff];
     return result | (Math.round(a + (b - a) * amount) << shift);
@@ -71,7 +76,11 @@ const mix = (from: number, to: number, amount: number) =>
 
 const moved = <T extends { x: number; y: number }>(item: T, x: number, y: number): T => ({ ...item, x: item.x + x, y: item.y + y });
 const movedShape = (shape: Shape, x: number, y: number): Shape =>
-  "text" in shape && shape.clip ? { ...moved(shape, x, y), clip: moved(shape.clip, x, y) } : moved(shape, x, y);
+  "clip" in shape && shape.clip ? { ...moved(shape, x, y), clip: moved(shape.clip, x, y) } : moved(shape, x, y);
+
+/** The surface and the edge of something that has a meaning. */
+const tint = (name: "accent" | "danger" | "success"): [fill: number, border: number] =>
+  name === "accent" ? [color.accentSurface, color.accentBorder] : [mix(color.surface, color[name], TINT.fill), mix(color.surface, color[name], TINT.border)];
 
 /** Characters that are as wide in a text as on their own, and that never start a line. */
 const isSimple = (code: number) => (code >= 0x20 && code < 0x7f) || (code >= 0xa0 && code < 0x300) || (code >= 0x2010 && code < 0x2028);
@@ -126,6 +135,26 @@ export class Layout {
     return this.targets(block, x, y, isAround)[0];
   }
 
+  /** Where an element is. `path` has everything that it's in. */
+  areaOf(path: Element[], block: Block, x: number, y: number): Area {
+    for (const element of path) {
+      const next = this.contentOf(block).inside?.find((placed) => placed.block.element === element);
+      if (!next) break;
+      ({ block, x, y } = { block: next.block, x: x + next.x, y: y + next.y });
+    }
+    return { x, y, width: block.width, height: block.height };
+  }
+
+  /** The elements of a block that are at least partly between `top` and `bottom`. */
+  visible(block: Block, y: number, top: number, bottom: number): Element[] {
+    const inside = (this.contentOf(block).inside ?? []).filter((placed) => y + placed.y < bottom && y + placed.y + placed.block.height > top);
+    return inside.map((placed) => {
+      const element = placed.block.element!;
+      if (element.type !== "Stack" && element.type !== "Surface") return element;
+      return { ...element, props: { label: element.props.label, direction: element.props.direction, children: this.visible(placed.block, y + placed.y, top, bottom) } };
+    });
+  }
+
   /** What can be used in a block at a position, in the order in which it is shown, but only in the blocks that fit. */
   targets(block: Block, x: number, y: number, fits: (block: Block, y: number) => boolean, targets: Target[] = []): Target[] {
     if (!fits(block, y)) return targets;
@@ -134,7 +163,7 @@ export class Layout {
     if (options) {
       const own = this.controlHeight();
       for (const option of options) targets.push({ element: element!, option: option.value, x: x + option.x, y: y + option.y, width: option.width, height: own });
-    } else if (element?.type === "Press") targets.push({ element, x, y, width, height });
+    } else if (element?.type === "Press" || element?.type === "Canvas") targets.push({ element, x, y, width, height });
     else if (element?.type === "Input") targets.push({ element, x, y, width, height, textX: x + this.textX(element, width) });
     else for (const inside of blocks) this.targets(inside.block, x + inside.x, y + inside.y, fits, targets);
     return targets;
@@ -168,6 +197,8 @@ export class Layout {
         return this.metrics.width(textOf(element), textSize[(props.size ?? "md") as keyof typeof textSize], props.role === "heading");
       case "Input":
         return INPUT_WIDTH;
+      case "Canvas":
+        return props.width;
       case "Choice":
         return optionsOf(element).reduce((sum, { label }) => sum + this.labelWidth(label) + space.xs, -space.xs);
       case "Press":
@@ -196,7 +227,9 @@ export class Layout {
   private labelWidth = (label: string) => this.metrics.width(label, textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => Math.round(textSize.md * LINE_HEIGHT) + 2 * CONTROL_PADDING_Y;
 
-  private place(element: Element, width: number, ink = color.text): Block {
+  private place(element: Element, room: number, ink = color.text): Block {
+    // Its positions are in pixels, so it doesn't get wider like other elements.
+    const width = element.type === "Canvas" ? Math.min(room, element.props.width) : room;
     const known = this.blocks.get(element);
     if (known && known.width === width && known.ink === ink) return known;
     const estimate = this.estimate(element);
@@ -242,6 +275,8 @@ export class Layout {
       }
       case "Input":
         return { width: INPUT_WIDTH, height: this.controlHeight() };
+      case "Canvas":
+        return { width: props.width, height: props.height };
       case "Choice":
         return {
           width: optionsOf(element).reduce((sum, { label }) => sum + this.oneLine(label, textSize.md, false).width + 2 * CONTROL_PADDING_X + space.xs, 0),
@@ -296,12 +331,14 @@ export class Layout {
       }
       case "Input":
         return { height: this.controlHeight() };
+      case "Canvas":
+        return { height: props.height, shapes: this.canvas(element, width) };
       case "Choice":
         return this.options(element, width);
       case "Surface": {
         const { inside, height: inner } = below(props.children, width - 2 * space.md, space.sm, space.md, space.md);
         const height = inner + 2 * space.md;
-        const [fill, border] = props.color === "accent" ? [color.accentSurface, color.accentBorder] : [color.surface, color.border];
+        const [fill, border] = props.color && props.color !== "surface" ? tint(props.color) : [color.surface, color.border];
         return { height, inside, shapes: [{ x: 0, y: 0, width, height, color: fill, border, radius: radius.md }] };
       }
       default: {
@@ -374,7 +411,10 @@ export class Layout {
   private controlBox(element: Element, width: number, height: number, selected = false): { box: Box; ink: number } {
     const { type, props } = element;
     const shown = (value: number) => (props.disabled ? mix(value, color.background, 1 - DISABLED) : value);
-    const fill = selected ? color.accent : color.surface;
+    const signal: "accent" | "danger" | "success" | undefined = props.color;
+    const [plain, edge] = signal ? tint(signal) : [color.surface, color.border];
+    const strong = color[signal ?? "accent"];
+    const fill = selected ? strong : plain;
     const pressed = this.attention.pressed === element && !props.disabled;
     const ringed = this.attention.focused === element && !props.disabled && (type === "Input" || (this.attention.ring && (type === "Press" || selected)));
     return {
@@ -384,11 +424,11 @@ export class Layout {
         width,
         height,
         color: shown(pressed ? mix(fill, color.text, 0.1) : fill),
-        border: shown(ringed || selected ? color.accent : color.border),
+        border: shown(ringed ? color.accent : selected ? strong : edge),
         borderWidth: ringed ? 2 : 1,
         radius: radius.sm,
       },
-      ink: shown(selected ? color.onAccent : color.text),
+      ink: shown(selected ? color.onAccent : signal ? strong : color.text),
     };
   }
 
@@ -417,8 +457,15 @@ export class Layout {
 
   /** Where the text of an input starts. This keeps the caret in view when the text is longer than the input. */
   private textX(element: Element, width: number): number {
-    if (this.attention.focused !== element || element.props.disabled) return CONTROL_PADDING_X;
-    return CONTROL_PADDING_X - Math.max(0, this.widthBefore(element, this.attention.caret) - (width - 2 * CONTROL_PADDING_X));
+    const caret = this.caretIn(element);
+    if (caret === undefined) return CONTROL_PADDING_X;
+    return CONTROL_PADDING_X - Math.max(0, this.widthBefore(element, caret) - (width - 2 * CONTROL_PADDING_X));
+  }
+
+  private caretIn(element: Element): number | undefined {
+    if (element.props.disabled) return undefined;
+    if (this.attention.typing === element) return element.props.value.length;
+    return this.attention.focused === element ? this.attention.caret : undefined;
   }
 
   private input({ width, height }: Block, element: Element): Shape[] {
@@ -429,7 +476,9 @@ export class Layout {
     const textX = this.textX(element, width);
     const clip = { x: CONTROL_PADDING_X - 1, y: 0, width: width - 2 * CONTROL_PADDING_X + 2, height };
     const shapes: Shape[] = [box];
-    if (focused) {
+    const typing = this.attention.typing === element;
+    const caret = this.caretIn(element);
+    if (focused && !typing) {
       const [from, to] = [this.attention.anchor, this.attention.caret].map(at).sort((a, b) => a - b) as [number, number];
       if (to > from) {
         const left = Math.max(clip.x, textX + from);
@@ -439,10 +488,56 @@ export class Layout {
     }
     // The label is the placeholder, because every input has one.
     shapes.push(props.value ? this.controlText(props.value, textX, 0, ink, clip) : this.controlText(props.label, CONTROL_PADDING_X, 0, color.muted, clip));
-    if (focused) {
-      shapes.push({ x: textX + at(this.attention.caret), y: CONTROL_PADDING_Y, width: 1.5, height: height - 2 * CONTROL_PADDING_Y, color: color.accent });
+    if (caret !== undefined) {
+      shapes.push({ x: textX + at(caret), y: CONTROL_PADDING_Y, width: 1.5, height: height - 2 * CONTROL_PADDING_Y, color: typing ? color.agent : color.accent });
     }
     return shapes;
+  }
+
+  /** Someone who draws adds to one shape at a time, so the others are kept. */
+  private readonly drawings = new WeakMap<Drawing, Shape>();
+
+  private canvas({ props }: Element, width: number): Shape[] {
+    const clip = { x: 1, y: 1, width: width - 2, height: props.height - 2 };
+    const box = { x: 0, y: 0, width, height: props.height, color: color.surface, border: color.border, radius: radius.sm };
+    const shapes: readonly Drawing[] = props.shapes;
+    return [
+      box,
+      ...shapes.flatMap((drawing) => {
+        if ("points" in drawing && drawing.points.length < 2) return [];
+        let shape = this.drawings.get(drawing);
+        if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+        return { ...shape, clip };
+      }),
+    ];
+  }
+
+  private drawing(drawing: Drawing): Shape {
+    const ink = (name: Ink) => color[name];
+    if ("text" in drawing) {
+      const { x, y, text, size: name = "md" } = drawing;
+      const size = textSize[name];
+      return { x, y, text, size, bold: false, color: ink(drawing.color ?? "text"), width: this.metrics.width(text, size, false), height: this.metrics.height(size, false) };
+    }
+    const { stroke = 2, fill } = drawing;
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    // A copy, because the window gets it.
+    const points = [...drawing.points];
+    for (let index = 0; index + 1 < points.length; index += 2) {
+      [left, right] = [Math.min(left, points[index]!), Math.max(right, points[index]!)];
+      [top, bottom] = [Math.min(top, points[index + 1]!), Math.max(bottom, points[index + 1]!)];
+    }
+    const [x, y] = [left - stroke / 2, top - stroke / 2];
+    return {
+      x,
+      y,
+      width: right - left + stroke,
+      height: bottom - top + stroke,
+      points: points.map((value, index) => value - (index % 2 === 0 ? x : y)),
+      stroke,
+      color: ink(drawing.color ?? "text"),
+      ...(fill && { fill: ink(fill) }),
+    };
   }
 
   /** One line, in the middle of a control. */

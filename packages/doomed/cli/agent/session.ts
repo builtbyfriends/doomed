@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Engine, requestText, type Entry, type Outcome, type Snapshot } from "../../src/ui/engine";
+import { describeAll } from "../../src/ui/inspect";
 import { readRecording } from "../../src/ui/recording";
 import { Simulation, START } from "../../src/ui/simulation";
 import { outputPath, type Project } from "../project";
@@ -141,32 +142,3 @@ const fresh = ({ createServer }: LoadedApp): Saved => ({
   now: START,
   due: {},
 });
-
-const describe = ({ number, label, changes, ignored, started, error, failedChecks }: Outcome): string =>
-  [
-    `#${number} ${label}`,
-    ...changes.map((change) => `    ${change}`),
-    ...(ignored ? [`    ignored: ${ignored}`] : []),
-    ...started.map(({ name, request }) => `    sent ${name}: ${requestText(request)}`),
-    ...(error ? [`    ERROR ${error}`] : []),
-    ...failedChecks.map((check) => `    CHECK FAILED ${check}`),
-  ].join("\n");
-
-/** One line for many ticks of the same timer, unless something came of them. */
-export function describeAll(outcomes: Outcome[]): string {
-  const groups: Outcome[][] = [];
-  const isQuiet = ({ entry, error, failedChecks, started }: Outcome) =>
-    entry.type === "timer" && !error && failedChecks.length === 0 && started.length === 0;
-  for (const outcome of outcomes) {
-    const last = groups.at(-1);
-    if (last && isQuiet(last[0]!) && isQuiet(outcome) && last[0]!.label === outcome.label) last.push(outcome);
-    else groups.push([outcome]);
-  }
-  return groups
-    .map((group) => {
-      const [first, last] = [group[0]!, group.at(-1)!];
-      if (group.length < 3) return group.map(describe).join("\n");
-      return [`#${first.number} to #${last.number} ${first.label}, ${group.length} times`, ...last.changes.map((change) => `    last: ${change}`)].join("\n");
-    })
-    .join("\n");
-}

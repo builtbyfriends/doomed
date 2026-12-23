@@ -1,7 +1,8 @@
 // Runs an app without a window, a clock or a network: time passes when it's told to, and `api.ts` is the server.
 import { Engine, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, Element } from "./feature";
-import { controls, optionsOf } from "./screen";
+import { optionValue, pointsOf, usable } from "./use";
+import { findLabeled, type Where } from "./screen";
 
 /** What `createServer` in an app's `api.ts` returns. */
 export interface TestServer {
@@ -118,25 +119,26 @@ export class Simulation {
     }
   }
 
-  find(label: string, type?: string, which = 0): Element {
-    const all = controls(this.screen()).filter((element) => type === undefined || element.type === type);
-    const found = all.filter(({ props }) => props.label === label)[which];
-    if (found) return found;
-    const labels = [...new Set(all.map(({ props }) => props.label))].join(", ");
-    throw new Error(`No ${type ?? "control"} is labeled "${label}". Labels: ${labels || "none"}`);
+  find(label: string, where?: Where): Element {
+    return findLabeled(this.screen(), label, where);
   }
 
   /** Does what a person can do, so not with something that is disabled. */
-  use(label: string, type: "Press" | "Input" | "Choice", run: (props: any) => void, which = 0): void {
-    const element = this.find(label, type, which);
-    if (element.props.disabled) throw new Error(`"${label}" is disabled`);
-    run(element.props);
+  use(label: string, type: "Press" | "Input" | "Choice", run: (props: any) => void, where: Where = {}): void {
+    usable(this.find(label, { ...where, type }), run);
     this.settle();
   }
 
-  choose(label: string, value: string, which = 0): void {
-    const options = optionsOf(this.find(label, "Choice", which)).map((option) => option.value);
-    if (!options.includes(value)) throw new Error(`"${value}" isn't an option of "${label}". Options: ${options.join(", ")}`);
-    this.use(label, "Choice", (props) => props.onChange(value), which);
+  choose(label: string, option: string, where: Where = {}): void {
+    const value = optionValue(this.find(label, { ...where, type: "Choice" }), option);
+    this.use(label, "Choice", (props) => props.onChange(value), where);
+  }
+
+  /** Draws lines, each from point to point. Every x is followed by its y. */
+  draw(label: string, lines: number[][], where: Where = {}): void {
+    for (const { point, isFirst } of pointsOf(lines)) {
+      usable(this.find(label, { ...where, type: "Canvas" }), (props) => (isFirst ? props.onStart : props.onMove)?.(point));
+    }
+    this.settle();
   }
 }

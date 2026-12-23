@@ -118,7 +118,7 @@ Each click, key, reply and timer is one step in a log. The same steps always giv
 ```
 $ doomed press "Add Mug"
 #4 shop.add {"id":"p1"}
-    shop.cart.0: nothing → {"id":"p1","quantity":1}
+    shop.cart: added [0] {"id":"p1","quantity":1}
 ```
 
 - An open app records its log. `doomed open` replays it without the server.

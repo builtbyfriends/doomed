@@ -285,3 +285,54 @@ test.skipIf(process.platform !== "darwin")("a window at rest sleeps, and wakes f
   await project.publish(form({ selected: true }));
   await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
 }, TIMEOUT_MS);
+
+const board = (title: string) => `
+  import { app, Canvas, feature, Input, list, number, Press, record, Stack, Surface, Text, text } from "doomed";
+  const Board = feature("board", {
+    state: { draft: text(), rows: list(text()), line: list(number()) },
+    actions: {
+      type: { input: { draft: text() }, run: (s, { draft }) => { s.draft = draft; } },
+      fill: { input: { count: number() }, run: (s, { count }) => { for (let row = 1; row <= count; row++) s.rows.push("Row " + row); } },
+      start: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.line = [x, y]; } },
+      move: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.line.push(x, y); } },
+    },
+    view: (s, a) => (
+      <Stack>
+        <Text>${title}</Text>
+        <Input label="Draft" value={s.draft} onChange={(draft) => a.type({ draft })} />
+        <Canvas label="Sketch" width={300} height={120} shapes={[{ points: s.line, stroke: 4 }]} onStart={(point) => a.start(point)} onMove={(point) => a.move(point)} />
+        {s.rows.map((row) => <Surface key={row} label={row}><Text>{row}</Text></Surface>)}
+      </Stack>
+    ),
+  });
+  export default app({ title: "Board", features: [Board], view: () => <Board /> });
+`;
+
+test("an agent uses the open app, also through an update", async () => {
+  await using project = await TestProject.create(board("One"), { entry: "src/app.tsx" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project, { DOOMED_DRIVE: "1" });
+  const drive = (...lines: string[]) => project.command(["drive"], { env: computer.environment, input: lines.join("\n") });
+
+  const first = await drive(`do board.fill '{"count":3000}'`, `type Draft "Hello"`, `draw Sketch "M20 60 H280"`, `goto "Row 2500"`, `style "Row 2500" color=accent`);
+  expect(first).toContain("Row 2500");
+  // In the middle of the window, and to the right of the text.
+  await app.waitForColor(ACCENT_SURFACE, 500, 240);
+  await app.withoutRestart(async () => {
+    await project.publish(board("Two"));
+    await waitFor("the agent to see the update", async () => (await drive(`find Two`)).includes("\nTwo") || undefined);
+  });
+  await app.waitForColor(ACCENT_SURFACE, 500, 240);
+  const second = await drive(`type Draft "Hello again"`, `state board.draft`, `state board.line`, `goto One`);
+  expect(second).toContain(`"Hello again"`);
+  expect(second).toContain("280, 60");
+  expect(second).toContain(`Nothing on the screen has "One"`);
+}, TIMEOUT_MS);
+
+test("agents can't reach an app that isn't opened for them", async () => {
+  await using project = await TestProject.create(board("One"), { entry: "src/app.tsx" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, 100, 120);
+  expect(await project.command(["drive", "screen"], { env: computer.environment })).toContain("isn't open to agents");
+}, TIMEOUT_MS);

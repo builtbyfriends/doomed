@@ -21,7 +21,7 @@ export function repaint(before: Shape[], after: Shape[], size: Size, scale: numb
   const height = Math.min(size.height, Math.abs(moved) + MARGIN);
   const added = { x: 0, y: moved > 0 ? 0 : size.height - height, width: size.width, height };
   const down = <T extends { y: number }>(item: T): T => ({ ...item, y: item.y + moved });
-  const there = before.map((shape) => ("text" in shape && shape.clip ? { ...down(shape), clip: down(shape.clip) } : down(shape)));
+  const there = before.map((shape) => ("clip" in shape && shape.clip ? { ...down(shape), clip: down(shape.clip) } : down(shape)));
   return { moved, areas: [added, ...changedAreas(there, after, size, added)] };
 }
 
@@ -81,7 +81,7 @@ function roomOf(shape: Shape): Area {
   const width = shape.width ?? Infinity;
   const height = shape.height ?? ("text" in shape ? shape.size * 2 : 0);
   const room = { x: shape.x - MARGIN, y: shape.y - MARGIN, width: width + 2 * MARGIN, height: height + 2 * MARGIN };
-  return "text" in shape && shape.clip ? common(room, shape.clip) : room;
+  return "clip" in shape && shape.clip ? common(room, shape.clip) : room;
 }
 
 function add(areas: Area[], shape: Shape, size: Size, drawn?: Area): void {

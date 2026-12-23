@@ -1,6 +1,9 @@
 // Runs an app that is made of features, in the process that updates replace.
 import type { AppContext } from "..";
+import { listenForAgents } from "../drive-socket";
+import { DRIVE } from "../messages";
 import { loadTextMetrics } from "../text";
+import { Drive } from "./drive";
 import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, GetRequest, WriteRequest } from "./feature";
 import { recordingPath, startRecording } from "./recording";
@@ -40,20 +43,23 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
   const engine = new Engine(app, from, false);
   const timers = new Map<string, { every: number; timer: Timer }>();
 
-  function apply(entry: DistributiveOmit<Entry, "at" | "seed">): void {
+  function apply(entry: DistributiveOmit<Entry, "at" | "seed">): Outcome {
     const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) };
     record(complete);
     const outcome = engine.apply(complete);
+    drive.saw(outcome);
     report(outcome);
     outcome.started.forEach(send);
     updateTimers();
     surface.changed();
     saved.changed();
+    return outcome;
   }
 
   function report({ label, entry, error, failedChecks }: Outcome): void {
     for (const check of failedChecks) console.error(`Check failed after ${label}: ${check}`);
-    if (!error) return;
+    // An agent gets its own mistakes as the answer.
+    if (!error || (entry.type === "action" && entry.by === "agent")) return;
     // A reply can be wrong because of the server. An action or a timer that fails is a mistake in this version.
     if (entry.type === "reply") console.error(`${label}: ${error}`);
     else reportError(new Error(`${label}: ${error}`));
@@ -76,7 +82,7 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
   }
 
   /** Always the same function, so that what a view returned can be used again. */
-  const act = (name: string, input: any) => apply({ type: "action", name, input, by: "person" });
+  const act = (name: string, input: any) => void apply({ type: "action", name, input, by: drive.isActing ? "agent" : "person" });
   const surface = new Surface({
     metrics,
     width: window.width,
@@ -86,6 +92,7 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
     draw: window.draw,
     copy: window.copy,
   });
+  const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 
   // First, because it fails if the state doesn't suit this version. Until here, nothing else has happened.
   surface.draw();
@@ -100,8 +107,11 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
   engine.pending.forEach(send);
   updateTimers();
   saved.changed();
+  const stopListening = process.env[DRIVE] ? listenForAgents(id, drive) : undefined;
 
   return () => {
+    stopListening?.();
+    surface.close();
     for (const { timer } of timers.values()) clearInterval(timer);
     saved.close();
     state.engine = engine.snapshot();

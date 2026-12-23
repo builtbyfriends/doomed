@@ -6,7 +6,7 @@ It needs Bun 1.5 or later (`bun upgrade`).
 
 ## Making an app
 
-An app is a config file and a module with an `app`. `examples/shop` is a complete one. [AGENTS.md](packages/doomed/AGENTS.md) explains the app code.
+An app is a config file and a module with an `app`. `examples/shop` is a complete one, and `examples/board` has a long list and a drawing for an agent to use while it is open. [AGENTS.md](packages/doomed/AGENTS.md) explains the app code.
 
 ```ts
 // doomed.config.ts

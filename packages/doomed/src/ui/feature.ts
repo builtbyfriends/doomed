@@ -157,6 +157,19 @@ interface WithChildren {
   children?: Node;
 }
 
+/** What something means, rather than how it looks. */
+export type Signal = "accent" | "danger" | "success";
+export type Ink = "text" | "muted" | Signal;
+export interface Point {
+  x: number;
+  y: number;
+}
+/** What a `Canvas` shows. Positions are from its top left. */
+export type Drawing =
+  /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
+  | { points: readonly number[]; stroke?: number; color?: Ink; fill?: Ink | null }
+  | (Point & { text: string; size?: "sm" | "md" | "lg" | "xl"; color?: Ink });
+
 const foundation = <Props>(name: string): ((props: Props) => Element) => Object.assign(() => drawnByDoomed(), { foundation: name });
 
 export const Text = foundation<
@@ -174,8 +187,8 @@ export const Stack = foundation<
     label?: string;
   }
 >("Stack");
-export const Surface = foundation<WithChildren & { color?: "surface" | "accent"; label?: string }>("Surface");
-export const Press = foundation<WithChildren & { label: string; onPress: () => void; disabled?: boolean; selected?: boolean }>("Press");
+export const Surface = foundation<WithChildren & { color?: "surface" | "accent" | "danger" | "success"; label?: string }>("Surface");
+export const Press = foundation<WithChildren & { label: string; onPress: () => void; disabled?: boolean; selected?: boolean; color?: Signal }>("Press");
 export const Input = foundation<{
   key?: string | number;
   label: string;
@@ -192,3 +205,14 @@ export const Choice = foundation<{
   onChange: (value: string) => void;
   disabled?: boolean;
 }>("Choice");
+/** Free drawing. `onStart` and `onMove` get the points of each line that someone draws in it. */
+export const Canvas = foundation<{
+  key?: string | number;
+  label: string;
+  width: number;
+  height: number;
+  shapes: readonly Drawing[];
+  onStart?: (point: Point) => void;
+  onMove?: (point: Point) => void;
+  disabled?: boolean;
+}>("Canvas");

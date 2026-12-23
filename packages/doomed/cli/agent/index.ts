@@ -3,25 +3,26 @@ import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { AppTest, cases } from "../../src/test";
 import { short } from "../../src/ui/engine";
-import type { Feature } from "../../src/ui/feature";
-import { describe, describeShape } from "../../src/ui/fields";
+import { describeAll, outline, stateText, step, valueAt } from "../../src/ui/inspect";
 import { recordingPath } from "../../src/ui/recording";
-import { toText } from "../../src/ui/screen";
+import { toText, type Where } from "../../src/ui/screen";
 import type { Project } from "../project";
 import { explore } from "./explore";
 import { loadApp, type LoadedApp } from "./load";
+import { linesOf } from "./path";
 import { brokenRules } from "./rules";
-import { describeAll, Session } from "./session";
+import { Session } from "./session";
 import { saveScreenshot } from "./screenshot";
 
 export const AGENT_USAGE = `  outline                        The app's features: state, actions, reads, writes, timers, checks
   screen [--at N]                The screen as text
   state [path] [--at N]          State and fetched data, such as: state shop.cart
   do feature.action '{"a":1}'    Run an action
-  press "Label" [--nth 2]        Press a button
+  press "Label" [--nth 2]        Press a button. With --in "Group", the one in that group
   type "Label" "text"            Change an input
   submit "Label"                 Press Enter in an input
   choose "Label" "value"         Change a choice
+  draw "Label" "M10 10 L90 40"   Draw in a canvas, with the path of an SVG
   wait 5s                        Let time pass. Timers run
   sleep 60s                      Let time pass while the computer is asleep. Each timer then runs once, late
   log [--last N]                 What happened, what changed, and requests
@@ -42,6 +43,7 @@ export const AGENT_USAGE = `  outline                        The app's features:
 export interface AgentOptions {
   at?: number;
   nth?: number;
+  in?: string;
   last?: number;
   runs?: number;
 }
@@ -55,6 +57,8 @@ interface Context {
 }
 
 const UNITS: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
+
+const where = ({ in: within, nth }: AgentOptions): Where => ({ within, nth });
 
 function duration(text = ""): number {
   const [, amount, unit = "s"] = /^([\d.]+)(ms|s|m|h)?$/.exec(text) ?? [];
@@ -75,53 +79,8 @@ function json(text: string): any {
   }
 }
 
-function outline({ feature, definition }: Feature): string {
-  const { uses, state, actions, reads, writes, timers, checks } = definition;
-  const lines = (kind: string, items: object = {}, text: (name: string, item: any) => string = (name) => name) =>
-    Object.entries(items).map(([name, item]) => `  ${kind.padEnd(8)}${text(name, item)}`);
-  return [
-    `feature ${feature}${uses ? ` (uses ${Object.keys(uses).join(", ")})` : ""}`,
-    `  state   ${describeShape(state) || "none"}`,
-    ...lines("action", actions, (name, { input }) => `${name}(${describeShape(input)})`),
-    ...lines("read", reads, (name, { value }) => `${name}: ${describe(value)}`),
-    ...lines("write", writes, (name, { input, queue, wait }) =>
-      [`${name}(${describeShape(input)})`, queue && `in queue ${queue}`, wait && `waits ${wait} ms`].filter(Boolean).join(", "),
-    ),
-    ...lines("timer", timers),
-    ...lines("check", checks),
-  ].join("\n");
-}
-
-function showState({ loaded, session, args: [path], options }: Context): void {
-  const engine = session.replay(options.at);
-  const all = Object.fromEntries(
-    loaded.app.features.map((feature) => {
-      const isWrite = (name: string) => name in (feature.definition.writes ?? {});
-      const reads = Object.entries(engine.data(feature)).map(([name, data]) => [name, isWrite(name) ? data : data.ready ? data.value : { status: data.status, error: data.error }]);
-      return [feature.feature, { ...engine.state[feature.feature], ...Object.fromEntries(reads) }];
-    }),
-  );
-  if (path) return console.log(JSON.stringify(valueAt(all, path), null, 1));
-  for (const [feature, values] of Object.entries(all)) {
-    console.log([feature, ...Object.entries(values).map(([name, value]) => `  ${name}: ${short(value, 100)}`)].join("\n"));
-  }
-}
-
-/** Arrays of records can also be searched by id or name, such as products.Mug.stock. */
-function step(value: any, key: string): string | undefined {
-  if (value === null || typeof value !== "object") return undefined;
-  if (key in value) return key;
-  if (!Array.isArray(value)) return undefined;
-  const index = value.findIndex((item) => item?.id === key || item?.name === key);
-  return index === -1 ? undefined : String(index);
-}
-
-function valueAt(root: any, path: string): any {
-  return path.split(".").reduce((value, key) => {
-    const found = step(value, key);
-    if (found === undefined) throw new Error(`There is no ${key} in ${path}`);
-    return value[found];
-  }, root);
+function showState({ session, args: [path], options }: Context): void {
+  console.log(stateText(session.replay(options.at), path));
 }
 
 function setAt(root: any, path: string, value: any): void {
@@ -178,7 +137,7 @@ function checkRules({ loaded }: Context): boolean {
 
 /** Each returns false if it found a problem. */
 export const agentCommands: Record<string, (context: Context) => Promise<boolean | void> | boolean | void> = {
-  outline: ({ loaded }) => console.log(loaded.app.features.map(outline).join("\n")),
+  outline: ({ loaded }) => console.log(outline(loaded.app)),
   screen: ({ session, options }) => console.log(toText(session.replay(options.at).render(() => {})) || "(empty)"),
   state: showState,
   log: ({ session, options }) => console.log(describeAll(session.replay().log.slice(options.last ? -options.last : 0)) || "Empty"),
@@ -190,19 +149,24 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   },
   press({ session, args, options }) {
     const [label] = required(args, 1, `press "Label"`);
-    return session.run((app) => app.use(label!, "Press", (props) => props.onPress(), (options.nth ?? 1) - 1));
+    return session.run((app) => app.use(label!, "Press", (props) => props.onPress(), where(options)));
   },
   type({ session, args, options }) {
     const [label, text] = required(args, 2, `type "Label" "text"`);
-    return session.run((app) => app.use(label!, "Input", (props) => props.onChange(text), (options.nth ?? 1) - 1));
+    return session.run((app) => app.use(label!, "Input", (props) => props.onChange(text), where(options)));
   },
   submit({ session, args, options }) {
     const [label] = required(args, 1, `submit "Label"`);
-    return session.run((app) => app.use(label!, "Input", (props) => props.onSubmit?.(), (options.nth ?? 1) - 1));
+    return session.run((app) => app.use(label!, "Input", (props) => props.onSubmit?.(), where(options)));
   },
   choose({ session, args, options }) {
     const [label, value] = required(args, 2, `choose "Label" "value"`);
-    return session.run((app) => app.choose(label!, value!, (options.nth ?? 1) - 1));
+    return session.run((app) => app.choose(label!, value!, where(options)));
+  },
+  draw({ session, args, options }) {
+    const [label, path] = required(args, 2, `draw "Label" "M10 10 L90 40"`);
+    const lines = linesOf(path!);
+    return session.run((app) => app.draw(label!, lines, where(options)));
   },
   wait({ session, args }) {
     const ms = duration(args[0]);

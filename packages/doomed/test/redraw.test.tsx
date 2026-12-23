@@ -393,11 +393,19 @@ test("moving the picture and painting the areas gives the same as painting every
   for (let round = 0; round < 500; round++) {
     const content: Shape[] = Array.from({ length: 40 }, (_, index) => {
       const place = { x: random(50), y: index * 3, width: 1 + random(25), height: 1 + random(6), color: 1 + random(9) };
-      return random(4) === 0 ? place : { ...place, text: `Text ${index}`, size: 5, bold: false };
+      if (random(4) === 0) return place;
+      // Its points are inside of its area, so they move with it.
+      if (random(4) === 0) return { ...place, points: [0, 0, place.width, place.height], stroke: 1, clip: { ...place } };
+      return { ...place, text: `Text ${index}`, size: 5, bold: false };
     });
     const at = (scroll: number, changed = -1) =>
       content
-        .map((shape, index) => ({ ...shape, y: shape.y - scroll, ...(index === changed && { color: 10 }) }))
+        .map((shape, index) => ({
+          ...shape,
+          y: shape.y - scroll,
+          ...("clip" in shape && shape.clip && { clip: { ...shape.clip, y: shape.clip.y - scroll } }),
+          ...(index === changed && { color: 10 }),
+        }))
         .filter(({ y, height }) => y < size.height && y + height! > 0);
     const from = random(80);
     // Something that stays in place while the rest scrolls.

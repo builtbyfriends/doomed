@@ -1,5 +1,6 @@
 // Finds what stayed the same between two versions of the screen. An element that is the same object needs no new layout.
 import type { Element } from "./feature";
+import { isReadOnly } from "./recorder";
 
 /** The new elements, but with the old object for each one that didn't change. */
 export function reuse(old: Element[], fresh: Element[]): Element[] {
@@ -39,11 +40,20 @@ function same(a: Element, b: Element): boolean {
       for (let index = 0; index < one.length; index++) if (!same(one[index], other[index])) return false;
     } else if (typeof one === "function") {
       if (typeof other !== "function") return false;
-      // The options of a `Choice`.
-    } else if (typeof one !== "object" || JSON.stringify(one) !== JSON.stringify(other)) return false;
+    } else if (!sameValue(one, other)) return false;
   }
   for (const _ in b.props) count--;
   return count === 0;
+}
+
+/** For the options of a `Choice` and the shapes of a `Canvas`. */
+function sameValue(one: any, other: any): boolean {
+  if (one === other) return true;
+  if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
+  // State changes in place, so the old object has the new values too. It only is another object after a change.
+  if (isReadOnly(one) || isReadOnly(other)) return false;
+  const names = Object.keys(one);
+  return names.length === Object.keys(other).length && names.every((name) => sameValue(one[name], other[name]));
 }
 
 /** Keeps the old element, which must now do what the new one does. */

@@ -2,6 +2,8 @@
 import type { Element } from "./feature";
 
 const CONTROLS = ["Press", "Input", "Choice"];
+/** A drawing isn't for the keyboard. */
+const USABLE = [...CONTROLS, "Canvas"];
 
 export interface Option {
   value: string;
@@ -15,10 +17,10 @@ export const optionsOf = ({ props }: Element): Option[] =>
 export const controls = (elements: Element[]): Element[] =>
   elements.flatMap((element) => (CONTROLS.includes(element.type) ? [element] : controls(element.props.children ?? [])));
 
-/** The first control that fits. Unlike `controls`, it stops there and makes no lists. */
+/** The first control or drawing that fits. Unlike `controls`, it stops there and makes no lists. */
 export function findControl(elements: Element[], fits: (element: Element) => boolean): Element | undefined {
   for (const element of elements) {
-    if (CONTROLS.includes(element.type)) {
+    if (USABLE.includes(element.type)) {
       if (fits(element)) return element;
       continue;
     }
@@ -27,7 +29,160 @@ export function findControl(elements: Element[], fits: (element: Element) => boo
   }
 }
 
+/** A name for something on the screen, as an agent gives it. */
+export interface Where {
+  type?: string;
+  /** Only in the group with this label. */
+  within?: string;
+  /** Which one, if several have the name. 1 is the first. */
+  nth?: number;
+  /** An error if several have the name and nothing says which. */
+  only?: boolean;
+}
+
+/** An error must not show a list of thousands. */
+const MAX_LABELS = 30;
+
+function visit(elements: Element[], see: (element: Element) => void): void {
+  for (const element of elements) {
+    see(element);
+    // Text in a button or in a `Text` is part of it.
+    if (element.type === "Stack" || element.type === "Surface") visit(element.props.children, see);
+  }
+}
+
+export function allIn(element: Element): Element[] {
+  const all: Element[] = [];
+  visit([element], (inside) => void all.push(inside));
+  return all.slice(1);
+}
+
+/** The group with this label, or the only one that has the text in its label. */
+export function findGroup(elements: Element[], label: string): Element {
+  const isGroup = ({ type, props }: Element) => (type === "Stack" || type === "Surface") && props.label !== undefined;
+  const groups: Element[] = [];
+  visit(elements, (element) => isGroup(element) && groups.push(element));
+  const similar = groups.some(({ props }) => props.label === label) ? [] : groups.filter(({ props }) => isSimilar(props.label, label));
+  return similar.length === 1 ? similar[0]! : find(elements, label, isGroup, {}, "group");
+}
+
+const isSimilar = (label: string, text: string): boolean => label.toLowerCase().includes(text.toLowerCase());
+const inGroup = (elements: Element[], within: string | undefined): Element[] => (within === undefined ? elements : findGroup(elements, within).props.children);
+
+function find(elements: Element[], label: string, fits: (element: Element) => boolean, { within, nth, only }: Where, kind: string): Element {
+  const all: Element[] = [];
+  visit(inGroup(elements, within), (element) => element.props.label !== undefined && fits(element) && all.push(element));
+  const found = all.filter(({ props }) => props.label === label);
+  const place = within === undefined ? "" : ` in "${within}"`;
+  if (only && nth === undefined && found.length > 1) throw new Error(`${found.length} have the label "${label}"${place}. Say which with --in "Group", or --nth 1 for the first`);
+  const match = found[(nth ?? 1) - 1];
+  if (match) return match;
+  if (found.length > 0) throw new Error(`Only ${found.length} with the label "${label}"${place}`);
+  const known = [...new Set(all.map(({ props }) => props.label as string))];
+  // The ones that can be meant come first.
+  const labels = [...known.filter((other) => isSimilar(other, label)), ...known.filter((other) => !isSimilar(other, label))];
+  const more = labels.length > MAX_LABELS ? ` and ${labels.length - MAX_LABELS} more` : "";
+  throw new Error(`No ${kind} is labeled "${label}"${place}. Labels: ${labels.slice(0, MAX_LABELS).join(", ") || "none"}${more}`);
+}
+
+/** The control with a label. */
+export const findLabeled = (elements: Element[], label: string, where: Where = {}): Element =>
+  find(elements, label, ({ type }) => (where.type ? type === where.type : USABLE.includes(type)), where, where.type ?? "control");
+
+/** Its label, or its text if it only shows that. */
+export const nameOf = (element: Element): string | undefined => element.props.label ?? (element.type === "text" || element.type === "Text" ? textOf(element) : undefined);
+
+/** Everything with this name. If there is nothing, everything that has the text in its name. */
+export function search(elements: Element[], name: string, { within }: Where = {}): Element[] {
+  const [same, similar]: [Element[], Element[]] = [[], []];
+  visit(inGroup(elements, within), (element) => {
+    const own = nameOf(element);
+    if (own === name) same.push(element);
+    else if (own !== undefined && isSimilar(own, name)) similar.push(element);
+  });
+  // A group often has its label as text too.
+  return same.length > 0 ? same : similar;
+}
+
+/** Finds an element again after the screen changed: the `nth` one of its type with its name, in the closest group with a label. */
+export interface Name {
+  type: string;
+  name: string;
+  within?: string;
+  nth: number;
+}
+
+/** Calls `see` for every element, with what it's in, and with the label of the closest group. */
+function walk(elements: Element[], see: (element: Element, path: Element[], within?: string) => void, path: Element[] = [], within?: string): void {
+  for (const element of elements) {
+    path.push(element);
+    see(element, path, within);
+    if (element.type === "Stack" || element.type === "Surface") walk(element.props.children, see, path, element.props.label ?? within);
+    path.pop();
+  }
+}
+
+/** Where elements are now, each with what it's in. Looks at the screen once, however many there are. */
+export function locate(elements: Element[], names: Name[]): (Element[] | undefined)[] {
+  const found: (Element[] | undefined)[] = names.map(() => undefined);
+  const wanted = Map.groupBy(names.map((name, index) => ({ ...name, index, seen: 0 })), ({ type }) => type);
+  if (names.length === 0) return found;
+  walk(elements, (element, path, within) => {
+    const sameType = wanted.get(element.type);
+    if (!sameType) return;
+    const own = nameOf(element) ?? "";
+    for (const name of sameType) if (name.name === own && name.within === within && name.seen++ === name.nth) found[name.index] = [...path];
+  });
+  return found;
+}
+
+/** Everything of the same type in the same group, whatever its name, each with what it's in. */
+export function peersOf(elements: Element[], { type, within: place }: Pick<Name, "type" | "within">): Element[][] {
+  const found: Element[][] = [];
+  walk(elements, (element, path, within) => element.type === type && within === place && found.push([...path]));
+  return found;
+}
+
+export function lastingName(elements: Element[], element: Element): Name {
+  const [type, name] = [element.type, nameOf(element) ?? ""];
+  let place: string | undefined;
+  walk(elements, (other, _, within) => other === element && (place = within));
+  let nth = 0;
+  let passed = false;
+  walk(elements, (other, _, within) => {
+    if (other === element) passed = true;
+    else if (!passed && other.type === type && within === place && nameOf(other) === name) nth++;
+  });
+  return { type, name, within: place, nth };
+}
+
+/** What an element is in, from the outside in, and the element itself. */
+export function pathTo(elements: Element[], target: Element): Element[] | undefined {
+  for (const element of elements) {
+    if (element === target) return [element];
+    const inside = element.props.children && pathTo(element.props.children, target);
+    if (inside) return [element, ...inside];
+  }
+}
+
 export const textOf = ({ type, props }: Element): string => (type === "text" ? props.value : props.children.map(textOf).join(""));
+
+/** The same with a line for each row, and a line for each group that has only one. That is less to read. */
+export function toShortText(elements: Element[], depth = 0): string {
+  const indent = "  ".repeat(depth);
+  return elements
+    .flatMap((element) => {
+      const { type, props } = element;
+      if (type !== "Stack" && type !== "Surface") return toText([element], depth) || [];
+      const inside: Element[] = props.children;
+      const isRow = props.direction === "row" && inside.every((child) => child.type !== "Stack" && child.type !== "Surface");
+      const text = isRow ? indent + inside.map((child) => toText([child])).join(" · ") : toShortText(inside, props.label ? depth + 1 : depth);
+      if (!text.trim()) return [];
+      if (!props.label) return text;
+      return text.includes("\n") ? `${indent}${props.label}:\n${text}` : `${indent}${props.label}: ${text.trim()}`;
+    })
+    .join("\n");
+}
 
 export function toText(elements: Element[], depth = 0): string {
   const indent = "  ".repeat(depth);
@@ -45,7 +200,9 @@ export function toText(elements: Element[], depth = 0): string {
         case "Input":
           return `${indent}${props.label}: "${props.value}"${disabled}`;
         case "Choice":
-          return `${indent}${props.label}: ${props.value} (of ${optionsOf(element).map(({ value }) => value).join(", ")})${disabled}`;
+          return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${disabled}`;
+        case "Canvas":
+          return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${props.shapes.length} shapes${disabled}`;
         default:
           return props.label ? `${indent}${props.label}:\n${toText(props.children, depth + 1)}` : toText(props.children, depth);
       }

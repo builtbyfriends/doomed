@@ -4,8 +4,8 @@ import type { HttpRequest, Reply } from "./requests";
 import type { AppWindow, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, text, was } from "./ui/fields";
-export { app, Choice, feature, Input, Press, Stack, Surface, Text } from "./ui/feature";
-export type { App, Data, Element, Feature, Node, WriteStatus } from "./ui/feature";
+export { app, Canvas, Choice, feature, Input, Press, Stack, Surface, Text } from "./ui/feature";
+export type { App, Data, Drawing, Element, Feature, Node, Point, WriteStatus } from "./ui/feature";
 export type { Field, Infer } from "./ui/fields";
 export type { InputEvent, Shape } from "./window";
 

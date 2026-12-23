@@ -1,4 +1,5 @@
 import { rename } from "node:fs/promises";
+import { DRIVE } from "../src/messages";
 import { compile } from "./compile";
 import { outputPath, type Project } from "./project";
 import { addLatest, latestVersions, readLatest } from "./releases";
@@ -30,8 +31,8 @@ export async function build(project: Project): Promise<void> {
   await recordState(project);
 }
 
-/** Builds the app and opens it. Nobody else gets it, so its state can still change in any way. */
+/** Builds the app and opens it, so that agents can use it too. Nobody else gets it, so its state can still change in any way. */
 export async function start(project: Project): Promise<void> {
   const executable = await buildExecutable(project);
-  await Bun.spawn([executable], { cwd: project.directory, stdio: ["inherit", "inherit", "inherit"] }).exited;
+  await Bun.spawn([executable], { cwd: project.directory, env: { ...process.env, [DRIVE]: "1" }, stdio: ["inherit", "inherit", "inherit"] }).exited;
 }

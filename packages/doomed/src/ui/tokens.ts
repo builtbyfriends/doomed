@@ -12,6 +12,8 @@ export const color = {
   onAccent: 0xffffff,
   danger: 0xb3261e,
   success: 0x19753c,
+  /** Where an agent is, so that nobody takes it for the person. */
+  agent: 0x8b3dff,
 };
 
 export const space = { xs: 4, sm: 8, md: 16, lg: 24, xl: 36 };
