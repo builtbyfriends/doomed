@@ -140,6 +140,7 @@
 
 - Real macOS window, no webview
 - Text drawn with system font
+- One picture for each refresh
 - Resizes with the layout
 - Quits with Cmd-Q
 - Hidden windows for tests
