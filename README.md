@@ -1,8 +1,40 @@
 # Doomed
 
+[![A developer asks an AI for a blue button, gets everything else, and spirals into the Doomed logo](docs/media/doomed-ink.webp)](docs/media/doomed-ink.mp4)
+
+[Watch it with sound](docs/media/doomed-ink.mp4) (1 minute, loud)
+
 A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
 
 It needs Bun 1.5 or later (`bun upgrade`).
+
+Here a shop goes from version 1 to version 10 while it is open, in the same window and with the same cart ([video](docs/media/shop-v1-to-v10.mp4)):
+
+[![A small shop gets nine updates while it is open. Each adds a feature, and the window never closes](docs/media/shop-v1-to-v10.webp)](docs/media/shop-v1-to-v10.mp4)
+
+## Speed
+
+The same app, with two inputs and a list of 5,000 rows, made with each framework. Times are from the display, and lower is better except for frames. The best of each row is bold.
+
+| | Doomed | Electron | Tauri | Electrobun | SwiftUI | Rune | Blood |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Launch | 199 ms | 308 ms | 352 ms | 391 ms | 385 ms | 274 ms | **189 ms** |
+| Key press to screen | 20 ms | 19 ms | 22 ms | 24 ms | 24 ms | **17 ms** | **17 ms** |
+| Slowest 5% of key presses | 28 ms | 21 ms | 27 ms | 26 ms | 28 ms | **20 ms** | 21 ms |
+| Filter 5,000 rows | 19 ms | 25 ms | 24 ms | 26 ms | 36 ms | 20 ms | **17 ms** |
+| Scrolling, frames per second | **120** | **120** | 116 | 117 | 116 | 116 | 119 |
+| Scrolling, late frames | **0%** | 0.4% | 3.7% | 2.8% | 3.2% | 3.2% | 0.7% |
+| CPU while scrolling | 33% | 54% | 63% | 55% | 30% | 27% | **15%** |
+| Memory after use | 94 MB | 260 MB | 385 MB | 384 MB | **35 MB** | 168 MB | 169 MB |
+| Download | 18.9 MB | 130.6 MB | 1.9 MB | 33.5 MB | **0.07 MB** | 15.3 MB | 1.0 MB |
+
+**Ahead:** Doomed launches faster than all but Blood, scrolls without late frames, and uses about a third of Electron's memory.
+
+**Behind:** Rune, Blood and Electron show a key press sooner. SwiftUI, Rune and Blood use less CPU while scrolling. SwiftUI uses much less memory, and its apps, Tauri's and Blood's are much smaller to download.
+
+**Many moving shapes are the weakest part.** Doomed moves 2,000 squares at 120 frames per second, 4,000 at about 110, 8,000 at about 62 and 32,000 at 13. With 32,000, Rune and Blood stay above 115. Electron and SwiftUI reach 120 there too, but not in every run or at every number of squares. Tauri and Electrobun stay at 60, the limit of the macOS web view.
+
+Measured on an Apple M5 Pro with a 120 Hz display. Blood was measured in a later run than the others, and differences of a few milliseconds are within the noise. In the test with squares, Doomed's Mac was charging and the others ran on battery. [bench/](bench/README.md) explains the tests, and [bench/results/](bench/results) has every run.
 
 ## Making an app
 
@@ -35,6 +67,20 @@ const Counter = feature("counter", {
 
 export default app({ title: "Hello", features: [Counter], view: () => <Counter /> });
 ```
+
+An app is built in layers, each from the one before it. [docs/design.md](docs/design.md) has the rules.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/layers-dark.svg">
+  <img src="docs/images/layers-light.svg" alt="Tokens make foundations. Foundations make a button. The button makes a counter feature. The feature makes a screen.">
+</picture>
+
+By design, people, agents and screen readers use the same labels:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/views-dark.svg">
+  <img src="docs/images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
+</picture>
 
 `tsconfig.json` needs `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
 
@@ -71,6 +117,11 @@ bun run publish-update   # in a fourth, after changing the code in src/
 ## How updates work
 
 An open app is two processes. One has the window, draws, and sends the app's requests. It stays the same until the app closes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.svg">
+  <img src="docs/images/update-light.svg" alt="Animation of the five steps of an update.">
+</picture>
 
 1. `doomed publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
 2. The app keeps a connection to the server, so it gets the difference at once. In the background it makes the next executable from the one it has, saves it next to the app's data, and checks that it is exactly what was signed.
