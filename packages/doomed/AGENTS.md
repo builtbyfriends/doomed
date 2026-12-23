@@ -161,7 +161,7 @@ Run these in the folder with `doomed.config.ts`. Run `doomed check` after each c
 | --- | --- |
 | `outline` | The features: state, actions, reads, writes, timers and checks |
 | `screen`, `state shop.cart` | What the app shows and has. `--at 12` is after step 12 |
-| `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"`, `draw "Sketch" "M10 10 L90 40"` | Use the app as a person does. `--in "Mug"` picks the control in that group, and `--nth 2` the second one. `draw` takes the path of an SVG |
+| `press "Save"`, `type "Search" "pen"`, `choose "Size" "large"`, `submit "Search"`, `draw "Sketch" "M10 10 L90 40"` | Use the app as a person does. `--in "Mug"` picks the control in that group, and `--nth 2` the second one. Part of a group's label is enough if no other group has it. `draw` takes the path of an SVG |
 | `do shop.add '{"id":"p1"}'` | Run an action |
 | `wait 5s`, `sleep 60s` | Let time pass. After `sleep`, timers run late |
 | `log`, `rewind 12` | Each step with what changed and what was sent. Go back to a step and continue from there |
@@ -183,9 +183,11 @@ The commands above work on a copy without a window. With `drive` in front, a com
 | `drive goto "Ann Lee"` | Scroll to it at once, however long the list is, and flash it |
 | `drive flash "Ann Lee"` | Point it out |
 | `drive style "Ann Lee" color=danger` | Change how it looks, with the names that elements take: `color`, `size`, `gap`, `direction`. `none` undoes it. It isn't part of the state |
-| `drive press`, `type`, `submit`, `choose`, `draw`, `do`, `state`, `outline` | As above. `--pace 30` is the milliseconds between characters or points, and 0 does it at once |
+| `drive press`, `type`, `submit`, `choose`, `draw`, `do`, `state`, `outline` | As above. If several controls have the label, say which one with `--in` or `--nth`. `--pace 30` is the milliseconds between characters or points, and 0 does it at once |
 | `drive shot window.png` | A picture of the window |
 | `drive` | Does each line of its input as soon as it arrives, so you can write many steps without waiting |
+
+`drive screen` has the size of each `Canvas`. The points of `draw` start at its top left corner. To add a shape or a text, use an action of the app.
 
 Give each row a `label`, such as `<Surface label={task.title}>`, so that you can name it. For many changes, use one action that takes a list instead of many steps.
 

@@ -1,6 +1,6 @@
 // An agent in the running app: what it does, what the person sees of it, and that both can use the app at once.
 import { expect, test } from "bun:test";
-import { app, Canvas, feature, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
+import { app, Canvas, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
 import { linesOf } from "../cli/agent/path";
 import { parseLine } from "../cli/agent/drive";
 import { estimatedMetrics } from "../src/text";
@@ -19,12 +19,16 @@ const Row = ({ name, count, onAdd }: { name: string; count: number; onAdd(): voi
 );
 
 const Rows = feature("rows", {
-  state: { rows: list(record({ name: text(), count: number() })), draft: text(), note: text(), line: list(number()) },
+  state: { rows: list(record({ name: text(), count: number() })), draft: text(), note: text(), line: list(number()), level: choice(["low", "high"]), going: flag() },
   actions: {
     fill: { input: { count: number() }, run: (s, { count }) => { for (let row = 1; row <= count; row++) s.rows.push({ name: `Row ${row}`, count: 0 }); } },
     add: { input: { name: text() }, run: (s, { name }) => { s.rows.find((row) => row.name === name)!.count++; } },
     draft: { input: { value: text() }, run: (s, { value }) => { if (value.includes("!")) throw new Error("Not so loud"); s.draft = value; } },
     first: { input: { name: text() }, run: (s, { name }) => { s.rows = [...s.rows.filter((row) => row.name === name), ...s.rows.filter((row) => row.name !== name)]; } },
+    insert: { input: { name: text() }, run: (s, { name }) => { s.rows.unshift({ name, count: 0 }); } },
+    remove: { input: { name: text() }, run: (s, { name }) => { s.rows = s.rows.filter((row) => row.name !== name); } },
+    level: { input: { level: choice(["low", "high"]) }, run: (s, { level }) => { s.level = level; } },
+    go: { run: (s) => { s.going = true; } },
     note: { input: { value: text() }, run: (s, { value }) => { s.note = value; } },
     start: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.line = [x, y]; } },
     move: { input: { x: number(), y: number() }, run: (s, { x, y }) => { s.line.push(x, y); } },
@@ -34,6 +38,10 @@ const Rows = feature("rows", {
       <Input label="Draft" value={s.draft} onChange={(value) => a.draft({ value })} />
       <Input label="Note" value={s.note} onChange={(value) => a.note({ value })} />
       <Canvas label="Sketch" width={200} height={100} shapes={[{ points: s.line, color: "danger" }]} onStart={a.start} onMove={a.move} />
+      <Stack direction="row">
+        <Choice label="Level" value={s.level} options={[{ value: "low", label: "Quiet" }, { value: "high", label: "Loud" }]} onChange={(level) => a.level({ level: level as typeof s.level })} />
+        <Press label={s.going ? "Continue with this" : "Go"} onPress={() => a.go()} />
+      </Stack>
       {s.rows.map(({ name, count }) => <Row key={name} name={name} count={count} onAdd={() => a.add({ name })} />)}
     </Stack>
   ),
@@ -106,6 +114,39 @@ test("an agent uses one row of a long list by its name", async () => {
   expect((await screen.run(`press Remove --in "Row 7"`)).text).toBe(`No Press is labeled "Remove" in "Row 7". Labels: Add`);
   // An error or an answer about thousands of rows is still short.
   for (const line of [`press Nope`, `press Add --in "Row 0"`, `find "Row 1"`, `find Row`, `screen`]) expect((await screen.run(line)).text.length).toBeLessThan(1_500);
+  screen.surface.close();
+});
+
+test("an agent must say which one, and can use the words on the screen", async () => {
+  const screen = open();
+  await screen.run(`do rows.fill '{"count":3}'`);
+  expect(await screen.run("press Add")).toEqual({ text: `3 have the label "Add". Say which with --in "Group", or --nth 1 for the first`, failed: true });
+  await screen.run("press Add --in 3");
+  await screen.run("press Add --nth 1");
+  expect(screen.state.rows.map(({ count }: any) => count)).toEqual([1, 0, 1]);
+  expect((await screen.run("press Add --in ow")).text).toBe(`No group is labeled "ow". Labels: Row 1, Row 2, Row 3`);
+  expect((await screen.run("choose Level Loud")).text).toContain(`rows.level: "low" → "high"`);
+  expect((await screen.run("choose Level Louder")).text).toBe(`"Louder" isn't an option of "Level". Options: Quiet, Loud`);
+  expect((await screen.run("screen")).text).toContain("Level: Loud (of Quiet, Loud)");
+  screen.surface.close();
+});
+
+test("the answer says what was added to a long list, moved in it and removed from it", async () => {
+  const screen = open();
+  const changes = async (line: string) => (await screen.run(line)).text.split("\n").slice(1).map((change) => change.trim());
+  expect(await changes(`do rows.fill '{"count":2000}'`)).toEqual(["rows.rows: added 2000 items at [0]"]);
+  expect(await changes(`do rows.first '{"name":"Row 1500"}'`)).toEqual([`rows.rows: moved [1499] to [0] {"name":"Row 1500","count":0}`]);
+  expect(await changes(`do rows.insert '{"name":"New"}'`)).toEqual([`rows.rows: added [0] {"name":"New","count":0}`]);
+  expect(await changes(`do rows.remove '{"name":"Row 7"}'`)).toEqual([`rows.rows: removed [8] {"name":"Row 7","count":0}`]);
+  screen.surface.close();
+});
+
+test("the ring fits a button that gets another label when it's pressed", async () => {
+  const screen = open();
+  await screen.run("press Go");
+  const width = () => screen.rings[0]!.width;
+  const button = screen.line("Continue with this")!;
+  expect(width()).toBeGreaterThan(button.width!);
   screen.surface.close();
 });
 

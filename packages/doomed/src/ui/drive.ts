@@ -5,7 +5,7 @@ import type { Element } from "./feature";
 import { describeAll, outline, stateText } from "./inspect";
 import { allIn, findGroup, findLabeled, search, toShortText, type Where } from "./screen";
 import type { Surface } from "./surface";
-import { checkOption, pointsOf, usable } from "./use";
+import { optionValue, pointsOf, usable } from "./use";
 
 export interface DriveCommand {
   command: string;
@@ -88,8 +88,7 @@ export class Drive {
     do: ({ args: [name, input = "{}"] }) => this.act(needed(name, `do feature.action '{"a":1}'`), parse(input)),
     press: (command) => this.use(command, "Press", (props) => props.onPress()),
     choose: (command) => {
-      const value = needed(command.args[1], `choose "Label" "value"`);
-      checkOption(this.control(command, "Choice"), value);
+      const value = optionValue(this.control(command, "Choice"), needed(command.args[1], `choose "Label" "option"`));
       return this.use(command, "Choice", (props) => props.onChange(value));
     },
     submit: (command) => this.use(command, "Input", (props) => props.onSubmit?.()),
@@ -125,7 +124,7 @@ export class Drive {
   }
 
   private control({ args: [label], within, nth }: DriveCommand, type: string): Element {
-    return findLabeled(this.elements, needed(label, `press "Label"`), { type, within, nth });
+    return findLabeled(this.elements, needed(label, `press "Label"`), { type, within, nth, only: true });
   }
 
   /** Anything on the screen, also far outside of the window. */

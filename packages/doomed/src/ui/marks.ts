@@ -2,7 +2,7 @@
 import type { Area, Line } from "../window";
 import type { Element } from "./feature";
 import { mix } from "./layout";
-import { lastingName, locate, type Name } from "./screen";
+import { lastingName, locate, peersOf, type Name } from "./screen";
 import { color, radius, textSize, space } from "./tokens";
 
 export interface Style extends Name {
@@ -29,7 +29,7 @@ const FRAME_MS = 1000 / 60;
 
 export class Marks {
   private readonly styles: Style[];
-  private rings: { name: Name; path?: Element[]; start: number; area?: Area; follows: boolean }[] = [];
+  private rings: { name: Name; path?: Element[]; place: number; peers: number; start: number; area?: Area; follows: boolean }[] = [];
   private timer: Timer | undefined;
 
   constructor(
@@ -82,7 +82,8 @@ export class Marks {
   flash(elements: Element[], element: Element, follows: boolean): void {
     const name = lastingName(elements, element);
     this.rings = this.rings.filter((ring) => !isSame(ring.name, name) && !(follows && ring.follows));
-    this.rings.push({ name, path: locate(elements, [name])[0], start: performance.now(), follows });
+    const peers = peersOf(elements, name);
+    this.rings.push({ name, path: locate(elements, [name])[0], place: peers.findIndex((path) => path.at(-1) === element), peers: peers.length, start: performance.now(), follows });
     this.timer ??= setInterval(() => {
       if (this.rings.length === 0) this.close();
       this.changed();
@@ -93,7 +94,13 @@ export class Marks {
   update(elements: Element[]): void {
     // An element that is gone keeps its ring where it was, because pressing a button can remove it.
     const paths = locate(elements, this.rings.map(({ name }) => name));
-    for (const [index, ring] of this.rings.entries()) ring.path = paths[index];
+    for (const [index, ring] of this.rings.entries()) {
+      ring.path = paths[index];
+      if (ring.path) continue;
+      // Pressing a button can also change its label. Then as many are in the group as before.
+      const peers = peersOf(elements, ring.name);
+      if (peers.length === ring.peers) ring.path = peers[ring.place];
+    }
   }
 
   shapes(areaOf: (path: Element[]) => Area): Line[] {

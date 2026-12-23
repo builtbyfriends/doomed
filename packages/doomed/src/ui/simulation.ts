@@ -1,7 +1,7 @@
 // Runs an app without a window, a clock or a network: time passes when it's told to, and `api.ts` is the server.
 import { Engine, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, Element } from "./feature";
-import { checkOption, pointsOf, usable } from "./use";
+import { optionValue, pointsOf, usable } from "./use";
 import { findLabeled, type Where } from "./screen";
 
 /** What `createServer` in an app's `api.ts` returns. */
@@ -129,8 +129,8 @@ export class Simulation {
     this.settle();
   }
 
-  choose(label: string, value: string, where: Where = {}): void {
-    checkOption(this.find(label, { ...where, type: "Choice" }), value);
+  choose(label: string, option: string, where: Where = {}): void {
+    const value = optionValue(this.find(label, { ...where, type: "Choice" }), option);
     this.use(label, "Choice", (props) => props.onChange(value), where);
   }
 

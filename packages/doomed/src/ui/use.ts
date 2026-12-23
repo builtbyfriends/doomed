@@ -8,9 +8,12 @@ export function usable({ props }: Element, run: (props: any) => void): void {
   run(props);
 }
 
-export function checkOption(element: Element, value: string): void {
-  const options = optionsOf(element).map((option) => option.value);
-  if (!options.includes(value)) throw new Error(`"${value}" isn't an option of "${element.props.label}". Options: ${options.join(", ")}`);
+/** The value of an option, from the value or from what the screen shows. */
+export function optionValue(element: Element, name: string): string {
+  const options = optionsOf(element);
+  const found = options.find(({ value }) => value === name) ?? options.find(({ label }) => label === name);
+  if (!found) throw new Error(`"${name}" isn't an option of "${element.props.label}". Options: ${options.map(({ label }) => label).join(", ")}`);
+  return found.value;
 }
 
 /** The points of lines, one after the other. */

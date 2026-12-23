@@ -36,6 +36,8 @@ export interface Where {
   within?: string;
   /** Which one, if several have the name. 1 is the first. */
   nth?: number;
+  /** An error if several have the name and nothing says which. */
+  only?: boolean;
 }
 
 /** An error must not show a list of thousands. */
@@ -55,17 +57,30 @@ export function allIn(element: Element): Element[] {
   return all.slice(1);
 }
 
-export const findGroup = (elements: Element[], label: string): Element => find(elements, label, ({ type }) => type === "Stack" || type === "Surface", {}, "group");
+/** The group with this label, or the only one that has the text in its label. */
+export function findGroup(elements: Element[], label: string): Element {
+  const isGroup = ({ type, props }: Element) => (type === "Stack" || type === "Surface") && props.label !== undefined;
+  const groups: Element[] = [];
+  visit(elements, (element) => isGroup(element) && groups.push(element));
+  const similar = groups.some(({ props }) => props.label === label) ? [] : groups.filter(({ props }) => isSimilar(props.label, label));
+  return similar.length === 1 ? similar[0]! : find(elements, label, isGroup, {}, "group");
+}
+
+const isSimilar = (label: string, text: string): boolean => label.toLowerCase().includes(text.toLowerCase());
 const inGroup = (elements: Element[], within: string | undefined): Element[] => (within === undefined ? elements : findGroup(elements, within).props.children);
 
-function find(elements: Element[], label: string, fits: (element: Element) => boolean, { within, nth = 1 }: Where, kind: string): Element {
+function find(elements: Element[], label: string, fits: (element: Element) => boolean, { within, nth, only }: Where, kind: string): Element {
   const all: Element[] = [];
   visit(inGroup(elements, within), (element) => element.props.label !== undefined && fits(element) && all.push(element));
   const found = all.filter(({ props }) => props.label === label);
-  if (found[nth - 1]) return found[nth - 1]!;
   const place = within === undefined ? "" : ` in "${within}"`;
+  if (only && nth === undefined && found.length > 1) throw new Error(`${found.length} have the label "${label}"${place}. Say which with --in "Group", or --nth 1 for the first`);
+  const match = found[(nth ?? 1) - 1];
+  if (match) return match;
   if (found.length > 0) throw new Error(`Only ${found.length} with the label "${label}"${place}`);
-  const labels = [...new Set(all.map(({ props }) => props.label as string))];
+  const known = [...new Set(all.map(({ props }) => props.label as string))];
+  // The ones that can be meant come first.
+  const labels = [...known.filter((other) => isSimilar(other, label)), ...known.filter((other) => !isSimilar(other, label))];
   const more = labels.length > MAX_LABELS ? ` and ${labels.length - MAX_LABELS} more` : "";
   throw new Error(`No ${kind} is labeled "${label}"${place}. Labels: ${labels.slice(0, MAX_LABELS).join(", ") || "none"}${more}`);
 }
@@ -80,11 +95,10 @@ export const nameOf = (element: Element): string | undefined => element.props.la
 /** Everything with this name. If there is nothing, everything that has the text in its name. */
 export function search(elements: Element[], name: string, { within }: Where = {}): Element[] {
   const [same, similar]: [Element[], Element[]] = [[], []];
-  const text = name.toLowerCase();
   visit(inGroup(elements, within), (element) => {
     const own = nameOf(element);
     if (own === name) same.push(element);
-    else if (own?.toLowerCase().includes(text)) similar.push(element);
+    else if (own !== undefined && isSimilar(own, name)) similar.push(element);
   });
   // A group often has its label as text too.
   return same.length > 0 ? same : similar;
@@ -119,6 +133,13 @@ export function locate(elements: Element[], names: Name[]): (Element[] | undefin
     const own = nameOf(element) ?? "";
     for (const name of sameType) if (name.name === own && name.within === within && name.seen++ === name.nth) found[name.index] = [...path];
   });
+  return found;
+}
+
+/** Everything of the same type in the same group, whatever its name, each with what it's in. */
+export function peersOf(elements: Element[], { type, within: place }: Pick<Name, "type" | "within">): Element[][] {
+  const found: Element[][] = [];
+  walk(elements, (element, path, within) => element.type === type && within === place && found.push([...path]));
   return found;
 }
 
@@ -179,7 +200,7 @@ export function toText(elements: Element[], depth = 0): string {
         case "Input":
           return `${indent}${props.label}: "${props.value}"${disabled}`;
         case "Choice":
-          return `${indent}${props.label}: ${props.value} (of ${optionsOf(element).map(({ value }) => value).join(", ")})${disabled}`;
+          return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${disabled}`;
         case "Canvas":
           return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${props.shapes.length} shapes${disabled}`;
         default:
