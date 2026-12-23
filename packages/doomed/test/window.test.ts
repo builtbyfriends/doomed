@@ -1,4 +1,5 @@
 // An app made of features, in its real window: clicks, typing, requests, and an update in the middle of them.
+import { dlopen } from "bun:ffi";
 import { expect, test } from "bun:test";
 import { Computer } from "./app";
 import { TestProject } from "./project";
@@ -253,6 +254,36 @@ test.skipIf(process.platform !== "darwin")("the window scrolls while the app's c
   }
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   expect(performance.now() - start).toBeLessThan(1_500);
+}, TIMEOUT_MS);
+
+/** How often macOS has woken a process, from `rusage_info_v4` in `sys/resource.h`. */
+function wakeups(pid: number): number {
+  const { symbols: system } = dlopen("libSystem.B.dylib", { proc_pid_rusage: { args: ["i32", "i32", "ptr"], returns: "i32" } });
+  const usage = Buffer.alloc(512);
+  if (system.proc_pid_rusage(pid, 4, usage) !== 0) throw new Error(`Could not read the usage of ${pid}`);
+  return Number(usage.readBigUInt64LE(32) + usage.readBigUInt64LE(40));
+}
+
+test.skipIf(process.platform !== "darwin")("a window at rest sleeps, and wakes for a click and an update", async () => {
+  await using project = await TestProject.create(form(), { entry: "src/app.tsx", server: "http://localhost:1" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await Bun.sleep(2_500);
+  const before = wakeups(app.pid);
+  await Bun.sleep(5_000);
+  // Looking for events 60 times a second gives about 350.
+  expect(wakeups(app.pid) - before).toBeLessThan(100);
+
+  const clicked = performance.now();
+  await app.click(...INPUT);
+  await app.type("Ann");
+  await waitFor("the name", async () => (await computer.recording(APP).catch(() => undefined))?.entries.some((entry) => entry.type === "action") || undefined);
+  expect(performance.now() - clicked).toBeLessThan(500);
+
+  await Bun.sleep(2_500);
+  await project.publish(form({ selected: true }));
+  await app.waitForColor(TEXT_SELECTED, ...BUTTON_END);
 }, TIMEOUT_MS);
 
 const board = (title: string) => `

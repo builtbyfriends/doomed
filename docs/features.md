@@ -148,6 +148,7 @@
 - One picture for each refresh
 - Scrolling moves the finished picture
 - Scrolls while the app's busy
+- Sleeps when nothing happens
 - Each refresh scrolls equally far
 - Resizes with the layout
 - Quits with Cmd-Q
