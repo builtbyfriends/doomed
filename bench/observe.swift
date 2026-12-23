@@ -63,24 +63,25 @@ struct Frame {
     }
 }
 
-/// Gets every new picture of the screen or of one window. macOS sends nothing while nothing changes.
+/// Gets every new picture of the display or of an area on it. macOS sends nothing while nothing changes. Capturing only a
+/// window would miss up to a third of the pictures of apps that hand them to Core Animation, although the display shows them.
 final class Capture: NSObject, SCStreamOutput, @unchecked Sendable {
     private var stream: SCStream!
     private let queue = DispatchQueue(label: "frames", qos: .userInteractive)
     private let onFrame: (Frame) -> Void
 
-    init(_ filter: SCContentFilter, width: Int, height: Int, onFrame: @escaping (Frame) -> Void) async throws {
+    init(_ display: SCDisplay, area: CGRect? = nil, width: Int, height: Int, onFrame: @escaping (Frame) -> Void) async throws {
         self.onFrame = onFrame
         super.init()
         let settings = SCStreamConfiguration()
+        if let area { settings.sourceRect = area }
         settings.width = width
         settings.height = height
         settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         settings.minimumFrameInterval = .zero
         settings.queueDepth = 8
         settings.showsCursor = false
-        settings.ignoreShadowsSingleWindow = true
-        stream = SCStream(filter: filter, configuration: settings, delegate: nil)
+        stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: settings, delegate: nil)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
     }
@@ -358,7 +359,7 @@ struct Observe {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }), let screen = NSScreen.screens.first else { throw Problem("There is no display") }
         var frames: [Frame] = []
-        let wholeScreen = try await Capture(SCContentFilter(display: display, excludingWindows: []), width: display.width / 2, height: display.height / 2) { frames.append($0) }
+        let wholeScreen = try await Capture(display, width: display.width / 2, height: display.height / 2) { frames.append($0) }
         await sleep(300)
 
         var launches: [Launch] = []
@@ -413,16 +414,13 @@ struct Observe {
         try checkUndisturbed()
 
         // Typing. The pictures now only have the window, at one pixel for each point.
-        guard let target = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).windows.first(where: { $0.windowID == window.id }) else {
-            throw Problem("The window can't be captured")
-        }
         let titleBar = Int(NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height)
         let heading = titleBar..<(titleBar + 76)
         let list = (titleBar + 152)..<Int(window.bounds.height)
         let columns = 0..<Int(window.bounds.width)
         var changes: [(time: Double, heading: Int, list: Int)] = []
         var previous: Frame?
-        let captureWindow = { try await Capture(SCContentFilter(desktopIndependentWindow: target), width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
+        let captureWindow = { try await Capture(display, area: window.bounds, width: Int(window.bounds.width), height: Int(window.bounds.height)) { frame in
             if let previous {
                 changes.append((frame.time, frame.changes(from: previous, rows: heading, columns: columns), frame.changes(from: previous, rows: list, columns: columns)))
             }
