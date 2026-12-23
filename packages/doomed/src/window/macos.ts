@@ -2,7 +2,8 @@ import { CString, dlopen, type Pointer } from "bun:ffi";
 import { nsColor } from "./macos-draw";
 import { Pictures } from "./macos-picture";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import { Pace, type Refreshes } from "./pace";
+import { Pace, refreshOf, type Refreshes } from "./pace";
+import { Scrolling } from "./scroll";
 import type { AppWindow, InputEvent, Shape, Size, WindowOptions } from ".";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
@@ -94,6 +95,8 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
   return [...numbers];
 }
 
+const isDark = (rgb: number): boolean => ((rgb >> 16) & 0xff) * 0.299 + ((rgb >> 8) & 0xff) * 0.587 + (rgb & 0xff) * 0.114 < 128;
+
 /** Adds the application menu, which is what makes Cmd-Q work. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const quit = initMenuItem(
@@ -129,7 +132,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
     "windowDidResize:": {
       returns: "void",
-      call: () => onEvent({ type: "resize", ...size() }),
+      call: () => {
+        current = readSize();
+        onEvent({ type: "resize", ...current });
+      },
     },
     // A display with other pixels, such as when the window moves to another one.
     "windowDidChangeBackingProperties:": { returns: "void", call: () => shapes && pace.request() },
@@ -169,6 +175,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setObject(window, selector("setBackgroundColor:"), nsColor(options.background));
+    // Otherwise the title bar follows the system, and can be light above a dark app.
+    if (isDark(options.background)) setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), nsString("NSAppearanceNameDarkAqua")));
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     if (HIDDEN) {
@@ -186,10 +194,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   });
 
   const pictures = new Pictures(layer, options.background);
+  const now = () => animation.CACurrentMediaTime() * 1000;
   const pace = new Pace(
     () => pictures.show(shapes!, size(), getNumber(window, selector("backingScaleFactor"))),
     () => refreshes,
-    () => animation.CACurrentMediaTime() * 1000,
+    now,
   );
 
   /** Tells when the display refreshes. It also keeps a display with a changing rate at its fastest while the window is in use. */
@@ -205,16 +214,38 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       link = linkTo(screen, make, delegate, selector("refreshed:"))!;
       const fastest = Number(getInteger(screen, selector("maximumFramesPerSecond")));
       refreshes = { at: 0, every: 1000 / fastest };
-      setRange(link, selector("setPreferredFrameRateRange:"), fastest / 2, fastest, fastest);
+      // Not less, because a display that slows down for one missing picture takes long to speed up again.
+      setRange(link, selector("setPreferredFrameRateRange:"), fastest, fastest, fastest);
       // The run loop keeps it.
       addTo(link, selector("addToRunLoop:forMode:"), get(getClass("NSRunLoop"), selector("currentRunLoop")), nsString(RUN_LOOP_MODE));
     });
   }
   followDisplay();
 
-  function size(): Size {
+  function readSize(): Size {
     const [, , width, height] = withAutoreleasePool(() => structOf(contentView, "frame", 4)) as [number, number, number, number];
     return { width, height };
+  }
+  /** Kept, because asking macOS for each picture takes long. */
+  let current = readSize();
+  const size = () => current;
+
+  const scrolling = new Scrolling();
+  /** The refresh that the last step was for. */
+  let scrolledFor = -Infinity;
+  function scrollBy(by: number): void {
+    if (by === 0) return;
+    lastUse = performance.now();
+    onEvent({ type: "scroll", by });
+  }
+  /** Once for each refresh. */
+  function scroll(): void {
+    if (!scrolling.moving) return;
+    const { start } = refreshOf(refreshes, now());
+    // Not exactly the same time, because the display tells it a little differently each time.
+    if (start - scrolledFor < refreshes.every / 2) return;
+    scrolledFor = start;
+    scrollBy(scrolling.step(start, refreshes.every));
   }
 
   /** Tells the app about a click, a key or scrolling. Returns whether macOS should not handle it too. */
@@ -222,6 +253,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     const type = Number(getInteger(event, selector("type")));
     const flags = Number(getInteger(event, selector("modifierFlags")));
     const has = (modifier: number) => (flags & modifier) !== 0;
+    // What someone clicks or types is about where the content is in the end.
+    if (type === EVENT.keyDown || type === EVENT.mouseDown || type === EVENT.mouseUp || type === EVENT.mouseDragged) scrollBy(scrolling.rest());
     if (type === EVENT.keyDown) {
       const text = textOf(get(event, selector("characters")));
       const key = KEYS[text] ?? (has(MODIFIER.command) ? textOf(get(event, selector("charactersIgnoringModifiers"))).toLowerCase() : text);
@@ -239,7 +272,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     }
     if (type === EVENT.scrollWheel) {
       const by = getNumber(event, selector("scrollingDeltaY"));
-      if (by !== 0) onEvent({ type: "scroll", by: -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP) });
+      const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
+      if (by !== 0) scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
       return false;
     }
     if (type !== EVENT.mouseDown && type !== EVENT.mouseUp && type !== EVENT.mouseDragged) return false;
@@ -312,13 +346,16 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       let wasInUse = true;
       while (open) {
         handlePendingEvents();
+        scroll();
         const inUse = performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
           wasInUse = inUse;
         }
-        await Bun.sleep(inUse ? CHECK_MS.inUse : CHECK_MS.idle);
+        // Also right after each refresh, so that the next picture has the most time. Less than 1 ms wouldn't sleep at all.
+        const time = now();
+        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.idle);
       }
     },
   };

@@ -3,12 +3,12 @@
 This is for the agents that write the app. Apps are TypeScript. An app is made of features. A feature has all of its state, the only code that changes it, and a view. This isn't React: there are no hooks and no `fetch`, and app code never waits. The entry module, such as `src/app.tsx`, has an `app` as its default export. Put each feature in its own file.
 
 ```tsx
-import { feature, flag, Input, list, optional, Press, record, Stack, Text, text } from "doomed";
+import { feature, Input, list, optional, Press, record, Stack, Text, text } from "doomed";
 
 const Contact = record({ id: text(), name: text() });
 
 export const Contacts = feature("contacts", {
-  state: { query: text(), selected: optional(text()), newName: text(), saving: flag(), error: text() },
+  state: { query: text(), selected: optional(text()), newName: text() },
 
   reads: {
     contacts: {
@@ -24,22 +24,24 @@ export const Contacts = feature("contacts", {
     rename: {
       input: { id: text(), name: text() },
       request: ({ id, name }) => ({ post: `/contacts/${id}/rename`, body: { name } }),
-      done: (s) => { s.saving = false; s.newName = ""; },
-      failed: (s, { error }) => { s.saving = false; s.error = error; },
+      done: (s) => { s.newName = ""; },
       refresh: ["contacts"],
     },
   },
 
   actions: {
     search: { input: { query: text() }, run: (s, { query }) => { s.query = query; } },
-    select: { input: { id: text() }, run: (s, { id }) => { s.selected = id; s.error = ""; } },
+    select: {
+      input: { id: text() },
+      run: (s, { id }, { data, ignore }) => {
+        s.selected = id;
+        if (!data.rename.running) ignore("rename"); // clears its error
+      },
+    },
     typeName: { input: { name: text() }, run: (s, { name }) => { s.newName = name; } },
     save: {
-      run: (s, _, { writes }) => {
-        if (!s.selected || s.saving) return;
-        s.saving = true;
-        s.error = "";
-        writes.rename({ id: s.selected, name: s.newName });
+      run: (s, _, { data, writes }) => {
+        if (s.selected && !data.rename.running) writes.rename({ id: s.selected, name: s.newName });
       },
     },
     retry: { run: (_s, _, { refresh }) => refresh("contacts") },
@@ -50,7 +52,7 @@ export const Contacts = feature("contacts", {
       s.selected === null || !contacts.ready || contacts.refreshing || contacts.value.some((c) => c.id === s.selected),
   },
 
-  view: (s, a, { contacts }) => (
+  view: (s, a, { contacts, rename }) => (
     <Stack gap="md">
       <Text size="lg" role="heading">Contacts</Text>
       <Input label="Search" value={s.query} onChange={(query) => a.search({ query })} />
@@ -66,10 +68,10 @@ export const Contacts = feature("contacts", {
       {s.selected && (
         <Stack direction="row">
           <Input label="New name" value={s.newName} onChange={(name) => a.typeName({ name })} onSubmit={() => a.save()} />
-          <Press label="Save" disabled={s.saving} onPress={() => a.save()} />
+          <Press label="Save" disabled={rename.running} onPress={() => a.save()} />
         </Stack>
       )}
-      {s.error && <Text role="alert" color="danger">{s.error}</Text>}
+      {rename.error !== null && <Text role="alert" color="danger">{rename.error}</Text>}
     </Stack>
   ),
 });
@@ -87,7 +89,11 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
 - **state** uses field types: `text()`, `number()`, `flag()`, `choice(["a", "b"])`, `optional(text())`, `list(...)`, `map(...)` (text keys) and `record({ ... })`. An argument is the first value: `number(25)`. Compute what you can in the view, rather than storing it.
 - **actions** are the only code that changes state. `run(s, input, { now, random, writes, data, uses, refresh, ignore })` changes `s` directly. `now` is the time in milliseconds. `random()` is a number from 0 to 1. If an action throws, its changes are undone.
 - **reads** are data from the server. `request(s, uses)` returns the request that the state needs, or null. Doomed sends it when it changes, keeps each reply under its request, and shows only the reply for the current request. A read is `{ status, ready, value, error, refreshing, last }`. Check `ready` before you use `value`. `last` is the most recent value, even while a different request is loading, so don't copy fetched data into state. An earlier request that is needed again shows its kept reply without a new request, until a `refresh` of that read clears the others. A failed read stays failed until `refresh("name")`. `changed(s, value, c)` is optional. It runs when the value is different, also for a kept reply, to correct state that depends on it. A field that can be missing from a reply is `optional`, and is then null.
-- **writes** change something on the server. `writes.name(input)` in an action starts one. Then `done(s, { input, result }, c)` or `failed(s, { input, error }, c)` runs, and can start other writes. `result` needs a field type in `result:`. `refresh` lists reads of this feature to fetch again after it succeeds. With `latest: true`, only the reply to the newest request counts. `ignore("name")` in an action makes the replies that are still on their way not count.
+- **writes** change something on the server. `writes.name(input)` in an action starts one. Then `done(s, { input, result }, c)` or `failed(s, { input, error }, c)` runs, and can start other writes. `result` needs a field type in `result:`. `refresh` lists reads of this feature to fetch again after it succeeds. With `latest: true`, only the reply to the newest request counts. `ignore("name")` in an action drops the calls that aren't sent yet, makes the replies that are still on their way not count, and clears the status.
+  - Each write has a status in `data`, next to the reads: `{ running, sent, error, result }`. `running` is true from the call until the reply, and `sent` is true while it's on its way. `error` and `result` are from the last reply, and are null when there is none. So don't keep them in state. There is one status for each write, not for each input. To show which row is saving, keep that in state.
+  - `queue: "cart"` sends the writes with that queue one at a time, in the order of the calls. If one fails, the next is still sent.
+  - `wait: 1000` sends a write that long after its last call. A new call replaces the one that waits. `writes.name(input, { wait: 0 })` sends it without the wait.
+  - A write can't have the name of a read in the same feature.
 - **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Null stops the timer. Ticks can be late.
 - **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code.
 - **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
@@ -123,7 +129,7 @@ test("A failed rename keeps the name", (t) => {
 
 ## Saved state
 
-Doomed saves the state on the computer, and the next launch continues with it. Reads are fetched again. A write that had no reply when the app closed gets `failed`, because nobody knows if the server did it. So reset fields such as `saving` in `failed`.
+Doomed saves the state on the computer, and the next launch continues with it. Reads are fetched again. A write that had no reply when the app closed gets `failed`, because nobody knows if the server did it, and its status has the error. A write that wasn't sent yet is sent.
 
 An open app also gets new versions of its code. It keeps its state, its data, its requests and what the person is typing. A new field gets its first value. `doomed publish` stops if a change would lose state that people have, and names each field. To keep it, tell the new version where it was:
 

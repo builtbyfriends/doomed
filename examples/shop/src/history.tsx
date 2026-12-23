@@ -70,7 +70,7 @@ export const History = feature("history", {
               : <Press label={`Cancel order ${o.number}`} disabled={!!s.cancelling[key]} onPress={() => a.cancelOrder({ number: o.number })} />}
             <Press
               label={`Order again ${o.number}`}
-              disabled={!shop.state.loaded || shop.state.placing || !shop.data.products.last}
+              disabled={!shop.state.loaded || shop.data.checkout.running || !shop.data.products.last}
               onPress={() => shop.actions.orderAgain({ items: o.items.map(({ id, quantity }) => ({ id, quantity })) })}
             />
             {s.errors[key] && o.status !== "cancelled" && <Text role="alert" color="danger">{s.errors[key]}</Text>}

@@ -84,7 +84,9 @@ function outline({ feature, definition }: Feature): string {
     `  state   ${describeShape(state) || "none"}`,
     ...lines("action", actions, (name, { input }) => `${name}(${describeShape(input)})`),
     ...lines("read", reads, (name, { value }) => `${name}: ${describe(value)}`),
-    ...lines("write", writes, (name, { input }) => `${name}(${describeShape(input)})`),
+    ...lines("write", writes, (name, { input, queue, wait }) =>
+      [`${name}(${describeShape(input)})`, queue && `in queue ${queue}`, wait && `waits ${wait} ms`].filter(Boolean).join(", "),
+    ),
     ...lines("timer", timers),
     ...lines("check", checks),
   ].join("\n");
@@ -94,7 +96,8 @@ function showState({ loaded, session, args: [path], options }: Context): void {
   const engine = session.replay(options.at);
   const all = Object.fromEntries(
     loaded.app.features.map((feature) => {
-      const reads = Object.entries(engine.data(feature)).map(([name, { ready, value, status, error }]) => [name, ready ? value : { status, error }]);
+      const isWrite = (name: string) => name in (feature.definition.writes ?? {});
+      const reads = Object.entries(engine.data(feature)).map(([name, data]) => [name, isWrite(name) ? data : data.ready ? data.value : { status: data.status, error: data.error }]);
       return [feature.feature, { ...engine.state[feature.feature], ...Object.fromEntries(reads) }];
     }),
   );

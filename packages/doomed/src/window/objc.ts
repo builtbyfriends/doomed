@@ -26,9 +26,15 @@ export function loadFramework(name: string, anyFunction: string): void {
   });
 }
 
+const classes = new Map<string, ObjectPointer>();
+
 export function getClass(name: string): ObjectPointer {
-  const found = runtime.objc_getClass(cstring(name));
-  if (!found) throw new Error(`Objective-C class not found: ${name}`);
+  let found = classes.get(name);
+  if (!found) {
+    found = runtime.objc_getClass(cstring(name)) ?? undefined;
+    if (!found) throw new Error(`Objective-C class not found: ${name}`);
+    classes.set(name, found);
+  }
   return found;
 }
 
