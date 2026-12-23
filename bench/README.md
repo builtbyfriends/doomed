@@ -24,4 +24,5 @@ The app is dark and has two inputs and a list of 5,000 rows. One input changes t
 
 - `control` is a bare AppKit app that does almost nothing. It shows how much comes from macOS and from this method.
 - Electron, Tauri and Electrobun show the same React page, which only renders the rows in view.
+- `blood` needs Blood 0.0.19 in the `PATH`: `sh install.sh --version 0.0.19`, with the [installer](https://github.com/anomalyco/blood/blob/v0.0.19/tools/install/install.sh) from its repository.
 - Each run is saved in `results/`. The end of the output compares Doomed with the run before, and leaves out differences that are smaller than the usual noise.

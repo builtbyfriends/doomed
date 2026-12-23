@@ -1,0 +1,137 @@
+/// The app of `bun bench`, made with Blood's `ui`. The list only declares the rows in view.
+namespace bench
+
+const ROWS: u64 = 5000
+const ROW_HEIGHT: f32 = 44.0
+/// The window has no title bar of its own, so the content would be under its buttons.
+const TITLE_BAR: f32 = 32.0
+const WIDTH: f32 = 900.0
+const HEIGHT: f32 = 700.0
+/// The heading, inputs and count above the rows, with the space around them.
+const TOP_HEIGHT: f32 = 155.0
+const BOTTOM_HEIGHT: f32 = 24.0
+
+struct Row { name: str, detail: str, price: str, pick: str }
+
+struct State {
+    rows: Vec<Row>
+    /// The rows that match the filter.
+    shown: Vec<u64>
+    /// Has the part above the rows first, then the rows, then the space below them.
+    list: ui.VList
+    echo: str = ""
+    query: str = ""
+    picked: Option<u64> = .None
+}
+
+enum Msg { Open, Echo(str), Filter(str), Pick(u64), Scroll(f32) }
+
+fn list_of(count: u64) -> ui.VList {
+    let heights = Vec.with_capacity<i64>(count + 2)
+    heights.push(ui.engine.units(TOP_HEIGHT))
+    for _ in 0..count { heights.push(ui.engine.units(ROW_HEIGHT)) }
+    heights.push(ui.engine.units(BOTTOM_HEIGHT))
+    let heads: Vec<bool> = [false for _ in heights]
+    ui.VList.from(count + 2, 0, heights, heads, HEIGHT, 0.0)
+}
+
+fn initial() -> State {
+    let rows = Vec.with_capacity<Row>(ROWS)
+    let shown = Vec.with_capacity<u64>(ROWS)
+    for id in 0..ROWS {
+        rows.push(Row {
+            name: "Item ${id}"
+            detail: "Category ${id % 12}, shelf ${(id * 7) % 90}"
+            price: "$$${(id * 37) % 90 + 1}"
+            pick: "Pick ${id}"
+        })
+        shown.push(id)
+    }
+    State { rows, shown, list: list_of(ROWS) }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        // Without this, the first Tab goes to the page, because it handles the wheel.
+        .Open => cmds.focus(ui.key("page").child("list").child("top").child("inputs").child("echo"))
+        .Echo(text) => s.echo = text
+        .Filter(text) => {
+            s.query = text
+            s.shown.clear()
+            for id in 0..s.rows.len() {
+                if s.rows[id].name.contains(s.query) { s.shown.push(id) }
+            }
+            s.list = list_of(s.shown.len())
+        }
+        .Pick(id) => s.picked = .Some(id)
+        .Scroll(dy) => { let _ = s.list.scroll_by(dy) }
+    }
+    move cmds
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let ink = ui.Color.from_rgb(0xededea, 1.0)
+    let surface = ui.Color.from_rgb(0x222220, 1.0)
+    let line = ui.Color.from_rgb(0x3d3d39, 1.0)
+    let accent = ui.Color.from_rgb(0x3b6bdc, 1.0)
+    let body = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    let page = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x161615, 1.0)), pad: ui.Insets { left: 24.0, top: TITLE_BAR, right: 24.0, bottom: 0.0 } })
+    let heading = v.style(ui.Style { font: ui.Font.sized(34.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+    let text = v.style(ui.Style { font: body, color: .Some(ink) })
+    let muted = v.style(ui.Style { font: body, color: .Some(ui.Color.from_rgb(0xa0a09a, 1.0)) })
+    let control = ui.Style {
+        pad: ui.Insets.xy(13.0, 9.0), radius: 7.0, border_w: 1.0
+        bg: .Some(surface), border: .Some(line), font: body, color: .Some(ink)
+    }
+    let field = ui.FieldSpec { w: .Fixed(220.0), h: .Fixed(36.0), style: v.style(control) }
+    let button = v.style(control)
+    let picked = v.style(ui.Style { bg: .Some(accent), border: .Some(accent), ..control })
+    let at = s.list.shown()
+    let last = s.shown.len() + 1
+
+    v.col("page", ui.Box { h: .Fill, style: page }) { mut v =>
+        v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+            for i in at.first..at.end {
+                if i == 0 {
+                    v.col("top", ui.Box { h: .Fixed(TOP_HEIGHT), gap: 8.0, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.text_box("heading", if s.echo.is_empty() { "Bench" } else { s.echo }, .Fill, .Fixed(49.0), heading)
+                        v.row("inputs", ui.Box { gap: 8.0 }) { mut v =>
+                            v.field("echo", "Echo", s.echo, field) { move t => .Echo(move t) }
+                            v.field("filter", "Filter", s.query, field) { move t => .Filter(move t) }
+                        }
+                        v.text_box("count", "${s.shown.len()} rows", .Fill, .Fixed(22.0), text)
+                    }
+                } else if i == last {
+                    v.rect("bottom", ui.Box { h: .Fixed(BOTTOM_HEIGHT) })
+                } else {
+                    let id = s.shown[i - 1]
+                    v.row_ix(id, ui.Box { h: .Fixed(ROW_HEIGHT), gap: 8.0, align: .Center }) { mut v =>
+                        v.text("name", s.rows[id].name, text)
+                        v.text("detail", s.rows[id].detail, muted)
+                        v.text("price", s.rows[id].price, text)
+                        v.button_box("pick", s.rows[id].pick, .Hug, .Fixed(36.0), if s.picked == .Some(id) { picked } else { button }, .Pick(id))
+                    }
+                }
+            }
+        }
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(.Scroll(dy))
+            _ => .Pass
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(WIDTH, HEIGHT + TITLE_BAR, "Bench", .Dark, .Standard {})
+        if !window.is_open() { return 2 }
+        defer window.close()
+        let scene = ui.Scene.new<Msg>(WIDTH, HEIGHT + TITLE_BAR)
+        let state = initial()
+        ui.dispatch_with(mut scene, mut state, .Open, draw, on)
+        window.run_with(mut scene, mut state, 16, draw, on)
+    }
+    0
+}
