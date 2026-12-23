@@ -10,6 +10,8 @@ const TIMEOUT_MS = 60_000;
 const APP = "dev.doomed.sample";
 
 const SURFACE = lookOf().color.surface;
+/** A button that isn't selected. */
+const CONTROL = lookOf().color.control;
 const ACCENT_SURFACE = lookOf().tint.accent.fill;
 const SELECTED = lookOf().tint.accent.fill;
 
@@ -137,7 +139,7 @@ test("an update whose view fails is undone, and nothing is lost", async () => {
     const { from } = await computer.recording(APP);
     return from?.state.form.name === "Ann" || undefined;
   });
-  await app.waitForColor(SURFACE, ...BUTTON);
+  await app.waitForColor(CONTROL, ...BUTTON);
   server.reply();
   await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
   expect(server.requests).toHaveLength(1);

@@ -83,12 +83,17 @@ const movedShape = (shape: Shape, x: number, y: number): Shape =>
 /** Characters that are as wide in a text as on their own, and that never start a line. */
 const isSimple = (code: number) => (code >= 0x20 && code < 0x7f) || (code >= 0xa0 && code < 0x300) || (code >= 0x2010 && code < 0x2028);
 
-/** Puts one block below the other, with `gap` between them. If they are divided, that much is above and below each line. */
-function column(blocks: Block[], gap: number, x = 0, top = 0, isDivided = false): { inside: Placed[]; height: number } {
+/**
+ * Puts one block below the other, with `gap` between them. If they are divided, that much is above and below each line.
+ * `before` is the last result, because in a long list most blocks stay where they are.
+ */
+function column(blocks: Block[], gap: number, x = 0, top = 0, isDivided = false, before: Placed[] = []): { inside: Placed[]; height: number } {
   const between = gapOf(gap, isDivided);
   let y = top;
   const inside = blocks.map((block, index) => {
-    const placed: Placed = { block, x, y, line: isDivided && index > 0 ? y - gap - LINE : undefined };
+    const line = isDivided && index > 0 ? y - gap - LINE : undefined;
+    const old = before[index];
+    const placed = old?.block === block && old.x === x && old.y === y && old.line === line ? old : { block, x, y, line };
     y += block.height + between;
     return placed;
   });
@@ -106,6 +111,8 @@ function buttonText({ props }: Element): string | undefined {
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
+  /** What the last screen was made of. */
+  private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
   private readonly estimates = new WeakMap<Element, Size>();
   /** For each size, the widths of single characters. */
@@ -120,7 +127,19 @@ export class Layout {
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number): Block {
-    const content = column(elements.map((element) => this.place(element, width)), this.look.space.sm);
+    const content = column(
+      elements.map((element, index) => {
+        // Faster than looking it up, because most rows of a long list are at the same place as last time.
+        const block = this.placed[index]?.block;
+        return block?.element === element && block.width === width && block.ink === this.look.color.text ? block : this.place(element, width);
+      }),
+      this.look.space.sm,
+      0,
+      0,
+      false,
+      this.placed,
+    );
+    this.placed = content.inside;
     return { width, height: content.height, ink: this.look.color.text, content };
   }
 

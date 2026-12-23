@@ -24,8 +24,8 @@ export const CartLine = (p: { line: Product & { quantity: number }; locked: bool
       <Text>{name}</Text>
       <Text color="muted">{`${quantity} × ${money(price)} = ${money(price * quantity)}`}</Text>
       {quantity > stock && <Text color="danger">{`Only ${stock} left`}</Text>}
-      <Press label={`Less ${name}`} disabled={p.locked} onPress={p.onLess}>−</Press>
-      <Press label={`More ${name}`} disabled={p.locked || quantity >= stock} onPress={p.onMore}>+</Press>
+      <Press label={`Less ${name}`} disabled={p.locked} onPress={p.onLess}>Less</Press>
+      <Press label={`More ${name}`} disabled={p.locked || quantity >= stock} onPress={p.onMore}>More</Press>
     </Stack>
   );
 };

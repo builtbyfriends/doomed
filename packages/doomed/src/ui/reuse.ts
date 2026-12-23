@@ -11,12 +11,15 @@ export function reuse(old: Element[], fresh: Element[]): Element[] {
   // From the end too, so that one more or one less in a long list doesn't move all of the others out of step.
   while (end < old.length - start && end < fresh.length - start && same(old[old.length - 1 - end]!, fresh[fresh.length - 1 - end]!)) end++;
   const unchanged = start + end === old.length && old.length === fresh.length;
-  const elements = fresh.map((element, index) => {
+  if (unchanged) {
+    for (let index = 0; index < old.length; index++) adopt(old[index]!, fresh[index]!);
+    return old;
+  }
+  return fresh.map((element, index) => {
     if (index < start) return adopt(old[index]!, element);
     if (index >= fresh.length - end) return adopt(old[old.length - fresh.length + index]!, element);
     return index < old.length - end ? reuseInside(old[index]!, element) : element;
   });
-  return unchanged ? old : elements;
 }
 
 /** The element changed, but not all that is in it has to be different. */

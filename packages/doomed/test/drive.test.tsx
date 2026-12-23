@@ -38,7 +38,7 @@ const Rows = feature("rows", {
     <Stack>
       <Input label="Draft" value={s.draft} onChange={(value) => a.draft({ value })} />
       <Input label="Note" value={s.note} onChange={(value) => a.note({ value })} />
-      <Canvas label="Sketch" width={200} height={100} shapes={[{ points: s.line, color: "danger" }]} onStart={a.start} onMove={a.move} />
+      <Canvas label="Sketch" width={200} height={100} shapes={[{ points: s.line, color: "danger" }, { x: 5, y: 5, text: "Plan \"B\"" }]} onStart={a.start} onMove={a.move} />
       <Stack direction="row">
         <Choice label="Level" value={s.level} options={[{ value: "low", label: "Quiet" }, { value: "high", label: "Loud" }]} onChange={(level) => a.level({ level: level as typeof s.level })} />
         <Press label={s.going ? "Continue with this" : "Go"} onPress={() => a.go()} />
@@ -218,6 +218,20 @@ test("a style stays on its element through changes and updates, and only takes d
   expect(fills(next)).toEqual(plain);
   screen.surface.close();
   next.surface.close();
+});
+
+test("an agent reads the words in a drawing, and what has a style", async () => {
+  const screen = open();
+  await screen.run(`do rows.fill '{"count":2}'`);
+  await screen.run(`style "Row 1" color=danger`);
+  await screen.run(`style Add color=success --in "Row 2"`);
+  const { text } = await screen.run("screen");
+  expect(text).toContain(`Sketch: a drawing of 200 by 100, with 2 shapes and the text "Plan \\"B\\""`);
+  expect(text).toContain("Row 1 (style color=danger): Row 1 · Count 0 · [Add]");
+  expect(text).toContain("Row 2: Row 2 · Count 0 · [Add] (style color=success)");
+  await screen.run(`style "Row 1" none`);
+  expect((await screen.run("screen")).text).toContain("Row 1: Row 1");
+  screen.surface.close();
 });
 
 test("a style of a button that every row has stays with its row", async () => {

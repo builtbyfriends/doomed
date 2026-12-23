@@ -10,6 +10,7 @@ import type { App, GetRequest, WriteRequest } from "./feature";
 import { recordingPath, startRecording } from "./recording";
 import { SavedState } from "./saved-state";
 import { Surface, type SurfaceState } from "./surface";
+import { Tidy } from "./tidy";
 import type { Design } from "./tokens";
 
 export interface AppOptions {
@@ -87,6 +88,7 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
 
   /** Always the same function, so that what a view returned can be used again. */
   const act = (name: string, input: any) => void apply({ type: "action", name, input, by: drive.isActing ? "agent" : "person" });
+  const tidy = new Tidy();
   const surface = new Surface({
     metrics,
     width: window.width,
@@ -95,7 +97,10 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
     isDark,
     state: state.surface as SurfaceState | undefined,
     render: () => engine.render(act),
-    draw: window.draw,
+    draw(shapes, page) {
+      window.draw(shapes, page);
+      tidy.soon();
+    },
     copy: window.copy,
   });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
@@ -119,6 +124,7 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
     stopListening?.();
     surface.close();
     for (const { timer } of timers.values()) clearInterval(timer);
+    tidy.stop();
     saved.close();
     state.engine = engine.snapshot();
     state.surface = surface.state;

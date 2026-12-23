@@ -7,6 +7,8 @@ export interface Element {
   props: any;
   /** Stands for the component or view that made it. That keeps the element, so nothing else can take it over. */
   by?: object;
+  /** What an agent changed in how it looks. */
+  style?: Record<string, string>;
 }
 export type Node = Element | string | number | null | undefined | boolean | Node[];
 

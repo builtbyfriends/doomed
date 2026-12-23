@@ -72,7 +72,7 @@ export class Marks {
         if (!around.has(element)) return element;
         const children = element.props.children && { children: styled(element.props.children) };
         // Not a copy, because the app can still give the element other functions.
-        return { ...element, props: Object.assign(Object.create(element.props), children, own.get(element)) };
+        return { ...element, style: own.get(element), props: Object.assign(Object.create(element.props), children, own.get(element)) };
       });
     return around.size > 0 ? styled(elements) : elements;
   }
