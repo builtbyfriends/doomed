@@ -220,3 +220,37 @@ test("an update that would lose saved state isn't published until the app says w
     return (from && typed?.type === "action" && /^Anna+$/.test(typed.input.name)) || undefined;
   });
 }, TIMEOUT_MS);
+
+/** Boxes in turns of two colors. The button keeps the app's code busy. */
+const boxes = `
+  import { app, feature, number, Press, Stack, Surface, Text } from "doomed";
+  const Boxes = feature("boxes", {
+    state: { presses: number() },
+    actions: { work: { run: (s) => { s.presses++; const end = Date.now() + 2_500; while (Date.now() < end); } } },
+    view: (_, a) => (
+      <Stack>
+        <Press label="Work" onPress={() => a.work()} />
+        {Array.from({ length: 30 }, (_, index) => (
+          <Surface color={index < 3 ? "surface" : "accent"}>{Array.from({ length: 5 }, () => <Text>Line</Text>)}</Surface>
+        ))}
+      </Stack>
+    ),
+  });
+  export default app({ title: "Boxes", features: [Boxes], view: () => <Boxes /> });
+`;
+
+test.skipIf(process.platform !== "darwin")("the window scrolls while the app's code is busy", async () => {
+  await using project = await TestProject.create(boxes, { entry: "src/app.tsx" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(SURFACE, ...BOX_END);
+  await app.click(...BUTTON);
+  await Bun.sleep(200);
+  const start = performance.now();
+  for (let step = 0; step < 20; step++) {
+    await app.post({ type: "scroll", by: 21 });
+    await Bun.sleep(8);
+  }
+  await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
+  expect(performance.now() - start).toBeLessThan(1_500);
+}, TIMEOUT_MS);

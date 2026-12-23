@@ -2,7 +2,7 @@
 import { launch, type Launch } from "./launch";
 import { Requests } from "./requests";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
-import { openWindow, type AppWindow, type InputEvent, type Shape, type WindowOptions } from "./window";
+import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
 
 export interface RuntimeOptions {
   /** The version of the app's code that this executable has. */
@@ -44,7 +44,7 @@ export async function runApp(options: RuntimeOptions): Promise<never> {
 async function openApp(options: RuntimeOptions, launched: Launch): Promise<never> {
   let window: AppWindow | undefined;
   /** What the app's code drew last while the window couldn't show it yet. */
-  let early: Shape[] | undefined;
+  let early: Parameters<AppWindow["draw"]> | undefined;
   let showing = false;
   const requests = new Requests((id, reply) => updater.input({ type: "reply", id, reply }));
   let title = options.window.title;
@@ -52,7 +52,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
 
   const updater: Updater = new Updater(options.app, options.version, options.contract, options.updates, launched, {
     size: () => window?.size() ?? { width: options.window.width, height: options.window.height },
-    onDraw: (shapes) => (window && showing ? window.draw(shapes) : void (early = shapes)),
+    onDraw: (shapes, page) => (window && showing ? window.draw(shapes, page) : void (early = [shapes, page])),
     onCopy: (text) => window?.copy(text),
     onRequest: (id, request) => requests.send(id, request),
     onTitle: (changed) => {
@@ -83,7 +83,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
     await Bun.sleep(RESIZE_MS);
   }
   showing = true;
-  if (early) window.draw(early);
+  if (early) window.draw(...early);
   await started;
   if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
   await window.run();

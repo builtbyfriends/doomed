@@ -23,7 +23,7 @@ const square = (color: number, more = "") => `
 
 /** Makes the window draw this color instead of green, whatever the app's code says. */
 const drawGreenAs = (color: number) => (code: string) =>
-  code.replace("window.draw(shapes)", `window.draw(shapes.map((shape) => (shape.color === ${GREEN} ? { ...shape, color: ${color} } : shape)))`);
+  code.replace("window.draw(shapes, page)", `window.draw(shapes.map((shape) => (shape.color === ${GREEN} ? { ...shape, color: ${color} } : shape)), page)`);
 
 /** Something that the window and the app's code have to agree on. */
 const needNewWindow = (code: string) => `${code}\nexport const added = ${Math.random()};\n`;

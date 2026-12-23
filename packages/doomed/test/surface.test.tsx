@@ -5,6 +5,7 @@ import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface, type SurfaceState } from "../src/ui/surface";
 import type { Shape, TextLine } from "../src/window";
+import { Viewport } from "../src/window/viewport";
 
 const Form = feature("form", {
   state: { name: text(), size: choice(["small", "large"]), sent: text(), presses: number() },
@@ -29,6 +30,7 @@ const form = app({ title: "Form", features: [Form], view: () => <Form /> });
 
 function open(engine = new Engine(form), state?: SurfaceState) {
   let shapes: Shape[] = [];
+  const viewport = new Viewport(() => {});
   const copied: string[] = [];
   const surface = new Surface({
     metrics: estimatedMetrics,
@@ -36,7 +38,10 @@ function open(engine = new Engine(form), state?: SurfaceState) {
     height: 300,
     state,
     render: () => engine.render((name, input) => void engine.apply({ type: "action", name, input, by: "person", at: 0, seed: 1 })),
-    draw: (drawn) => void (shapes = drawn),
+    draw: (drawn, page) => {
+      viewport.draw(drawn, page, 300);
+      shapes = viewport.shapes(300);
+    },
     copy: (added) => void copied.push(added),
   });
   surface.draw();

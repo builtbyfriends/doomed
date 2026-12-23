@@ -35,7 +35,7 @@ test.if(process.platform === "darwin")("an app installed from the .dmg updates w
     await using app = await openInstalled(installed, computer);
     await app.waitForColor(ORANGE);
     await project.changeFramework("runtime.ts", (code) =>
-      code.replace("window.draw(shapes)", `window.draw(shapes.map((shape) => ({ ...shape, color: ${BLUE} })))`),
+      code.replace("window.draw(shapes, page)", `window.draw(shapes.map((shape) => ({ ...shape, color: ${BLUE} })), page)`),
     );
     await app.withoutRestart(async () => {
       await project.publish(square(GREEN));

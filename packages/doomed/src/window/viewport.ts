@@ -1,0 +1,87 @@
+// The part of the app's content that the window shows. Scrolling only moves this, so it doesn't wait for the app's code.
+import type { InputEvent, Page, Shape } from ".";
+
+export class Viewport {
+  private content: Shape[] | undefined;
+  private page: Page | undefined;
+  /** Where the person scrolled to. The rows for it can still be on their way. */
+  private wanted = 0;
+  /** The last position that the app knows. */
+  private told = 0;
+  /** How far down the window is in the content. */
+  position = 0;
+
+  constructor(private readonly onEvent: (event: InputEvent) => void) {}
+
+  get drawn(): boolean {
+    return this.content !== undefined;
+  }
+
+  /** Takes new content. `height` is that of the window. */
+  draw(content: Shape[], page: Page | undefined, height: number): void {
+    // Otherwise a drawing from before the last scrolling would undo it.
+    if (page && (!this.page || page.jump)) this.wanted = page.position;
+    // After an update, the app can know an older position than the version before it.
+    if (page) this.told = page.position;
+    this.content = content;
+    this.page = page;
+    this.place(height);
+  }
+
+  /** The app only draws again if it hasn't sent all that shows now. */
+  resize(height: number): void {
+    this.place(height);
+  }
+
+  /** Returns whether the window has to show something else. */
+  scrollBy(by: number, height: number): boolean {
+    if (!this.page) {
+      this.onEvent({ type: "scroll", by });
+      return false;
+    }
+    const before = this.position;
+    this.wanted += by;
+    this.place(height);
+    return this.position !== before;
+  }
+
+  /** Gives the app an event that is about what the window shows now. */
+  tell(event: InputEvent): void {
+    if (this.page) {
+      this.wanted = this.position;
+      if (this.told !== this.position) this.tellPosition();
+    }
+    this.onEvent(event);
+  }
+
+  /** What the window shows, from its own top left. */
+  shapes(height: number): Shape[] {
+    const { content = [], page, position } = this;
+    if (!page) return content;
+    const shown: Shape[] = [];
+    for (const shape of content) {
+      const y = shape.y - position;
+      if (y >= height || y + ("text" in shape ? shape.size * 2 : shape.height) <= 0) continue;
+      shown.push("text" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
+    }
+    return shown;
+  }
+
+  private place(height: number): void {
+    if (!this.page) return;
+    const { from, to } = this.page;
+    this.wanted = Math.max(0, Math.min(this.wanted, this.page.height - height));
+    // Where there are no rows yet, it waits at the last one instead of showing nothing.
+    const reached = Math.max(from, Math.min(this.wanted, to - height));
+    // Whole pixels on most displays, so that the picture can move instead of being drawn again.
+    this.position = Math.round(reached * 2) / 2;
+    // Early enough for the rows to arrive before they are needed.
+    const near = (from > 0 && this.wanted - from < height / 2) || (to < this.page.height && to - this.wanted - height < height / 2);
+    if (near && Math.abs(this.wanted - this.told) >= height / 4) this.tellPosition();
+  }
+
+  private tellPosition(): void {
+    this.told = this.wanted;
+    this.onEvent({ type: "scrolled", to: this.wanted });
+  }
+}

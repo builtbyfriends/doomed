@@ -106,17 +106,17 @@ export class Layout {
     return { width, height: content.height, ink: color.text, content };
   }
 
-  /** The shapes of a block at a position, but only the parts that are between the top of the window and `bottom`. */
-  draw(block: Block, x: number, y: number, bottom: number, shapes: Shape[] = []): Shape[] {
-    if (y >= bottom || y + block.height <= 0) return shapes;
+  /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
+  draw(block: Block, x: number, y: number, top: number, bottom: number, shapes: Shape[] = []): Shape[] {
+    if (y >= bottom || y + block.height <= top) return shapes;
     const add = (shape: Shape) => {
       const at = movedShape(shape, x, y);
-      if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > 0) shapes.push(at);
+      if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > top) shapes.push(at);
     };
     const { shapes: own = [], inside: blocks = [] } = this.contentOf(block);
     own.forEach(add);
     if (block.element) this.control(block, block.element).forEach(add);
-    for (const inside of blocks) this.draw(inside.block, x + inside.x, y + inside.y, bottom, shapes);
+    for (const inside of blocks) this.draw(inside.block, x + inside.x, y + inside.y, top, bottom, shapes);
     return shapes;
   }
 

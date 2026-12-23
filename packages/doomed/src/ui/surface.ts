@@ -1,6 +1,6 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { TextMetrics } from "../text";
-import type { InputEvent, Shape, Size } from "../window";
+import type { InputEvent, Page, Shape, Size } from "../window";
 import type { Element } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
 import { controls, findControl, optionsOf } from "./screen";
@@ -25,9 +25,12 @@ export interface SurfaceOptions {
   height: number;
   state?: SurfaceState;
   render(): Element[];
-  draw(shapes: Shape[]): void;
+  draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
 }
+
+/** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
+const EXTRA = 1;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
@@ -41,7 +44,9 @@ const wordAfter = (text: string, index: number) => index + /^\s*\S*/.exec(text.s
 export class Surface {
   private readonly attention: Attention;
   private readonly layout: Layout;
+  /** The window decides this, except when something here has to show. */
   private scroll: number;
+  private jump = false;
   private width: number;
   private height: number;
   /** The height of the whole screen, also the part that doesn't fit in the window. */
@@ -50,7 +55,7 @@ export class Surface {
   private block: Block | undefined;
   /** The elements that `block` is made of. */
   private laidOut: Element[] | undefined;
-  private shown: Shape[] | undefined;
+  private shown: { shapes: Shape[]; page: Page } | undefined;
   private names: { focused?: Name; pressed?: Name };
   private stale = true;
   private drawing = false;
@@ -76,7 +81,7 @@ export class Surface {
     return { width: this.width, height: this.height };
   }
 
-  /** Where the screen starts. Whole pixels on most displays, so that the window can move the picture instead of drawing it again. */
+  /** Where the screen starts in the window, which only shows it at whole pixels. */
   private get top(): number {
     return page - Math.round(this.scroll * 2) / 2;
   }
@@ -104,11 +109,16 @@ export class Surface {
     this.contentHeight = this.block.height + 2 * page;
     this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.height));
     this.stale = false;
-    // What is outside the window doesn't have to go to the other process, and neither does the same picture again.
-    const shapes = this.layout.draw(this.block, page, this.top, this.height);
-    if (this.shown && Bun.deepEquals(shapes, this.shown)) return;
-    this.shown = shapes;
-    this.options.draw(shapes);
+    const { contentHeight: height, scroll: position, jump } = this;
+    const from = Math.max(0, position - EXTRA * this.height);
+    const to = Math.min(height, position + (1 + EXTRA) * this.height);
+    const shapes = this.layout.draw(this.block, page, page, from, to);
+    this.jump = false;
+    // The window has the same content already.
+    const known = this.shown?.page;
+    if (!jump && known?.height === height && known.from === from && known.to === to && Bun.deepEquals(shapes, this.shown!.shapes)) return;
+    this.shown = { shapes, page: { height, from, to, position, jump } };
+    this.options.draw(shapes, this.shown.page);
   }
 
   /** The app can change or remove what someone was using. */
@@ -146,7 +156,10 @@ export class Surface {
         this.height = event.height;
         break;
       case "scroll":
-        this.scroll += event.by;
+        this.scrollTo(this.scroll + event.by);
+        break;
+      case "scrolled":
+        this.scroll = event.to;
         break;
       case "down":
         this.down(event);
@@ -165,6 +178,11 @@ export class Surface {
         break;
     }
     this.changed();
+  }
+
+  private scrollTo(position: number): void {
+    this.scroll = position;
+    this.jump = true;
   }
 
   private targetAt({ x, y }: { x: number; y: number }): Target | undefined {
@@ -272,8 +290,8 @@ export class Surface {
     if (!next) return;
     this.focus(element, true);
     if (element.type === "Input") this.select(0, element.props.value.length);
-    if (next.y < 0) this.scroll += next.y - page;
-    if (next.y + next.height > this.height) this.scroll += next.y + next.height - this.height + page;
+    if (next.y < 0) this.scrollTo(this.scroll + next.y - page);
+    if (next.y + next.height > this.height) this.scrollTo(this.scroll + next.y + next.height - this.height + page);
   }
 
   private edit(event: Extract<InputEvent, { type: "key" }>, props: any): void {
