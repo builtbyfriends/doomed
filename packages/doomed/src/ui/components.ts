@@ -19,6 +19,7 @@ export class Components {
   /** How many without a key there were of each component, because then the order is all there is. */
   private readonly withoutKey = new Map<unknown, number>();
   private run = 0;
+  private lastPruned = 0;
   /** How many components are running, one inside the other. */
   private running = 0;
 
@@ -28,9 +29,17 @@ export class Components {
     this.running = 0;
     this.withoutKey.clear();
     const result = view();
-    for (const [component, instances] of this.instances) {
-      for (const [key, { usedIn }] of instances) if (usedIn < this.run - KEPT_RUNS) instances.delete(key);
-      if (instances.size === 0) this.instances.delete(component);
+    // Skip scanning thousands of cached row instances when nothing can be older than KEPT_RUNS yet.
+    if (this.run - this.lastPruned > KEPT_RUNS) {
+      let oldest = this.run;
+      for (const [component, instances] of this.instances) {
+        for (const [key, { usedIn }] of instances) {
+          if (usedIn < this.run - KEPT_RUNS) instances.delete(key);
+          else if (usedIn < oldest) oldest = usedIn;
+        }
+        if (instances.size === 0) this.instances.delete(component);
+      }
+      this.lastPruned = oldest;
     }
     return result;
   }

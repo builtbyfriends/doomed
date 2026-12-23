@@ -3,6 +3,7 @@ import type { App, AppContext, AppVersion } from ".";
 import { Drawings } from "./drawings";
 import { RUN_APP_CODE, type FromProgram, type ToProgram } from "./messages";
 import { startApp, type AppOptions } from "./ui/start";
+import { setShmWriter, ShmWriter } from "./window/shm";
 
 const send = (message: FromProgram) => process.send!(message);
 
@@ -18,7 +19,9 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
   const drawings = new Drawings((shapes, page) => send({ type: "draw", shapes, page }));
   let state = {};
   let stop: (() => void) | void;
+  let shmWriter: ShmWriter | undefined;
   let onEvent: Parameters<AppContext["window"]["onEvent"]>[0] = () => {};
+  let onFrame: () => void = () => {};
   let onReply: Parameters<AppContext["requests"]["onReply"]>[0] = () => {};
 
   process.on("uncaughtException", sendError);
@@ -28,23 +31,31 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
     try {
       stop?.();
     } finally {
+      shmWriter?.close();
       process.exit();
     }
   });
   process.on("message", (message: ToProgram) => {
     if (message.type === "event") return onEvent(message.event);
+    if (message.type === "frame") return onFrame();
     if (message.type === "taken") return drawings.taken();
     if (message.type === "reply") return onReply(message.id, message.reply);
     if (message.type === "start") {
       state = message.state;
+      if (message.shm) {
+        shmWriter = ShmWriter.open(message.shm);
+        setShmWriter(shmWriter);
+      }
       try {
         stop = start({
           window: {
             ...message.size,
             draw: (shapes, page) => drawings.draw(shapes, page),
+            animate: (active) => send({ type: "animate", active }),
             setTitle: (title) => send({ type: "title", title }),
             copy: (text) => send({ type: "copy", text }),
             onEvent: (handler) => void (onEvent = handler),
+            onFrame: (handler) => void (onFrame = handler),
           },
           requests: {
             send: (id, request) => send({ type: "request", id, request }),
@@ -63,6 +74,10 @@ export function runProgram(entry: AppVersion | { default: App }, options: AppOpt
       stop?.();
     } catch (error) {
       sendError(error);
+    } finally {
+      setShmWriter(undefined);
+      shmWriter?.close();
+      shmWriter = undefined;
     }
     try {
       send({ type: "stopped", state });

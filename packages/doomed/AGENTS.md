@@ -94,7 +94,7 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
   - `queue: "cart"` sends the writes with that queue one at a time, in the order of the calls. If one fails, the next is still sent.
   - `wait: 1000` sends a write that long after its last call. A new call replaces the one that waits. `writes.name(input, { wait: 0 })` sends it without the wait.
   - A write can't have the name of a read in the same feature.
-- **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Null stops the timer. Ticks can be late.
+- **timers** run an action again and again: `timers: { tick: { every: (s) => s.running ? 1000 : null, run: (s, { now, writes }) => { ... } } }`. Return `"frame"` to run once on each display refresh, or null to stop the timer. Ticks can be late.
 - **checks** are rules that must be true after every step: `(s, data, uses) => boolean`. Write them from the brief, before the code.
 - **uses** gives access to other features: `uses: { Contacts }`. Then `uses.Contacts` has `state`, `data` and `actions`, and in an action also `refresh("contacts")`. Only a feature's own actions change its state.
 - **view(s, a, data, uses)** returns elements. It can't change anything except by calling actions. A feature is an element: `<Contacts />`. A component is a function that takes props and returns elements. It runs again only when its props change, so make each row of a long list a component with a `key`, and give it only what it shows: `<Row key={c.id} contact={c} selected={c.id === s.selected} onSelect={() => a.select({ id: c.id })} />`. A component must show the same for the same props.
@@ -107,7 +107,7 @@ export default app({ title: "Contacts", features: [Contacts], view: () => <Conta
 - **Lists:** Put `<Stack divided>` in a `<Surface>`. It has a line between its children. Make each row a `<Stack direction="row" spread>`: the first child is at the start, and the others are at the end.
 - **Colors and sizes:** `design` in `doomed.config.ts` has the app's own values: `theme` ("system", "light" or "dark"), `color` with a light and a dark value for each name, `space`, `text` and `radius`. You can't add names. `check` finds colors that people can't read.
 
-A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], stroke, color, fill }`, and text, `{ x, y, text, size, color }`, from the top left of the canvas. `onStart` and `onMove` get the points when someone draws a line in it.
+A `Canvas` is for drawings. Its `shapes` are lines, `{ points: [x, y, x, y], stroke, color, fill }`, text, `{ x, y, text, size, color }`, and packed batches for many shapes: `rects(count)` (`batch.add(x, y, width, height, color)`), `circles(count)` (`batch.add(x, y, radius, color)`), and `lines(count)` (`batch.add(x1, y1, x2, y2, stroke, color)`), from the top left of the canvas. `onStart` and `onMove` get the points when someone draws a line in it.
 
 ## Tests
 

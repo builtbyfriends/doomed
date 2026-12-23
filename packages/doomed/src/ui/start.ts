@@ -45,14 +45,18 @@ export function startApp(app: App, options: AppOptions, context: AppContext, onT
 }
 
 function run(app: App, { id, version, server, design }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
-  const engine = new Engine(app, from, false);
+  const driving = Boolean(process.env[DRIVE]);
+  const engine = new Engine(app, from, false, driving);
   const timers = new Map<string, { every: number; timer: Timer }>();
+  let frameTimers: string[] = [];
+  let animating = false;
+  let fallbackFrame: Timer | undefined;
 
   function apply(entry: DistributiveOmit<Entry, "at" | "seed">): Outcome {
     const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) };
     record(complete);
     const outcome = engine.apply(complete);
-    drive.saw(outcome);
+    if (driving) drive.saw(outcome);
     report(outcome);
     outcome.started.forEach(send);
     updateTimers();
@@ -74,15 +78,38 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
     requests.send(id, httpRequest(server, request));
   }
 
+  function tickFrame(): void {
+    if (frameTimers.length === 0) return;
+    for (const name of [...frameTimers]) apply({ type: "timer", name });
+    surface.draw();
+  }
+
   function updateTimers(): void {
-    const now = new Map(engine.timers().map((timer) => [timer.key, timer]));
+    const all = engine.timers();
+    const intervals = new Map<string, { name: string; every: number }>();
+    const frames: string[] = [];
+    for (const timer of all) {
+      if (timer.every === "frame") frames.push(timer.name);
+      else intervals.set(timer.key, { name: timer.name, every: timer.every });
+    }
     for (const [key, { every, timer }] of timers) {
-      if (now.get(key)?.every === every) continue;
+      if (intervals.get(key)?.every === every) continue;
       clearInterval(timer);
       timers.delete(key);
     }
-    for (const [key, { name, every }] of now) {
+    for (const [key, { name, every }] of intervals) {
       if (!timers.has(key)) timers.set(key, { every, timer: setInterval(() => apply({ type: "timer", name }), every) });
+    }
+    frameTimers = frames;
+    const wantFrames = frames.length > 0;
+    if (wantFrames !== animating) {
+      animating = wantFrames;
+      if (window.animate) window.animate(animating);
+      else if (animating) fallbackFrame = setInterval(tickFrame, 16);
+      else {
+        clearInterval(fallbackFrame);
+        fallbackFrame = undefined;
+      }
     }
   }
 
@@ -107,10 +134,11 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
 
   // First, because it fails if the state doesn't suit this version. Until here, nothing else has happened.
   surface.draw();
-  const record = startRecording(recordingPath(id), from, () => engine.snapshot());
+  const record = startRecording(recordingPath(id), from, () => engine.snapshot(), undefined, 100);
   const saved = new SavedState(id, version, () => engine.saved());
   window.setTitle(app.title);
   window.onEvent((event) => surface.handle(event));
+  window.onFrame?.(tickFrame);
   requests.onReply((id, reply) => apply({ type: "reply", id, ...reply }));
   // The replies can only still arrive if this process took over from another one.
   if (!state.engine) engine.unanswered.forEach(apply);
@@ -118,13 +146,16 @@ function run(app: App, { id, version, server, design }: AppOptions, { window, st
   engine.pending.forEach(send);
   updateTimers();
   saved.changed();
-  const stopListening = process.env[DRIVE] ? listenForAgents(id, drive) : undefined;
+  const stopListening = driving ? listenForAgents(id, drive) : undefined;
 
   return () => {
     stopListening?.();
+    if (animating) window.animate?.(false);
+    clearInterval(fallbackFrame);
     surface.close();
     for (const { timer } of timers.values()) clearInterval(timer);
     tidy.stop();
+    record.close();
     saved.close();
     state.engine = engine.snapshot();
     state.surface = surface.state;

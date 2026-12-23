@@ -5,7 +5,8 @@
   "scripts": {
     "test": "bun test",
     "bench": "bun bench/index.ts",
-    "bench:fps": "bun bench/fps.ts"
+    "bench:fps": "bun bench/fps.ts",
+    "bench:fast": "bun bench/fast.ts"
   },
   "engines": { "bun": ">=1.5.0" }
 }

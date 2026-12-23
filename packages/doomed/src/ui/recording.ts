@@ -20,23 +20,87 @@ export function readRecording(path: string): Recording {
 /** Many hours of a fast timer. */
 const MAX_BYTES = 10_000_000;
 
+export interface RecordingWriter {
+  (entry: Entry): void;
+  /** Writes any buffered timer entries to disk now. */
+  flush(): void;
+  /** Flushes and closes the recording file. */
+  close(): void;
+}
+
 /**
  * Starts a new recording, and returns what adds to it. Call that before the engine applies the entry. When a recording
  * gets long, another one starts from what the engine then knows. The one before it stays as `recording.previous.jsonl`.
+ * When `flushMs > 0`, rapid `"timer"` entries are batched and flushed periodically; all other entries flush at once.
  */
-export function startRecording(path: string, from: Snapshot | undefined, snapshot: () => Snapshot, maxBytes = MAX_BYTES): (entry: Entry) => void {
+export function startRecording(
+  path: string,
+  from: Snapshot | undefined,
+  snapshot: () => Snapshot,
+  maxBytes = MAX_BYTES,
+  flushMs = 0,
+): RecordingWriter {
   mkdirSync(dirname(path), { recursive: true });
   let file = start(path, from);
   let bytes = 0;
-  return (entry) => {
-    if (bytes >= maxBytes) {
+  let pending: string[] = [];
+  let pendingBytes = 0;
+  let timer: Timer | undefined;
+  let closed = false;
+
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (closed || pending.length === 0) return;
+    bytes += writeSync(file, pending.join(""));
+    pending = [];
+    pendingBytes = 0;
+  };
+
+  const close = () => {
+    if (closed) return;
+    flush();
+    closed = true;
+    if (flushMs > 0) process.off("exit", flush);
+    try {
+      closeSync(file);
+    } catch {}
+  };
+
+  if (flushMs > 0) process.on("exit", flush);
+
+  const write = ((entry: Entry) => {
+    if (closed) return;
+    if (bytes + pendingBytes >= maxBytes) {
+      flush();
       closeSync(file);
       file = start(path, snapshot());
       bytes = 0;
     }
-    // At once, so that nothing is missing if the app crashes or an update replaces it.
-    bytes += writeSync(file, `${JSON.stringify(entry)}\n`);
-  };
+    const line = `${JSON.stringify(entry)}\n`;
+    if (flushMs > 0 && entry.type === "timer") {
+      pending.push(line);
+      pendingBytes += Buffer.byteLength(line);
+      if (!timer) {
+        timer = setTimeout(flush, flushMs);
+        timer.unref?.();
+      }
+      return;
+    }
+    if (pending.length > 0) {
+      pending.push(line);
+      flush();
+    } else {
+      // At once, so that nothing is missing if the app crashes or an update replaces it.
+      bytes += writeSync(file, line);
+    }
+  }) as RecordingWriter;
+
+  write.flush = flush;
+  write.close = close;
+  return write;
 }
 
 function start(path: string, from: Snapshot | undefined): number {

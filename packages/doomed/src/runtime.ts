@@ -3,6 +3,7 @@ import { launch, type Launch } from "./launch";
 import { Requests } from "./requests";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
+import { ShmHost } from "./window/shm";
 
 export interface RuntimeOptions {
   /** The version of the app's code that this executable has. */
@@ -45,14 +46,20 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   let window: AppWindow | undefined;
   /** What the app's code drew last while the window couldn't show it yet. */
   let early: Parameters<AppWindow["draw"]> | undefined;
+  let animating = false;
   let showing = false;
   const requests = new Requests((id, reply) => updater.input({ type: "reply", id, reply }));
   let title = options.window.title;
   let resetTitle: Timer | undefined;
+  const shm = ShmHost.create();
 
   const updater: Updater = new Updater(options.app, options.version, options.contract, options.updates, launched, {
     size: () => window?.size() ?? { width: options.window.width, height: options.window.height },
     onDraw: (shapes, page) => (window && showing ? window.draw(shapes, page) : void (early = [shapes, page])),
+    onAnimate: (active) => {
+      animating = active;
+      window?.animate(active);
+    },
     onCopy: (text) => window?.copy(text),
     onRequest: (id, request) => requests.send(id, request),
     onTitle: (changed) => {
@@ -69,11 +76,12 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
       if (step === "downloading" || step === "installing") return Bun.sleep(STEP_MS);
       resetTitle = setTimeout(() => window?.setTitle(title), RESULT_MS);
     },
-  });
+  }, shm?.info);
   // At the same time, because macOS takes long to open a window, and the app's code takes long to draw the first time.
   const started = updater.start();
-  window = await openWindow(options.window, (event) => updater.input({ type: "event", event }));
+  window = await openWindow(options.window, (event) => updater.input({ type: "event", event }), () => updater.frame(), shm);
   window.setTitle(title);
+  if (animating) window.animate(true);
   const { width, height } = window.size();
   if (width !== options.window.width || height !== options.window.height) {
     // The screen is smaller than the window should be, so what the app's code drew first has the wrong size.
@@ -88,6 +96,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
   await window.run();
   await updater.close();
+  shm?.close();
   process.exit();
 }
 

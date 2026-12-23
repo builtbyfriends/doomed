@@ -1,9 +1,10 @@
-// Draws text and boxes with CoreGraphics.
+// Draws text, boxes, lines, and packed batches with CoreGraphics.
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "./changes";
 import { drawLines } from "./macos-text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Area, Box, Line, Shape, Size, TextLine } from ".";
+import type { ShmHost } from "./shm";
+import type { Area, BatchShape, Box, Line, Shape, Size, TextLine } from ".";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -20,6 +21,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetTextPosition: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextBeginPath: { args: ["ptr"], returns: "void" },
   CGContextMoveToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
+  CGContextAddArc: { args: ["ptr", "f64", "f64", "f64", "f64", "f64", "i32"], returns: "void" },
   CGContextAddArcToPoint: { args: ["ptr", "f64", "f64", "f64", "f64", "f64"], returns: "void" },
   CGContextAddLineToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextClosePath: { args: ["ptr"], returns: "void" },
@@ -48,11 +50,15 @@ const ROUND = 1;
 const FILL_AND_STROKE = 3;
 const FILE_TYPE_PNG = 4n;
 const SCREENSHOT_SCALE = 2;
+const TWO_PI = Math.PI * 2;
 
 export const nsColor = kept((rgb: number) => {
   const channel = (shift: number) => ((rgb >> shift) & 0xff) / 255;
   return getColor(getClass("NSColor"), selector("colorWithSRGBRed:green:blue:alpha:"), channel(16), channel(8), channel(0), 1)!;
 });
+
+/** Cached CGColorRef so drawing never repeats `objc_msgSend(nsColor, "CGColor")`. */
+const cgColor = kept((rgb: number) => get(nsColor(rgb), selector("CGColor"))!);
 
 const colorSpaces = kept((name: string) => graphics.CGColorSpaceCreateWithName(nsString(name))!);
 export const srgb = (): ObjectPointer => colorSpaces("kCGColorSpaceSRGB");
@@ -73,7 +79,6 @@ function addPath(context: ObjectPointer, x: number, y: number, width: number, he
   const corner = Math.max(0, Math.min(radius, width / 2, height / 2));
   graphics.CGContextBeginPath(context);
   if (corner === 0) {
-    // CoreGraphics is much faster when it sees that this is a rectangle.
     graphics.CGContextMoveToPoint(context, x, y);
     graphics.CGContextAddLineToPoint(context, right, y);
     graphics.CGContextAddLineToPoint(context, right, bottom);
@@ -91,13 +96,12 @@ function addPath(context: ObjectPointer, x: number, y: number, width: number, he
 function fill(context: ObjectPointer, x: number, y: number, width: number, height: number, radius: number, color: number): void {
   if (width <= 0 || height <= 0) return;
   addPath(context, x, y, width, height, radius);
-  graphics.CGContextSetFillColorWithColor(context, get(nsColor(color), selector("CGColor")));
+  graphics.CGContextSetFillColorWithColor(context, cgColor(color));
   graphics.CGContextFillPath(context);
 }
 
 function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1 }: Box, scale: number): void {
   if (border === undefined && radius === 0) {
-    // To the closest pixels of the display. A caret is where its letter is, and would be blurred between two pixels.
     const [left, top, right, bottom] = [x, y, x + width, y + height].map((value) => Math.round(value * scale) / scale) as [number, number, number, number];
     return fill(context, left, top, right - left, bottom - top, 0, color);
   }
@@ -110,15 +114,13 @@ function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 
 let corners = new Float64Array(64);
 
 function drawLine(context: ObjectPointer, line: Line): void {
-  const { x, y, points, stroke, color, fill, clip } = line;
-  // A drawing can have thousands of lines, and most don't reach its edges.
+  const { x, y, points, stroke, color, fill: fillColor, clip } = line;
   const isCut = clip && (x < clip.x || y < clip.y || x + line.width > clip.x + clip.width || y + line.height > clip.y + clip.height);
   if (isCut) {
     graphics.CGContextSaveGState(context);
     addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
     graphics.CGContextClip(context);
   }
-  // One point is a line to itself, which shows as a dot.
   const count = Math.max(4, points.length);
   if (corners.length < count) corners = new Float64Array(2 * count);
   for (let index = 0; index < count; index++) corners[index] = points[index % points.length]! + (index % 2 === 0 ? x : y);
@@ -127,10 +129,10 @@ function drawLine(context: ObjectPointer, line: Line): void {
   graphics.CGContextSetLineWidth(context, stroke);
   graphics.CGContextSetLineCap(context, ROUND);
   graphics.CGContextSetLineJoin(context, ROUND);
-  graphics.CGContextSetStrokeColorWithColor(context, get(nsColor(color), selector("CGColor")));
-  if (fill === undefined) graphics.CGContextStrokePath(context);
+  graphics.CGContextSetStrokeColorWithColor(context, cgColor(color));
+  if (fillColor === undefined) graphics.CGContextStrokePath(context);
   else {
-    graphics.CGContextSetFillColorWithColor(context, get(nsColor(fill), selector("CGColor")));
+    graphics.CGContextSetFillColorWithColor(context, cgColor(fillColor));
     graphics.CGContextDrawPath(context, FILL_AND_STROKE);
   }
   if (isCut) graphics.CGContextRestoreGState(context);
@@ -142,11 +144,10 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip 
     addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
     graphics.CGContextClip(context);
   }
-  graphics.CGContextSetFillColorWithColor(context, get(nsColor(color), selector("CGColor")));
+  graphics.CGContextSetFillColorWithColor(context, cgColor(color));
   drawLines(context, text, size, bold, (down, draw) => {
     graphics.CGContextSaveGState(context);
     graphics.CGContextTranslateCTM(context, x, y + down);
-    // Letters stand on their line, so for them up is up.
     graphics.CGContextScaleCTM(context, 1, -1);
     graphics.CGContextSetTextPosition(context, 0, 0);
     draw();
@@ -155,12 +156,107 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, color, clip 
   graphics.CGContextRestoreGState(context);
 }
 
-/** Draws lines that are next to each other in the order of a picture. Returns false if it doesn't, and then the CPU does. */
-export type DrawLines = (lines: Line[], area: Area) => boolean;
+/** The four corners of one rectangle, for CoreGraphics. */
+const rectCorners = new Float64Array(8);
+
+function batchBytes(shape: BatchShape, shm?: ShmHost): Uint8Array | undefined {
+  if (shape.data) return shape.data.byteOffset % 4 === 0 ? shape.data : shape.data.slice();
+  if (shape.shm && shm) return shm.slice(shape.shm.offset, shape.shm.length);
+  return undefined;
+}
+
+function drawBatch(context: ObjectPointer, shape: BatchShape, shm?: ShmHost): void {
+  const { x, y, count, palette, clip, batch } = shape;
+  if (count <= 0) return;
+  const bytes = batchBytes(shape, shm);
+  if (!bytes) return;
+  const stride = batch === "rects" ? 5 : batch === "circles" ? 4 : 6;
+  const floats = new Float32Array(bytes.buffer, bytes.byteOffset, count * stride);
+  const colors = new Uint32Array(bytes.buffer, bytes.byteOffset, count * stride);
+  const cgColors = palette.map((rgb) => cgColor(rgb));
+  const maxColor = Math.max(0, cgColors.length - 1);
+
+  graphics.CGContextSaveGState(context);
+  if (clip) {
+    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+    graphics.CGContextClip(context);
+  }
+  let lastColor = -1;
+  if (batch === "rects") {
+    for (let index = 0, offset = 0; index < count; index++, offset += 5) {
+      const width = floats[offset + 2]!;
+      const height = floats[offset + 3]!;
+      if (width <= 0 || height <= 0) continue;
+      const left = x + floats[offset]!;
+      const top = y + floats[offset + 1]!;
+      const colorIndex = Math.min(colors[offset + 4]!, maxColor);
+      if (colorIndex !== lastColor) {
+        graphics.CGContextSetFillColorWithColor(context, cgColors[colorIndex]!);
+        lastColor = colorIndex;
+      }
+      rectCorners[0] = left;
+      rectCorners[1] = top;
+      rectCorners[2] = left + width;
+      rectCorners[3] = top;
+      rectCorners[4] = left + width;
+      rectCorners[5] = top + height;
+      rectCorners[6] = left;
+      rectCorners[7] = top + height;
+      graphics.CGContextBeginPath(context);
+      graphics.CGContextAddLines(context, rectCorners, 4);
+      graphics.CGContextClosePath(context);
+      graphics.CGContextFillPath(context);
+    }
+  } else if (batch === "circles") {
+    for (let index = 0, offset = 0; index < count; index++, offset += 4) {
+      const radius = floats[offset + 2]!;
+      if (radius <= 0) continue;
+      const colorIndex = Math.min(colors[offset + 3]!, maxColor);
+      if (colorIndex !== lastColor) {
+        graphics.CGContextSetFillColorWithColor(context, cgColors[colorIndex]!);
+        lastColor = colorIndex;
+      }
+      graphics.CGContextBeginPath(context);
+      graphics.CGContextAddArc(context, x + floats[offset]!, y + floats[offset + 1]!, radius, 0, TWO_PI, 0);
+      graphics.CGContextClosePath(context);
+      graphics.CGContextFillPath(context);
+    }
+  } else {
+    graphics.CGContextSetLineCap(context, ROUND);
+    graphics.CGContextSetLineJoin(context, ROUND);
+    let lastStroke = -1;
+    for (let index = 0, offset = 0; index < count; index++, offset += 6) {
+      const stroke = floats[offset + 4]!;
+      if (stroke <= 0) continue;
+      const colorIndex = Math.min(colors[offset + 5]!, maxColor);
+      if (colorIndex !== lastColor) {
+        graphics.CGContextSetStrokeColorWithColor(context, cgColors[colorIndex]!);
+        lastColor = colorIndex;
+      }
+      if (stroke !== lastStroke) {
+        graphics.CGContextSetLineWidth(context, stroke);
+        lastStroke = stroke;
+      }
+      rectCorners[0] = x + floats[offset]!;
+      rectCorners[1] = y + floats[offset + 1]!;
+      rectCorners[2] = x + floats[offset + 2]!;
+      rectCorners[3] = y + floats[offset + 3]!;
+      graphics.CGContextBeginPath(context);
+      graphics.CGContextAddLines(context, rectCorners, 2);
+      graphics.CGContextStrokePath(context);
+    }
+  }
+  graphics.CGContextRestoreGState(context);
+}
+
+/** Draws shapes on the GPU instead of the CPU. Returning false falls back to CoreGraphics. */
+export interface DrawGpu {
+  lines(lines: Line[], area: Area): boolean;
+  batch(batch: BatchShape, area: Area): boolean;
+}
 
 /** Draws one part of a picture again, from the background up. `scale` is how many pixels of the display one of ours has. */
-export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number, drawMany?: DrawLines): void {
-  // To whole pixels, because half a pixel would mix with what was there.
+export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number, drawGpu?: DrawGpu, shm?: ShmHost): void {
   const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
   const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
   graphics.CGContextSaveGState(context);
@@ -170,7 +266,7 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
   let lines: Line[] = [];
   const finishLines = () => {
     if (lines.length === 0) return;
-    if (!drawMany?.(lines, whole)) for (const line of lines) drawLine(context, line);
+    if (!drawGpu?.lines(lines, whole)) for (const line of lines) drawLine(context, line);
     lines = [];
   };
   for (const shape of shapes) {
@@ -180,7 +276,9 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
       continue;
     }
     finishLines();
-    if ("text" in shape) drawText(context, shape);
+    if ("batch" in shape) {
+      if (!drawGpu?.batch(shape, whole)) drawBatch(context, shape, shm);
+    } else if ("text" in shape) drawText(context, shape);
     else drawBox(context, shape, scale);
   }
   finishLines();

@@ -1,12 +1,14 @@
 // A change must cost as little as what it changes: views, layout and pixels.
 import { expect, test } from "bun:test";
-import { app, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
+import { app, Canvas, Choice, choice, circles, feature, flag, Input, lines, list, number, Press, record, rects, Stack, Surface as Box, Text, text } from "../src";
+import { Simulation } from "../src/ui/simulation";
 import { estimatedMetrics, remembered } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { controls, toText } from "../src/ui/screen";
 import { Surface, type SurfaceState } from "../src/ui/surface";
 import type { InputEvent, Page, Shape } from "../src/window";
 import { changedAreas, repaint } from "../src/window/changes";
+import { setShmWriter, ShmHost, ShmWriter } from "../src/window/shm";
 import { Viewport } from "../src/window/viewport";
 
 const WIDTH = 500;
@@ -334,7 +336,7 @@ test("painting only the changed areas gives the same picture as painting everyth
       for (let x = 0; x < size.width; x++) {
         if (!inside(x, y)) continue;
         const top = shapes.findLast((shape) => x >= shape.x && y >= shape.y && x < shape.x + shape.width! && y < shape.y + shape.height!);
-        pixels[y * size.width + x] = top?.color ?? 0;
+        pixels[y * size.width + x] = top && "color" in top ? top.color : 0;
       }
     }
     return pixels;
@@ -384,7 +386,7 @@ test("moving the picture and painting the areas gives the same as painting every
       for (let x = 0; x < size.width; x++) {
         if (!inside(x, y)) continue;
         const top = shapes.findLast((shape) => x >= shape.x && y >= shape.y && x < shape.x + shape.width! && y < shape.y + shape.height!);
-        pixels[y * size.width + x] = top?.color ?? 0;
+        pixels[y * size.width + x] = top && "color" in top ? top.color : 0;
       }
     }
     return pixels;
@@ -421,4 +423,102 @@ test("moving the picture and painting the areas gives the same as painting every
     if (moved !== 0) moves++;
   }
   expect(moves).toBeGreaterThan(300);
+});
+
+test("packed rectangles in a Canvas only redraw the canvas area, and frame timers run in simulation", () => {
+  const Anim = feature("anim", {
+    state: { step: number(), running: flag(true) },
+    actions: { stop: { run: (s) => { s.running = false; } } },
+    timers: { tick: { every: (s) => (s.running ? "frame" : null), run: (s) => { s.step++; } } },
+    view: (s) => {
+      const batch = rects(4);
+      for (let i = 0; i < 4; i++) batch.add(i * 10 + s.step, i * 10, 12, 12, i % 2 === 0 ? "accent" : "text");
+      return (
+        <Stack>
+          <Text>Title</Text>
+          <Canvas label="Squares" width={200} height={100} shapes={[batch]} />
+        </Stack>
+      );
+    },
+  });
+  const animApp = app({ title: "Anim", features: [Anim], view: () => <Anim /> });
+  const sim = new Simulation(animApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+  expect(toText(sim.screen())).toContain("Squares: a drawing of 200 by 100, with 4 shapes");
+
+  let drawn: Shape[] = [];
+  const surface = new Surface({
+    metrics: estimatedMetrics,
+    width: 300,
+    height: 200,
+    render: () => sim.screen(),
+    draw: (shapes) => void (drawn = shapes),
+    copy() {},
+  });
+  surface.draw();
+  const before = drawn;
+
+  sim.wait(50);
+  expect(sim.engine.state.anim.step).toBe(3);
+  surface.draw();
+  const areas = changedAreas(before, drawn, { width: 300, height: 200 });
+  expect(areas).toHaveLength(1);
+  expect(areas[0]!.width).toBeLessThanOrEqual(200);
+  expect(areas[0]!.height).toBeLessThanOrEqual(100);
+});
+
+test("packed circles and lines batches work with Canvas reuse, screen text, and zero-copy shared memory", () => {
+  const Chart = feature("chart", {
+    state: { step: number() },
+    actions: { advance: { run: (s) => { s.step++; } } },
+    view: (s) => {
+      const dots = circles(3).add(10 + s.step, 20, 5, "accent").add(40, 30, 6, "success").add(70, 40, 4, "danger");
+      const segs = lines(2).add(10, 20, 40, 30, 2, "text").add(40, 30, 70, 40, 3, "muted");
+      return <Canvas label="Plot" width={160} height={80} shapes={[dots, segs]} />;
+    },
+  });
+  const chartApp = app({ title: "Chart", features: [Chart], view: () => <Chart /> });
+  const sim = new Simulation(chartApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+  expect(toText(sim.screen())).toContain("Plot: a drawing of 160 by 80, with 5 shapes");
+
+  if (process.platform === "darwin") {
+    const host = ShmHost.create()!;
+    const writer = ShmWriter.open(host.info)!;
+    setShmWriter(writer);
+    try {
+      const shmSim = new Simulation(chartApp, { data: {}, handle: () => ({ status: 200, body: null }) }, { seed: () => 1 });
+      let drawn: Shape[] = [];
+      const surface = new Surface({
+        metrics: estimatedMetrics,
+        width: 240,
+        height: 160,
+        render: () => shmSim.screen(),
+        draw: (shapes) => void (drawn = shapes),
+        copy() {},
+      });
+      surface.draw();
+      const batches = drawn.filter((shape) => "batch" in shape);
+      expect(batches).toHaveLength(2);
+      expect(batches[0]!.shm).toBeDefined();
+      expect(batches[1]!.shm).toBeDefined();
+      expect(batches[0]!.shm!.offset % 256).toBe(0);
+      expect(batches[1]!.shm!.offset % 256).toBe(0);
+      const firstCircle = new Float32Array(host.buffer, batches[0]!.shm!.offset, 4);
+      expect(firstCircle[0]).toBe(10);
+      expect(firstCircle[1]).toBe(20);
+      expect(firstCircle[2]).toBe(5);
+
+      const firstSlot = batches[0]!.shm!.slot;
+      shmSim.act("chart.advance", {});
+      surface.draw();
+      const nextBatches = drawn.filter((shape) => "batch" in shape);
+      // Pinning guarantees the next frame allocates a different slot than the currently shown frame.
+      expect(nextBatches[0]!.shm!.slot).not.toBe(firstSlot);
+      expect(new Float32Array(host.buffer, nextBatches[0]!.shm!.offset, 4)[0]).toBe(11);
+      host.adviseFree();
+    } finally {
+      setShmWriter(undefined);
+      writer.close();
+      host.close();
+    }
+  }
 });

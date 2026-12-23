@@ -203,7 +203,7 @@ test("the agent doesn't scroll away what a person looks at, unless it's asked to
 test("a style stays on its element through changes and updates, and only takes design values", async () => {
   const screen = open();
   await screen.run(`do rows.fill '{"count":5}'`);
-  const fills = (from: { shapes: Shape[] }) => from.shapes.filter((shape) => "borderWidth" in shape === false && "border" in shape).map(({ color }) => color);
+  const fills = (from: { shapes: Shape[] }) => from.shapes.filter((shape) => "borderWidth" in shape === false && "border" in shape).map((shape) => ("color" in shape ? shape.color : undefined));
   const plain = fills(screen);
   await screen.run(`style "Row 3" color=danger`);
   const styled = fills(screen);

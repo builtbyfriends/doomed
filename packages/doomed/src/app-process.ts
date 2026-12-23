@@ -2,12 +2,14 @@ import type { AppContext } from ".";
 import { RUN_APP_CODE, type FromProgram, type Input, type ToProgram } from "./messages";
 import type { HttpRequest } from "./requests";
 import type { Size } from "./window";
+import type { ShmInfo } from "./window/shm";
 
 const START_TIMEOUT_MS = 3_000;
 const STOP_TIMEOUT_MS = 1_000;
 
 export interface AppProcessEvents {
   onDraw: AppContext["window"]["draw"];
+  onAnimate?(active: boolean): void;
   onTitle: AppContext["window"]["setTitle"];
   onCopy: AppContext["window"]["copy"];
   onRequest(id: number, request: HttpRequest): void;
@@ -54,6 +56,7 @@ export class AppProcess {
       this.events.onDraw(message.shapes, message.page);
       this.send({ type: "taken" });
     }
+    if (message.type === "animate") this.events.onAnimate?.(message.active);
     if (message.type === "copy") this.events.onCopy(message.text);
     if (message.type === "request") this.events.onRequest(message.id, message.request);
     if (message.type === "title") this.events.onTitle(message.title);
@@ -77,10 +80,10 @@ export class AppProcess {
   }
 
   /** Runs the app's `start`, and throws if it fails or takes too long. */
-  async start(state: AppContext["state"], size: Size, onTrial: boolean): Promise<void> {
+  async start(state: AppContext["state"], size: Size, onTrial: boolean, shm?: ShmInfo): Promise<void> {
     this.phase = "running";
     // If it is still loading, it gets this as soon as it can.
-    this.send({ type: "start", state, size, onTrial });
+    this.send({ type: "start", state, size, onTrial, shm });
     await this.ready.promise;
     await within(START_TIMEOUT_MS, this.started.promise, "The app's start function took too long");
   }
@@ -88,6 +91,11 @@ export class AppProcess {
   /** Gives the code something that happened after it started. */
   input(input: Input): void {
     if (this.phase === "running") this.send(input);
+  }
+
+  /** Tells the code that the display refreshed. */
+  frame(): void {
+    if (this.phase === "running") this.send({ type: "frame" });
   }
 
   /** Stops the app's code, and returns its state if it can still give it. */

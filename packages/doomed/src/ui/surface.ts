@@ -1,6 +1,7 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { TextMetrics } from "../text";
 import type { Area, InputEvent, Page, Shape, Size } from "../window";
+import { getShmWriter } from "../window/shm";
 import type { Element, Point } from "./feature";
 import { Layout, type Attention, type Block, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
@@ -128,12 +129,25 @@ export class Surface {
     this.drawing = true;
     queueMicrotask(() => {
       this.drawing = false;
-      this.draw();
+      if (this.stale) this.draw();
     });
   }
 
   draw(): void {
-    const rendered = this.options.render();
+    const shm = getShmWriter();
+    if (shm) {
+      const pinned = new Set<number>();
+      if (this.shown) {
+        for (const shape of this.shown.shapes) if ("batch" in shape && shape.shm) pinned.add(shape.shm.slot);
+      }
+      shm.beginFrame(pinned);
+    }
+    let rendered: Element[];
+    try {
+      rendered = this.options.render();
+    } finally {
+      shm?.endFrame();
+    }
     if (rendered !== this.rendered) {
       this.rendered = rendered;
       this.elements = this.marks.apply(rendered);

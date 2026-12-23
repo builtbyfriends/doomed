@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { circles, INKS, lines, rects } from "../src/ui/feature";
 import type { Shape } from "../src/window";
 
 const SIZE = { width: 200, height: 120 };
@@ -24,7 +25,6 @@ function shapes(): Shape[] {
       y: (index * 23) % 110,
       width: 24,
       height: 20,
-      // Inside its area, with the round ends.
       points: points[index % points.length]!.map((value) => value + 2),
       stroke: 1 + (index % 3),
       color: [0xff8800, 0x00aaff, 0xeeeeee][index % 3]!,
@@ -37,7 +37,36 @@ function shapes(): Shape[] {
   return all;
 }
 
-test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async () => {
+/** Packed rectangles, circles, and line segments inside a bordered rounded box, clipped at the edges. */
+function batchShapes(step: number): Shape[] {
+  const rBatch = rects(60);
+  const cBatch = circles(30);
+  const lBatch = lines(30);
+  for (let index = 0; index < 60; index++) {
+    const x = ((index * 29 + step * 7) % 190) - 5;
+    const y = ((index * 19 + step * 5) % 90) - 5;
+    rBatch.add(x, y, 12, 12, INKS[index % INKS.length]!);
+  }
+  for (let index = 0; index < 30; index++) {
+    cBatch.add(((index * 41 + step * 3) % 180), ((index * 23 + step * 4) % 86), 3 + (index % 7), INKS[index % INKS.length]!);
+  }
+  for (let index = 0; index < 30; index++) {
+    const x1 = (index * 31 + step * 2) % 175;
+    const y1 = (index * 17 + step * 3) % 82;
+    lBatch.add(x1, y1, x1 + 18, y1 + ((index % 3) - 1) * 10, 1 + (index % 3), INKS[index % INKS.length]!);
+  }
+  const palette = [0xededea, 0xa3a39c, 0x3b6bdc, 0xf28b82, 0x6cc788];
+  const clip = { x: 11, y: 25, width: 178, height: 84 };
+  return [
+    { x: 10, y: 4, text: "Header", size: 14, bold: true, color: 0xededea, width: 60, height: 18 },
+    { x: 10, y: 24, width: 180, height: 86, color: 0x20201e, border: 0x3a3a36, radius: 8 },
+    { x: 10, y: 24, width: 180, height: 86, batch: "rects", data: rBatch.bytes(), count: rBatch.count, palette, clip },
+    { x: 10, y: 24, width: 180, height: 86, batch: "circles", data: cBatch.bytes(), count: cBatch.count, palette, clip },
+    { x: 10, y: 24, width: 180, height: 86, batch: "lines", data: lBatch.bytes(), count: lBatch.count, palette, clip },
+  ];
+}
+
+async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines): Promise<number[]> {
   const { dlopen, toArrayBuffer } = await import("bun:ffi");
   const { getClass, message, selector } = await import("../src/window/objc");
   const { Pictures } = await import("../src/window/macos-picture");
@@ -46,27 +75,78 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
     IOSurfaceGetBaseAddress: { args: ["ptr"], returns: "ptr" },
     IOSurfaceGetBytesPerRow: { args: ["ptr"], returns: "u64" },
   });
+  const layer = get(getClass("CALayer"), selector("new"))!;
+  const pictures = new Pictures(layer, 0x101010, manyLines, manyRects);
+  await pictures.prepareGpu();
+  for (const frame of frames) pictures.show(frame, SIZE, SCALE);
+  pictures.finish();
+  const surface = get(layer, selector("contents"))!;
+  const row = Number(symbols.IOSurfaceGetBytesPerRow(surface));
+  const bytes = new Uint8Array(toArrayBuffer(symbols.IOSurfaceGetBaseAddress(surface)!, 0, row * SIZE.height * SCALE));
+  const found: number[] = [];
+  for (let y = 0; y < SIZE.height * SCALE; y++)
+    for (let x = 0; x < SIZE.width * SCALE * 4; x++) if (x % 4 !== 3) found.push(bytes[y * row + x]!);
+  return found;
+}
 
-  /** The colors of the pixels, row by row. */
-  async function pixels(manyLines: number): Promise<number[]> {
-    const layer = get(getClass("CALayer"), selector("new"))!;
-    const pictures = new Pictures(layer, 0x101010, manyLines);
-    await pictures.prepareGpu();
-    pictures.show(shapes(), SIZE, SCALE);
-    const surface = get(layer, selector("contents"))!;
-    const row = Number(symbols.IOSurfaceGetBytesPerRow(surface));
-    const bytes = new Uint8Array(toArrayBuffer(symbols.IOSurfaceGetBaseAddress(surface)!, 0, row * SIZE.height * SCALE));
-    const found: number[] = [];
-    for (let y = 0; y < SIZE.height * SCALE; y++)
-      for (let x = 0; x < SIZE.width * SCALE * 4; x++) if (x % 4 !== 3) found.push(bytes[y * row + x]!);
-    return found;
-  }
-
-  const [cpu, gpu] = [await pixels(Infinity), await pixels(1)];
+test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async () => {
+  const [cpu, gpu] = [await readPixels([shapes()], Infinity), await readPixels([shapes()], 1)];
   const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
-  // Only the smooth edges can differ, because the two find in another way how much of a pixel a line covers.
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(2);
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
-  // It really was the GPU.
   expect(differences.some((value) => value > 0)).toBe(true);
+});
+
+test.if(process.platform === "darwin")("the GPU draws packed rectangles, circles, lines, and rounded boxes like the CPU", async () => {
+  const frames = [batchShapes(0), batchShapes(1), batchShapes(2)];
+  const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+});
+
+/** UI with headings, clipped input text, sibling rows with buttons, an overlapping badge, and emoji fallback. */
+function uiShapes(scrollY: number, emoji = false): Shape[] {
+  const all: Shape[] = [
+    { x: 10, y: 6 + scrollY, text: emoji ? "Hi 🎉!" : "Heading", size: 18, bold: true, color: 0xededea, width: 120, height: 22 },
+    { x: 10, y: 32 + scrollY, width: 90, height: 22, color: 0x20201e, border: 0x3b6bdc, borderWidth: 2, radius: 5 },
+    {
+      x: 16,
+      y: 36 + scrollY,
+      text: "Long clipped input text",
+      size: 12,
+      bold: false,
+      color: 0xededea,
+      width: 150,
+      height: 15,
+      clip: { x: 14, y: 32 + scrollY, width: 82, height: 22 },
+    },
+  ];
+  for (let row = 0; row < 4; row++) {
+    const y = 60 + row * 22 + scrollY;
+    all.push({ x: 10, y: y + 3, text: `Row ${row}`, size: 12, bold: false, color: 0xa3a39c, width: 45, height: 15 });
+    all.push({ x: 120, y, width: 50, height: 18, color: 0x2c2c29, radius: 4 });
+    all.push({ x: 128, y: y + 2, text: `Go ${row}`, size: 12, bold: false, color: 0xededea, width: 34, height: 15 });
+  }
+  // Overlapping box on top of Row 0's text to verify painter's-order flushing.
+  all.push({ x: 18, y: 64 + scrollY, width: 30, height: 12, color: 0x882222, radius: 3 });
+  return all;
+}
+
+test.if(process.platform === "darwin")("the GPU draws glyph-atlas text, clipped text, overlapping layers, and emoji fallback like the CPU", async () => {
+  for (const emoji of [false, true]) {
+    const frames = [uiShapes(0, emoji)];
+    const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+    const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+    expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
+    expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+  }
+});
+
+test.if(process.platform === "darwin")("the GPU scroll blit matches CPU scrolling", async () => {
+  const frames = [uiShapes(0), uiShapes(-20), uiShapes(-40), uiShapes(-24)];
+  const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
 });

@@ -304,3 +304,41 @@ test("an app that runs for long keeps no steps in memory, and a recording of lim
     rmSync(directory, { recursive: true });
   }
 });
+
+test("buffered timer recordings flush immediately on actions and on close, and replay identically", () => {
+  const Clock = feature("clock", {
+    state: { ticks: number(), note: text() },
+    actions: { mark: { input: { note: text() }, run: (s, { note }) => { s.note = note; } } },
+    timers: { tick: { every: () => "frame", run: (s) => { s.ticks++; } } },
+    view: () => null,
+  });
+  const directory = mkdtempSync(join(tmpdir(), "doomed-recording-buf-"));
+  try {
+    const path = join(directory, "recording.jsonl");
+    const engine = new Engine(only(Clock), undefined, false);
+    const record = startRecording(path, undefined, () => engine.snapshot(), 100_000, 500);
+    for (let i = 1; i <= 5; i++) {
+      const entry: Entry = { type: "timer", name: "clock.tick", at: i * 8, seed: i };
+      record(entry);
+      engine.apply(entry);
+    }
+    const action: Entry = { type: "action", name: "clock.mark", input: { note: "hi" }, by: "person", at: 48, seed: 6 };
+    record(action);
+    engine.apply(action);
+    // An action flushes all preceding buffered timers immediately.
+    expect(readRecording(path).entries).toHaveLength(6);
+
+    const trailing: Entry = { type: "timer", name: "clock.tick", at: 56, seed: 7 };
+    record(trailing);
+    engine.apply(trailing);
+    record.close();
+
+    const { from, entries } = readRecording(path);
+    expect(entries).toHaveLength(7);
+    const again = new Engine(only(Clock), from);
+    for (const entry of entries) again.apply(entry);
+    expect(again.state.clock).toEqual({ ticks: 6, note: "hi" });
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});

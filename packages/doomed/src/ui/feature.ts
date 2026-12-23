@@ -1,4 +1,5 @@
 // What an app is made of: features, and the elements that their views return.
+import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { Field, Infer, Shape } from "./fields";
 import type { Signal } from "./tokens";
 
@@ -112,8 +113,8 @@ export interface FeatureDefinition<State extends Shape, Reads, WriteInputs, Writ
   timers?: Record<
     string,
     {
-      /** Milliseconds, or null to stop the timer. */
-      every: (state: Infer<State>) => number | null;
+      /** Milliseconds, `"frame"` for every refresh of the display, or null to stop the timer. */
+      every: (state: Infer<State>) => number | "frame" | null;
       run: (state: Infer<State>, context: Context<Reads, WriteInputs, WriteResults, Used>) => void;
     }
   >;
@@ -161,6 +162,167 @@ interface WithChildren {
 }
 
 export type Ink = "text" | "muted" | Signal;
+/** The fixed color tokens a `Canvas` can use, in the order their indices stand for. */
+export const INKS: readonly Ink[] = ["text", "muted", "accent", "danger", "success"];
+const inkIndex = (color: Ink): number =>
+  color === "text" ? 0 : color === "muted" ? 1 : color === "accent" ? 2 : color === "danger" ? 3 : 4;
+/** Packed binary layouts (4-byte word counts). */
+export const RECT_STRIDE = 5;
+export const RECT_BYTES = RECT_STRIDE * 4;
+export const CIRCLE_STRIDE = 4;
+export const CIRCLE_BYTES = CIRCLE_STRIDE * 4;
+export const LINE_STRIDE = 6;
+export const LINE_BYTES = LINE_STRIDE * 4;
+
+/** Base packed binary drawing batch backed by zero-copy shared memory when available, or a heap ArrayBuffer. */
+class PackedBatch {
+  protected buffer: ArrayBuffer;
+  protected byteOffset: number;
+  protected capacityBytes: number;
+  protected floats: Float32Array;
+  protected uints: Uint32Array;
+  private shm: ShmAllocation | undefined;
+  count = 0;
+
+  constructor(
+    readonly kind: "rects" | "circles" | "lines",
+    readonly stride: number,
+    capacity = 64,
+  ) {
+    const byteLength = Math.max(1, capacity) * stride * 4;
+    const allocated = getShmWriter()?.alloc(byteLength);
+    if (allocated) {
+      this.shm = allocated;
+      this.buffer = allocated.buffer;
+      this.byteOffset = allocated.byteOffset;
+      this.capacityBytes = allocated.byteLength;
+    } else {
+      this.buffer = new ArrayBuffer(byteLength);
+      this.byteOffset = 0;
+      this.capacityBytes = byteLength;
+    }
+    this.floats = new Float32Array(this.buffer, this.byteOffset, this.capacityBytes >> 2);
+    this.uints = new Uint32Array(this.buffer, this.byteOffset, this.capacityBytes >> 2);
+  }
+
+  /** Shared memory reference if this batch lives in zero-copy shared memory. */
+  shmRef(): { offset: number; length: number; slot: number; gen: number } | undefined {
+    if (!this.shm) return undefined;
+    return { offset: this.shm.byteOffset, length: this.count * this.stride * 4, slot: this.shm.slot, gen: this.shm.gen };
+  }
+
+  /** The packed bytes of the shapes added so far (used when not in shared memory). */
+  bytes(): Uint8Array {
+    const length = this.count * this.stride * 4;
+    if (this.byteOffset === 0 && length === this.buffer.byteLength) return new Uint8Array(this.buffer);
+    // IPC copies the backing ArrayBuffer, so trim when much capacity is unused.
+    if (this.byteOffset === 0 && length >= this.buffer.byteLength * 0.75) return new Uint8Array(this.buffer, 0, length);
+    return new Uint8Array(this.buffer.slice(this.byteOffset, this.byteOffset + length));
+  }
+
+  equals(other: PackedBatch): boolean {
+    if (this.kind !== other.kind || this.count !== other.count) return false;
+    if (this.count === 0) return true;
+    // Fast reject when the first item differs (common during animations), avoiding two Uint8Array allocations.
+    if (this.floats[0] !== other.floats[0] || this.floats[1] !== other.floats[1]) return false;
+    const length = this.count * this.stride * 4;
+    return (
+      Buffer.compare(
+        new Uint8Array(this.buffer, this.byteOffset, length),
+        new Uint8Array(other.buffer, other.byteOffset, length),
+      ) === 0
+    );
+  }
+
+  protected grow(): void {
+    const used = this.count * this.stride * 4;
+    const nextSize = this.capacityBytes * 2;
+    const next = new ArrayBuffer(nextSize);
+    new Uint8Array(next).set(new Uint8Array(this.buffer, this.byteOffset, used));
+    this.shm = undefined;
+    this.buffer = next;
+    this.byteOffset = 0;
+    this.capacityBytes = nextSize;
+    this.floats = new Float32Array(next);
+    this.uints = new Uint32Array(next);
+  }
+}
+
+/** Many filled rectangles stored as plain numbers, so thousands can move at once. */
+export class Rects extends PackedBatch {
+  constructor(capacity = 64) {
+    super("rects", RECT_STRIDE, capacity);
+  }
+
+  /** Adds a filled rectangle, from the top left of the canvas. */
+  add(x: number, y: number, width: number, height: number, color: Ink = "text"): this {
+    const count = this.count;
+    const offset = count * RECT_STRIDE;
+    if (offset + RECT_STRIDE > this.floats.length) this.grow();
+    const floats = this.floats;
+    floats[offset] = x;
+    floats[offset + 1] = y;
+    floats[offset + 2] = width;
+    floats[offset + 3] = height;
+    this.uints[offset + 4] = inkIndex(color);
+    this.count = count + 1;
+    return this;
+  }
+}
+
+/** Many filled circles stored as plain numbers. */
+export class Circles extends PackedBatch {
+  constructor(capacity = 64) {
+    super("circles", CIRCLE_STRIDE, capacity);
+  }
+
+  /** Adds a filled circle centered at `(x, y)` with `radius`. */
+  add(x: number, y: number, radius: number, color: Ink = "text"): this {
+    const count = this.count;
+    const offset = count * CIRCLE_STRIDE;
+    if (offset + CIRCLE_STRIDE > this.floats.length) this.grow();
+    const floats = this.floats;
+    floats[offset] = x;
+    floats[offset + 1] = y;
+    floats[offset + 2] = radius;
+    this.uints[offset + 3] = inkIndex(color);
+    this.count = count + 1;
+    return this;
+  }
+}
+
+/** Many line segments with round caps stored as plain numbers. */
+export class Lines extends PackedBatch {
+  constructor(capacity = 64) {
+    super("lines", LINE_STRIDE, capacity);
+  }
+
+  /** Adds a line segment from `(x1, y1)` to `(x2, y2)` with thickness `stroke`. */
+  add(x1: number, y1: number, x2: number, y2: number, stroke = 2, color: Ink = "text"): this {
+    const count = this.count;
+    const offset = count * LINE_STRIDE;
+    if (offset + LINE_STRIDE > this.floats.length) this.grow();
+    const floats = this.floats;
+    floats[offset] = x1;
+    floats[offset + 1] = y1;
+    floats[offset + 2] = x2;
+    floats[offset + 3] = y2;
+    floats[offset + 4] = stroke;
+    this.uints[offset + 5] = inkIndex(color);
+    this.count = count + 1;
+    return this;
+  }
+}
+
+export const isPackedBatch = (value: unknown): value is PackedBatch => value instanceof PackedBatch;
+
+/** Creates a batch of filled rectangles for a `Canvas`. */
+export const rects = (capacity?: number): Rects => new Rects(capacity);
+/** Creates a batch of filled circles for a `Canvas`. */
+export const circles = (capacity?: number): Circles => new Circles(capacity);
+/** Creates a batch of line segments for a `Canvas`. */
+export const lines = (capacity?: number): Lines => new Lines(capacity);
+
 export interface Point {
   x: number;
   y: number;
@@ -169,7 +331,10 @@ export interface Point {
 export type Drawing =
   /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
   | { points: readonly number[]; stroke?: number; color?: Ink; fill?: Ink | null }
-  | (Point & { text: string; size?: "sm" | "md" | "lg" | "xl"; color?: Ink });
+  | (Point & { text: string; size?: "sm" | "md" | "lg" | "xl"; color?: Ink })
+  | Rects
+  | Circles
+  | Lines;
 
 const foundation = <Props>(name: string): ((props: Props) => Element) => Object.assign(() => drawnByDoomed(), { foundation: name });
 

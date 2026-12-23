@@ -7,6 +7,7 @@ import { TARGET, verifyRelease, type Release, type SignedRelease } from "./relea
 import type { UpdateStore } from "./update-store";
 import { listenForReleases } from "./update-stream";
 import type { Size } from "./window";
+import type { ShmInfo } from "./window/shm";
 
 /** Fixed when the app is built. */
 export interface UpdateOptions {
@@ -17,7 +18,7 @@ export interface UpdateOptions {
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
-export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onTitle" | "onCopy" | "onRequest"> {
+export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTitle" | "onCopy" | "onRequest"> {
   /** The size of the window now, or the one that it will open with. */
   size(): Size;
   /** The app's code ended by itself. */
@@ -55,6 +56,7 @@ export class Updater {
     private readonly options: UpdateOptions | undefined,
     private readonly launch: Launch,
     private readonly events: UpdaterEvents,
+    private readonly shm?: ShmInfo,
   ) {
     this.store = launch.store;
     this.newest = { version: own };
@@ -100,6 +102,11 @@ export class Updater {
   input(input: Input): void {
     if (this.waiting) this.waiting.push(input);
     else this.process?.input(input);
+  }
+
+  /** Tells the version that is running that the display refreshed. */
+  frame(): void {
+    if (!this.waiting) this.process?.frame();
   }
 
   private enqueue(task: () => Promise<void> | void): void {
@@ -168,6 +175,7 @@ export class Updater {
     let state: AppContext["state"] = this.trial?.state ?? {};
     try {
       await this.run(version, async () => {
+        this.events.onAnimate?.(false);
         state = (await previous?.stop()) ?? state;
         clearTimeout(this.trial?.timer);
         this.trial = {
@@ -196,6 +204,7 @@ export class Updater {
   private async run(version: number, state: AppContext["state"] | (() => Promise<AppContext["state"]>)): Promise<void> {
     const next = new AppProcess(this.executable(version), {
       onDraw: this.events.onDraw,
+      onAnimate: this.events.onAnimate,
       onTitle: this.events.onTitle,
       onCopy: this.events.onCopy,
       onRequest: this.events.onRequest,
@@ -218,7 +227,7 @@ export class Updater {
     } else startState = state;
     this.process = next;
     this.running = version;
-    const started = next.start(startState, this.events.size(), this.opening !== undefined);
+    const started = next.start(startState, this.events.size(), this.opening !== undefined, this.shm);
     const waiting = this.waiting ?? [];
     this.waiting = undefined;
     for (const input of waiting) next.input(input);
@@ -233,6 +242,7 @@ export class Updater {
     console.error(`Update ${this.running} failed, so the version before it is back.`, error);
     clearTimeout(timer);
     this.trial = undefined;
+    this.events.onAnimate?.(false);
     failed?.kill();
     await this.run(fallback, state);
   }

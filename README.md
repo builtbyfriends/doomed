@@ -1,44 +1,40 @@
 # Doomed
 
-[![A developer asks an AI for a blue button, gets everything else, and spirals into the Doomed logo](docs/media/doomed-ink.webp)](docs/media/doomed-ink.mp4)
+[![Doomed intro video](docs/media/doomed-ink.webp)](docs/media/doomed-ink.mp4)
 
-[Watch it with sound](docs/media/doomed-ink.mp4) (1 minute, loud)
+[Watch with audio](docs/media/doomed-ink.mp4)
 
-A framework for native desktop apps, written only in TypeScript for Bun. An app installs from a `.dmg` and then updates itself while it is open: no button, no download prompt, no restart. The app's code is machine code, both as installed and after every update. There is no webview and no Rust, Swift or C to build.
+A native desktop app framework written in TypeScript for Bun. Apps compile ahead of time to native machine code (no webview, no Rust, Swift, or C toolchain), ship as a standard `.dmg`, and apply signed live updates in place without restarting.
 
-It needs Bun 1.5 or later (`bun upgrade`).
+Requires Bun 1.5 or later (`bun upgrade`).
 
-Here a shop goes from version 1 to version 10 while it is open, in the same window and with the same cart ([video](docs/media/shop-v1-to-v10.mp4)):
+Live update demo: `examples/growing-shop` upgrading from v1 to v10 in place without closing the window or losing state ([video](docs/media/shop-v1-to-v10.mp4)):
 
-[![A small shop gets nine updates while it is open. Each adds a feature, and the window never closes](docs/media/shop-v1-to-v10.webp)](docs/media/shop-v1-to-v10.mp4)
+[![Shop app applying nine live updates in place without closing the window](docs/media/shop-v1-to-v10.webp)](docs/media/shop-v1-to-v10.mp4)
 
-## Speed
+## Benchmarks
 
-The same app, with two inputs and a list of 5,000 rows, made with each framework. Times are from the display, and lower is better except for frames. The best of each row is bold.
+Identical app (two text inputs and a 5,000-row filterable list) across frameworks, measured from display capture on an Apple M5 Pro (120 Hz). Lower is better except FPS; best per row is bold.
 
-| | Doomed | Electron | Tauri | Electrobun | SwiftUI | Rune | Blood |
+| Metric | Doomed | Electron | Tauri | Electrobun | SwiftUI | Rune | Blood |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Launch | 199 ms | 308 ms | 352 ms | 391 ms | 385 ms | 274 ms | **189 ms** |
-| Key press to screen | 20 ms | 19 ms | 22 ms | 24 ms | 24 ms | **17 ms** | **17 ms** |
-| Slowest 5% of key presses | 28 ms | 21 ms | 27 ms | 26 ms | 28 ms | **20 ms** | 21 ms |
+| Key press to screen (p50) | 20 ms | 19 ms | 22 ms | 24 ms | 24 ms | **17 ms** | **17 ms** |
+| Key press to screen (p95) | 28 ms | 21 ms | 27 ms | 26 ms | 28 ms | **20 ms** | 21 ms |
 | Filter 5,000 rows | 19 ms | 25 ms | 24 ms | 26 ms | 36 ms | 20 ms | **17 ms** |
-| Scrolling, frames per second | **120** | **120** | 116 | 117 | 116 | 116 | 119 |
-| Scrolling, late frames | **0%** | 0.4% | 3.7% | 2.8% | 3.2% | 3.2% | 0.7% |
-| CPU while scrolling | 33% | 54% | 63% | 55% | 30% | 27% | **15%** |
+| Scrolling (FPS) | **120** | **120** | 116 | 117 | 116 | 116 | 119 |
+| Scrolling (late frames) | **0%** | 0.4% | 3.7% | 2.8% | 3.2% | 3.2% | 0.7% |
+| Scrolling CPU | 33% | 54% | 63% | 55% | 30% | 27% | **15%** |
 | Memory after use | 94 MB | 260 MB | 385 MB | 384 MB | **35 MB** | 168 MB | 169 MB |
-| Download | 18.9 MB | 130.6 MB | 1.9 MB | 33.5 MB | **0.07 MB** | 15.3 MB | 1.0 MB |
+| Download (`.dmg`) | 18.9 MB | 130.6 MB | 1.9 MB | 33.5 MB | **0.07 MB** | 15.3 MB | 1.0 MB |
 
-**Ahead:** Doomed launches faster than all but Blood, scrolls without late frames, and uses about a third of Electron's memory.
+For dense animations, packed `Canvas` batches (`rects`, `circles`, `lines`) write directly into zero-copy shared memory rendered via Metal instancing, holding 120 FPS up through 128,000 moving squares (`bun run bench:fast`).
 
-**Behind:** Rune, Blood and Electron show a key press sooner. SwiftUI, Rune and Blood use less CPU while scrolling. SwiftUI uses much less memory, and its apps, Tauri's and Blood's are much smaller to download.
+Blood was captured in a separate run, and differences of a few milliseconds are within display-capture noise. See [bench/README.md](bench/README.md) for methodology and [bench/results/](bench/results) for raw runs.
 
-**Many moving shapes are the weakest part.** Doomed moves 2,000 squares at 120 frames per second, 4,000 at about 110, 8,000 at about 62 and 32,000 at 13. With 32,000, Rune and Blood stay above 115. Electron and SwiftUI reach 120 there too, but not in every run or at every number of squares. Tauri and Electrobun stay at 60, the limit of the macOS web view.
+## Getting started
 
-Measured on an Apple M5 Pro with a 120 Hz display. Blood was measured in a later run than the others, and differences of a few milliseconds are within the noise. In the test with squares, Doomed's Mac was charging and the others ran on battery. [bench/](bench/README.md) explains the tests, and [bench/results/](bench/results) has every run.
-
-## Making an app
-
-An app is a config file and a module with an `app`. `examples/shop` is a complete one, and `examples/board` has a long list and a drawing for an agent to use while it is open. [AGENTS.md](packages/doomed/AGENTS.md) explains the app code.
+An app consists of a `doomed.config.ts` file and an entry module exporting a default `app(...)`. See `examples/shop` for a full CRUD app with a backend, `examples/board` for a long list and interactive canvas, and [AGENTS.md](packages/doomed/AGENTS.md) for the programming model.
 
 ```ts
 // doomed.config.ts
@@ -68,95 +64,107 @@ const Counter = feature("counter", {
 export default app({ title: "Hello", features: [Counter], view: () => <Counter /> });
 ```
 
-An app is built in layers, each from the one before it. [docs/design.md](docs/design.md) has the rules.
+Apps compose from design tokens up through foundations, components, features, and screens (see [docs/design.md](docs/design.md)):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/layers-dark.svg">
-  <img src="docs/images/layers-light.svg" alt="Tokens make foundations. Foundations make a button. The button makes a counter feature. The feature makes a screen.">
+  <img src="docs/images/layers-light.svg" alt="Architecture layers: design tokens, foundations, components, features, and screens.">
 </picture>
 
-By design, people, agents and screen readers use the same labels:
+Humans, agents, and screen readers interact with the same semantic labels:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/views-dark.svg">
-  <img src="docs/images/views-light.svg" alt="Animation of a person who presses a button. The person sees the count change from 3 to 4. The agent reads count: 3 to 4. The screen reader says Count: 4, button.">
+  <img src="docs/images/views-light.svg" alt="Shared semantic representation across the rendered UI, agent output, and screen reader labels.">
 </picture>
 
-`tsconfig.json` needs `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
+Configure `tsconfig.json` with `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
 
-| Command | |
+| Command | Description |
 | --- | --- |
-| `doomed start` | Build the app and open it |
-| `doomed build` | Build the app as one executable in `dist/` |
-| `doomed dmg` | Package the app for macOS as a disk image in `dist/` |
+| `doomed start` | Compile and launch the app |
+| `doomed build` | Compile a standalone executable into `dist/` |
+| `doomed dmg` | Package a macOS `.dmg` installer into `dist/` |
 | `doomed server` | Run the update server |
-| `doomed publish` | Push what changed in the app's code to every installed app |
-| `doomed check` | Check the types, the rules and the tests, and use the app at random |
+| `doomed publish` | Build, sign, and publish a binary delta update |
+| `doomed check` | Run type checking, lint rules, tests, and randomized exploration |
 
-`doomed` lists the commands that agents use to run and investigate an app without its window.
+Run `doomed` with no arguments to see all headless inspection and driving commands. See [docs/features.md](docs/features.md) for the full feature list.
 
-[docs/features.md](docs/features.md) lists every feature.
+## Examples & testing
 
-## Trying the sample
+Run the shop sample across separate terminals:
 
 ```sh
 bun install
 cd examples/shop
-bun run api              # the shop's own server. Leave this running
-bun run server           # the update server, in another terminal. Leave this running too
-bun run start            # in a third terminal: build Shop and open it
-bun run publish-update   # in a fourth, after changing the code in src/
+bun run api              # mock backend API
+bun run server           # update server
+bun run start            # build and launch the app
+bun run publish-update   # push a live update after editing src/
 ```
 
-`examples/growing-shop` has ten versions of a small shop. `bun run record` there opens the first and pushes the others to it, and on macOS keeps the pictures of the window.
+Other examples:
 
-`examples/square` is the smallest app, and draws its own shapes. `bun run dmg` there makes a disk image to install it from.
+- `examples/growing-shop`: ten sequential versions of a shop app; `bun run record` launches v1, streams all updates to it, and captures screenshots on macOS.
+- `examples/square`: minimal canvas app (`bun run dmg` builds a `.dmg`).
 
-`bun run test` in the main folder needs a desktop. On macOS the windows open far off screen, without a Dock icon or taking focus, so nothing gets in your way. `DOOMED_HIDDEN=0 bun run test` shows them. On Linux, `xvfb-run bun test` keeps the windows off your screen. `bun packages/doomed/test/measure.ts` prints the size and speed of updates.
+Testing & benchmarks:
 
-## How updates work
+- `bun run test`: runs the test suite (requires a desktop session). On macOS, test windows open off-screen without a Dock icon or focus; set `DOOMED_HIDDEN=0` to show them. On Linux, run under `xvfb-run bun test`.
+- `bun packages/doomed/test/measure.ts`: measures update payload sizes and swap latency.
+- `bun run bench:fast`: ~17s AOT benchmark covering launch, typing, 5k-row filtering, 120 Hz scrolling, 250–128k moving squares, idle CPU, and memory (`--save` updates the saved baseline).
 
-An open app is two processes. One has the window, draws, and sends the app's requests. It stays the same until the app closes. The other runs the app's code, compiled ahead of time, and tells the first what to draw.
+## How live updates work
+
+A running Doomed app splits into two processes:
+
+- **Window host**: owns the native OS window, rendering (CoreGraphics + Metal on macOS), input handling, and HTTP requests. Runs unchanged until the app exits.
+- **App process**: runs the AOT-compiled application code, state engine, and layout, sending draw lists and zero-copy shared memory batches to the window host.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.svg">
-  <img src="docs/images/update-light.svg" alt="Animation of the five steps of an update.">
+  <img src="docs/images/update-light.svg" alt="Live update lifecycle across the window host and app process.">
 </picture>
 
-1. `doomed publish` compiles the app's next executable, and signs and sends only the difference from the one before it.
-2. The app keeps a connection to the server, so it gets the difference at once. In the background it makes the next executable from the one it has, saves it next to the app's data, and checks that it is exactly what was signed.
-3. It starts the new executable as a second process, without a window. Once that is ready, the old code stops, hands over its `state`, and the new code continues in the same window.
+When you run `doomed publish`:
 
-At the next launch, the installed app continues as the newest executable, so that also has the window. Thus an update replaces everything: the app's code, the framework, `doomed.config.ts` and Bun. The installed app itself is never changed. An executable only has the parts of Bun that the app uses, and an update brings along any others that it needs.
+1. The CLI compiles the next AOT executable, computes a binary delta from the previous release, signs it, and uploads it to the update server.
+2. Connected apps receive the delta immediately, patch their local binary in the background, write the new executable to the app data directory, and verify its signature.
+3. The window host spawns the new executable headlessly. Once ready, the previous app process hands off its state and exits, and the new process takes over the live window.
 
-- **Updates apply in order.** Each only fits the version before it. An app that is several versions behind downloads each one, and then runs the last. It downloads the whole executable instead if that is smaller, or if no updates lead from its version.
-- **Most updates apply at once.** Only one that changes Bun, or how the two processes talk, waits until the next launch.
-- **State is carried over**, with the fetched data, the requests that have no reply yet, and what someone is typing.
-- **Broken updates are undone.** If an update can't load, takes over 3 seconds to start, or has an error or crashes in its first 5 seconds, the version before it comes back. This is the same for a version that fails when it opens the window. The next update still applies.
-- **A bad connection changes nothing.** The app keeps running what it has, and continues when it reconnects.
-- **Only you can send updates.** An app's first build makes a key pair in `keys/`. Apps only run code signed with that private key. The server only has the public key, so someone who breaks into it still can't send code to your users.
-- Nothing announces an update, unless `updates.showSteps` is on, as in the sample. Then the title bar shows each step for long enough to read.
+On the next launch, the installed bundle boots directly into the latest downloaded executable, updating the window host, framework, `doomed.config.ts`, and Bun runtime together without modifying the installed `.app` bundle. Executables trim unused Bun features automatically, and updates pull in newly needed ones.
 
-**Back up `keys/update-private.pem` and `releases/`, and keep the key out of git.** `releases/` has the executables that the next update is the difference from, about 20 MB each, and `state.json`, the state of each version. If you know that nobody has a build, you can delete its file there, which makes publishing faster. Without the key, installed apps can't be updated. Without `releases/`, they download the next version whole, and `doomed publish` can't tell if people would lose state.
+Key guarantees:
 
-## Saved state
+- **Sequential deltas with full fallback**: updates chain version-to-version; clients behind by multiple versions apply deltas in order, or download the full executable if it is smaller or no delta path exists.
+- **Hot swap vs. restart**: app code updates apply live immediately; changes to the Bun version or the window/app IPC contract wait for the next launch.
+- **Preserved state**: feature state, cached reads, in-flight requests, and active text input carry across swaps.
+- **Automatic rollback**: if an update fails to boot, exceeds a 3-second startup timeout, or crashes within 5 seconds (live or on launch), Doomed reverts to the previous version.
+- **Offline safe**: dropped connections leave the current version running and resume when reconnected.
+- **Signed binaries**: the first build generates a key pair under `keys/`. Clients verify updates against the embedded public key; the update server never holds the private key.
+- **Silent by default**: set `updates.showSteps: true` in `doomed.config.ts` to show update progress in the title bar.
 
-An app saves its state in its data folder within 250 ms of a change, and when it closes. The next launch continues with it. `doomed publish` compares the state with that of each version that you built or published before. It stops if people would lose something, and [names each field and how to keep it](packages/doomed/AGENTS.md#saved-state).
+> **Important:** Back up `keys/update-private.pem` and `releases/`, and never commit the private key. `releases/` stores prior release executables (~20 MB each, used to compute binary deltas) and `state.json` (used to validate schema migrations). Old release binaries that no clients run can be pruned to speed up publishing, but losing the private key permanently prevents updating installed clients.
 
-## Releasing for macOS
+## State persistence
 
-By default the app is signed without a certificate, so macOS blocks it on other Macs until the user allows it in System Settings. For a release that opens normally, with a Developer ID certificate from a paid Apple Developer account:
+State is persisted to the app data directory within 250 ms of changes and flushed on exit. `doomed publish` validates state compatibility against every prior built or published release and blocks publishing if existing user state would be dropped, listing the affected fields and migration helpers (see [AGENTS.md](packages/doomed/AGENTS.md#saved-state)).
+
+## macOS signing & notarization
+
+Default builds are ad-hoc signed, so Gatekeeper will block them on other Macs until explicitly allowed. To sign and notarize with an Apple Developer ID certificate:
 
 ```sh
-xcrun notarytool store-credentials doomed   # once
+xcrun notarytool store-credentials doomed   # one-time setup
 MAC_SIGN_IDENTITY="Developer ID Application: …" MAC_NOTARY_PROFILE=doomed doomed dmg
 ```
 
-Set `MAC_SIGN_IDENTITY` for `doomed publish` too, so that updates are signed like the app.
+Set `MAC_SIGN_IDENTITY` when running `doomed publish` so live updates are signed with the same identity.
 
-## Rules for publishing and app code
+## Constraints
 
-- Publish from each kind of computer that has the app, such as Apple silicon Macs and Linux. Bun only compiles for the kind it runs on.
-- Don't change `id` in `doomed.config.ts`, and don't change the key. Installed apps only accept updates with the ones that they have.
-- Put the update server behind a proxy that has HTTPS.
-- Don't use `eval` or `new Function` in app code, because code that is made while the app runs is slow. Don't use `toString()` of a function either, because apps don't contain source text.
+- **Host-platform compilation**: Bun AOT compiles for the host OS/architecture, so publish separately from each target platform (e.g., Apple Silicon macOS, Linux).
+- **Stable identity**: never change `id` in `doomed.config.ts` or rotate signing keys after release; clients reject mismatched updates.
+- **HTTPS**: deploy the update server behind a TLS-terminating reverse proxy.
+- **Strict AOT builds**: avoid `eval`, `new Function`, and `Function.prototype.toString()` in app code. Builds strip the JS interpreter and function source strings.

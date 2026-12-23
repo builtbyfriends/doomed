@@ -5,8 +5,8 @@ import type { HttpRequest, Reply } from "./requests";
 import type { AppWindow, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, text, was } from "./ui/fields";
-export { app, Canvas, Choice, feature, Input, Press, Stack, Surface, Text } from "./ui/feature";
-export type { App, Data, Drawing, Element, Feature, Node, Point, WriteStatus } from "./ui/feature";
+export { app, Canvas, Choice, Circles, circles, feature, Input, Lines, lines, Press, Rects, rects, Stack, Surface, Text } from "./ui/feature";
+export type { App, Data, Drawing, Element, Feature, Ink, Node, Point, WriteStatus } from "./ui/feature";
 export type { Field, Infer } from "./ui/fields";
 export type { Color, Design } from "./ui/tokens";
 export type { InputEvent, Shape } from "./window";
@@ -18,6 +18,9 @@ export interface AppContext {
     width: number;
     height: number;
     onEvent(handler: (event: InputEvent) => void): void;
+    /** Tells the window whether to notify this process on every display refresh. */
+    animate?(active: boolean): void;
+    onFrame?(handler: () => void): void;
   };
   requests: {
     /** The process with the window sends it, so an update doesn't lose the reply. */

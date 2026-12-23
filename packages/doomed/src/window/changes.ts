@@ -29,6 +29,18 @@ export function repaint(before: Shape[], after: Shape[], size: Size, scale: numb
 
 /** How far down most of the text moved, or 0. */
 function movedBy(before: Shape[], after: Shape[]): number {
+  if (before.length === after.length) {
+    let unchanged = true;
+    for (let index = 0; index < before.length; index++) {
+      const a = before[index]!;
+      const b = after[index]!;
+      if ("text" in a !== "text" in b || ("text" in a && "text" in b && (a.x !== b.x || a.y !== b.y || a.text !== b.text))) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return 0;
+  }
   const texts = (shapes: Shape[]) => shapes.filter((shape) => "text" in shape);
   const places = new Map<string, number | undefined>();
   // Text that is there twice doesn't tell which one moved where.
@@ -46,16 +58,56 @@ function movedBy(before: Shape[], after: Shape[]): number {
 
 /** Adding and subtracting the same number can leave a tiny difference. */
 const rounded = (value: number) => Math.round(value * 1_000) / 1_000;
-const keyOf = (shape: Shape) => JSON.stringify(shape, (_, value) => (typeof value === "number" ? rounded(value) : value));
+const roundInt = (value: number | undefined) => (value === undefined ? "" : Math.round(value * 1_000));
+const sameNum = (a: number | undefined, b: number | undefined) =>
+  a === b || (a !== undefined && b !== undefined && Math.round(a * 1_000) === Math.round(b * 1_000));
+const sameArea = (a: Area | undefined, b: Area | undefined) =>
+  a === b || (a !== undefined && b !== undefined && sameNum(a.x, b.x) && sameNum(a.y, b.y) && sameNum(a.width, b.width) && sameNum(a.height, b.height));
+const clipKey = (c: Area | undefined) => (c ? `${roundInt(c.x)},${roundInt(c.y)},${roundInt(c.width)},${roundInt(c.height)}` : "");
 
-/** The same as comparing the keys, but faster. */
-function isSame(one: any, other: any): boolean {
-  if (one === other) return true;
-  if (typeof one === "number" && typeof other === "number") return rounded(one) === rounded(other);
-  if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
-  for (const name in one) if (!isSame(one[name], other[name])) return false;
-  for (const name in other) if (one[name] === undefined && other[name] !== undefined) return false;
-  return true;
+function keyOf(shape: Shape): string {
+  if ("text" in shape) {
+    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.color}|${clipKey(shape.clip)}|${shape.text}`;
+  }
+  if ("batch" in shape) {
+    const src = shape.shm ? `s:${shape.shm.slot}:${shape.shm.offset}:${shape.shm.gen}` : shape.data ? `d:${shape.data.byteLength}:${Bun.hash(shape.data)}` : "";
+    return `A|${shape.batch}|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.count}|${shape.palette.join(",")}|${clipKey(shape.clip)}|${src}`;
+  }
+  if ("points" in shape) {
+    let pts = "";
+    for (let i = 0; i < shape.points.length; i++) pts += (i ? "," : "") + Math.round(shape.points[i]! * 1_000);
+    return `L|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${roundInt(shape.stroke)}|${shape.color}|${shape.fill ?? ""}|${clipKey(shape.clip)}|${pts}`;
+  }
+  return `B|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}`;
+}
+
+/** Fast structural equality for Shape values, matching `keyOf`. */
+function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (!sameNum(a.x, b.x) || !sameNum(a.y, b.y) || !sameNum(a.width, b.width) || !sameNum(a.height, b.height)) return false;
+  if ("text" in a) {
+    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && a.color === b.color && sameArea(a.clip, b.clip);
+  }
+  if ("batch" in a) {
+    if (!("batch" in b) || a.batch !== b.batch || a.count !== b.count || !sameArea(a.clip, b.clip)) return false;
+    if (a.palette !== b.palette) {
+      if (a.palette.length !== b.palette.length) return false;
+      for (let i = 0; i < a.palette.length; i++) if (a.palette[i] !== b.palette[i]) return false;
+    }
+    if (a.shm || b.shm) {
+      return a.shm !== undefined && b.shm !== undefined && a.shm.slot === b.shm.slot && a.shm.offset === b.shm.offset && a.shm.length === b.shm.length && a.shm.gen === b.shm.gen;
+    }
+    if (a.data === b.data) return true;
+    return a.data !== undefined && b.data !== undefined && Buffer.compare(a.data, b.data) === 0;
+  }
+  if ("points" in a) {
+    if (!("points" in b) || a.color !== b.color || a.fill !== b.fill || !sameNum(a.stroke, b.stroke) || !sameArea(a.clip, b.clip)) return false;
+    if (a.points.length !== b.points.length) return false;
+    for (let i = 0; i < a.points.length; i++) if (!sameNum(a.points[i], b.points[i])) return false;
+    return true;
+  }
+  return !("text" in b) && !("batch" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius);
 }
 
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */
@@ -66,6 +118,12 @@ export function changedAreas(before: Shape[], after: Shape[], size: Size, drawn?
   while (oldEnd > start && nowEnd > start && isSame(before[oldEnd - 1], after[nowEnd - 1])) {
     oldEnd--;
     nowEnd--;
+  }
+  if (oldEnd - start <= 1 && nowEnd - start <= 1) {
+    const areas: Area[] = [];
+    if (oldEnd > start) add(areas, before[start]!, size, drawn);
+    if (nowEnd > start) add(areas, after[start]!, size, drawn);
+    return areas;
   }
   if (Math.max(oldEnd, nowEnd) - start > MAX_COMPARED) {
     const whole = { x: 0, y: 0, ...size };
@@ -96,7 +154,8 @@ function roomOf(shape: Shape): Area {
   // Text that doesn't say how much room it takes can reach any end of the window.
   const width = shape.width ?? Infinity;
   const height = shape.height ?? ("text" in shape ? shape.size * 2 : 0);
-  const room = { x: shape.x - MARGIN, y: shape.y - MARGIN, width: width + 2 * MARGIN, height: height + 2 * MARGIN };
+  const margin = "batch" in shape ? 0 : MARGIN;
+  const room = { x: shape.x - margin, y: shape.y - margin, width: width + 2 * margin, height: height + 2 * margin };
   return "clip" in shape && shape.clip ? common(room, shape.clip) : room;
 }
 

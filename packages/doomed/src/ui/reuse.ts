@@ -1,5 +1,5 @@
 // Finds what stayed the same between two versions of the screen. An element that is the same object needs no new layout.
-import type { Element } from "./feature";
+import { isPackedBatch, type Element } from "./feature";
 import { isReadOnly } from "./recorder";
 
 /** The new elements, but with the old object for each one that didn't change. */
@@ -15,11 +15,17 @@ export function reuse(old: Element[], fresh: Element[]): Element[] {
     for (let index = 0; index < old.length; index++) adopt(old[index]!, fresh[index]!);
     return old;
   }
-  return fresh.map((element, index) => {
-    if (index < start) return adopt(old[index]!, element);
-    if (index >= fresh.length - end) return adopt(old[old.length - fresh.length + index]!, element);
-    return index < old.length - end ? reuseInside(old[index]!, element) : element;
-  });
+  const out = new Array<Element>(fresh.length);
+  const tailStart = fresh.length - end;
+  const oldTailOffset = old.length - fresh.length;
+  const middleLimit = old.length - end;
+  for (let index = 0; index < fresh.length; index++) {
+    const element = fresh[index]!;
+    if (index < start) out[index] = adopt(old[index]!, element);
+    else if (index >= tailStart) out[index] = adopt(old[oldTailOffset + index]!, element);
+    else out[index] = index < middleLimit ? reuseInside(old[index]!, element) : element;
+  }
+  return out;
 }
 
 /** The element changed, but not all that is in it has to be different. */
@@ -55,6 +61,7 @@ function sameValue(one: any, other: any): boolean {
   if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
   // State changes in place, so the old object has the new values too. It only is another object after a change.
   if (isReadOnly(one) || isReadOnly(other)) return false;
+  if (isPackedBatch(one) || isPackedBatch(other)) return isPackedBatch(one) && isPackedBatch(other) && one.equals(other);
   // Without a list of its indexes, which is slow to make for a drawing with thousands of shapes.
   if (Array.isArray(one) && Array.isArray(other)) return one.length === other.length && one.every((value, index) => sameValue(value, other[index]));
   const names = Object.keys(one);
@@ -65,7 +72,10 @@ function sameValue(one: any, other: any): boolean {
 function adopt(old: Element, fresh: Element): Element {
   if (old === fresh) return old;
   for (const name in fresh.props) if (typeof fresh.props[name] === "function") old.props[name] = fresh.props[name];
-  const children: Element[] = fresh.props.children ?? [];
-  children.forEach((child, index) => adopt(old.props.children[index], child));
+  const children: Element[] | undefined = fresh.props.children;
+  if (children) {
+    const oldChildren: Element[] = old.props.children;
+    for (let index = 0; index < children.length; index++) adopt(oldChildren[index]!, children[index]!);
+  }
   return old;
 }

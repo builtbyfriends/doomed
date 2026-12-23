@@ -1,5 +1,5 @@
 // Runs an app without a window, a clock or a network: time passes when it's told to, and `api.ts` is the server.
-import { Engine, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
+import { Engine, FRAME_MS, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, Element } from "./feature";
 import { optionValue, pointsOf, usable } from "./use";
 import { findLabeled, type Where } from "./screen";
@@ -61,7 +61,7 @@ export class Simulation {
 
   /** A timer's time starts when the state starts the timer, not when someone next waits. */
   private updateDue(): void {
-    const timers = new Map(this.engine.timers().map(({ key, every }) => [key, every]));
+    const timers = new Map(this.engine.timers().map(({ key, every }) => [key, every === "frame" ? FRAME_MS : every]));
     for (const key of this.due.keys()) if (!timers.has(key)) this.due.delete(key);
     for (const [key, every] of timers) if (!this.due.has(key)) this.due.set(key, this.now + every);
   }

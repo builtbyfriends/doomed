@@ -6,6 +6,7 @@ import { findSleep, wake, WOKEN, type Sleep } from "./macos-wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";
+import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
 import type { AppWindow, InputEvent, Size, WindowOptions } from ".";
 
@@ -132,12 +133,18 @@ function addQuitMenu(app: ObjectPointer, title: string): void {
 }
 
 /** Opens the window. */
-export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
+export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void, shm?: ShmHost): AppWindow {
   let open = true;
   const viewport = new Viewport(onEvent);
   let background = macosIsDark() ? options.background.dark : options.background.light;
   let lastUse = performance.now();
   let refreshes: Refreshes = { at: 0, every: 1000 / 60 };
+  let animating = false;
+  let refreshId = 0;
+  let drawnRefresh = -1;
+  let retrying = false;
+  let framePending = false;
+  let lastFrameSent = -Infinity;
 
   /** For what macOS tells the delegate. That can happen during a sleep, and doesn't end it. */
   function used(): void {
@@ -190,7 +197,48 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     "refreshed:": {
       returns: "void",
       call: () => {
-        refreshes = { at: getNumber(link!, selector("timestamp")) * 1000, every: getNumber(link!, selector("duration")) * 1000 || refreshes.every };
+        const ts = getNumber(link!, selector("timestamp")) * 1000;
+        const every = getNumber(link!, selector("duration")) * 1000 || refreshes.every;
+        refreshes = { at: ts, every };
+        refreshId++;
+        let woke = false;
+        if (scrolling.moving) {
+          lastUse = performance.now();
+          if (step(ts)) {
+            if (pace.showNow(ts + 0.5)) {
+              drawnRefresh = refreshId;
+              retrying = false;
+            } else {
+              retrying = true;
+            }
+          }
+          woke = true;
+        }
+        if (animating) {
+          lastUse = performance.now();
+          if (pace.busy && drawnRefresh !== refreshId && !scrolling.moving) {
+            if (pace.showNow(ts + 0.5)) {
+              drawnRefresh = refreshId;
+              retrying = false;
+            } else {
+              retrying = true;
+            }
+          } else if (!framePending || now() - lastFrameSent > every * 2) {
+            framePending = true;
+            lastFrameSent = now();
+            onFrame?.();
+          }
+          woke = true;
+        } else if (pace.busy && drawnRefresh !== refreshId) {
+          if (pace.showNow(ts + 0.5)) {
+            drawnRefresh = refreshId;
+            retrying = false;
+          } else {
+            retrying = true;
+          }
+          woke = true;
+        }
+        if (woke) wake();
       },
     },
     // Cancels macOS's own exit, so that `run` returns and the program ends normally.
@@ -240,7 +288,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     return { app, window, contentView, delegate, layer };
   });
 
-  const pictures = new Pictures(layer, background);
+  const pictures = new Pictures(layer, background, undefined, undefined, shm);
   const scaleOf = () => getNumber(window, selector("backingScaleFactor"));
   viewport.scale = scaleOf();
   const now = () => animation.CACurrentMediaTime() * 1000;
@@ -251,7 +299,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       step();
       // The window can be on another display now.
       viewport.scale = scaleOf();
-      return pictures.show(viewport.shapes(size().height), size(), viewport.scale);
+      const shown = pictures.show(viewport.shapes(size().height), size(), viewport.scale);
+      if (shown) {
+        retrying = false;
+        drawnRefresh = refreshId;
+      }
+      return shown;
     },
     () => refreshes,
     now,
@@ -296,9 +349,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     return viewport.scrollBy(by, size().height);
   }
   /** Scrolls once for each refresh. */
-  function step(): boolean {
+  function step(refreshStart?: number): boolean {
     if (!scrolling.moving) return false;
-    const { start } = refreshOf(refreshes, now());
+    const start = refreshStart ?? refreshOf(refreshes, now()).start;
     // Not exactly the same time, because the display tells it a little differently each time.
     if (start - scrolledFor < refreshes.every / 2) return false;
     scrolledFor = start;
@@ -367,9 +420,28 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         withAutoreleasePool(() => setBackground(window, background));
         pictures.setBackground(background);
       }
+      framePending = false;
       viewport.draw(shapes, page, size().height);
       lastUse = performance.now();
+      // When driven by CADisplayLink, draw right away once per refresh instead of waiting for a JS timer.
+      if (animating && drawnRefresh !== refreshId && !scrolling.moving && now() - refreshes.at < refreshes.every * 0.85) {
+        if (pace.showNow()) {
+          drawnRefresh = refreshId;
+          return;
+        }
+      }
       pace.request();
+    },
+
+    animate(active) {
+      if (active === animating) return;
+      animating = active;
+      if (active) {
+        lastUse = performance.now();
+        framePending = false;
+        if (link) withAutoreleasePool(() => setBool(link!, selector("setPaused:"), false));
+        wake();
+      }
     },
 
     size,
@@ -416,7 +488,12 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       while (open) {
         handlePendingEvents();
         if (step()) pace.request();
-        const inUse = performance.now() - lastUse < IN_USE_MS;
+        if (animating && !link && (!framePending || now() - lastFrameSent >= refreshes.every)) {
+          framePending = true;
+          lastFrameSent = now();
+          onFrame?.();
+        }
+        const inUse = animating || scrolling.moving || performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
@@ -429,16 +506,16 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           // Something can have happened since.
           continue;
         }
-        // While something moves, what counts is the time of the next refresh, and that is a timer.
-        if (sleep && !scrolling.moving && !pace.busy) {
-          sleep(inUse ? CHECK_MS.atRest : SLEEP_MS);
+        // When CADisplayLink is active, it wakes CFRunLoop directly on every refresh for animating, scrolling, and deferred draws.
+        if (sleep && !retrying && (link || (!scrolling.moving && !pace.busy))) {
+          sleep(inUse ? (animating || scrolling.moving || pace.busy ? 16 : CHECK_MS.atRest) : SLEEP_MS);
           // Lets Bun do what ended the sleep.
           await Bun.sleep(0);
           continue;
         }
         // Also right after each refresh, so that the next picture has the most time. Less than 1 ms wouldn't sleep at all.
         const time = now();
-        await Bun.sleep(inUse ? Math.min(CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
+        await Bun.sleep(inUse ? Math.min(animating ? 2 : CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
     },
   };

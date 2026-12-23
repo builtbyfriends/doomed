@@ -74,6 +74,9 @@ interface View {
   components: Components;
 }
 
+/** Simulated step for a `"frame"` timer when there is no display. */
+export const FRAME_MS = 16;
+
 const IDLE = { status: "idle", ready: false, value: undefined, error: undefined, refreshing: false };
 const LOADING = { ...IDLE, status: "loading" };
 const NO_RESULT = { error: null, result: null };
@@ -141,6 +144,8 @@ export class Engine {
     from?: Snapshot,
     /** For tests and commands. An app that runs for days would fill the memory with it. */
     private readonly keepsLog = true,
+    /** Whether each step describes its changes. Only tests, commands and agents read them. */
+    private readonly describes = keepsLog,
   ) {
     for (const feature of app.features) {
       if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);
@@ -488,7 +493,7 @@ export class Engine {
 
     for (const object of changes.changedObjects()) this.readable.delete(object);
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
-    outcome.changes.push(...changes.describe(short));
+    if (this.describes) outcome.changes.push(...changes.describe(short));
     outcome.failedChecks = this.failedChecks();
     if (this.keepsLog) this.log.push(outcome);
     return outcome;
@@ -575,13 +580,13 @@ export class Engine {
   }
 
   /** The timers that run now, and the writes that wait. Two with the same name but another key are not the same one. */
-  timers(): { name: string; every: number; key: string }[] {
-    const waits = this.unsent.flatMap(({ name, id, wait }) => (wait === undefined ? [] : [{ name, every: wait, key: `${name}#${id}` }]));
+  timers(): { name: string; every: number | "frame"; key: string }[] {
+    const waits = this.unsent.flatMap(({ name, id, wait }) => (wait === undefined ? [] : [{ name, every: wait as number | "frame", key: `${name}#${id}` }]));
     const timers = [...this.features.values()].flatMap((feature) =>
       Object.entries<any>(feature.definition.timers ?? {}).flatMap(([timer, definition]) => {
         const every = definition.every(this.readableState(feature));
         const name = `${feature.feature}.${timer}`;
-        return every === null || every === undefined ? [] : [{ name, every, key: name }];
+        return every === null || every === undefined ? [] : [{ name, every: every as number | "frame", key: name }];
       }),
     );
     return [...timers, ...waits];

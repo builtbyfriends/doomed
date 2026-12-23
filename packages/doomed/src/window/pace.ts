@@ -42,6 +42,19 @@ export class Pace {
     if (this.waiting === undefined) this.showAfter(this.untilFree());
   }
 
+  /** Shows the newest picture immediately for a display-link-paced frame, retrying if no picture is free yet. */
+  showNow(refreshAt?: number): boolean {
+    clearTimeout(this.waiting);
+    this.waiting = undefined;
+    const now = Math.max(this.now(), refreshAt ?? -Infinity);
+    if (!this.show()) {
+      this.later(RETRY_MS, () => 0);
+      return false;
+    }
+    this.last = now;
+    return true;
+  }
+
   private showAfter(wait: number): void {
     if (wait <= 0) {
       const now = this.now();

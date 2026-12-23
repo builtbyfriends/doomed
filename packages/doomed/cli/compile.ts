@@ -44,7 +44,7 @@ async function unusedBy(entry: string): Promise<Bun.Build.TrimFeature[]> {
 /** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
 export async function windowContract(): Promise<string> {
   const hash = createHash("sha256").update(Bun.revision);
-  for (const file of ["messages.ts", "requests.ts", "window/index.ts"]) hash.update(await Bun.file(join(SOURCE, file)).text());
+  for (const file of ["messages.ts", "requests.ts", "window/index.ts", "window/shm.ts"]) hash.update(await Bun.file(join(SOURCE, file)).text());
   return hash.digest("hex").slice(0, 16);
 }
 

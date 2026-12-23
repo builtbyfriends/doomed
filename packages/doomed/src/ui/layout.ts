@@ -1,7 +1,7 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
 import type { Area, Box, Shape, Size } from "../window";
-import type { Drawing, Element, Ink, Space } from "./feature";
+import { INKS, isPackedBatch, type Circles, type Drawing, type Element, type Ink, type Lines, type Rects, type Space } from "./feature";
 import { findControl, optionsOf, textOf } from "./screen";
 import { mix, type Look, type Signal } from "./tokens";
 
@@ -48,6 +48,8 @@ interface Content {
   /** What it always shows, from its own top left. How a control looks also depends on what the person is doing. */
   shapes?: Shape[];
   inside?: Placed[];
+  /** True when `inside` is monotonically sorted top-to-bottom (column layout), enabling O(log N) visibility lookup. */
+  ordered?: boolean;
   /** Where the options of a `Choice` are. */
   options?: { value: string; label: string; x: number; y: number; width: number }[];
 }
@@ -89,17 +91,31 @@ const isSimple = (code: number) => (code >= 0x20 && code < 0x7f) || (code >= 0xa
  * Puts one block below the other, with `gap` between them. If they are divided, that much is above and below each line.
  * `before` is the last result, because in a long list most blocks stay where they are.
  */
-function column(blocks: Block[], gap: number, x = 0, top = 0, isDivided = false, before: Placed[] = []): { inside: Placed[]; height: number } {
+function column(blocks: Block[], gap: number, x = 0, top = 0, isDivided = false, before: Placed[] = []): { inside: Placed[]; height: number; ordered: true } {
   const between = gapOf(gap, isDivided);
   let y = top;
-  const inside = blocks.map((block, index) => {
+  const inside = new Array<Placed>(blocks.length);
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index]!;
     const line = isDivided && index > 0 ? y - gap - LINE : undefined;
     const old = before[index];
-    const placed = old?.block === block && old.x === x && old.y === y && old.line === line ? old : { block, x, y, line };
+    inside[index] = old?.block === block && old.x === x && old.y === y && old.line === line ? old : { block, x, y, line };
     y += block.height + between;
-    return placed;
-  });
-  return { inside, height: Math.max(0, y - between - top) };
+  }
+  return { inside, height: Math.max(0, y - between - top), ordered: true };
+}
+
+/** Binary search for the first block in a vertically ordered column whose bottom edge extends past `top`. */
+function firstVisible(blocks: Placed[], y: number, top: number): number {
+  let low = 0;
+  let high = blocks.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const placed = blocks[mid]!;
+    if (y + placed.y + placed.block.height <= top) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 const gapOf = (gap: number, isDivided = false) => (isDivided ? 2 * gap + LINE : gap);
@@ -120,29 +136,29 @@ export class Layout {
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
   private readonly baselines = new Map<number, number>();
+  private readonly palette: readonly number[];
 
   constructor(
     private readonly metrics: TextMetrics,
     private readonly attention: Attention,
     private readonly look: Look,
-  ) {}
+  ) {
+    this.palette = INKS.map((name) => look.color[name]);
+  }
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number): Block {
-    const content = column(
-      elements.map((element, index) => {
-        // Faster than looking it up, because most rows of a long list are at the same place as last time.
-        const block = this.placed[index]?.block;
-        return block?.element === element && block.width === width && block.ink === this.look.color.text ? block : this.place(element, width);
-      }),
-      this.look.space.sm,
-      0,
-      0,
-      false,
-      this.placed,
-    );
+    const blocks = new Array<Block>(elements.length);
+    const ink = this.look.color.text;
+    for (let index = 0; index < elements.length; index++) {
+      const element = elements[index]!;
+      // Faster than looking it up, because most rows of a long list are at the same place as last time.
+      const block = this.placed[index]?.block;
+      blocks[index] = block?.element === element && block.width === width && block.ink === ink ? block : this.place(element, width);
+    }
+    const content = column(blocks, this.look.space.sm, 0, 0, false, this.placed);
     this.placed = content.inside;
-    return { width, height: content.height, ink: this.look.color.text, content };
+    return { width, height: content.height, ink, content };
   }
 
   /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
@@ -152,14 +168,22 @@ export class Layout {
       const at = movedShape(shape, x, y);
       if (at.y < bottom && at.y + ("text" in at ? at.size * 2 : at.height) > top) shapes.push(at);
     };
-    const { shapes: own = [], inside: blocks = [] } = this.contentOf(block);
-    own.forEach(add);
-    if (block.element) this.control(block, block.element).forEach(add);
-    for (const { block: inner, x: left, y: down, line } of blocks) {
-      if (line !== undefined && y + line < bottom && y + line + LINE > top) {
-        shapes.push({ x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border });
+    const { shapes: own, inside: blocks, ordered } = this.contentOf(block);
+    if (own) for (let i = 0; i < own.length; i++) add(own[i]!);
+    if (block.element) {
+      const ctrl = this.control(block, block.element);
+      for (let i = 0; i < ctrl.length; i++) add(ctrl[i]!);
+    }
+    if (blocks) {
+      const start = ordered && blocks.length > 32 ? firstVisible(blocks, y, top) : 0;
+      for (let i = start; i < blocks.length; i++) {
+        const { block: inner, x: left, y: down, line } = blocks[i]!;
+        if (ordered && y + (line ?? down) >= bottom) break;
+        if (line !== undefined && y + line < bottom && y + line + LINE > top) {
+          shapes.push({ x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border });
+        }
+        this.draw(inner, x + left, y + down, top, bottom, shapes);
       }
-      this.draw(inner, x + left, y + down, top, bottom, shapes);
     }
     return shapes;
   }
@@ -182,12 +206,19 @@ export class Layout {
 
   /** The elements of a block that are at least partly between `top` and `bottom`. */
   visible(block: Block, y: number, top: number, bottom: number): Element[] {
-    const inside = (this.contentOf(block).inside ?? []).filter((placed) => y + placed.y < bottom && y + placed.y + placed.block.height > top);
-    return inside.map((placed) => {
+    const { inside: blocks, ordered } = this.contentOf(block);
+    if (!blocks) return [];
+    const start = ordered && blocks.length > 32 ? firstVisible(blocks, y, top) : 0;
+    const out: Element[] = [];
+    for (let i = start; i < blocks.length; i++) {
+      const placed = blocks[i]!;
+      if (ordered && y + placed.y >= bottom) break;
+      if (y + placed.y >= bottom || y + placed.y + placed.block.height <= top) continue;
       const element = placed.block.element!;
-      if (element.type !== "Stack" && element.type !== "Surface") return element;
-      return { ...element, props: { label: element.props.label, direction: element.props.direction, children: this.visible(placed.block, y + placed.y, top, bottom) } };
-    });
+      if (element.type !== "Stack" && element.type !== "Surface") out.push(element);
+      else out.push({ ...element, props: { label: element.props.label, direction: element.props.direction, children: this.visible(placed.block, y + placed.y, top, bottom) } });
+    }
+    return out;
   }
 
   /** What can be used in a block at a position, in the order in which it is shown, but only in the blocks that fit. */
@@ -354,8 +385,18 @@ export class Layout {
 
   private contents(element: Element, width: number, ink: number): Content {
     const { type, props } = element;
-    const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink, isDivided = false) =>
-      column(children.map((child) => this.place(child, inner, inherited)), gap, x, y, isDivided);
+    const below = (children: Element[], inner: number, gap: number, x = 0, y = 0, inherited = ink, isDivided = false) => {
+      const between = gapOf(gap, isDivided);
+      let cursor = y;
+      const inside = new Array<Placed>(children.length);
+      for (let index = 0; index < children.length; index++) {
+        const block = this.place(children[index]!, inner, inherited);
+        const line = isDivided && index > 0 ? cursor - gap - LINE : undefined;
+        inside[index] = { block, x, y: cursor, line };
+        cursor += block.height + between;
+      }
+      return { inside, height: Math.max(0, cursor - between - y), ordered: true as const };
+    };
     switch (type) {
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
@@ -611,21 +652,35 @@ export class Layout {
 
   private canvas({ props }: Element, width: number): Shape[] {
     const clip = { x: 1, y: 1, width: width - 2, height: props.height - 2 };
-    const box = { x: 0, y: 0, width, height: props.height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm };
-    const shapes: readonly Drawing[] = props.shapes;
-    return [
-      box,
-      ...shapes
-        .filter((drawing) => !("points" in drawing) || drawing.points.length >= 2)
-        .map((drawing) => {
-          let shape = this.drawings.get(drawing);
-          if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
-          return { ...shape, clip };
-        }),
-    ];
+    const box: Shape = { x: 0, y: 0, width, height: props.height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm };
+    const shapes: Shape[] = [box];
+    for (const drawing of props.shapes as readonly Drawing[]) {
+      if (isPackedBatch(drawing)) {
+        if (drawing.count > 0) {
+          const shm = drawing.shmRef();
+          shapes.push({
+            x: 0,
+            y: 0,
+            width,
+            height: props.height,
+            batch: drawing.kind,
+            ...(shm ? { shm } : { data: drawing.bytes() }),
+            count: drawing.count,
+            palette: this.palette,
+            clip,
+          });
+        }
+        continue;
+      }
+      if ("points" in drawing && drawing.points.length < 2) continue;
+      let shape = this.drawings.get(drawing);
+      if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+      shapes.push({ ...shape, clip });
+    }
+    return shapes;
   }
 
-  private drawing(drawing: Drawing): Shape {
+  private drawing(drawing: Exclude<Drawing, Rects | Circles | Lines>): Shape {
     const ink = (name: Ink) => this.look.color[name];
     if ("text" in drawing) {
       const { x, y, text, size: name = "md" } = drawing;

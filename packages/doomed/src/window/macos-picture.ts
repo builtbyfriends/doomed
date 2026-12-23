@@ -1,11 +1,14 @@
-// Draws the window's content into pictures of our own, and gives them to macOS. When a view draws itself, macOS keeps
-// about 100 MB of pictures for it while it changes.
+// Draws the window's content into IOSurface-backed pictures and presents them via CALayer.
+// First launch frame uses CoreGraphics for instant cold start and low idle RAM; once interactive,
+// Metal warms up in a worker and handles boxes, glyph-atlas text, scroll blits, and packed batches.
 import { dlopen, type Pointer } from "bun:ffi";
-import { repaint } from "./changes";
+import { reaches, repaint } from "./changes";
 import { bitmapContext, drawArea, releaseContext, srgb } from "./macos-draw";
 import { Gpu, startGpu } from "./macos-gpu";
+import { trimTextCache } from "./macos-text";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
-import type { Area, Line, Shape, Size } from ".";
+import type { ShmHost } from "./shm";
+import type { Area, BatchShape, Line, Shape, Size } from ".";
 
 const { symbols: surfaces } = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", {
   IOSurfaceCreate: { args: ["ptr"], returns: "ptr" },
@@ -19,7 +22,6 @@ const { symbols: surfaces } = dlopen("/System/Library/Frameworks/IOSurface.frame
 const { symbols: colors } = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", {
   CGColorSpaceCopyPropertyList: { args: ["ptr"], returns: "ptr" },
 });
-
 const { symbols: memory } = dlopen("/usr/lib/libSystem.B.dylib", {
   memmove: { args: ["ptr", "ptr", "u64"], returns: "ptr" },
 });
@@ -37,19 +39,16 @@ const PIXEL_FORMAT = 0x42475241;
 const BYTES_PER_PIXEL = 4;
 /** One that shows, two that macOS may still be reading, and one to draw in. It only makes as many as it needs. */
 const MAX_PICTURES = 4;
-/** With fewer lines, the CPU is about as fast, and the GPU would take memory for nothing. */
 const MANY_LINES = 300;
+const MANY_RECTS = 64;
 
 interface Picture {
   surface: ObjectPointer;
   context: ObjectPointer;
-  /** The first of its pixels. It stays there for as long as the picture exists. */
   pixels: Pointer;
   bytesPerRow: number;
   rows: number;
-  /** For the GPU, once it drew in this picture. */
   texture?: ObjectPointer;
-  /** What it has now. Nothing in a new one. */
   shapes?: Shape[];
 }
 
@@ -57,30 +56,35 @@ export class Pictures {
   private all: Picture[] = [];
   private shown: Picture | undefined;
   private size: Size & { scale: number } = { width: 0, height: 0, scale: 0 };
-  /** Nothing until it is ready, or if this Mac can't. */
   private gpu: Gpu | undefined;
   private starting: Promise<void> | undefined;
+  private framesShown = 0;
 
   constructor(
     private readonly layer: ObjectPointer,
     private background: number,
     private readonly manyLines = MANY_LINES,
+    private readonly manyRects = MANY_RECTS,
+    private readonly shm?: ShmHost,
   ) {
-    // While someone resizes the window, the picture stays where it is instead of stretching.
     withAutoreleasePool(() => setObject(layer, selector("setContentsGravity:"), nsString("topLeft")));
+  }
+
+  private get gpuAllowed(): boolean {
+    return Number.isFinite(this.manyLines) || Number.isFinite(this.manyRects);
   }
 
   /** The next picture has another color behind its shapes. */
   setBackground(color: number): void {
     if (color === this.background) return;
     this.background = color;
-    // No shape says that everything has to be drawn again.
     for (const picture of this.all) picture.shapes = undefined;
   }
 
   /** Shows shapes. Returns false if the display still uses every picture. */
   show(shapes: Shape[], size: Size, scale: number): boolean {
     if (size.width !== this.size.width || size.height !== this.size.height || scale !== this.size.scale) {
+      this.gpu?.finish();
       this.all.forEach(release);
       this.all = [];
       this.shown = undefined;
@@ -90,56 +94,159 @@ export class Pictures {
     const picture = this.free();
     if (!picture) return false;
 
-    // Each picture has what it had when it last showed, which isn't always what shows now.
-    const { moved, areas } = picture.shapes ? repaint(picture.shapes, shapes, size, scale) : { moved: 0, areas: [{ x: 0, y: 0, ...size }] };
+    const pixelSize = { width: Math.ceil(size.width * scale), height: Math.ceil(size.height * scale) };
+    const ownDiff = picture.shapes ? repaint(picture.shapes, shapes, size, scale) : undefined;
+    // Warm up Metal in a background worker once the app becomes interactive (keeping cold launch & idle RAM untouched).
+    if (this.gpuAllowed && !this.starting && (this.framesShown > 0 || this.hasHeavyShapes(shapes))) void this.prepareGpu();
+    this.framesShown++;
+
     withAutoreleasePool(() => {
-      surfaces.IOSurfaceLock(picture.surface, 0, null);
-      if (moved !== 0) move(picture, Math.round(moved * scale));
-      for (const area of areas) drawArea(picture.context, shapes, area, this.background, scale, (lines, within) => this.drawMany(picture, lines, within));
-      surfaces.IOSurfaceUnlock(picture.surface, 0, null);
+      let locked = false;
+      const lock = () => {
+        if (locked) return;
+        this.gpu?.finish();
+        surfaces.IOSurfaceLock(picture.surface, 0, null);
+        locked = true;
+      };
+      const unlock = () => {
+        if (!locked) return;
+        surfaces.IOSurfaceUnlock(picture.surface, 0, null);
+        locked = false;
+      };
+
+      // Try unified single-pass Metal rendering first (boxes, glyph-atlas text, batches, polylines, plus scroll blit).
+      let paintedOnGpu = false;
+      if (this.gpu && this.gpuAllowed) {
+        const shown = this.shown;
+        if (ownDiff && ownDiff.moved === 0) {
+          paintedOnGpu = this.drawFrameGpu(picture, pixelSize, shapes, ownDiff.areas, scale);
+        } else if (shown?.shapes) {
+          // Scrolling or fresh picture after rest: diff against the 1-frame-ago shown picture and GPU-blit unchanged pixels.
+          const shownDiff = repaint(shown.shapes, shapes, size, scale);
+          shown.texture ??= this.gpu.textureOf(shown.surface, pixelSize.width, pixelSize.height);
+          const scrollCopy = { source: shown.texture, shiftY: Math.round(shownDiff.moved * scale) };
+          paintedOnGpu = this.drawFrameGpu(picture, pixelSize, shapes, shownDiff.areas, scale, scrollCopy);
+        } else {
+          paintedOnGpu = this.drawFrameGpu(picture, pixelSize, shapes, [{ x: 0, y: 0, ...size }], scale);
+        }
+      }
+
+      if (!paintedOnGpu) {
+        const { moved, areas } = ownDiff ?? { moved: 0, areas: [{ x: 0, y: 0, ...size }] };
+        if (moved !== 0) {
+          lock();
+          move(picture, Math.round(moved * scale));
+        }
+        for (const area of areas) {
+          const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
+          const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
+          lock();
+          drawArea(
+            picture.context,
+            shapes,
+            whole,
+            this.background,
+            scale,
+            {
+              lines: (lines, within) => this.drawManyLines(picture, pixelSize, lines, within, unlock, lock),
+              batch: (batch, within) => this.drawManyBatch(picture, pixelSize, batch, within, unlock, lock),
+            },
+            this.shm,
+          );
+        }
+      }
+      unlock();
       picture.shapes = shapes;
       this.shown = picture;
 
       const transaction = getClass("CATransaction");
       run(transaction, selector("begin"));
-      // Otherwise the old picture fades into the new one.
       setFlag(transaction, selector("setDisableActions:"), true);
       setNumber(this.layer, selector("setContentsScale:"), scale);
       setObject(this.layer, selector("setContents:"), picture.surface);
       run(transaction, selector("commit"));
-      // Otherwise macOS only gets the new picture when the window looks for events again.
       run(transaction, selector("flush"));
     });
     return true;
   }
 
   prepareGpu(): Promise<void> {
-    return (this.starting ??= startGpu().then((gpu) => void (this.gpu = gpu), console.error));
+    return (this.starting ??= startGpu(this.shm).then((gpu) => void (this.gpu = gpu), console.error));
   }
 
-  /** Draws lines on the GPU if there are many. */
-  private drawMany(picture: Picture, lines: Line[], area: Area): boolean {
+  /** Waits until any scheduled GPU work has finished, so CPU readers see the final pixels. */
+  finish(): void {
+    this.gpu?.finish();
+  }
+
+  private hasHeavyShapes(shapes: Shape[]): boolean {
+    let lineRun = 0;
+    for (const shape of shapes) {
+      if ("batch" in shape && shape.count >= this.manyRects) return true;
+      if ("points" in shape) {
+        if (++lineRun >= this.manyLines) return true;
+      } else lineRun = 0;
+    }
+    return false;
+  }
+
+  /** Draws all dirty areas of a frame (plus optional scroll blit) on Metal in a single command buffer. */
+  private drawFrameGpu(
+    picture: Picture,
+    pixelSize: Size,
+    shapes: Shape[],
+    areas: Area[],
+    scale: number,
+    scrollCopy?: { source: ObjectPointer; shiftY: number },
+  ): boolean {
+    if (!this.gpu || !this.gpuAllowed) return false;
+    const batches: { area: Area; shapes: Shape[] }[] = [];
+    for (const area of areas) {
+      const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
+      const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
+      const visible: Shape[] = [];
+      for (const shape of shapes) if (reaches(shape, whole)) visible.push(shape);
+      batches.push({ area: whole, shapes: visible });
+    }
+    if (batches.length === 0 && !scrollCopy) return true;
+    picture.texture ??= this.gpu.textureOf(picture.surface, pixelSize.width, pixelSize.height);
+    return this.gpu.drawFrame(picture.texture, pixelSize, batches, this.background, scale, scrollCopy);
+  }
+
+  private drawManyLines(picture: Picture, pixelSize: Size, lines: Line[], area: Area, unlock: () => void, lock: () => void): boolean {
     if (lines.length < this.manyLines || !lines.every(Gpu.canDraw)) return false;
     void this.prepareGpu();
-    // Until then, the CPU does it.
     if (!this.gpu) return false;
-    const { scale } = this.size;
-    const size = { width: Math.ceil(this.size.width * scale), height: Math.ceil(this.size.height * scale) };
-    picture.texture ??= this.gpu.textureOf(picture.surface, size.width, size.height);
-    // Only one of the two can use the pixels at a time.
-    surfaces.IOSurfaceUnlock(picture.surface, 0, null);
-    this.gpu.draw(picture.texture, size, lines, area, scale);
-    surfaces.IOSurfaceLock(picture.surface, 0, null);
+    picture.texture ??= this.gpu.textureOf(picture.surface, pixelSize.width, pixelSize.height);
+    unlock();
+    this.gpu.draw(picture.texture, pixelSize, lines, area, this.size.scale);
+    lock();
     return true;
   }
 
-  /** Gives back the memory that only fast changes need. One picture besides the one that shows is enough for the next change. */
+  private drawManyBatch(picture: Picture, pixelSize: Size, shape: BatchShape, area: Area, unlock: () => void, lock: () => void): boolean {
+    if (shape.count < this.manyRects) return false;
+    void this.prepareGpu();
+    if (!this.gpu) return false;
+    picture.texture ??= this.gpu.textureOf(picture.surface, pixelSize.width, pixelSize.height);
+    unlock();
+    this.gpu.drawBatch(picture.texture, pixelSize, shape, area, this.size.scale);
+    lock();
+    return true;
+  }
+
+  /** Gives back memory that only fast changes need: GPU buffers & queue, shm pages, extra IOSurfaces, and CTLine cache. */
   rest(): void {
-    this.gpu?.rest();
-    for (const picture of this.all.filter((picture) => picture !== this.shown).slice(1)) {
-      release(picture);
-      this.all.splice(this.all.indexOf(picture), 1);
-    }
+    withAutoreleasePool(() => {
+      this.gpu?.rest();
+      trimTextCache(true);
+      const hasShmShown = this.shown?.shapes?.some((shape) => "batch" in shape && shape.shm !== undefined) ?? false;
+      if (!hasShmShown) this.shm?.adviseFree();
+      for (const picture of this.all.filter((picture) => picture !== this.shown)) {
+        release(picture);
+        this.all.splice(this.all.indexOf(picture), 1);
+      }
+    });
   }
 
   private free(): Picture | undefined {
@@ -156,7 +263,6 @@ function create(width: number, height: number, scale: number): Picture {
     const properties = get(getClass("NSMutableDictionary"), selector("dictionary"))!;
     const set = (key: string, value: number) =>
       setPair(properties, selector("setObject:forKey:"), numberFrom(getClass("NSNumber"), selector("numberWithLongLong:"), value), nsString(key));
-    // The values of kIOSurfaceWidth and so on.
     set("IOSurfaceWidth", width);
     set("IOSurfaceHeight", height);
     set("IOSurfaceBytesPerElement", BYTES_PER_PIXEL);
@@ -181,6 +287,5 @@ function move({ pixels, bytesPerRow, rows }: Picture, by: number): void {
 function release({ surface, context, texture }: Picture): void {
   if (texture) run(texture, selector("release"));
   releaseContext(context);
-  // The display keeps it for as long as it needs it.
   run(surface, selector("release"));
 }

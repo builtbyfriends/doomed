@@ -80,7 +80,7 @@ let lines = new Map<string, ObjectPointer[]>();
 let older = new Map<string, ObjectPointer[]>();
 
 /** The same text mostly shows again in the next picture, and finding its letters takes longer than drawing them. */
-function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
+export function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
   const font = keyOf(size, bold);
   const key = `${font} ${text}`;
   let found = lines.get(key);
@@ -95,6 +95,22 @@ function linesOf(text: string, size: number, bold: boolean): ObjectPointer[] {
   return found;
 }
 
+/** Releases cached CoreText lines to lower idle memory. Pass `all = true` when resting to drop every cached line. */
+export function trimTextCache(all = false): void {
+  for (const line of [...older.values()].flat()) run(line, selector("release"));
+  older.clear();
+  if (all) {
+    for (const line of [...lines.values()].flat()) run(line, selector("release"));
+    lines.clear();
+  }
+}
+
+/** The line-to-line step used when drawing multiline text. */
+export function textLineHeight(size: number, bold: boolean): number {
+  const font = fonts(keyOf(size, bold));
+  return textAscent(size, bold) + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
+}
+
 /** Where a position in a text is, from the start of its line. */
 export function widthBefore(text: string, index: number, size: number, bold: boolean): number {
   return withAutoreleasePool(() => {
@@ -106,10 +122,8 @@ export function widthBefore(text: string, index: number, size: number, bold: boo
 
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
 export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void): void {
-  const font = fonts(keyOf(size, bold));
   const ascent = textAscent(size, bold);
-  // Rounded like the ascent, so that lines are evenly spaced.
-  const height = ascent + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
+  const height = textLineHeight(size, bold);
   linesOf(text, size, bold).forEach((line, index) => {
     moveTo(ascent + index * height, () => coreText.CTLineDraw(line, context));
   });

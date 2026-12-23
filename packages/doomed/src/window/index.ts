@@ -1,4 +1,4 @@
-/** Colors are 0xRRGGBB. Positions and sizes are logical pixels from the top left. */
+import type { ShmHost } from "./shm";
 export interface WindowOptions {
   title: string;
   width: number;
@@ -53,10 +53,31 @@ export interface Line extends Area {
   clip?: Area;
 }
 
-export type Shape = Box | TextLine | Line;
+/** A zero-copy slice inside the shared memory region mapped by both processes. */
+export interface ShmRef {
+  offset: number;
+  length: number;
+  slot: number;
+  gen: number;
+}
+
+/** Many filled rectangles, circles, or line segments stored as packed binary numbers. */
+export interface BatchShape extends Area {
+  batch: "rects" | "circles" | "lines";
+  /** Inline bytes (tests, screenshots, non-shm fallback) or zero-copy shared memory slice (`shm`). */
+  data?: Uint8Array;
+  shm?: ShmRef;
+  count: number;
+  /** 0xRRGGBB colors indexed by each shape's color index. */
+  palette: readonly number[];
+  /** Only the part in this area shows. */
+  clip?: Area;
+}
+
+export type Shape = Box | TextLine | Line | BatchShape;
 
 /** Linux and Windows only draw boxes for now. */
-export const isBox = (shape: Shape): shape is Box => !("text" in shape) && !("points" in shape);
+export const isBox = (shape: Shape): shape is Box => !("text" in shape) && !("points" in shape) && !("batch" in shape);
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
 export interface Page {
@@ -100,6 +121,8 @@ export type InputEvent =
 export interface AppWindow {
   /** Replaces everything in the window with these shapes. Later ones cover earlier ones. With a page, the window scrolls it. */
   draw(shapes: Shape[], page?: Page): void;
+  /** Turns display-refresh frame notifications on or off. */
+  animate(active: boolean): void;
   setTitle(title: string): void;
   size(): Size;
   /** Puts text on the clipboard. */
@@ -110,7 +133,7 @@ export interface AppWindow {
   run(): Promise<void>;
 }
 
-async function loadPlatform(): Promise<{ openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow }> {
+async function loadPlatform(): Promise<{ openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void, shm?: ShmHost): AppWindow }> {
   switch (process.platform) {
     case "darwin":
       return import("./macos");
@@ -129,7 +152,7 @@ export async function systemIsDark(): Promise<boolean> {
 }
 
 /** Opens the window. */
-export async function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): Promise<AppWindow> {
+export async function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void, shm?: ShmHost): Promise<AppWindow> {
   const platform = await loadPlatform();
-  return platform.openWindow(options, onEvent);
+  return platform.openWindow(options, onEvent, onFrame, shm);
 }

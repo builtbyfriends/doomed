@@ -1,5 +1,5 @@
 // The screen as an agent reads it.
-import type { Drawing, Element } from "./feature";
+import { isPackedBatch, type Drawing, type Element } from "./feature";
 
 const CONTROLS = ["Press", "Input", "Choice"];
 /** A drawing isn't for the keyboard. */
@@ -195,8 +195,15 @@ export function toShortText(elements: Element[], depth = 0): string {
 const styleText = ({ style }: Element): string =>
   style ? ` (style ${Object.entries(style).map(([name, value]) => `${name}=${value}`).join(" ")})` : "";
 
+/** How many shapes a drawing has, counting each item in a packed batch. */
+function shapeCount(shapes: readonly Drawing[]): number {
+  let total = 0;
+  for (const shape of shapes) total += isPackedBatch(shape) ? shape.count : 1;
+  return total;
+}
+
 /** The texts in a drawing. */
-function wordsIn(shapes: Drawing[]): string {
+function wordsIn(shapes: readonly Drawing[]): string {
   const texts = shapes.flatMap((shape) => ("text" in shape ? [JSON.stringify(shape.text)] : []));
   if (texts.length === 0) return "";
   const more = texts.length > MAX_LABELS ? ` and ${texts.length - MAX_LABELS} more` : "";
@@ -221,7 +228,7 @@ export function toText(elements: Element[], depth = 0): string {
         case "Choice":
           return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${after}`;
         case "Canvas":
-          return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${props.shapes.length} shapes${wordsIn(props.shapes)}${after}`;
+          return `${indent}${props.label}: a drawing of ${props.width} by ${props.height}, with ${shapeCount(props.shapes)} shapes${wordsIn(props.shapes)}${after}`;
         default:
           return props.label ? `${indent}${props.label}:\n${toText(props.children, depth + 1)}` : toText(props.children, depth);
       }

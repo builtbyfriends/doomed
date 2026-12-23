@@ -50,8 +50,9 @@ const wideString = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 const createBrush = (rgb: number): Pointer | bigint =>
   gdi32.CreateSolidBrush(((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16))!;
 
-export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
+export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void): AppWindow {
   let open = true;
+  let animating = false;
   const viewport = new Viewport(onEvent);
   let current: Box[] = [];
 
@@ -130,6 +131,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       user32.InvalidateRect(window, null, 1);
     },
 
+    animate(active) {
+      animating = active;
+    },
+
     setTitle(title) {
       user32.SetWindowTextW(window, wideString(title));
     },
@@ -143,6 +148,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     async run() {
       while (open) {
         handlePendingEvents();
+        if (animating) onFrame?.();
         await Bun.sleep(FRAME_MS);
       }
       user32.DestroyWindow(window);

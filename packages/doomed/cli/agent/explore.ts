@@ -1,6 +1,6 @@
 // Uses the app at random, with late and failed replies, until a check fails. Then it finds the shortest way there.
 import { availableParallelism } from "node:os";
-import type { Entry } from "../../src/ui/engine";
+import { FRAME_MS, type Entry } from "../../src/ui/engine";
 import type { Element } from "../../src/ui/feature";
 import { controls, optionsOf } from "../../src/ui/screen";
 import { callServer, Simulation } from "../../src/ui/simulation";
@@ -180,7 +180,7 @@ function doStep(simulation: Simulation, step: Step): boolean {
   if (step.kind === "timer") {
     const timer = simulation.engine.timers().find(({ name }) => name === step.name);
     if (!timer) return false;
-    simulation.now += timer.every;
+    simulation.now += timer.every === "frame" ? FRAME_MS : timer.every;
     simulation.apply({ type: "timer", name: timer.name });
     return true;
   }

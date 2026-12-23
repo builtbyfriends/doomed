@@ -42,7 +42,7 @@ const FRAME_MS = 1000 / 60;
 
 const cstring = (text: string) => Buffer.from(`${text}\0`);
 
-export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void): AppWindow {
+export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void): AppWindow {
   const display = x11.XOpenDisplay(null);
   if (!display) throw new Error("Could not connect to a display. Is DISPLAY set?");
 
@@ -71,6 +71,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   x11.XFlush(display);
 
   let open = true;
+  let animating = false;
   const viewport = new Viewport(onEvent);
   let current: Box[] = [];
 
@@ -103,6 +104,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       x11.XFlush(display);
     },
 
+    animate(active) {
+      animating = active;
+    },
+
     setTitle(title) {
       if (!open) return;
       setTitle(title);
@@ -118,6 +123,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     async run() {
       while (open) {
         handlePendingEvents();
+        if (animating) onFrame?.();
         await Bun.sleep(FRAME_MS);
       }
       x11.XCloseDisplay(display);
