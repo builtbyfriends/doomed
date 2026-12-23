@@ -412,6 +412,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     async run() {
       let wasInUse = true;
       let sleep: Sleep | undefined;
+      let lookedForSleep = -Infinity;
       while (open) {
         handlePendingEvents();
         if (step()) pace.request();
@@ -420,12 +421,13 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
           wasInUse = inUse;
-          // Now, because it needs a moment in which nothing else happens.
-          if (!inUse && !sleep) {
-            sleep = await findSleep(app, RUN_LOOP_MODE);
-            // Something can have happened since.
-            continue;
-          }
+        }
+        // Only at rest, because it needs a moment in which nothing else happens. On a busy computer that can take a few tries.
+        if (!inUse && !sleep && performance.now() - lookedForSleep >= SLEEP_MS) {
+          sleep = await findSleep(app, RUN_LOOP_MODE);
+          lookedForSleep = performance.now();
+          // Something can have happened since.
+          continue;
         }
         // While something moves, what counts is the time of the next refresh, and that is a timer.
         if (sleep && !scrolling.moving && !pace.busy) {
