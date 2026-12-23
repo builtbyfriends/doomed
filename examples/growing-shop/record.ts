@@ -108,6 +108,8 @@ const recorded = record();
 
 try {
   await shows(1);
+  // The first picture tells which window it is.
+  for (let i = 0; picture && windowId === undefined && i < 200; i++) await Bun.sleep(25);
   for (let version = 1; version <= features.length; version++) {
     note({ version, feature: features[version - 1], process: app.pid, running: app.exitCode === null, window: windowId });
     // The next version compiles while this one is in use.
