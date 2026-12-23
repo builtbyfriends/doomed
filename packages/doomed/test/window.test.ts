@@ -231,7 +231,7 @@ const boxes = `
       <Stack>
         <Press label="Work" onPress={() => a.work()} />
         {Array.from({ length: 30 }, (_, index) => (
-          <Surface color={index < 3 ? "surface" : "accent"}>{Array.from({ length: 5 }, () => <Text>Line</Text>)}</Surface>
+          <Surface color={index < 2 ? "surface" : "accent"}>{Array.from({ length: 5 }, () => <Text>Line</Text>)}</Surface>
         ))}
       </Stack>
     ),
