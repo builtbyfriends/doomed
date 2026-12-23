@@ -9,7 +9,7 @@ import { codeOf, features } from "./versions";
 const FRAMEWORK = resolve(import.meta.dir, "../../packages/doomed");
 const PICTURE_MS = 33;
 /** Long enough to read what is new. */
-const READ_MS = 1700;
+const READ_MS = 1200;
 
 /** How someone uses each version once it's there. */
 const use: string[][][] = [
@@ -112,24 +112,17 @@ try {
   for (let i = 0; picture && windowId === undefined && i < 200; i++) await Bun.sleep(25);
   for (let version = 1; version <= features.length; version++) {
     note({ version, feature: features[version - 1], process: app.pid, running: app.exitCode === null, window: windowId });
-    // The next version compiles while this one is in use.
-    const published =
-      version < features.length &&
-      write(version + 1).then(async () => {
-        note({ publishing: version + 1 });
-        return doomed("publish");
-      });
     await Bun.sleep(READ_MS);
     for (const command of use[version - 1]!) {
       note({ use: command.join(" ") });
       await run("drive", ...command);
       await Bun.sleep(350);
     }
-    if (!published) break;
-    const child = await published;
-    const [code, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
-    if (code !== 0) throw new Error(stdout + stderr);
-    note({ published: version + 1, output: stdout.trim().split("\n").at(-1) });
+    if (version === features.length) break;
+    // Not earlier, or the update would arrive before this version was used.
+    note({ publishing: version + 1 });
+    await write(version + 1);
+    note({ published: version + 1, output: (await run("publish")).split("\n").at(-1) });
     await shows(version + 1);
   }
   await Bun.sleep(3000);
