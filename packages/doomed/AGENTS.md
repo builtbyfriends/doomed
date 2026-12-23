@@ -189,7 +189,7 @@ The commands above work on a copy without a window. With `drive` in front, a com
 | `drive style "Ann Lee" color=danger` | Change how it looks, with the names that elements take: `color`, `size`, `gap`, `direction`. `none` undoes it. It isn't part of the state |
 | `drive press`, `type`, `submit`, `choose`, `draw`, `do`, `state`, `outline` | As above. If several controls have the label, say which one with `--in` or `--nth`. `--pace 30` is the milliseconds between characters or points, and 0 does it at once |
 | `drive shot window.png` | A picture of the window |
-| `drive` | Does each line of its input as soon as it arrives, so you can write many steps without waiting |
+| `drive` | Does each line of its input as soon as it arrives, so you can write many steps without waiting. It ends with exit code 1 if a step failed |
 
 `drive screen` has the size of each `Canvas`. The points of `draw` start at its top left corner. To add a shape or a text, use an action of the app.
 

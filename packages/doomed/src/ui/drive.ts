@@ -45,6 +45,8 @@ export class Drive {
   isActing = false;
   /** What the agent does in many small steps, such as typing. */
   private steps: Outcome[] | undefined;
+  /** What many small steps did together. */
+  private summary: string | undefined;
 
   constructor(
     private readonly engine: Engine,
@@ -60,6 +62,7 @@ export class Drive {
 
   /** Does one command. It has ended when the app has the replies to the requests that it led to. */
   async run(command: DriveCommand): Promise<DriveReply> {
+    this.summary = undefined;
     try {
       const handler = Object.hasOwn(this.commands, command.command) ? this.commands[command.command] : undefined;
       if (!handler) throw new Error(`There is no "${command.command}". Commands: ${Object.keys(this.commands).join(", ")}`);
@@ -67,9 +70,10 @@ export class Drive {
       if (typeof result === "object") return result;
       if (result !== undefined) return { text: result };
       await this.settle();
+      const summary = this.summary;
       const news = this.news.splice(0);
       const failed = news.some(({ entry, error, failedChecks }) => failedChecks.length > 0 || (error !== undefined && entry.type === "action" && entry.by === "agent"));
-      return { text: describeAll(news) || "Nothing changed", failed };
+      return { text: [summary, describeAll(news)].filter(Boolean).join("\n") || "Nothing changed", failed };
     } catch (error) {
       return { text: error instanceof Error ? error.message : String(error), failed: true };
     }
@@ -193,8 +197,11 @@ export class Drive {
     const lines = command.lines ?? [];
     if (lines.length === 0) throw new Error(`Use it like this: draw "Label" "M10 10 L90 40"`);
     this.surface.point(this.control(command, "Canvas"), true);
+    let drawn = 0;
     await this.paced(command.pace ?? DRAW_MS, pointsOf(lines.map(filled)), ({ point, isFirst }) => {
       this.asAgent(() => usable(this.control(command, "Canvas"), (props) => (isFirst ? props.onStart : props.onMove)?.(point)));
+      if (isFirst) drawn++;
+      this.summary = `Drew ${drawn} ${drawn === 1 ? "line" : "lines"}. The last step:`;
     });
   }
 

@@ -46,10 +46,13 @@ export class Computer {
   /** What the app that runs now wrote down. */
   async recording(app: string): Promise<Recording> {
     const directory = process.platform === "darwin" ? join(this.home, "Library", "Application Support") : this.home;
-    // The app can be in the middle of a line.
+    const file = Bun.file(join(directory, app, "recording.jsonl"));
+    // The app can be in the middle of a line, or between two recordings.
     const text = await waitFor("a complete recording", async () => {
-      const text = await Bun.file(join(directory, app, "recording.jsonl")).text();
-      return text.endsWith("\n") ? text : undefined;
+      const text = await file.text().catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      return text?.endsWith("\n") ? text : undefined;
     });
     const [first, ...entries] = text.trimEnd().split("\n").map((line) => JSON.parse(line));
     return { from: first.from, entries };
