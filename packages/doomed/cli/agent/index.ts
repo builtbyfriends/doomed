@@ -6,6 +6,7 @@ import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, valueAt } from "../../src/ui/inspect";
 import { recordingPath } from "../../src/ui/recording";
 import { toText, type Where } from "../../src/ui/screen";
+import { unreadable } from "../../src/ui/tokens";
 import type { Project } from "../project";
 import { explore } from "./explore";
 import { loadApp, type LoadedApp } from "./load";
@@ -34,7 +35,7 @@ export const AGENT_USAGE = `  outline                        The app's features:
   fail feature.name "message"    Make replies fail
   succeed feature.name           End hold and fail
   open [file]                    Load the recording of the app's last run on this computer, or another recording
-  shot file.png [--at N]         A picture of the screen (macOS)
+  shot file.png [--theme dark]   A picture of the screen (macOS). Also takes --at N
   explore [--runs 300]           Use the app at random, and look for failed checks
   test ["part of a name"]        Run the tests in files that end in .test.ts
   check                          Types, rules, tests and explore. Run this after each change
@@ -46,6 +47,7 @@ export interface AgentOptions {
   in?: string;
   last?: number;
   runs?: number;
+  theme?: string;
 }
 
 interface Context {
@@ -129,8 +131,8 @@ async function checkTypes({ project }: Context): Promise<boolean> {
   return exitCode === 0;
 }
 
-function checkRules({ loaded }: Context): boolean {
-  const broken = brokenRules(loaded.directory);
+function checkRules({ loaded, project }: Context): boolean {
+  const broken = [...brokenRules(loaded.directory), ...unreadable(project.config.design)];
   console.log(broken.length === 0 ? "rules: ok" : broken.join("\n"));
   return broken.length === 0;
 }
@@ -218,7 +220,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
   },
   async shot({ project, session, args, options }) {
     const [file] = required(args, 1, "shot file.png");
-    await saveScreenshot(session.replay(options.at), project.config.window, file!);
+    await saveScreenshot(session.replay(options.at), project.config, file!, options.theme === "dark");
   },
 
   explore: runExplore,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { textSize } from "../src/ui/tokens";
+import { lookOf } from "../src/ui/tokens";
 
 const TEXTS = [
   ...["", " ", "a ", "Hello", "AVATAR Type Wave To. LTA", "office ffi fjord", "“1,234.56” — it's 100%", "a\tb"],
@@ -20,7 +20,7 @@ test.if(process.platform === "darwin")("text gets the sizes that AppKit gives it
   const getWidth = message({ args: ["ptr", "ptr", "ptr"], returns: "f64" });
 
   withAutoreleasePool(() => {
-    for (const size of Object.values(textSize)) {
+    for (const size of Object.values(lookOf().textSize)) {
       for (const bold of [false, true]) {
         const font = getFont(getClass("NSFont"), selector("systemFontOfSize:weight:"), size, bold ? 0.3 : 0)!;
         const attributes = getPair(getClass("NSDictionary"), selector("dictionaryWithObject:forKey:"), font, nsString("NSFont"));
@@ -34,4 +34,16 @@ test.if(process.platform === "darwin")("text gets the sizes that AppKit gives it
       }
     }
   });
+});
+
+test.if(process.platform === "darwin")("a position in a text is where its letter is drawn", async () => {
+  const { textWidth, widthBefore } = await import("../src/window/macos-text");
+  const text = "AVATAR To. Wave";
+  const places = Array.from({ length: text.length + 1 }, (_, index) => widthBefore(text, index, lookOf().textSize.md, false));
+  expect(places[0]).toBe(0);
+  expect(places.at(-1)).toBeCloseTo(textWidth(text, lookOf().textSize.md, false), 3);
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  // The V moves under the A.
+  expect(places[1]).toBeLessThan(textWidth("A", lookOf().textSize.md, false));
+  expect(widthBefore("one\ntwo", 4, lookOf().textSize.md, false)).toBe(0);
 });

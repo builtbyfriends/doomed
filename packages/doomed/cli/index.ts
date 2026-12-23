@@ -38,6 +38,7 @@ const { positionals, values } = parseArgs({
     runs: { type: "string" },
     in: { type: "string" },
     pace: { type: "string" },
+    theme: { type: "string" },
   },
 });
 const [name = "", ...args] = positionals;
@@ -72,7 +73,7 @@ try {
   const { at, nth, last, runs, pace } = values;
   if (name === "drive") process.exit((await drive(project, args, { in: values.in, nth: numberOf(nth), pace: numberOf(pace) })) ? 0 : 1);
   if (isAgentCommand) {
-    const options = { in: values.in, at: numberOf(at), nth: numberOf(nth), last: numberOf(last), runs: numberOf(runs) };
+    const options = { in: values.in, at: numberOf(at), nth: numberOf(nth), last: numberOf(last), runs: numberOf(runs), theme: values.theme };
     process.exit((await runAgentCommand(name, project, args, options)) ? 0 : 1);
   }
   await commands[name]!(project);

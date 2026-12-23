@@ -7,10 +7,11 @@ import { estimatedMetrics } from "../src/text";
 import { Drive } from "../src/ui/drive";
 import { Engine } from "../src/ui/engine";
 import { Surface, type SurfaceState } from "../src/ui/surface";
-import { color } from "../src/ui/tokens";
+import { lookOf } from "../src/ui/tokens";
 import type { Line, Page, Shape, TextLine } from "../src/window";
 
 const HEIGHT = 400;
+const look = lookOf();
 
 const Row = ({ name, count, onAdd }: { name: string; count: number; onAdd(): void }) => (
   <Box label={name}>
@@ -239,7 +240,7 @@ test("a style of a button that every row has stays with its row", async () => {
   await screen.run(`style Add color=success --in "Row 5"`);
   const styledRow = () => {
     const { shapes } = screen;
-    const button = shapes.findIndex((shape) => "text" in shape && shape.text === "Add" && shape.color === color.success);
+    const button = shapes.findIndex((shape) => "text" in shape && shape.text === "Add" && shape.color === look.color.success);
     return shapes.slice(0, button).findLast((shape): shape is TextLine => "text" in shape && shape.text.startsWith("Row"))!.text;
   };
   expect(styledRow()).toBe("Row 5");
@@ -252,7 +253,7 @@ test("an agent and a person draw in the same way", async () => {
   const screen = open();
   expect((await screen.run(`draw Sketch "M90 90 h5 M10 10 h24 v12"`)).text).toStartWith("Drew 2 lines. The last step:\n#");
   expect(screen.state.line).toEqual([10, 10, 22, 10, 34, 10, 34, 22]);
-  const line = screen.shapes.find((shape): shape is Line => "points" in shape && shape.color === color.danger)!;
+  const line = screen.shapes.find((shape): shape is Line => "points" in shape && shape.color === look.color.danger)!;
   expect(line).toMatchObject({ width: 26, height: 14, stroke: 2, points: [1, 1, 13, 1, 25, 1, 25, 13] });
   // From inside the drawing to far outside of it.
   const canvas = screen.shapes.find((shape) => !("text" in shape) && shape.width === 200)!;

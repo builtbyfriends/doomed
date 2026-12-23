@@ -80,7 +80,7 @@ export async function drive(project: Project, args: string[], options: DriveOpti
     const [command = "", ...rest] = words;
     const { in: within, nth, pace } = options;
     const reply = await connection.send({ command, args: rest, within, nth, pace, ...(command === "draw" && rest[1] !== undefined && { lines: linesOf(rest[1]) }) });
-    if (reply.picture) await savePicture(project, reply.picture, rest[0]);
+    if (reply.picture) await savePicture(reply.picture, rest[0]);
     else console.log(reply.text);
     return !reply.failed;
   };
@@ -103,12 +103,12 @@ export async function drive(project: Project, args: string[], options: DriveOpti
   }
 }
 
-async function savePicture(project: Project, { shapes, page, size }: NonNullable<DriveReply["picture"]>, file = "screen.png"): Promise<void> {
+async function savePicture({ shapes, page, size }: NonNullable<DriveReply["picture"]>, file = "screen.png"): Promise<void> {
   if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
   const { shapesToPng } = await import("../../src/window/macos-draw");
   const viewport = new Viewport(() => {});
   viewport.draw(shapes, page, size.height);
-  await Bun.write(file, shapesToPng(viewport.shapes(size.height), size, project.config.window.background));
+  await Bun.write(file, shapesToPng(viewport.shapes(size.height), size, page.background!));
   console.log(file);
 }
 

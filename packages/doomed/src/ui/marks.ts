@@ -1,9 +1,8 @@
 // What an agent changes in how the screen looks, without changing the app: the style of an element, and a ring around it.
 import type { Area, Line } from "../window";
 import type { Element } from "./feature";
-import { mix } from "./layout";
 import { lastingName, locate, peersOf, type Name } from "./screen";
-import { color, radius, textSize, space } from "./tokens";
+import { mix, spaceNames, textSizeNames, type Look } from "./tokens";
 
 export interface Style extends Name {
   props: Record<string, string>;
@@ -13,10 +12,10 @@ const SIGNALS = ["accent", "danger", "success"];
 
 /** What a style can have. The values are the names of design values, as in an app's code. */
 const STYLES: Record<string, Record<string, string[]>> = {
-  Text: { color: ["text", "muted", ...SIGNALS], size: Object.keys(textSize) },
+  Text: { color: ["text", "muted", ...SIGNALS], size: textSizeNames },
   Press: { color: SIGNALS },
   Surface: { color: ["surface", ...SIGNALS] },
-  Stack: { gap: Object.keys(space), direction: ["row", "column"] },
+  Stack: { gap: spaceNames, direction: ["row", "column"] },
 };
 
 const FLASH_MS = 1_400;
@@ -103,7 +102,7 @@ export class Marks {
     }
   }
 
-  shapes(areaOf: (path: Element[]) => Area): Line[] {
+  shapes(areaOf: (path: Element[]) => Area, { color, radius }: Look): Line[] {
     const now = performance.now();
     this.rings = this.rings.filter(({ start }) => now - start < FLASH_MS);
     return this.rings.flatMap((ring) => {
@@ -111,7 +110,7 @@ export class Marks {
       const time = (now - ring.start) / FLASH_MS;
       // Starts at full strength, so that it's there at once.
       const strength = Math.round(((1 + Math.cos(time * PULSES * 2 * Math.PI)) / 2) * (1 - time) * STRENGTHS) / STRENGTHS;
-      return ring.area && strength > 0 ? outline(ring.area, mix(color.background, color.agent, strength)) : [];
+      return ring.area && strength > 0 ? outline(ring.area, mix(color.background, color.agent, strength), radius.md) : [];
     });
   }
 
@@ -124,9 +123,8 @@ export class Marks {
 const CORNER_POINTS = 5;
 
 /** A ring with round corners, a little outside of an area. */
-function outline(area: Area, ink: number): Line {
+function outline(area: Area, ink: number, corner: number): Line {
   const around = GAP + RING / 2;
-  const corner = radius.md;
   const [width, height] = [area.width + 2 * around, area.height + 2 * around];
   const centers = [[width - corner, corner], [width - corner, height - corner], [corner, height - corner], [corner, corner]] as const;
   const points = centers.flatMap(([x, y], side) =>

@@ -10,6 +10,8 @@ export class Viewport {
   private told = 0;
   /** How far down the window is in the content. */
   position = 0;
+  /** How many pixels of the display one of ours has. */
+  scale = 2;
 
   constructor(private readonly onEvent: (event: InputEvent) => void) {}
 
@@ -73,8 +75,8 @@ export class Viewport {
     this.wanted = Math.max(0, Math.min(this.wanted, this.page.height - height));
     // Where there are no rows yet, it waits at the last one instead of showing nothing.
     const reached = Math.max(from, Math.min(this.wanted, to - height));
-    // Whole pixels on most displays, so that the picture can move instead of being drawn again.
-    this.position = Math.round(reached * 2) / 2;
+    // Whole pixels of the display, so that text stays sharp and the picture can move instead of being drawn again.
+    this.position = Math.round(reached * this.scale) / this.scale;
     // Early enough for the rows to arrive before they are needed.
     const near = (from > 0 && this.wanted - from < height / 2) || (to < this.page.height && to - this.wanted - height < height / 2);
     if (near && Math.abs(this.wanted - this.told) >= height / 4) this.tellPosition();

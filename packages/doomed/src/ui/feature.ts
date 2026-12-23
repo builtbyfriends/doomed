@@ -1,5 +1,6 @@
 // What an app is made of: features, and the elements that their views return.
 import type { Field, Infer, Shape } from "./fields";
+import type { Signal } from "./tokens";
 
 export interface Element {
   type: any;
@@ -159,8 +160,6 @@ interface WithChildren {
   children?: Node;
 }
 
-/** What something means, rather than how it looks. */
-export type Signal = "accent" | "danger" | "success";
 export type Ink = "text" | "muted" | Signal;
 export interface Point {
   x: number;
@@ -183,14 +182,34 @@ export const Text = foundation<
 >("Text");
 export const Stack = foundation<
   WithChildren & {
-    direction?: "column" | "row";
     gap?: Space;
     /** Names the group for agents and screen readers. */
     label?: string;
-  }
+  } & (
+      | {
+          direction?: "column";
+          /** A thin line between the children, as in a list. */
+          divided?: boolean;
+        }
+      | {
+          direction: "row";
+          /** The first child is at the start of the row, and the others are at its end. */
+          spread?: boolean;
+        }
+    )
 >("Stack");
 export const Surface = foundation<WithChildren & { color?: "surface" | "accent" | "danger" | "success"; label?: string }>("Surface");
-export const Press = foundation<WithChildren & { label: string; onPress: () => void; disabled?: boolean; selected?: boolean; color?: Signal }>("Press");
+export const Press = foundation<
+  WithChildren & {
+    /** Names it for agents and screen readers. It's also what it says, unless it has children. */
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    selected?: boolean;
+    /** `accent` is for the main action of a screen. */
+    color?: Signal;
+  }
+>("Press");
 export const Input = foundation<{
   key?: string | number;
   label: string;

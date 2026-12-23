@@ -91,7 +91,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   writePointer(windowProcedure.ptr, 8);
   writePointer(instance, 24);
   writePointer(user32.LoadCursorW(null, IDC_ARROW), 40);
-  writePointer(createBrush(options.background), 48);
+  writePointer(createBrush(options.background.light), 48);
   writePointer(classPointer, 64);
   if (!user32.RegisterClassExW(windowClass)) throw new Error("Could not register the window class");
 

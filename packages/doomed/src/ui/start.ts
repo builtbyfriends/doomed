@@ -3,6 +3,7 @@ import type { AppContext } from "..";
 import { listenForAgents } from "../drive-socket";
 import { DRIVE } from "../messages";
 import { loadTextMetrics } from "../text";
+import { systemIsDark } from "../window";
 import { Drive } from "./drive";
 import { Engine, queryText, type Entry, type Outcome, type Pending, type Snapshot } from "./engine";
 import type { App, GetRequest, WriteRequest } from "./feature";
@@ -10,6 +11,7 @@ import { recordingPath, startRecording } from "./recording";
 import { SavedState } from "./saved-state";
 import { Surface, type SurfaceState } from "./surface";
 import { Tidy } from "./tidy";
+import type { Design } from "./tokens";
 
 export interface AppOptions {
   /** The app's id. */
@@ -17,10 +19,12 @@ export interface AppOptions {
   version: number;
   /** Where the app's requests go. */
   server?: string;
+  design?: Design;
 }
 
 // Loaded before the version before it stops, so that this doesn't add to the time between them.
 const metrics = await loadTextMetrics();
+const isDark = await systemIsDark();
 
 export function startApp(app: App, options: AppOptions, context: AppContext, onTrial: boolean): () => void {
   // From the version before this one, which ran until now.
@@ -40,7 +44,7 @@ export function startApp(app: App, options: AppOptions, context: AppContext, onT
   }
 }
 
-function run(app: App, { id, version, server }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
+function run(app: App, { id, version, server, design }: AppOptions, { window, state, requests }: AppContext, from?: Snapshot): () => void {
   const engine = new Engine(app, from, false);
   const timers = new Map<string, { every: number; timer: Timer }>();
 
@@ -89,6 +93,8 @@ function run(app: App, { id, version, server }: AppOptions, { window, state, req
     metrics,
     width: window.width,
     height: window.height,
+    design,
+    isDark,
     state: state.surface as SurfaceState | undefined,
     render: () => engine.render(act),
     draw(shapes, page) {

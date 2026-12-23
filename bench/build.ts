@@ -58,33 +58,6 @@ const buildPage = () =>
     return join(app("web"), "dist");
   })());
 
-/** The colors of the test app, which are the same in every framework. The others have them in their own code. */
-const DARK = {
-  background: 0x161615,
-  surface: 0x222220,
-  border: 0x3d3d39,
-  text: 0xededea,
-  muted: 0xa0a09a,
-  accent: 0x3b6bdc,
-  accentBorder: 0x2c4580,
-};
-
-/** A copy of Doomed that only has other color values, because an app can't set them yet. */
-async function darkDoomed(): Promise<string> {
-  const [source, copy] = [join(HERE, "..", "packages", "doomed"), join(BUILD, "doomed")];
-  await rm(copy, { recursive: true, force: true });
-  for (const name of ["cli", "src", "package.json", "tsconfig.json"]) await cp(join(source, name), join(copy, name), { recursive: true });
-  const tokens = join(copy, "src", "ui", "tokens.ts");
-  let code = await Bun.file(tokens).text();
-  for (const [name, value] of Object.entries(DARK)) {
-    const line = new RegExp(`^  ${name}: 0x[0-9a-f]{6},$`, "m");
-    if (!line.test(code)) throw new Error(`Doomed has no color named ${name}`);
-    code = code.replace(line, `  ${name}: 0x${value.toString(16).padStart(6, "0")},`);
-  }
-  await Bun.write(tokens, code);
-  return copy;
-}
-
 /** Tauri needs an icon. This one is a square. */
 function icon(size: number): Uint8Array {
   const chunk = (type: string, data: Uint8Array) => {
@@ -120,7 +93,7 @@ export const FRAMEWORKS: Record<string, Framework> = {
       const [directory, mount] = [app("doomed"), join(BUILD, "mounted")];
       await mkdir(join(directory, "node_modules"), { recursive: true });
       await rm(join(directory, "node_modules", "doomed"), { force: true });
-      const framework = await darkDoomed();
+      const framework = join(HERE, "..", "packages", "doomed");
       await symlink(framework, join(directory, "node_modules", "doomed"));
       await Bun.$`bun ${join(framework, "cli", "index.ts")} dmg`.cwd(directory);
       await Bun.$`hdiutil attach ${join(directory, "dist", "BenchDoomed.dmg")} -nobrowse -readonly -mountpoint ${mount}`.quiet();

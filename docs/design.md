@@ -71,6 +71,32 @@ The set of tokens is fixed so that agents can't add a token for each value that 
 
 Doomed enforces this contract. An element can't use a style that isn't in the app's design system.
 
+### Tokens
+
+| Group | Tokens |
+| --- | --- |
+| `color` | `background`, `surface`, `control`, `border`, `text`, `muted`, `accent`, `danger`, `success` |
+| `space` | `xs`, `sm`, `md`, `lg`, `xl` |
+| `text` | `sm`, `md`, `lg`, `xl` |
+| `radius` | `sm`, `md` |
+
+Each color has a value for the light theme and a value for the dark theme. The app follows the theme of the computer, or always uses one theme.
+
+An app sets its own values in `doomed.config.ts`. A token without a value there keeps the value from Doomed:
+
+```ts
+design: {
+  color: { accent: { light: 0x7a1fa2, dark: 0xd9a6f0 } },
+  radius: { sm: 4 },
+},
+```
+
+These rules apply:
+
+- Doomed calculates the other colors from the tokens, such as the text on a button.
+- `doomed check` finds colors that people can't read, and gives the correction.
+- Doomed draws no shadows and no gradients, because they take time to draw.
+
 ### App code
 
 App code doesn't use React. A feature has state, actions and a view. The view uses JSX.
@@ -134,7 +160,7 @@ These parts of the UI aren't decided. Each possible answer below can change.
 
 These are possible rules:
 
-- **Tokens** are the only place for raw values, such as `#ff5a36`. The app must give a value for each token.
+- **Tokens** are the only place for raw values, such as `#ff5a36`. Doomed has a value for each token, and the app can change it.
 - **Foundations** use only tokens. They control focus, keyboard input and labels.
 - **Components** use only foundations. They don't contain app state.
 - **Features** use only components. Only features contain state and actions.
@@ -142,18 +168,12 @@ These are possible rules:
 
 Doomed could check the rules in the types, in the build and before it publishes an update. Agents couldn't turn off a rule. Each error would give the rule, the file and the correction.
 
-### Which tokens and foundations are in the fixed sets?
-
-These are possible tokens:
-
-| Group | Tokens |
-| --- | --- |
-| `color` | `background`, `surface`, `border`, `text`, `muted`, `accent`, `danger`, `success` |
-| `space` | `xs`, `sm`, `md`, `lg`, `xl` |
-| `text` | `sm`, `md`, `lg`, `xl` |
-| `radius` | `sm`, `md` |
-| `motion` | `fast`, `slow` |
+### Which foundations are in the fixed set?
 
 These are possible foundations: `Text`, `Icon`, `Image`, `Surface`, `Stack`, `Grid`, `Scroll`, `Press`, `Choice` and `Input`.
 
 A `Canvas` element could show content that the foundations can't, such as a map.
+
+### Which tokens does motion have?
+
+When something can move, a `motion` group could have `fast` and `slow`.
