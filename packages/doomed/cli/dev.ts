@@ -232,6 +232,8 @@ export class DevHost {
       server: config.server,
       sync: config.sync,
       design: config.design,
+      channel: "dev",
+      experimental: config.experimental,
     };
 
     let proc!: AppProcess;
@@ -580,6 +582,10 @@ function renderDevHtml(config: DoomedConfig, initialVersion: number): string {
     syncUrl: true,
     webMcp: config.webMcp !== false,
   });
+  const flagsSetup =
+    config.experimental !== undefined
+      ? `configureFlags({ channel: "dev", config: ${JSON.stringify(config.experimental)} });`
+      : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -591,6 +597,7 @@ function renderDevHtml(config: DoomedConfig, initialVersion: number): string {
   {
     "imports": {
       "doomed": "./doomed-runtime.js",
+      "doomed/experimental": "./doomed-experimental.js",
       "doomed/jsx-runtime": "./doomed-jsx-runtime.js",
       "doomed/jsx-dev-runtime": "./doomed-jsx-runtime.js"
     }
@@ -600,8 +607,9 @@ function renderDevHtml(config: DoomedConfig, initialVersion: number): string {
 <body>
   <div id="app"></div>
   <script type="module">
-    import { mountWebApp } from "doomed";
+    import { configureFlags, mountWebApp } from "doomed";
 
+    ${flagsSetup}
     const boot = ${boot};
     const root = document.getElementById("app");
     if (!root) throw new Error("Missing #app mount root");
@@ -700,21 +708,27 @@ async function buildWebDevRuntime(outDir: string): Promise<void> {
   const entriesDir = join(outDir, ".entries");
   mkdirSync(entriesDir, { recursive: true });
   const runtimeEntry = join(entriesDir, "doomed-runtime.ts");
+  const experimentalEntry = join(entriesDir, "doomed-experimental.ts");
   const jsxEntry = join(entriesDir, "doomed-jsx-runtime.ts");
 
   await Bun.write(
     runtimeEntry,
     `export * from ${JSON.stringify(join(SOURCE, "index.ts"))};\nexport { mountWebApp, designCss } from ${JSON.stringify(join(SOURCE, "web", "index.ts"))};\n`,
   );
+  await Bun.write(experimentalEntry, `export * from ${JSON.stringify(join(SOURCE, "experimental.ts"))};\n`);
   await Bun.write(jsxEntry, `export * from ${JSON.stringify(join(SOURCE, "jsx-runtime.ts"))};\n`);
 
   const result = await Bun.build({
-    entrypoints: [runtimeEntry, jsxEntry],
+    entrypoints: [runtimeEntry, experimentalEntry, jsxEntry],
     outdir: outDir,
     naming: "[name].[ext]",
     target: "browser",
     splitting: true,
     minify: false,
+    define: {
+      __DOOMED_STRIP_CHECKS__: "false",
+      __DOOMED_CHANNEL__: JSON.stringify("dev"),
+    },
     plugins: [webShmStubPlugin],
     throw: false,
   });
@@ -737,9 +751,10 @@ async function buildWebDevApp(project: Project, outDir: string): Promise<{ ok: t
     minify: false,
     sourcemap: "inline",
     tsconfig: existsSync(tsconfig) ? tsconfig : undefined,
-    external: ["doomed", "doomed/jsx-runtime", "doomed/jsx-dev-runtime"],
+    external: ["doomed", "doomed/experimental", "doomed/jsx-runtime", "doomed/jsx-dev-runtime"],
     define: {
       __DOOMED_STRIP_CHECKS__: "false",
+      __DOOMED_CHANNEL__: JSON.stringify("dev"),
     },
     plugins: [webShmStubPlugin],
     throw: false,

@@ -1,6 +1,7 @@
 // Runs a feature-based Doomed app in the hot-swappable app process, backed by SQLite WAL durable storage
 // and communicating with the long-lived SyncTransport + native window in the window process.
-import type { AppContext, SyncConfig } from "..";
+import type { AppContext, ExperimentalConfig, FlagChannel, SyncConfig } from "..";
+import { configureFlags } from "../flags";
 import { listenForAgents } from "../drive-socket";
 import type { SyncEvent } from "../messages";
 import type { CursorPoint, PersistedSyncData } from "../sync/protocol";
@@ -24,6 +25,8 @@ export interface AppOptions {
   server?: string;
   sync?: SyncConfig;
   design?: Design;
+  channel?: FlagChannel;
+  experimental?: ExperimentalConfig;
 }
 
 const SAVE_STATE_DEBOUNCE_MS = 250;
@@ -33,6 +36,9 @@ const metrics = await loadTextMetrics();
 const isDark = await systemIsDark();
 
 export function startApp(app: App<any>, options: AppOptions, context: AppContext, onTrial: boolean, driving = false): () => void {
+  if (options.channel !== undefined || options.experimental !== undefined) {
+    configureFlags({ channel: options.channel, config: options.experimental });
+  }
   const storage = SqliteSyncStorage.forApp(options.id);
   const hotSwap = context.state.engine as Snapshot | undefined;
   /** On trial, a view that fails is a reason to go back to the version before. */

@@ -9,11 +9,36 @@ import type {
   MacKeychainMode,
   MacKeychainPlan,
 } from "./sync/keychain-macos";
+import type { ExperimentalConfig } from "./flags";
 import { Field as FieldComponent } from "./ui/kit";
 import type { Field as FieldSchema } from "./ui/fields";
 import type { Design, Fonts } from "./ui/tokens";
 import type { AppWindow, CursorKind, FileChoice, InputEvent } from "./window";
 
+export {
+  allFlags,
+  configureFlags,
+  FLAG_INDEX,
+  FLAG_KEYS,
+  FLAG_REGISTRY,
+  flagChannel,
+  flagEnabled,
+  flagSlotEnabled,
+  flagState,
+  onFlagsChange,
+  UI_FLAGS,
+  uiFlags,
+  withFlags,
+} from "./flags";
+export type {
+  ConfigureFlagsOptions,
+  ExperimentalConfig,
+  FlagChangeListener,
+  FlagChannel,
+  FlagKey,
+  FlagSource,
+  FlagState,
+} from "./flags";
 export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "./ui/fields";
 export {
   app,
@@ -575,6 +600,11 @@ export interface DoomedConfig {
    * the browser agent bridge from production web bundles.
    */
   webMcp?: boolean;
+  /**
+   * Experimental feature flags (`experimental.<key>` or `allFlags: true`).
+   * Flags default to ON in `local`/`dev` builds and OFF in releases unless opted in.
+   */
+  experimental?: ExperimentalConfig;
   /** Leave this out for an app that never updates itself. */
   updates?: {
     /** Where installed apps listen for updates. It becomes part of the app when it is built. */
