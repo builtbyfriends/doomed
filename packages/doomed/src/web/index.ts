@@ -2004,6 +2004,7 @@ function syncElement(
       if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
       node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : typeof props.padding === "number" ? spaceVar(props.padding) : "";
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);

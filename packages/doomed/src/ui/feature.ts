@@ -813,7 +813,7 @@ export const Surface = foundation<
     theme?: "system" | "light" | "dark";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
-    /** Maximum content width in logical pixels. */
+    /** Maximum content width in logical pixels. A `sidebar` is this wide, instead of `design.layout.sidebar`. */
     maxWidth?: number;
     /** The least height in pixels, with its padding. */
     minHeight?: number;

@@ -311,6 +311,36 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a sidebar can have its own width", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    const { createElement } = dom.document as any;
+    (dom.document as any).createElement = (tag: string) => {
+      const el = createElement(tag);
+      el.style.setProperty = (name: string, value: string) => (value === "" ? delete el.style[name] : (el.style[name] = value));
+      return el;
+    };
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack direction="row">
+          <Surface label="Pages" width="sidebar" maxWidth={300}><Text>Mail</Text></Surface>
+          <Surface label="Page" width="fill" maxWidth={700}><Text>Home</Text></Surface>
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const widthOf = (label: string) => findAll(dom.root, (n) => n.getAttribute("aria-label") === label)[0].style["--sidebar-width"];
+    try {
+      expect([widthOf("Pages"), widthOf("Page")]).toEqual(["300px", undefined]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a new theme changes the colors of the page", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;

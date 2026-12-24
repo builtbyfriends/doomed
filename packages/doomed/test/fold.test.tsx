@@ -28,8 +28,8 @@ const Shell = feature("shell", {
 });
 const definition = app({ title: "Shell", features: [Shell], view: () => <Shell /> });
 
-function open(width: number) {
-  const engine = new Engine(definition);
+function open(width: number, shell = definition) {
+  const engine = new Engine(shell);
   let shapes: Shape[] = [];
   const act = (name: string, input: unknown) => {
     engine.apply({ type: "action", name, input: input as never, by: "person", at: 0, seed: 1 });
@@ -48,6 +48,7 @@ function open(width: number) {
   return {
     surface,
     target,
+    textAt: (content: string) => shapes.find((shape): shape is TextLine => "text" in shape && (shape as TextLine).text === content),
     shows: (content: string) => (surface.draw(), shapes.some((shape) => "text" in shape && (shape as TextLine).text === content)),
     press(label: string) {
       const { x, y } = target(label)!;
@@ -95,5 +96,27 @@ describe("A sidebar in a narrow window", () => {
     const narrow = fold.fit(elements, 420, 248);
     expect(narrow[0]).not.toBe(elements[0]);
     expect(fold.fit(elements, 420, 248)[0]).toBe(narrow[0]!);
+  });
+
+  test("can be wider than the design says, and then folds sooner", () => {
+    const Wide = feature("wide", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack direction="row">
+          <Pane width="sidebar" maxWidth={320} label="Pages">
+            <Text>Mail</Text>
+          </Pane>
+          <Pane width="fill" label="Page">
+            <Text>Home</Text>
+          </Pane>
+        </Stack>
+      ),
+    });
+    const wide = app({ title: "Wide", features: [Wide], view: () => <Wide /> });
+    const left = (content: string) => open(1000, wide).textAt(content)!.x;
+    expect(left("Home") - left("Mail")).toBeGreaterThanOrEqual(320);
+    expect(open(320 + 360, wide).shows("Mail")).toBe(true);
+    expect(open(320 + 359, wide).shows("Mail")).toBe(false);
   });
 });
