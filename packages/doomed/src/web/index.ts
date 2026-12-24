@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, type GlassTone, lookOf, scopedLook, type Colors, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
+import { codeColorNames, colorOf, isColorToken, isOwnColor, isPaletteToken, lookOf, ownColorNames, ownColorOf, paletteNameOf, scopedLook, type Colors, type ColorToken, type Design, type GlassTone, type Look, type PaletteToken, unmix } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -326,11 +326,19 @@ function tokenVars(look: Look, colorsOnly = false): string {
     ...ownColorNames(look.design).flatMap((name) => {
       // Without a value outside a palette that has it, it's only known in there.
       if (!(name in look.color)) return [];
-      const { fill, on, ink } = ownColorOf(look, name);
-      return [`  --own-${name}: ${hex(fill)};`, `  --own-${name}-on: ${hex(on)};`, `  --own-${name}-ink: ${hex(ink)};`];
+      const { fill, on, ink, tint } = ownColorOf(look, name);
+      return [
+        `  --own-${name}: ${hex(fill)};`,
+        `  --own-${name}-on: ${hex(on)};`,
+        `  --own-${name}-tint: ${hex(tint.fill)};`,
+        `  --own-${name}-tint-border: ${hex(tint.border)};`,
+        `  --own-${name}-ink: ${hex(ink)};`,
+      ];
     }),
   ];
   if (colorsOnly) return colors.join("\n");
+  const c = look.controls;
+  const ctrl = look.design.controls;
   return [
     ...colors,
     `  --space-xs: ${look.space.xs}px;`,
@@ -348,6 +356,15 @@ function tokenVars(look: Look, colorsOnly = false): string {
     `  --radius-md: ${look.radius.md}px;`,
     `  --radius-lg: ${look.radius.lg}px;`,
     `  --radius-full: ${look.radius.full}px;`,
+    ...(ctrl?.button?.padding !== undefined ? [`  --btn-pad-x: ${c.button.padding.x}px;`, `  --btn-pad-y: ${c.button.padding.y}px;`] : []),
+    ...(ctrl?.button?.compactPadding !== undefined ? [`  --btn-compact-pad-x: ${c.button.compactPadding.x}px;`, `  --btn-compact-pad-y: ${c.button.compactPadding.y}px;`] : []),
+    ...(ctrl?.button?.radius !== undefined ? [`  --btn-radius: ${c.button.radius}px;`] : []),
+    ...(ctrl?.input?.padding !== undefined ? [`  --input-pad-x: ${c.input.padding.x}px;`, `  --input-pad-y: ${c.input.padding.y}px;`] : []),
+    ...(ctrl?.input?.width !== undefined ? [`  --input-width: ${c.input.width}px;`] : []),
+    ...(ctrl?.input?.radius !== undefined ? [`  --input-radius: ${c.input.radius}px;`] : []),
+    ...(ctrl?.choice?.inset !== undefined ? [`  --choice-inset: ${c.choice.inset}px;`] : []),
+    ...(ctrl?.choice?.radius !== undefined ? [`  --choice-radius: ${c.choice.radius}px;`] : []),
+    ...(ctrl?.choice?.padding !== undefined ? [`  --choice-pad-x: ${c.choice.padding.x}px;`, `  --choice-pad-y: ${c.choice.padding.y}px;`] : []),
     `  --sidebar-width: ${look.layout.sidebar}px;`,
     `  --motion-fast: ${look.motion.fast}ms;`,
     `  --motion-normal: ${look.motion.normal}ms;`,
@@ -475,11 +492,13 @@ export function designCss(design?: Design): string {
     : `:root {\n${glassVars(mode === "dark" ? dark : light).join("\n")}\n}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n  :root {\n${glassVars(dark).join("\n")}\n  }\n}\n` : ""}${glassTones(light)}\n${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
 
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
-  const lhXs = evenPx(light.textSize.xs * 1.35);
-  const lhSm = evenPx(light.textSize.sm * 1.4);
-  const lhMd = evenPx(light.textSize.md * 1.45);
-  const lhLg = evenPx(light.textSize.lg * 1.3);
-  const lhXl = evenPx(light.textSize.xl * 1.25);
+  const textLh = light.controls.lineHeight.text;
+  const headingLh = light.controls.lineHeight.heading;
+  const lhXs = evenPx(light.textSize.xs * (textLh === 1.45 ? 1.35 : textLh));
+  const lhSm = evenPx(light.textSize.sm * (textLh === 1.45 ? 1.4 : textLh));
+  const lhMd = evenPx(light.textSize.md * textLh);
+  const lhLg = evenPx(light.textSize.lg * (headingLh === 1.25 ? 1.3 : headingLh));
+  const lhXl = evenPx(light.textSize.xl * headingLh);
   const fullBleed = design?.page === 0;
   return `${design?.fonts ? `${fontFaces(design)}\n` : ""}${vars}
 ${design?.palettes ? palettes : ""}
@@ -599,7 +618,11 @@ html, body {
 .dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
-${ownColorNames(design).map((name) => `.dm-surface.dm-own-${name} { background: var(--own-${name}); border-color: transparent; color: var(--own-${name}-on); }\n.dm-text.dm-color-${name}, .dm-text .dm-color-${name} { color: var(--own-${name}-ink); }`).join("\n")}
+.dm-surface.dm-own, .dm-btn.dm-solid.dm-own, .dm-btn.dm-line.dm-selected.dm-own { background: var(--own); border-color: transparent; color: var(--own-on); }
+.dm-text.dm-own, .dm-text .dm-own, .dm-btn.dm-ghost.dm-own, .dm-btn.dm-outline.dm-own { color: var(--own-ink); }
+.dm-btn.dm-own, .dm-btn.dm-ghost.dm-selected.dm-own { background: var(--own-tint); border-color: var(--own-tint-border); color: var(--own-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-own { border-color: transparent; }
+${ownColorNames(design).map((name) => `.dm-own-${name} { --own: var(--own-${name}); --own-on: var(--own-${name}-on); --own-tint: var(--own-${name}-tint); --own-tint-border: var(--own-${name}-tint-border); --own-ink: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
 .dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto var(--dock-x) var(--dock-y); }
@@ -681,8 +704,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   gap: var(--space-xs);
   align-self: flex-start;
   flex-shrink: 0;
-  padding: 7px 13px;
-  border-radius: var(--radius-sm);
+  padding: var(--btn-pad-y, 7px) var(--btn-pad-x, 13px);
+  border-radius: var(--btn-radius, var(--radius-sm));
   border: 1px solid var(--border);
   background: var(--control);
   color: var(--text);
@@ -729,7 +752,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-line { background: none; border-color: color-mix(in srgb, currentColor 16%, transparent); color: var(--text); }
 .dm-btn.dm-line:hover:not(:disabled) { border-color: color-mix(in srgb, currentColor 40%, transparent); filter: none; }
 .dm-btn.dm-line.dm-selected { background: var(--contrast); border-color: var(--contrast); color: var(--on-contrast); }
-.dm-btn.dm-compact { padding: 4px 8px; }
+.dm-btn.dm-compact { padding: var(--btn-compact-pad-y, 4px) var(--btn-compact-pad-x, 8px); }
 .dm-btn.dm-flush { padding: 0; border: 0; min-height: 0; }
 .dm-btn.dm-ghost.dm-flush:hover:not(:disabled) { background: none; }
 .dm-btn.dm-compact:has(> .dm-icon:only-child) { padding: 5px; }
@@ -746,10 +769,10 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
-  width: 220px;
+  width: var(--input-width, 220px);
   max-width: 100%;
-  padding: 7px 13px;
-  border-radius: var(--radius-sm);
+  padding: var(--input-pad-y, 7px) var(--input-pad-x, 13px);
+  border-radius: var(--input-radius, var(--radius-sm));
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -767,15 +790,15 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   display: inline-flex;
   flex-wrap: wrap;
   align-self: flex-start;
-  padding: 2px;
-  border-radius: var(--radius-sm);
+  padding: var(--choice-inset, 2px);
+  border-radius: var(--choice-radius, var(--radius-sm));
   border: 1px solid var(--border);
   background: var(--control);
-  gap: 2px;
+  gap: var(--choice-inset, 2px);
 }
 .dm-option {
-  padding: 4px 8px;
-  border-radius: calc(var(--radius-sm) - 1px);
+  padding: var(--choice-pad-y, 4px) var(--choice-pad-x, 8px);
+  border-radius: max(0px, calc(var(--choice-radius, var(--radius-sm)) - var(--choice-inset, 2px)));
   border: 0;
   background: transparent;
   color: var(--text);
@@ -1583,8 +1606,9 @@ function syncElement(
     case "Icon": {
       const size = props.size ?? 16;
       const parts = ICON_DATA[props.name as IconName] ?? [];
-      const main = props.color ? inkHex(look, props.color) : "currentColor";
-      const tint = props.color && props.color !== "text" && props.color !== "muted" ? hex(look.tint[props.color as keyof Look["tint"]].fill) : hex(look.color.control);
+      const own = isColorToken(props.color) ? ownColorOf(look, props.color) : undefined;
+      const main = own ? hex(own.ink) : props.color ? inkHex(look, props.color) : "currentColor";
+      const tint = own ? hex(own.tint.fill) : props.color && props.color !== "text" && props.color !== "muted" ? hex(look.tint[props.color as keyof Look["tint"]].fill) : hex(look.color.control);
       const eye = hex(look.color.background);
       node.className = endClass ? `dm-icon ${endClass}` : "dm-icon";
       if (props.label) {
@@ -1669,7 +1693,13 @@ function syncElement(
       } else if (node.style.webkitLineClamp) {
         node.style.webkitLineClamp = "";
       }
-      if (props.color) classes.push(`dm-color-${props.color}`);
+      if (isColorToken(props.color)) {
+        classes.push("dm-own", `dm-own-${props.color.name}`);
+        syncOwnColorVars(node, look, props.color);
+      } else {
+        clearOwnColorVars(node);
+        if (props.color) classes.push(`dm-color-${props.color}`);
+      }
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       if (props.role === "status") {
@@ -1683,7 +1713,7 @@ function syncElement(
         node.removeAttribute("aria-live");
       }
       const runs = runsOf(element);
-      if (runs) return syncRuns(doc, node, runs);
+      if (runs) return syncRuns(doc, node, runs, look);
       const content = textOf(element);
       if (node.children.length > 0 || node.textContent !== content) node.textContent = content;
       return;
@@ -1706,7 +1736,13 @@ function syncElement(
       if (at) classes.push("dm-part");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
-      if (props.color) classes.push(`dm-color-${props.color}`);
+      if (isColorToken(props.color)) {
+        classes.push("dm-own", `dm-own-${props.color.name}`);
+        syncOwnColorVars(node, look, props.color);
+      } else {
+        clearOwnColorVars(node);
+        if (props.color) classes.push(`dm-color-${props.color}`);
+      }
       if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
@@ -2002,11 +2038,16 @@ function syncElement(
     case "Surface": {
       const isSidebar = props.width === "sidebar";
       const color = props.color ?? (isSidebar ? "surfaceLow" : "surface");
+      const colorName = isColorToken(color) ? color.name : color;
+      const palName = paletteNameOf(props.palette);
       const radius = props.radius ?? (isSidebar ? "none" : "md");
       const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
-      if (color && color !== "surface") classes.push(isOwnColor(color) ? `dm-own-${color}` : `dm-${color}`);
-      if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
+      if (color && color !== "surface") {
+        if (isColorToken(color)) classes.push("dm-own", `dm-own-${color.name}`);
+        else classes.push(isOwnColor(color) ? `dm-own dm-own-${color}` : `dm-${color}`);
+      }
+      if (palName !== undefined) classes.push(`dm-palette-${palName}`);
       if (typeof props.padding === "string" && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
       if (border === "none") classes.push("dm-border-none");
@@ -2017,10 +2058,10 @@ function syncElement(
       if (props.height === "fill" || isSidebar) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       const scoped = scopedLook(look, props);
-      const glass = props.glass ? scoped.glass[color as GlassTone] : undefined;
+      const glass = props.glass ? scoped.glass[colorName as GlassTone] : undefined;
       const around = glassBelow;
-      const isClear = around?.tone === color;
-      if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
+      const isClear = around?.tone === colorName;
+      if (glass) classes.push("dm-glass", `dm-glass-${colorName}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
@@ -2029,22 +2070,31 @@ function syncElement(
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined && !(props.palette !== undefined && (hasOwnTheme || ownPalettes.has(props.palette))) ? undefined : scoped;
+      // The stylesheet has each palette in the theme of the page. A surface with its own theme or standalone PaletteToken brings its colors.
+      const isStandalonePalette = isPaletteToken(props.palette) && !(palName! in (look.design.palettes ?? {}));
+      const own = props.theme === undefined && !(palName !== undefined && (hasOwnTheme || ownPalettes.has(palName) || isStandalonePalette)) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
+      if (isColorToken(color) && !(color.name in scoped.color)) {
+        const c = ownColorOf(scoped, color);
+        vars.set("--own", hex(c.fill));
+        vars.set("--own-on", hex(c.on));
+        vars.set("--own-tint", hex(c.tint.fill));
+        vars.set("--own-tint-border", hex(c.tint.border));
+        vars.set("--own-ink", hex(c.ink));
+      }
       if (glass) {
-        const below = hex(scoped.color[color as GlassTone]);
+        const below = hex(scoped.color[colorName as GlassTone]);
         // Together with the glass below, it covers as much as it would alone.
         if (around && !isClear) vars.set("--glass", `${glass.opacity === 1 ? 100 : Math.round((1 - (1 - glass.opacity) / (1 - Math.min(around.opacity, glass.opacity))) * 100)}%`);
-        if (color === "control") vars.set("--control-solid", below);
-        for (const [name, value] of cssColors(scoped)) if ((color === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name)) vars.set(name, overlayHex(below, value));
+        if (colorName === "control") vars.set("--control-solid", below);
+        for (const [name, value] of cssColors(scoped)) if ((colorName === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name)) vars.set(name, overlayHex(below, value));
       }
       for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
       for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
       node.__dmVars = vars;
       // A tint has a color for its own text.
-      node.style.color = own && ["surface", "surfaceLow", "surfaceHigh", "control"].includes(color) ? "var(--text)" : "";
-      glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
+      node.style.color = own && ["surface", "surfaceLow", "surfaceHigh", "control"].includes(colorName) ? "var(--text)" : "";
+      glassBelow = glass ? { tone: colorName as GlassTone, opacity: glass.opacity } : undefined;
       patchChildren(doc, node, props.children, scoped, dpr, -1, false);
       glassBelow = around;
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
@@ -2244,21 +2294,54 @@ function placePopover(doc: DomDocument, node: DomElement, props: any): void {
   node.style.top = `${Math.round(y)}px`;
 }
 
+const OWN_VAR_NAMES = ["--own", "--own-on", "--own-tint", "--own-tint-border", "--own-ink"] as const;
+
+/** Sets inline `--own*` vars only when a standalone `ColorToken` isn't pre-registered in `design.customColors`. */
+function syncOwnColorVars(node: DomElement, look: Look, token: ColorToken): void {
+  if (token.name in look.color) return clearOwnColorVars(node);
+  const c = ownColorOf(look, token);
+  node.style.setProperty?.("--own", hex(c.fill));
+  node.style.setProperty?.("--own-on", hex(c.on));
+  node.style.setProperty?.("--own-tint", hex(c.tint.fill));
+  node.style.setProperty?.("--own-tint-border", hex(c.tint.border));
+  node.style.setProperty?.("--own-ink", hex(c.ink));
+}
+
+function clearOwnColorVars(node: DomElement): void {
+  for (const name of OWN_VAR_NAMES) node.style.setProperty?.(name, "");
+}
+
 /** Each is also the name of a class, after `dm-`. */
 const RUN_FLAGS = ["mono", "serif", "italic", "mark", "bar"] as const;
 
 /** One element for each part of a `Text` that looks different. */
-function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
+function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[], look: Look): void {
   if (node.children.length === 0) node.textContent = "";
   while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
   runs.forEach((run, index) => {
     const { text, color, weight, mark, bar } = run;
     let part = node.children[index];
     if (!part) node.appendChild((part = doc.createElement("span")));
-    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, ...RUN_FLAGS.map((name) => run[name] && `dm-${name}`)].filter(Boolean).join(" ");
+    const colorClass = isColorToken(color) ? `dm-own dm-own-${color.name}` : color ? `dm-color-${color}` : "";
+    const classes = [colorClass, weight && `dm-${weight}`, ...RUN_FLAGS.map((name) => run[name] && `dm-${name}`)].filter(Boolean).join(" ");
     if (part.className !== classes) part.className = classes;
-    part.style.background = mark ? `var(--tint-${mark})` : "";
-    if (bar) part.style.setProperty?.("--bar", `var(--tint-${bar}-ink)`);
+    if (isColorToken(color)) syncOwnColorVars(part, look, color);
+    else clearOwnColorVars(part);
+    part.style.background = isColorToken(mark)
+      ? mark.name in look.color
+        ? `var(--own-${mark.name}-tint)`
+        : hex(ownColorOf(look, mark).tint.fill)
+      : mark
+        ? `var(--tint-${mark})`
+        : "";
+    if (bar) {
+      const barVal = isColorToken(bar)
+        ? bar.name in look.color
+          ? `var(--own-${bar.name}-ink)`
+          : hex(ownColorOf(look, bar).ink)
+        : `var(--tint-${bar}-ink)`;
+      part.style.setProperty?.("--bar", barVal);
+    }
     if (part.textContent !== text) part.textContent = text;
   });
 }
@@ -2416,8 +2499,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     get theme() {
       return themeOverride;
     },
-    setPalette: (name: string, colors: Colors) => {
-      ownPalettes.set(name, colors);
+    setPalette: (name: string | PaletteToken, colors: Colors) => {
+      ownPalettes.set(paletteNameOf(name)!, colors);
       look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
       scheduleRender();
     },

@@ -16,7 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { CodeColor, Colors, OwnColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, Colors, ColorToken, PaletteToken, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -75,7 +75,7 @@ export interface UiControls {
   /** Current theme mode (`"system" | "light" | "dark"`). */
   readonly theme: "system" | "light" | "dark";
   /** Replaces a palette of the design until the app closes, or adds one, such as for an accent that a person picks. */
-  setPalette(name: string, colors: Colors): void;
+  setPalette(name: string | PaletteToken, colors: Colors): void;
   /** Programmatically moves keyboard focus to the first enabled control with this label. */
   focus(label: string): void;
 }
@@ -522,7 +522,7 @@ export type CanvasColor =
   | "contrast"
   | "onAccent"
   | "onContrast"
-  | OwnColor
+  | ColorToken
   | number;
 
 /** From the `color` of a box or a circle to another one. */
@@ -584,7 +584,7 @@ export type TextWeight = "regular" | "medium" | "bold";
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
-    color?: "text" | "muted" | Signal | CodeColor | OwnColor;
+    color?: "text" | "muted" | Signal | CodeColor | ColorToken;
     role?: "heading" | "status" | "alert";
     /** Explicit font weight without misusing `role="heading"`. */
     weight?: TextWeight;
@@ -595,9 +595,9 @@ export const Text = foundation<
     /** Slanted, for stress, titles of works and foreign words. */
     italic?: boolean;
     /** Colors the room behind the text, such as behind words that are new. */
-    mark?: Signal;
+    mark?: Signal | ColorToken;
     /** A thin upright line before the text, as high as the row. It takes no room, so the text stays where it is. It shows where words are gone. */
-    bar?: Signal;
+    bar?: Signal | ColorToken;
     /** A line under the text or through it. */
     line?: "under" | "through";
     /** Horizontal text alignment within the available width. */
@@ -755,7 +755,7 @@ export const Icon = foundation<{
   key?: string | number;
   name: IconName | (string & {});
   size?: 12 | 16 | 20;
-  color?: Ink;
+  color?: Ink | ColorToken;
   /** Optional accessible label when the icon stands alone. */
   label?: string;
 }>("Icon");
@@ -821,9 +821,9 @@ export const Surface = foundation<
   WithChildren &
     InteractiveProps &
     BackdropProps & {
-    color?: SurfaceTone | Signal | "control" | "contrast" | OwnColor;
-    /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
-    palette?: string;
+    color?: SurfaceTone | Signal | "control" | "contrast" | ColorToken;
+    /** Gives the color tokens other values in this surface and everything in it: a palette name or `PaletteToken`. */
+    palette?: string | PaletteToken;
     /** Light or dark for this surface and everything in it, whatever the app has. `system` follows the computer. */
     theme?: "system" | "light" | "dark";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
@@ -893,8 +893,8 @@ export const Press = foundation<
     width?: WidthRole;
     /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */
     motion?: MotionPreset;
-    /** `accent` is for the main action of a screen. */
-    color?: Signal;
+    /** `accent` is for the main action of a screen; accepts built-in signals or typed `ColorToken`s. */
+    color?: Signal | ColorToken;
     /** Soft ambient elevation shadow (e.g. `"sm"` for raised segmented pills). */
     shadow?: ShadowSize;
   }

@@ -5,10 +5,10 @@ import { defineInteraction, popupFields } from "./kit/behaviors";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, type TileSize } from "./bento";
 import { Canvas, Divider, Grid, Overlay, Press, rects, Stack, Surface, Text, type Node, type Placement, type Point, type Space } from "./feature";
 import { clamp, type MotionPreset } from "./motion";
-import type { Signal, SurfaceTone } from "./tokens";
+import type { ColorToken, PaletteToken, Signal, SurfaceTone } from "./tokens";
 
 /** Compact semantic status tag inheriting M3 `on*Container` contrast automatically. */
-export function Badge({ label, color = "accent" }: { label: string; color?: Signal }) {
+export function Badge({ label, color = "accent" }: { label: string; color?: Signal | ColorToken }) {
   return jsx(Surface, {
     color,
     padding: "xs",
@@ -38,7 +38,7 @@ export function Banner({
 }: {
   title?: string;
   message: string;
-  color?: Signal;
+  color?: Signal | ColorToken;
   action?: { label: string; onPress: () => void };
 }) {
   const role = color === "danger" ? "alert" : "status";
@@ -72,7 +72,7 @@ export function Card({
   title?: string;
   subtitle?: string;
   action?: Node;
-  color?: SurfaceTone | Signal;
+  color?: SurfaceTone | Signal | ColorToken;
   label?: string;
   children?: Node;
 }) {
@@ -150,9 +150,9 @@ export function BentoCard({
   /** More about the title, next to it. */
   detail?: string;
   tags?: readonly string[];
-  color?: SurfaceTone | Signal | "control" | "contrast";
-  /** Other colors for the card and everything in it: a name from `design.palettes`. */
-  palette?: string;
+  color?: SurfaceTone | Signal | "control" | "contrast" | ColorToken;
+  /** Other colors for the card and everything in it: a palette name or `PaletteToken`. */
+  palette?: string | PaletteToken;
   motion?: MotionPreset;
   /** Names the card for agents and screen readers (default `title`). */
   label?: string;

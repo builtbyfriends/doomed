@@ -10,7 +10,7 @@ import type { App, Element, Point } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation } from "./ui/inspect/simulation";
 import { isSafeUrl, Surface } from "./ui/surface";
-import type { Colors, Design } from "./ui/tokens";
+import { type Colors, type Design, paletteNameOf } from "./ui/tokens";
 import type { ChosenFile, FileChoice } from "./window";
 
 export interface BudgetLimits {
@@ -95,7 +95,7 @@ export class AppTest {
         return self.theme;
       },
       setPalette: (name, colors) => {
-        self.palettes[name] = colors;
+        self.palettes[paletteNameOf(name)!] = colors;
       },
       focus: (label) => {
         self.focusedLabel = label;

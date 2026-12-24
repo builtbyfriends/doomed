@@ -3,7 +3,7 @@ import { jsx } from "../../jsx-runtime";
 import { Icon, Press, Stack, Surface, Text, type A11yProps, type Ink, type Node, type TokenPadding, type WidthRole } from "../feature";
 import type { IconName } from "./icons";
 import type { MotionPreset } from "../motion";
-import type { Signal } from "../tokens";
+import type { ColorToken, Signal } from "../tokens";
 
 type AnyIcon = IconName | (string & {});
 type ButtonVariant = "default" | "ghost" | "solid" | "outline";
@@ -17,9 +17,9 @@ export interface IconButtonProps {
   size?: 16 | 20;
   /** `ghost` by default: only the icon, until someone points at it. */
   variant?: ButtonVariant;
-  color?: Signal;
+  color?: Signal | ColorToken;
   /** The color of the icon alone, such as `muted`. */
-  ink?: Ink;
+  ink?: Ink | ColorToken;
   /** What it stands for is on, such as bold text. */
   selected?: boolean;
   /** A circle, with more room around the icon. */
@@ -56,8 +56,8 @@ export interface ButtonProps {
   text?: string;
   icon?: AnyIcon;
   variant?: ButtonVariant;
-  /** `accent` is for the main action of a screen. */
-  color?: Signal;
+  /** `accent` is for the main action of a screen; accepts built-in signals or typed `ColorToken`s. */
+  color?: Signal | ColorToken;
   compact?: boolean;
   /** Round ends. */
   round?: boolean;
@@ -106,7 +106,7 @@ export interface ListRowProps {
   /** A smaller line below the title. */
   detail?: string;
   icon?: AnyIcon;
-  iconColor?: Ink;
+  iconColor?: Ink | ColorToken;
   /** What is in front of the title in place of an icon, such as an `Avatar`. */
   start?: Node;
   /** What is at the end of the row. A text is small and muted. */
@@ -117,7 +117,7 @@ export interface ListRowProps {
   bold?: boolean;
   selected?: boolean;
   /** The color of a selected row. */
-  color?: Signal;
+  color?: Signal | ColorToken;
   /** Space inside, such as `{ x: "lg", y: "sm" }`. */
   padding?: TokenPadding;
   disabled?: boolean;

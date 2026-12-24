@@ -17,7 +17,7 @@ import { Marks, type Style } from "./inspect/marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./inspect/perf";
 import { canvasScale } from "./kit/positioning";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
-import { type Colors, lookOf, type Design, type Look, type Scope } from "./tokens";
+import { type Colors, lookOf, paletteNameOf, type Design, type Look, type PaletteToken, type Scope } from "./tokens";
 
 /** Allows only safe external link schemes (`https:`, `http:`, `mailto:`). Blocks `javascript:`, `file:`, `data:`, etc. */
 export function isSafeUrl(url: string): boolean {
@@ -418,8 +418,9 @@ export class Surface {
   }
 
   /** Changes the colors of a palette and repaints immediately. */
-  setPalette(name: string, colors: Colors): void {
-    this.palettes = { ...this.palettes, [name]: colors };
+  setPalette(name: string | PaletteToken, colors: Colors): void {
+    const key = paletteNameOf(name)!;
+    this.palettes = { ...this.palettes, [key]: colors };
     this.newLook();
     this.changed();
   }

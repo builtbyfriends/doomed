@@ -318,7 +318,34 @@ export { springFields, springPlace, springStep, springTo } from "./ui/motion/spr
 export type { SpringPoint } from "./ui/motion/spring-point";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
 export type { PlannedPointerPath } from "./ui/motion/pointer";
-export { contrast, MOTION_PERSONALITIES, oklch, oklchOver, unreadable } from "./ui/tokens";
+export {
+  contrast,
+  defineColor,
+  defineColors,
+  definePalette,
+  definePalettes,
+  isColorToken,
+  isPaletteToken,
+  MOTION_PERSONALITIES,
+  oklch,
+  oklchOver,
+  overrideColor,
+  unreadable,
+} from "./ui/tokens";
+export { fromPalette } from "./ui/tokens/palette";
+export type { PaletteSeed } from "./ui/tokens/palette";
+export { DtcgError, fromDTCG } from "./ui/tokens/dtcg";
+export type {
+  DtcgErrorCode,
+  DtcgInput,
+  DtcgMapping,
+  DtcgOptions,
+  DtcgResolverDocument,
+  DtcgResult,
+  DtcgSource,
+  DtcgTier,
+  DtcgType,
+} from "./ui/tokens/dtcg";
 export { collection, defineSync, deterministicUid } from "./sync/schema";
 export {
   compactRichText,
@@ -382,7 +409,35 @@ export type { Infer } from "./ui/fields";
 export const Field = FieldComponent;
 export type Field<T> = FieldSchema<T>;
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
-export type { CodeColor, Color, Colors, Design, FontFiles, Fonts, Glass, GlassTone, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize, OwnColor } from "./ui/tokens";
+export type {
+  CodeColor,
+  Color,
+  ColorName,
+  Colors,
+  ColorToken,
+  ControlMetrics,
+  ControlPadding,
+  ControlRadius,
+  CustomColorLook,
+  CustomColorMap,
+  CustomColors,
+  Design,
+  FontFiles,
+  Fonts,
+  Glass,
+  GlassTone,
+  MotionName,
+  MotionPersonality,
+  OwnColor,
+  PaletteToken,
+  RadiusName,
+  ResolvedControls,
+  Signal,
+  SpaceName,
+  SpringToken,
+  SurfaceTone,
+  TextSize,
+} from "./ui/tokens";
 export type {
   MacCodeSignatureInfo,
   MacKeychainBackend,

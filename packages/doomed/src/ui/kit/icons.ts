@@ -1,7 +1,7 @@
 // Closed 16x16 vector icon set rendered natively via Line/Box shapes on desktop and inline SVG on web.
 import type { Shape } from "../../window";
 import type { CanvasColor, Drawing, Ink } from "../feature";
-import type { Look } from "../tokens";
+import { isColorToken, ownColorOf, type ColorToken, type Look } from "../tokens";
 import { type IconPath, partsOf } from "./icon-path";
 
 export type IconName =
@@ -232,13 +232,17 @@ export function iconDrawing(name: IconName | (string & {}), x: number, y: number
 }
 
 /** Converts an icon token into native Box & Line shapes scaled to `size` pixels. */
-export function iconShapes(name: IconName | string, size: number, colorName: Ink | undefined, inheritedInk: number, look: Look): Shape[] {
+export function iconShapes(name: IconName | string, size: number, colorName: Ink | ColorToken | undefined, inheritedInk: number, look: Look): Shape[] {
   const parts = ICON_DATA[name];
   if (!parts) return [];
   const scale = size / 16;
-  const mainColor = colorName ? look.color[colorName] : inheritedInk;
-  const tintColor =
-    colorName && colorName !== "text" && colorName !== "muted" ? look.tint[colorName].fill : look.color.control;
+  const own = isColorToken(colorName) ? ownColorOf(look, colorName) : undefined;
+  const mainColor = own ? own.ink : colorName ? look.color[colorName as Ink] : inheritedInk;
+  const tintColor = own
+    ? own.tint.fill
+    : colorName && colorName !== "text" && colorName !== "muted"
+      ? look.tint[colorName as Exclude<Ink, "text" | "muted">].fill
+      : look.color.control;
   const eyeColor = look.color.background;
   const shapes: Shape[] = [];
   for (const part of parts) {

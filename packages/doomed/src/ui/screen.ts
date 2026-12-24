@@ -1,6 +1,6 @@
 // The screen as an agent reads it.
 import { isPackedBatch, type Drawing, type Element } from "./feature";
-import type { Signal } from "./tokens";
+import type { ColorToken, Signal } from "./tokens";
 
 const CONTROLS = ["Press", "Link", "Input", "TextArea", "Choice"];
 /** A drawing isn't for the keyboard. */
@@ -188,14 +188,14 @@ export function pathTo(elements: Element[], target: Element): Element[] | undefi
 /** A part of a `Text` that looks the same from start to end. Without a color, it has the one around the text. */
 export interface TextRun {
   text: string;
-  color?: string;
+  color?: string | ColorToken;
   weight?: string;
   mono?: boolean;
   serif?: boolean;
   italic?: boolean;
-  mark?: Signal;
+  mark?: Signal | ColorToken;
   /** Only the first part of a `Text` with a `bar` has it. */
-  bar?: Signal;
+  bar?: Signal | ColorToken;
 }
 
 /** What a part has from the text around it, unless it has its own. */
@@ -206,7 +206,7 @@ export function runsOf(element: Element): TextRun[] | undefined {
   const { mark, bar, children } = element.props;
   if (!mark && !bar && !children.some(({ type }: Element) => type === "Text")) return undefined;
   const runs: TextRun[] = [];
-  let nextBar: Signal | undefined;
+  let nextBar: Signal | ColorToken | undefined;
   const add = ({ type, props }: Element, from: Omit<TextRun, "text">): void => {
     if (type !== "Text") {
       const text = textOf({ type, props });
