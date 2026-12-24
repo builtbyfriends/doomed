@@ -313,6 +313,7 @@ html, body {
 .dm-gap-lg { gap: var(--space-lg); }
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
+.dm-row.dm-flex-row.dm-align-center > :not(.dm-h-fill) { align-self: center; }
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn { align-self: center; }
 .dm-align-end { align-items: flex-end; }
