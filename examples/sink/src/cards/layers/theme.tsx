@@ -1,6 +1,6 @@
 // Theme and accent for one part of the screen.
-import { Canvas, choice, feature, Press, SegmentedControl, Stack, Surface, Text } from "doomed";
-import { Ends, Initials, Labeled } from "../../components/parts";
+import { Avatar, Canvas, choice, feature, Press, SegmentedControl, Stack, Surface, Text } from "doomed";
+import { Ends, Labeled } from "../../components/parts";
 import type { SinkIcon } from "../../icons";
 
 const ACCENTS = [
@@ -44,7 +44,7 @@ export const Theme = feature("overlays-theme", {
                   <Surface key={label} color={i === 0 ? "accent" : "surfaceHigh"} border="none" radius="sm" padding="xs"><Labeled icon={icon} weight={i === 0 ? "bold" : "regular"}>{label}</Labeled></Surface>
                 ))}
                 <Canvas plain label="" width={110} height={196} shapes={[]} />
-                <Stack direction="row" gap="xs" align="center"><Initials of="Jo Berg" size={24} /><Text size="xs" color="muted">Jo Berg</Text></Stack>
+                <Stack direction="row" gap="xs" align="center"><Avatar color="control" name="Jo Berg" size={24} /><Text size="xs" color="muted">Jo Berg</Text></Stack>
               </Stack>
             </Surface>
             <Surface width="fill" border="none" radius="md" padding="md">
@@ -55,7 +55,7 @@ export const Theme = feature("overlays-theme", {
                 </Stack>
                 <Canvas plain label="Revenue by week" width={450} height={150} shapes={BARS.map((height, i) => ({ box: true, x: i * 57, y: 150 - height * 1.75, width: 50, height: height * 1.75, radius: 5, color: "accent", alpha: i === BARS.length - 1 ? 1 : 0.16 }))} />
                 <Stack gap="xs">
-                  {PEOPLE.map(([name, sum]) => <Surface key={name} radius="sm" padding="xs"><Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={name!} size={22} /><Text size="xs" weight="medium">{name!}</Text></Stack>} end={<Text size="xs">{sum!}</Text>} /></Surface>)}
+                  {PEOPLE.map(([name, sum]) => <Surface key={name} radius="sm" padding="xs"><Ends start={<Stack direction="row" gap="xs" align="center"><Avatar color="control" name={name!} size={22} /><Text size="xs" weight="medium">{name!}</Text></Stack>} end={<Text size="xs">{sum!}</Text>} /></Surface>)}
                 </Stack>
               </Stack>
             </Surface>

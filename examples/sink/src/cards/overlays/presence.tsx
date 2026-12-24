@@ -1,6 +1,6 @@
 // A popup built from the foundations.
-import { feature, flag, Icon, Overlay, Press, Stack, Surface, Text, text, type Signal } from "doomed";
-import { Column, Ends, Initials } from "../../components/parts";
+import { Avatar, feature, flag, Icon, Overlay, Press, Stack, Surface, Text, text, type Signal } from "doomed";
+import { Column, Ends } from "../../components/parts";
 
 const STATUS: { id: string; label: string; until: string; color: Signal | "muted" }[] = [
   { id: "available", label: "Available", until: "", color: "success" },
@@ -19,7 +19,7 @@ export const Presence = feature("overlays-presence", {
     const now = STATUS.find(({ id }) => id === s.status)!;
     return (
       <Column maxWidth={270} gap="md">
-        <Stack direction="row" gap="sm" align="center"><Initials of="Hana Novak" size={48} dot={now.color} /><Stack gap="none"><Text size="lg" serif>Hana Novak</Text><Text size="xs" color="muted">Infra · Prague</Text></Stack></Stack>
+        <Stack direction="row" gap="sm" align="center"><Avatar color="control" name="Hana Novak" size={48} dot={now.color} /><Stack gap="none"><Text size="lg" serif>Hana Novak</Text><Text size="xs" color="muted">Infra · Prague</Text></Stack></Stack>
         <Press id="status-open" label={`Status: ${now.label}`} width="fill" variant="outline" a11y={{ expanded: s.open, controls: "status-list" }} onPress={() => a.setOpen({ open: !s.open })}>
           <Ends start={<Stack direction="row" gap="xs"><Text size="sm" color={now.color}>●</Text><Text size="sm" weight="medium">{now.label}</Text><Text size="sm" color="muted">{now.until}</Text></Stack>} end={<Icon name="caret-down" size={12} color="muted" />} />
         </Press>

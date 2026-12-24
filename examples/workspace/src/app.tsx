@@ -1,6 +1,7 @@
-// Full Components -> Features -> Screens reference app.
+// A task list made of components, features and screens.
 import { app, createRouter } from "doomed";
 import { Preferences } from "./features/preferences";
+import { Projects } from "./features/projects";
 import { Tasks } from "./features/tasks";
 import { InboxScreen } from "./screens/InboxScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -12,6 +13,6 @@ export const Router = createRouter({
 
 export default app({
   title: "Workspace",
-  features: [Tasks, Preferences, Router],
+  features: [Tasks, Projects, Preferences, Router],
   view: () => <Router />,
 });

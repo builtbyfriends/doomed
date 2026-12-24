@@ -59,6 +59,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
     (event) => updater.input({ type: "sync", event }),
     createDesktopAuthStorage(options.app, { keychain: options.keychain }),
   );
+  const hasTestInput = process.env.DOOMED_TEST_INPUT === "1";
   let fonts: Fonts | undefined;
   let title = options.window.title;
   let resetTitle: Timer | undefined;
@@ -84,7 +85,8 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
       onCopy: (text) => window?.copy(text),
       onCursor: (cursor) => window?.setCursor?.(cursor),
       onOpenUrl: (url) => window?.openUrl?.(url),
-      onChooseFiles: (choice) => window?.chooseFiles?.(choice),
+      // Nobody would close the dialog in a test. The test sends a `files` event instead.
+      onChooseFiles: (choice) => void (hasTestInput || window?.chooseFiles?.(choice)),
       onTakeFiles: (active) => window?.takeFiles?.(active),
       onSync: (command) => syncTransport.handle(command),
       onTitle: (changed) => {
@@ -127,7 +129,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   showing = true;
   if (early) window.draw(...early);
   await started;
-  if (process.env.DOOMED_TEST_INPUT === "1") void postEventsFromInput(window.post);
+  if (hasTestInput) void postEventsFromInput(window.post);
   await window.run();
   syncTransport.close();
   await updater.close();

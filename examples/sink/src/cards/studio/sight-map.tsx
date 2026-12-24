@@ -1,6 +1,6 @@
 // A map to drag and zoom. It can fit everything, or only what is selected.
-import { feature, flag, type KeyEvent, list, number, Pad, Press, record, revealView, Stack, Surface, text, Text, wheelView, zoomView } from "doomed";
-import { Labeled, Tool } from "../../components/parts";
+import { feature, flag, IconButton, list, number, Pad, Press, record, revealView, Stack, Surface, text, Text, wheelView, zoomView, type KeyEvent } from "doomed";
+import { Labeled } from "../../components/parts";
 import { drawMap, fit, SIGHTS, VIEW, ZOOM } from "./sights";
 
 const ALL = fit(SIGHTS.map(({ id }) => id), 50, 1);
@@ -101,9 +101,9 @@ export const SightMap = feature("studio-map", {
             start={<Text size="xs" color="muted" role="status">{s.selected.length ? `${s.selected.length} selected · Esc clears` : "Click sights to select"}</Text>}
             end={
               <Stack direction="row" gap="xs" align="center">
-                <Tool id="map-out" icon="magnifying-glass-minus" label="Zoom out of the map" onPress={() => a.zoomBy({ by: 0.8 })} />
+                <IconButton id="map-out" icon="magnifying-glass-minus" label="Zoom out of the map" onPress={() => a.zoomBy({ by: 0.8 })} />
                 <Text size="xs" mono>{`${Math.round(s.at.zoom * 100)}%`}</Text>
-                <Tool id="map-in" icon="magnifying-glass-plus" label="Zoom into the map" onPress={() => a.zoomBy({ by: 1.25 })} />
+                <IconButton id="map-in" icon="magnifying-glass-plus" label="Zoom into the map" onPress={() => a.zoomBy({ by: 1.25 })} />
               </Stack>
             }
           />

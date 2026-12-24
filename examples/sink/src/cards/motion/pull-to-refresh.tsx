@@ -1,6 +1,6 @@
 // A list to pull down. It resists more the further it goes.
-import { choice, type Drawing, feature, list, number, Pad, rubberBand, type SpringPoint, springFields, springPlace, springStep, springTo, Surface, text, Text } from "doomed";
-import { Column, Ends, Tool } from "../../components/parts";
+import { choice, feature, IconButton, list, number, Pad, rubberBand, springFields, springPlace, springStep, springTo, Surface, text, Text, type Drawing, type SpringPoint } from "doomed";
+import { Column, Ends } from "../../components/parts";
 import { glyph } from "../../icons";
 
 const FAR: Record<string, string> = { "Café Lumen": "120 m", "Tram 28 stop": "240 m", "Jardim da Estrela": "450 m", "Feira da Ladra": "80 m", "LX Factory": "300 m", "Mercado de Campo de Ourique": "520 m" };
@@ -47,7 +47,7 @@ export const PullToRefresh = feature("motion-pull", {
     return (
       <Column maxWidth={VIEW.width}>
         <Surface color="surfaceHigh" padding="none">
-          <Surface color="surfaceHigh" border="none" padding="sm"><Ends start={<Text size="sm" weight="bold">Nearby</Text>} end={<Tool id="nearby-refresh" icon="arrow-clockwise" label="Refresh" disabled={s.phase === "refreshing"} onPress={() => a.refresh()} />} /></Surface>
+          <Surface color="surfaceHigh" border="none" padding="sm"><Ends start={<Text size="sm" weight="bold">Nearby</Text>} end={<IconButton id="nearby-refresh" icon="arrow-clockwise" label="Refresh" disabled={s.phase === "refreshing"} onPress={() => a.refresh()} />} /></Surface>
           <Pad id="nearby" label={`Nearby: ${s.rows.join(", ")}`} {...VIEW} shapes={shapes} onMove={({ dy }) => { if (s.phase !== "refreshing") a.pull({ by: dy }); }} onEnd={() => { if (s.phase !== "refreshing") a.release(); }} />
         </Surface>
       </Column>

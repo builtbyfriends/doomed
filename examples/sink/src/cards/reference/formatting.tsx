@@ -1,6 +1,5 @@
 // Text style and alignment in one toolbar, which is one Tab stop.
-import { choice, feature, flag, Stack, Surface, Text, Toolbar } from "doomed";
-import { Tool } from "../../components/parts";
+import { choice, feature, flag, IconButton, Stack, Surface, Text, Toolbar } from "doomed";
 
 const STYLES = [
   { id: "bold", label: "Bold", icon: "text-b" },
@@ -23,8 +22,8 @@ export const Formatting = feature("reference-format", {
     <Stack gap="md" align="center">
       <Surface radius="lg" padding="xs" border="none" shadow="sm">
         <Toolbar label="Formatting">
-          {STYLES.map(({ id, label, icon }) => <Tool key={id} id={`format-${id}`} label={label} icon={icon} on={s[id]} onPress={() => a.toggle({ style: id })} />)}
-          {SIDES.map(({ id, label, icon }) => <Tool key={id} id={`format-${id}`} label={label} icon={icon} on={s.align === id} onPress={() => a.setAlign({ to: id })} />)}
+          {STYLES.map(({ id, label, icon }) => <IconButton key={id} id={`format-${id}`} label={label} icon={icon} selected={s[id]} onPress={() => a.toggle({ style: id })} />)}
+          {SIDES.map(({ id, label, icon }) => <IconButton key={id} id={`format-${id}`} label={label} icon={icon} selected={s.align === id} onPress={() => a.setAlign({ to: id })} />)}
         </Toolbar>
       </Surface>
       <Text size="lg" serif weight={s.bold ? "bold" : "regular"} italic={s.italic} line={s.underline ? "under" : undefined} align={s.align}>The quick brown fox</Text>

@@ -91,10 +91,11 @@ export default app({ title: "Contacts", sync, features: [Contacts], view: () => 
 
 ## Dev & Delivery Loop (Do-Confirm)
 1. Inspect dead code & feature graph: `doomed outline --deps --dead --json`
-2. Verify types, AST rules, audit, saved-shape, tests, and fuzzing: `doomed check --json`
-3. Export Vein signing key (once): `doomed keys --ssh`
-4. Produce signed Ed25519/SSHSIG check receipt: `doomed check --sign-receipt --json`
-5. Ship canary, inspect rollbacks, and promote: `doomed publish --channel canary --require-receipt --json` -> `doomed incidents --open --json` -> `doomed promote --from canary --to lkgr --json`
+2. Look at each screen you changed, in both themes: `doomed shot screen.png --theme dark`. Open the picture and fix what looks wrong (`doomed guide ui`, "Look at it")
+3. Verify types, AST rules, audit, saved-shape, tests, and fuzzing: `doomed check --json`
+4. Export Vein signing key (once): `doomed keys --ssh`
+5. Produce signed Ed25519/SSHSIG check receipt: `doomed check --sign-receipt --json`
+6. Ship canary, inspect rollbacks, and promote: `doomed publish --channel canary --require-receipt --json` -> `doomed incidents --open --json` -> `doomed promote --from canary --to lkgr --json`
 
 ## Self-Teaching Topic Index (`doomed guide <topic> --json`)
 Pull exact docs on demand via `doomed guide <topic>` (or `doomed guide --schema --json`, `doomed doc-lint --json`):

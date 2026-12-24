@@ -169,6 +169,8 @@ export const app = <S extends SyncSchema<any, any, any> | undefined = undefined>
 // The foundations. There are no other elements or styles.
 
 export type Space = "xs" | "sm" | "md" | "lg" | "xl";
+/** The same all around, or `x` for the sides and `y` for the top and bottom. */
+export type Padding = "none" | "xs" | "sm" | "md" | "lg" | { x: "none" | Space; y: "none" | Space };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -685,8 +687,8 @@ export const Surface = foundation<
     height?: HeightRole;
     /** How much of a `bento` grid it takes. */
     tile?: TileSize;
-    /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
-    padding?: "none" | "xs" | "sm" | "md" | "lg";
+    /** Space inside (defaults to `md`): one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    padding?: Padding;
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */

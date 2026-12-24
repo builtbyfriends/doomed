@@ -5,6 +5,7 @@ import type { DriveCommand, DriveReply } from "../../src/ui/inspect/drive";
 import { Viewport } from "../../src/window/viewport";
 import type { Project } from "../project";
 import { linesOf } from "./path";
+import { openPictures } from "./picture";
 
 export const DRIVE_USAGE = `  drive screen                   What the window shows. With --in "Group", all of that group
   drive map                      Semantic Markdown UI map of the running app
@@ -126,13 +127,12 @@ export async function driveOnce(project: Project, args: string[], options: Drive
   }
 }
 
-/** Renders a `DriveReply["picture"]` payload into PNG or JPEG bytes (macOS). */
+/** Renders a `DriveReply["picture"]` payload into PNG or JPEG bytes. */
 export async function renderPictureBytes(
   { shapes, page, size }: NonNullable<DriveReply["picture"]>,
   format: "png" | "jpeg" = "png",
 ): Promise<Uint8Array> {
-  if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
-  const { shapesToImage } = await import("../../src/window/macos/draw");
+  const { shapesToImage } = await openPictures();
   // Restore packed Canvas batch byte arrays that crossed JSON IPC as plain objects/arrays.
   const hydrated = shapes.map((s) => {
     if ("batch" in s && s.data && !(s.data instanceof Uint8Array)) {

@@ -1,6 +1,6 @@
 // A small spreadsheet. A range can be copied to any other one.
-import { type Drawing, feature, flag, Kbd, list, number, Pad, Stack, text, Text } from "doomed";
-import { Action, Ends, Tool } from "../../components/parts";
+import { feature, flag, IconButton, Kbd, list, number, Pad, Stack, text, Text, type Drawing } from "doomed";
+import { Action, Ends } from "../../components/parts";
 import { formatNumber } from "../../numbers";
 
 const LETTERS = ["A", "B", "C", "D"];
@@ -82,7 +82,7 @@ export const Sheet = feature("language-sheet", {
             <Ends start={<Text size="sm" color="muted">Count</Text>} end={<Text size="sm" mono>{String(values.length)}</Text>} />
           </Stack>
           <Text size="xs" color="muted">{s.note || "Tab-separated, like any sheet"}</Text>
-          <Stack direction="row" gap="xs"><Action compact variant="outline" icon="copy" label="Copy all" onPress={() => a.copyAll()} /><Tool icon="arrow-counter-clockwise" label="Reset sheet" onPress={() => a.reset()} /></Stack>
+          <Stack direction="row" gap="xs"><Action compact variant="outline" icon="copy" label="Copy all" onPress={() => a.copyAll()} /><IconButton icon="arrow-counter-clockwise" label="Reset sheet" onPress={() => a.reset()} /></Stack>
         </Stack>
       </Stack>
     );

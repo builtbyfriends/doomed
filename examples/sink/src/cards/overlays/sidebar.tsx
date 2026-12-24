@@ -1,6 +1,6 @@
 // A sidebar whose sections open next to it.
-import { Divider, feature, Icon, Overlay, Press, Stack, Surface, Text, text } from "doomed";
-import { Ends, Initials, Panel, TwoLines } from "../../components/parts";
+import { Avatar, Divider, feature, Icon, Overlay, Press, Stack, Surface, Text, text } from "doomed";
+import { Ends, Panel, TwoLines } from "../../components/parts";
 
 const SECTIONS = [
   { id: "projects", label: "Projects", icon: "folder", items: [["storefront", "Production · 3 regions"], ["inventory-sync", "Cron · every 5 min"], ["partner-portal", "Preview · pr-77"], ["data-warehouse", "Paused"]] },
@@ -52,7 +52,7 @@ export const Sidebar = feature("overlays-sidebar", {
             </Overlay>
           ))}
           <Divider />
-          <Stack direction="row" gap="sm" align="center"><Initials of="Diego Alvarez" /><TwoLines title="Diego Alvarez" detail="Owner" /></Stack>
+          <Stack direction="row" gap="sm" align="center"><Avatar size={32} color="control" name="Diego Alvarez" /><TwoLines title="Diego Alvarez" detail="Owner" /></Stack>
         </Stack>
       </Panel>
     );

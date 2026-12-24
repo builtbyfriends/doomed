@@ -1,6 +1,6 @@
 // How strong a new password is, and what it still needs.
-import { Canvas, feature, flag, Icon, Input, Stack, Text, text } from "doomed";
-import { Column, Ends, Framed, Tool } from "../../components/parts";
+import { Canvas, feature, flag, Icon, IconButton, Input, Stack, Text, text } from "doomed";
+import { Column, Ends, Framed } from "../../components/parts";
 
 const RULES = [
   { label: "8+ characters", test: (value: string) => value.length >= 8 },
@@ -22,7 +22,7 @@ export const NewPassword = feature("forms-new-password", {
     return (
       <Column maxWidth={270}>
         <Ends start={<Text size="sm" weight="medium">New password</Text>} end={<Text size="xs" color={INKS[score]} role="status">{WORDS[score]}</Text>} />
-        <Framed end={<Tool id="password-show" icon={s.shown ? "eye-slash" : "eye"} label={s.shown ? "Hide password" : "Show password"} onPress={() => a.toggle()} />}>
+        <Framed end={<IconButton id="password-show" icon={s.shown ? "eye-slash" : "eye"} label={s.shown ? "Hide password" : "Show password"} onPress={() => a.toggle()} />}>
           <Input label="New password" variant="plain" width="fill" secure={!s.shown} value={s.password} onChange={(to) => a.type({ to })} />
         </Framed>
         <Canvas plain label={`Strength ${score} of 4`} width={270} height={5} shapes={[0, 1, 2, 3].map((i) => ({ box: true, x: i * 68, y: 0, width: 64, height: 5, radius: 2.5, color: i < score ? INKS[score]! : "borderStrong" }))} />

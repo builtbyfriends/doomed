@@ -1,5 +1,5 @@
 // Compact pills, card rows, and collapsible status group headers for the Project Board pane.
-import { Icon, Press, Stack, Surface, Text, type IconName, type Signal } from "doomed";
+import { Icon, ListRow, Press, Stack, Surface, Text, type IconName, type Signal } from "doomed";
 import type { BotRef, CardStatus, ProjectCard } from "./project-data";
 
 export const STATUS_ICON: Record<CardStatus, { name: IconName; color: Signal | "muted" }> = {
@@ -50,31 +50,29 @@ export function BotPill({ bot }: { bot: BotRef }) {
 export function CardRow({ card, selected, onSelect }: { card: ProjectCard; selected: boolean; onSelect: (id: string) => void }) {
   const icon = STATUS_ICON[card.status];
   return (
-    <Press key={card.id} motion="spatial" label={`${card.id} ${card.title}`} variant="ghost" compact selected={selected} onPress={() => onSelect(card.id)}>
-      <Stack
-        direction="row"
-        align="center"
-        gap="sm"
-        start={
-          <Stack direction="row" gap="sm" align="center">
-            <Icon name={icon.name} size={16} color={icon.color} />
-            <Text size="xs" color="muted">
-              {card.id}
-            </Text>
-            <Text size="sm">{card.title}</Text>
-          </Stack>
-        }
-        end={
-          <Stack direction="row" gap="xs" align="center">
-            {card.diff && <DiffPill added={card.diff.added} removed={card.diff.removed} />}
-            {card.meta?.map((m) => (
-              <MetaPill key={m} text={m} />
-            ))}
-            {card.bot && <BotPill bot={card.bot} />}
-          </Stack>
-        }
-      />
-    </Press>
+    <ListRow
+      motion="spatial"
+      label={`${card.id} ${card.title}`}
+      title={card.title}
+      icon={icon.name}
+      iconColor={icon.color}
+      start={
+        <Text size="xs" color="muted">
+          {card.id}
+        </Text>
+      }
+      end={
+        <Stack direction="row" gap="xs" align="center">
+          {card.diff && <DiffPill added={card.diff.added} removed={card.diff.removed} />}
+          {card.meta?.map((m) => (
+            <MetaPill key={m} text={m} />
+          ))}
+          {card.bot && <BotPill bot={card.bot} />}
+        </Stack>
+      }
+      selected={selected}
+      onPress={() => onSelect(card.id)}
+    />
   );
 }
 

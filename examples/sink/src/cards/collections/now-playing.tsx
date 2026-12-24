@@ -1,7 +1,7 @@
 // Three lists of songs in tabs, and the song that plays.
-import { feature, flag, Icon, Meter, number, Press, Scroll, Stack, Surface, Tabs, Text, text } from "doomed";
+import { feature, flag, Icon, IconButton, Meter, number, Press, Scroll, Stack, Surface, Tabs, Text, text } from "doomed";
 import { Cover } from "../../components/Cover";
-import { Ends, Tool } from "../../components/parts";
+import { Ends } from "../../components/parts";
 
 interface Track { id: string; title: string; artist: string; secs: number; hue: number }
 const track = (id: string, title: string, artist: string, secs: number, hue: number): Track => ({ id, title, artist, secs, hue });
@@ -72,7 +72,7 @@ export const NowPlaying = feature("collections-now-playing", {
             <Ends
               start={
                 <Stack direction="row" gap="md" align="center">
-                  <Tool id="song-toggle" icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the song" : "Play the song"} on round onPress={() => a.toggle()} />
+                  <IconButton id="song-toggle" icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the song" : "Play the song"} selected round onPress={() => a.toggle()} />
                   <Stack gap="xs"><Text size="sm" weight="medium">{now.title}<Text color="muted" weight="regular">{`  ${now.artist}`}</Text></Text><Meter bare label="Playback position" value={s.elapsed} max={now.secs} width={460} /></Stack>
                 </Stack>
               }

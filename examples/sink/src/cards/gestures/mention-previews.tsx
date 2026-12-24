@@ -1,6 +1,6 @@
 // Names in a message. Pointing at one shows who it is, and a press keeps it open.
-import { feature, flag, Overlay, Press, Stack, Surface, Text, text } from "doomed";
-import { Column, Ends, Initials, TwoLines } from "../../components/parts";
+import { Avatar, feature, flag, Overlay, Press, Stack, Surface, Text, text } from "doomed";
+import { Column, Ends, TwoLines } from "../../components/parts";
 
 const PEOPLE: Record<string, { name: string; role: string; time: string }> = {
   Maya: { name: "Maya Chen", role: "Design lead", time: "4:12 PM in Lisbon" },
@@ -25,7 +25,7 @@ export const MentionPreviews = feature("motion-mentions", {
         <Column maxWidth={500}><Ends start={<Text size="xs" color="muted">Hover a name to preview it. Click to pin.</Text>} end={<Text size="xs" color="muted" role="status">{s.how}</Text>} />
           <Surface padding="md" border="none" shadow="md">
             <Stack direction="row" gap="sm" align="start">
-              <Initials of="Alex Lindqvist" fill="accent" color="onAccent" />
+              <Avatar size={32} name="Alex Lindqvist" color="accent" />
               <Stack width="fill" gap="xs">
                 <Stack direction="row" gap="xs" align="center"><Text size="sm" weight="bold">Alex Lindqvist</Text><Text size="xs" color="muted">10:24</Text></Stack>
                 <Stack direction="row" gap="xs" align="center">
@@ -46,7 +46,7 @@ export const MentionPreviews = feature("motion-mentions", {
           <Stack onHoverChange={(on) => { if (on) a.keep(); else a.point({ id: "" }); }}>
             <Surface color="surface" border="default" radius="lg" padding="sm" shadow="lg">
               <Stack direction="row" gap="sm" align="center">
-                <Initials of={person.name} size={36} />
+                <Avatar color="control" name={person.name} size={36} />
                 <Stack gap="none"><TwoLines title={person.name} detail={person.role} /><Text size="xs" color="muted">{person.time}</Text></Stack>
               </Stack>
             </Surface>

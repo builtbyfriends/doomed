@@ -1,6 +1,6 @@
 // Stops to remove. The focus goes to the next one.
-import { feature, Kbd, list, Press, Stack, Surface, Text, text } from "doomed";
-import { Action, Column, Ends, Tool } from "../../components/parts";
+import { feature, IconButton, Kbd, list, Press, Stack, Surface, Text, text } from "doomed";
+import { Action, Column, Ends } from "../../components/parts";
 
 const DAYS: Record<string, string> = { Bruges: "Mon", Ghent: "Tue", Antwerp: "Thu", Delft: "Fri", Utrecht: "Sun" };
 
@@ -25,7 +25,7 @@ export const Stops = feature("language-stops", {
         <Stack gap="none" roving="vertical" active={`stop-${s.at}`} label="Itinerary" a11y={{ role: "listbox" }}>
           {s.stops.map((stop) => (
             <Press key={stop} id={`stop-${stop}`} label={stop} variant="ghost" compact width="fill" motion="spatial" a11y={{ role: "option" }} onPress={() => { }} onKey={(e) => { if (e.key !== "Delete" && e.key !== "Backspace") return; a.remove({ stop }); return true; }}>
-              <Ends start={<Stack direction="row" gap="sm" align="center"><Text size="xs" mono color="muted">{DAYS[stop]!}</Text><Text size="sm" weight="medium">{stop}</Text></Stack>} end={<Tool icon="x" label={`Remove ${stop}`} onPress={() => a.remove({ stop })} />} />
+              <Ends start={<Stack direction="row" gap="sm" align="center"><Text size="xs" mono color="muted">{DAYS[stop]!}</Text><Text size="sm" weight="medium">{stop}</Text></Stack>} end={<IconButton icon="x" label={`Remove ${stop}`} onPress={() => a.remove({ stop })} />} />
             </Press>
           ))}
         </Stack>

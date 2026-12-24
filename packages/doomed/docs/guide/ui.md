@@ -5,14 +5,14 @@
 - `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `palette`: a name from `design.palettes`, for other colors in all of it; `theme`: `light|dark|system` for all of it)
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `onEnd()`, `id`, `disabled`)
 - `Sound` (`src`: `import url from "./a.mp3"`; `playing`, `at` in seconds, `rate`, `volume`) plays in browsers
 
-Built-in token-constrained components (zero external styles, ~50 UI-SDK parity primitives): `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`, plus interactive Layer 3 primitives (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`, `Pad`, `SegmentedControl`, `RepeatPress`, `HoldPress`, `WheelPicker`, `Board`, `SuggestList`). `@doomed/code` has `Diff`, `FileTree` and code colors. See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
+Built-in components: `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Button` (with an `icon`), `Card`, `Carousel`, `EmptyState`, `FieldRow`, `IconButton`, `ListRow`, `Meter`, `Progress`, `Section`, and interactive ones (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`, `Pad`, `SegmentedControl`, `RepeatPress`, `HoldPress`, `WheelPicker`, `Board`, `SuggestList`). `@doomed/code` has `Diff`, `FileTree` and code colors. See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
 
 ## Bento
 Use `Bento` for an overview with cards of different sizes:
@@ -28,6 +28,15 @@ Use `Bento` for an overview with cards of different sizes:
 - `columns` is the most columns (default 4). A column gets no narrower than `minColumnWidth` (default 240), so a narrow window has fewer.
 - Later cards go into gaps, and cards grow until there are none. So the order on the screen can differ from the order in the code.
 - Rows have the same height. Put long content in a `tall` card or in a `Scroll` with `maxHeight`. A card as wide as the grid is only as high as its content.
+
+## Look at it
+`doomed shot screen.png [--at N] [--theme dark]` makes a picture on macOS and Linux, without a window. Open it after each change to a view, and check:
+- **One main thing.** One `color="accent"` button, and one large title. Nothing says the same thing twice.
+- **Few boxes.** No `Surface` directly in another `Surface`. Use a gap, a `Divider` or `divided` for parts of one thing.
+- **Straight lines.** What is in a column starts at the same place. Use `DataTable` for rows with three or more values, and `ListRow` for lists and sidebars.
+- **Color means something.** Gray text for details. A `Badge` only for a state that someone has to act on.
+- **Plain words.** Labels say what someone gets, without the names of the technology.
+- **Real room.** Nothing is cut off, and no large part is empty. Use `gap` and `padding`, never an empty `Canvas`.
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.

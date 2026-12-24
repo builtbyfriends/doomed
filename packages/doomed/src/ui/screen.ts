@@ -198,6 +198,9 @@ export interface TextRun {
   bar?: Signal;
 }
 
+/** What a part has from the text around it, unless it has its own. */
+const LOOKS = ["color", "weight", "mono", "serif", "italic", "mark"] as const;
+
 /** The parts of a `Text`, or nothing if all of it looks the same. */
 export function runsOf(element: Element): TextRun[] | undefined {
   const { mark, bar, children } = element.props;
@@ -209,13 +212,14 @@ export function runsOf(element: Element): TextRun[] | undefined {
       const text = textOf({ type, props });
       const last = runs.at(-1);
       if (!text) return;
-      if (last && !nextBar && last.mark === from.mark && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif && last.italic === from.italic) last.text += text;
+      if (last && !nextBar && LOOKS.every((name) => last[name] === from[name])) last.text += text;
       else runs.push({ ...from, ...(nextBar && { bar: nextBar }), text });
       nextBar = undefined;
       return;
     }
     nextBar = props.bar ?? nextBar;
-    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif, italic: props.italic ?? from.italic, mark: props.mark ?? from.mark };
+    const own: Omit<TextRun, "text"> = {};
+    for (const name of LOOKS) own[name] = props[name] ?? from[name];
     for (const child of props.children) add(child, own);
   };
   add(element, { weight: element.props.role === "heading" ? "bold" : undefined });

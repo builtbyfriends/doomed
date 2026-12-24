@@ -248,6 +248,33 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a Stack in the place of a Surface doesn't keep its padding", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          {s.step === 0 ? <Surface padding={{ x: "lg", y: "sm" }}><Text>In a box</Text></Surface> : <Stack><Text>No box</Text></Stack>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const around = (text: string) => findAll(dom.root, (n) => n.children.some((child: any) => child.className.includes("dm-text") && child.textContent === text)).at(-1);
+    try {
+      expect(around("In a box").style.padding).toBe("var(--space-sm) var(--space-lg)");
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(around("No box").style.padding ?? "").toBe("");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a Text with the color text keeps it on a tinted Surface", () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;

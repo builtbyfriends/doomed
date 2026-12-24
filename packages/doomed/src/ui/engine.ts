@@ -884,7 +884,7 @@ const PART_PROPS = ["key", "children", "color", "weight", "mono", "serif", "ital
 function checkPart({ type, props }: Element): void {
   if (type !== "Text") return;
   const wrong = Object.keys(props).find((name) => props[name] !== undefined && !PART_PROPS.includes(name));
-  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have color, weight, mono, serif, italic, mark and bar`);
+  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have ${PART_PROPS.slice(2).join(", ")}`);
 }
 
 /** Runs components, and leaves foundations, plain text and features. */

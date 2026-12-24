@@ -1,5 +1,5 @@
 // Small pieces that many cards use.
-import { Canvas, Icon, Press, Stack, Surface, Text, type CanvasColor, type Drawing, type Ink, type Node, type Signal } from "doomed";
+import { Button, Canvas, Icon, IconButton, Stack, Surface, Text, type CanvasColor, type Drawing, type Ink, type Node, type Signal } from "doomed";
 import { glyph, type SinkIcon } from "../icons";
 
 /** An icon on a colored square. With `soft`, the square is a light tint of the icon's color. */
@@ -14,39 +14,6 @@ export function IconTile({ name, size = 30, fill = "control", color = "text", ro
       height={size}
       shapes={[{ box: true, x: 0, y: 0, width: size, height: size, radius: round ? size / 2 : Math.round(size * 0.3), color: soft ? color : fill, alpha: soft ? 0.15 : 1 }, ...glyph(name, at, at, inner, color)]}
     />
-  );
-}
-
-/** A button with only an icon. */
-export function Tool({
-  id,
-  icon,
-  label,
-  on = false,
-  disabled,
-  outline = false,
-  round = false,
-  main = false,
-  color,
-  onPress,
-}: {
-  key?: string;
-  id?: string;
-  icon: SinkIcon;
-  label: string;
-  on?: boolean;
-  disabled?: boolean;
-  outline?: boolean;
-  round?: boolean;
-  /** The one button that the card is about. */
-  main?: boolean;
-  color?: Signal;
-  onPress: () => void;
-}) {
-  return (
-    <Press id={id} label={label} compact={!round} radius={round ? "full" : undefined} variant={on || main ? "solid" : outline ? "outline" : "ghost"} color={main ? "accent" : on ? undefined : color} disabled={disabled} a11y={on ? { checked: true } : undefined} onPress={onPress}>
-      <Icon name={icon} size={16} />
-    </Press>
   );
 }
 
@@ -115,9 +82,9 @@ export function Stepper({ id, less, more, value, min, max, onStep }: { key?: str
   return (
     <Surface radius="sm" padding="none">
       <Stack direction="row" gap="xs" align="center">
-        <Tool id={`${id}-less`} icon="minus" label={less} disabled={value <= min} onPress={() => onStep(-1)} />
+        <IconButton id={`${id}-less`} icon="minus" label={less} disabled={value <= min} onPress={() => onStep(-1)} />
         <Text size="sm" weight="bold" role="status">{String(value)}</Text>
-        <Tool id={`${id}-more`} icon="plus" label={more} disabled={value >= max} onPress={() => onStep(1)} />
+        <IconButton id={`${id}-more`} icon="plus" label={more} disabled={value >= max} onPress={() => onStep(1)} />
       </Stack>
     </Surface>
   );
@@ -136,7 +103,7 @@ export function Framed({ icon, children, end }: { key?: string; icon?: SinkIcon;
   );
 }
 
-/** A button with an icon and its text in the middle. */
+/** The main button of a card, unless it has another `variant`. */
 export function Action({
   id,
   icon,
@@ -168,14 +135,7 @@ export function Action({
   onPress: () => void;
 }) {
   return (
-    <Press id={id} label={label} variant={variant} color={color} compact={compact} radius={pill ? "full" : undefined} width={wide ? "fill" : undefined} disabled={disabled} onPress={() => onPress()}>
-      <Stack align={start ? "start" : "center"}>
-        <Stack direction="row" gap="xs" align="center">
-          {icon && <Icon name={icon} size={16} />}
-          <Text size="sm" weight="medium">{says}</Text>
-        </Stack>
-      </Stack>
-    </Press>
+    <Button id={id} label={label} text={says} icon={icon} variant={variant} color={color} compact={compact} round={pill} width={wide ? "fill" : undefined} align={start ? "start" : "center"} disabled={disabled} onPress={onPress} />
   );
 }
 
@@ -221,20 +181,6 @@ export function Rows({ children, label, shadow = "md" }: { key?: string; childre
 /** One of the `Rows`. */
 export function Row({ children, padding = "sm" }: { key?: string; children?: Node; padding?: "none" | "xs" | "sm" }) {
   return <Surface border="none" radius="md" padding={padding}>{children}</Surface>;
-}
-
-/** The first letters of a name on a circle. */
-export function Initials({ of, size = 32, fill = "control", color = "text", dot }: { key?: string; of: string; size?: number; fill?: CanvasColor; color?: CanvasColor; dot?: CanvasColor }) {
-  const letters = of.split(" ").map((word) => word[0]).join("").slice(0, 2).toUpperCase();
-  return (
-    <Canvas
-      plain
-      label={of}
-      width={size}
-      height={size}
-      shapes={[{ circle: true, x: size / 2, y: size / 2, radius: size / 2, color: fill }, { x: size / 2, y: size / 2 - 8, text: letters, size: "xs", bold: true, align: "center", color }, ...(dot ? [{ circle: true as const, x: size - 7, y: size - 7, radius: 6, color: dot, border: "surfaceLow" as const, borderWidth: 2 }] : [])]}
-    />
-  );
 }
 
 /** The box of a checkbox, or the ring of a radio button, inside a row that is pressed as a whole. */

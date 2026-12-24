@@ -1,6 +1,6 @@
 // A sidebar with an edge to drag. Under its smallest width it resists, and then it closes.
-import { Canvas, type Drawing, feature, number, Press, Stack, Surface, Text } from "doomed";
-import { Ends, Tool } from "../../components/parts";
+import { Canvas, feature, IconButton, number, Press, Stack, Surface, Text, type Drawing } from "doomed";
+import { Ends } from "../../components/parts";
 import { glyph, type SinkIcon } from "../../icons";
 
 const PLACES: { label: string; icon: SinkIcon; count: number }[] = [{ label: "All notes", icon: "note-pencil", count: 24 }, { label: "Field logs", icon: "notebook", count: 9 }, { label: "Specimens", icon: "images", count: 31 }, { label: "Site maps", icon: "map-trifold", count: 4 }];
@@ -70,7 +70,7 @@ export const SidebarDemo = feature("drag-sidebar", {
             <Surface padding="md" radius="none" border="none" color="surface">
               <Stack gap="md">
                 <Ends
-                  start={<Stack direction="row" gap="xs" align="center"><Tool icon="sidebar-simple" label={s.width ? "Hide sidebar" : "Show sidebar"} onPress={() => a.toggle()} /><Text size="sm" weight="medium">Field logs</Text></Stack>}
+                  start={<Stack direction="row" gap="xs" align="center"><IconButton icon="sidebar-simple" label={s.width ? "Hide sidebar" : "Show sidebar"} onPress={() => a.toggle()} /><Text size="sm" weight="medium">Field logs</Text></Stack>}
                   end={<Text size="xs" mono color="muted">{shown ? `${shown} px` : "Hidden"}</Text>}
                 />
                 <Stack gap="xs">

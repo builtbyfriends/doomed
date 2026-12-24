@@ -1,6 +1,6 @@
 // Archived messages can come back for six seconds.
-import { feature, list, number, record, Stack, Surface, Text, text, Toaster } from "doomed";
-import { Action, Column, Ends, Labeled, Row, Rows, Tool } from "../../components/parts";
+import { feature, IconButton, list, number, record, Stack, Surface, Text, text, Toaster } from "doomed";
+import { Action, Column, Ends, Labeled, Row, Rows } from "../../components/parts";
 
 const MESSAGES = [
   { id: "approve", icon: "git-pull-request-fill", title: "Noor Haddad approved pr-312" },
@@ -31,7 +31,7 @@ export const Inbox = feature("overlays-inbox", {
         <Stack direction="row" gap="xs" align="center"><Labeled icon="bell-fill">Inbox</Labeled><Surface color="contrast" radius="full" padding="xs"><Text size="xs">{String(left.length)}</Text></Surface></Stack>
         {left.length ? (
           <Rows>
-            {left.map(({ id, icon, title }) => <Row key={id} padding="xs"><Ends start={<Labeled icon={icon} size="xs">{title}</Labeled>} end={<Tool id={`archive-${id}`} icon="archive" label={`Archive: ${title}`} onPress={() => a.archive({ id })} />} /></Row>)}
+            {left.map(({ id, icon, title }) => <Row key={id} padding="xs"><Ends start={<Labeled icon={icon} size="xs">{title}</Labeled>} end={<IconButton id={`archive-${id}`} icon="archive" label={`Archive: ${title}`} onPress={() => a.archive({ id })} />} /></Row>)}
           </Rows>
         ) : (
           <Stack align="center" gap="xs">

@@ -1,6 +1,6 @@
 // Boxes and the lines between them, on a canvas that moves and zooms.
-import { type Drawing, feature, fitView, flag, inView, list, number, Pad, record, revealView, Stack, Surface, text, Text, toContent, type View, wheelView, zoomView } from "doomed";
-import { Ends, Tool } from "../../components/parts";
+import { feature, fitView, flag, IconButton, inView, list, number, Pad, record, revealView, Stack, Surface, text, Text, toContent, wheelView, zoomView, type Drawing, type View } from "doomed";
+import { Ends } from "../../components/parts";
 import { glyph, type SinkIcon } from "../../icons";
 
 const VIEW = { width: 640, height: 480 };
@@ -107,10 +107,10 @@ export const FlowCanvas = feature("motion-canvas", {
           start={<Text size="xs" mono color="muted">Drag from a port to connect · C on a node</Text>}
           end={
             <Stack direction="row" gap="xs" align="center">
-              <Tool id="flow-out" icon="magnifying-glass-minus" label="Zoom out" onPress={() => a.zoom({ by: 0.8 })} />
+              <IconButton id="flow-out" icon="magnifying-glass-minus" label="Zoom out" onPress={() => a.zoom({ by: 0.8 })} />
               <Text size="xs" mono role="status">{`${Math.round(s.view.zoom * 100)}%`}</Text>
-              <Tool id="flow-in" icon="magnifying-glass-plus" label="Zoom in" onPress={() => a.zoom({ by: 1.25 })} />
-              <Tool id="flow-fit" icon="corners-out" label="Fit to screen" onPress={() => a.fit()} />
+              <IconButton id="flow-in" icon="magnifying-glass-plus" label="Zoom in" onPress={() => a.zoom({ by: 1.25 })} />
+              <IconButton id="flow-fit" icon="corners-out" label="Fit to screen" onPress={() => a.fit()} />
             </Stack>
           }
         />

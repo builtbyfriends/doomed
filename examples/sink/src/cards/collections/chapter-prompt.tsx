@@ -1,6 +1,6 @@
 // A question with chapters in it. Each chapter is also a chip that can be removed.
-import { feature, flag, number, Press, Stack, suggestKey, SuggestList, Surface, text, Text, TextArea } from "doomed";
-import { Column, Ends, Labeled, Tool } from "../../components/parts";
+import { feature, flag, IconButton, number, Press, Stack, suggestKey, SuggestList, Surface, text, Text, TextArea } from "doomed";
+import { Column, Ends, Labeled } from "../../components/parts";
 import { wrap } from "../../components/wrap";
 
 const CHAPTERS = ["Barometer", "The Long Fog", "Hailstones", "Thaw", "Lightning Rods", "Clear Skies"];
@@ -50,7 +50,7 @@ export const ChapterPrompt = feature("collections-chapter-prompt", {
             <Stack direction="row" gap="xs">
               {inText(s.question).slice(0, 2).map((name) => <Press key={name} label={`Remove ${name}`} compact color="accent" selected onPress={() => a.remove({ name })}><Labeled icon="bookmark-simple-fill" size="xs">{`${name} ×`}</Labeled></Press>)}
             </Stack>
-            <Ends start={<Text size="xs" color="muted" role="status">{s.asked || "@ adds a chapter"}</Text>} end={<Tool id="chapter-ask" icon="paper-plane-right-fill" label="Ask" main onPress={() => a.ask()} />} />
+            <Ends start={<Text size="xs" color="muted" role="status">{s.asked || "@ adds a chapter"}</Text>} end={<IconButton id="chapter-ask" icon="paper-plane-right-fill" label="Ask" variant="solid" color="accent" onPress={() => a.ask()} />} />
           </Stack>
         </Surface>
         <SuggestList id="chapters" label="Chapters" anchor="chapter-question" open={open} at={s.at} status={found.length ? undefined : "No chapter matches."} options={found.map((name) => ({ id: name, label: name }))} onPick={(name) => a.add({ name })} onDismiss={() => a.close()} />
