@@ -25,7 +25,7 @@ export class SidebarFold {
 
   /** The screen as this width shows it. */
   fit(elements: Element[], width: number, sidebarWidth: number): Element[] {
-    if (width >= sidebarWidth + MIN_PAGE) {
+    if (width >= this.widest(elements, sidebarWidth) + MIN_PAGE) {
       this.open = undefined;
       return elements;
     }
@@ -33,6 +33,15 @@ export class SidebarFold {
     if (this.open && this.open.heading !== headingOf(this.pagesOf(elements))) this.open = undefined;
     const fitted = elements.map((element) => this.fold(element));
     return fitted.every((element, index) => element === elements[index]) ? elements : fitted;
+  }
+
+  /** The width of the widest sidebar. One without a width of its own has the one from the design. */
+  private widest(elements: readonly Element[], usual: number): number {
+    return elements.reduce((most, element) => {
+      if (isSidebar(element)) return Math.max(most, element.props.maxWidth ?? usual);
+      const { children } = element.props;
+      return (element.type === "Stack" || element.type === "Surface") && Array.isArray(children) ? Math.max(most, this.widest(children, usual)) : most;
+    }, 0);
   }
 
   private pagesOf(elements: readonly Element[]): Element[] {

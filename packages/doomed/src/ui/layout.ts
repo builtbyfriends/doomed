@@ -1715,7 +1715,7 @@ export class Layout {
           fills++;
           return -1;
         }
-        const w = role === "sidebar" ? Math.min(width, this.look.layout.sidebar) : Math.min(width, this.naturalWidth(child));
+        const w = role === "sidebar" ? Math.min(width, child.props.maxWidth ?? this.look.layout.sidebar) : Math.min(width, this.naturalWidth(child));
         fixed += w;
         return w;
       });
