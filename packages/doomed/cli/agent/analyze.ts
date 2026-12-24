@@ -88,8 +88,11 @@ function functionText(fn: unknown): string {
 function featureCodeBlob(f: Feature): string {
   const d = f.definition;
   const parts: string[] = [functionText(d.view), functionText(d.onRejected)];
+  for (const sel of Object.values<any>(d.derived ?? {})) parts.push(functionText(sel));
   for (const a of Object.values<any>(d.actions ?? {})) parts.push(functionText(a?.run));
+  for (const l of Object.values<any>(d.on ?? {})) parts.push(functionText(l));
   for (const t of Object.values<any>(d.timers ?? {})) parts.push(functionText(t?.every), functionText(t?.run));
+  for (const s of Object.values<any>(d.shortcuts ?? {})) parts.push(functionText(s));
   for (const c of Object.values<any>(d.checks ?? {})) parts.push(functionText(c));
   return parts.join("\n");
 }

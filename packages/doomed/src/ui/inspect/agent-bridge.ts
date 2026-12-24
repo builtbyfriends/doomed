@@ -224,9 +224,17 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
     const engine = getEngine();
     const elements = renderTree();
     const actions: AgentActionInfo[] = [];
+    const featureByName = new Map(engine.app.features.map((f) => [f.feature, f]));
     for (const { feature, definition } of engine.app.features) {
+      if (definition.scoped) continue;
       for (const [name, action] of Object.entries<any>(definition.actions ?? {})) {
         actions.push({ name: `${feature}.${name}`, input: describeShape(action.input) });
+      }
+    }
+    for (const inst of engine.scopedInstances()) {
+      const feat = featureByName.get(inst.feature);
+      for (const [name, action] of Object.entries<any>(feat?.definition.actions ?? {})) {
+        actions.push({ name: `${inst.id}.${name}`, input: describeShape(action.input) });
       }
     }
     const route = resolveRoute(engine);

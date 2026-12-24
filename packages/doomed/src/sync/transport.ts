@@ -16,6 +16,7 @@ import {
   type PullResponse,
   type PushRequest,
   type PushResponse,
+  type RbsrClientMessage,
   type SyncCookie,
   type WireMutation,
 } from "./protocol";
@@ -67,6 +68,7 @@ interface Configured {
   authRefreshPath?: string;
   hasPresence: boolean;
   lastPresence?: { cursor: CursorPoint | null; state: Record<string, any> };
+  pendingReconcile?: RbsrClientMessage;
 }
 
 export class SyncTransport {
@@ -125,6 +127,7 @@ export class SyncTransport {
           authRefreshPath: command.authRefreshPath,
           hasPresence: command.hasPresence,
           lastPresence: command.presence,
+          pendingReconcile: command.reconcile,
         };
         if (!sameLive) {
           this.liveKey = nextKey;
@@ -145,6 +148,7 @@ export class SyncTransport {
         if (!this.config) return;
         this.config.cookie = command.cookie;
         this.config.scopes = command.scopes;
+        if (command.reconcile !== undefined) this.config.pendingReconcile = command.reconcile;
         this.requestPull();
         return;
       }
@@ -152,6 +156,7 @@ export class SyncTransport {
         if (!this.config) return;
         this.config.scopes = command.scopes;
         this.config.cookie = command.cookie;
+        if (command.reconcile !== undefined) this.config.pendingReconcile = command.reconcile;
         const nextKey = `${this.config.url}|${this.config.clientGroupId}|${this.config.clientId}|${JSON.stringify(command.scopes)}`;
         if (nextKey !== this.liveKey) {
           this.liveKey = nextKey;
@@ -355,6 +360,7 @@ export class SyncTransport {
     this.pulling = true;
     this.pullQueued = false;
     this.emitStatus({ syncing: true });
+    const reconcile = this.config.pendingReconcile;
     const body: PullRequest = {
       protocolVersion: PROTOCOL_VERSION,
       schemaHash: this.config.schemaHash,
@@ -362,6 +368,7 @@ export class SyncTransport {
       clientId: this.config.clientId,
       cookie: this.config.cookie,
       scopes: this.config.scopes,
+      ...(reconcile && { reconcile }),
     };
 
     const usedToken = this.credentials?.token ?? null;
@@ -385,7 +392,8 @@ export class SyncTransport {
       const data = (await res.json()) as PullResponse;
       this.markOnline();
       this.pullRetryMs = FIRST_RETRY_MS;
-      this.config.cookie = data.cookie;
+      if (this.config.pendingReconcile === reconcile) this.config.pendingReconcile = undefined;
+      if (!data.reconcile || data.reconcile.done) this.config.cookie = data.cookie;
       this.onEvent({ type: "pulled", response: data });
       this.pulling = false;
       if (this.pullQueued) this.requestPull();

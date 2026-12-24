@@ -15,8 +15,8 @@ import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot }
 import type { InteractionDefinition, InteractionInfo } from "./kit/behaviors";
 import { Backdrop } from "./backdrop";
 import { Components } from "./components";
-import type { App, Element, Feature, Node, UiControls } from "./feature";
-import { carryShape, deepEquals, firstValues, shapeProblem, type Shape } from "./fields";
+import type { App, Element, EventSchema, Feature, Node, UiControls } from "./feature";
+import { carryShape, deepEquals, firstValues, problem, shapeProblem, type Shape } from "./fields";
 import { readOnly, Recorder, unwrap } from "./inspect/recorder";
 import { reuse } from "./reuse";
 
@@ -63,10 +63,27 @@ export interface Outcome {
   ignored?: string;
 }
 
+/** Serializable mutation-bound UI rollback patch applied automatically if the server permanently rejects `mutationId`. */
+export interface PendingRevert {
+  mutationId: number;
+  target: string;
+  patch: Record<string, any>;
+}
+
+/** Mounted `scoped: true` feature instance descriptor for inspection & agent tooling. */
+export interface ScopedInstanceInfo {
+  id: string;
+  feature: string;
+  scopeId: string;
+  state: Record<string, any>;
+}
+
 /** Everything that the engine knows, as plain data. Live updates and replays continue from it. */
 export interface Snapshot {
   state: Record<string, any>;
+  scoped?: Record<string, Record<string, any>>;
   widgets?: Record<string, Record<string, any>>;
+  pendingReverts?: PendingRevert[];
   sync?: StoreSnapshot;
   presence?: PresenceSnapshot;
 }
@@ -85,12 +102,80 @@ interface WidgetExpandHost {
   got(id: string, props: any): void;
 }
 
-/** What the view of a feature returned, and what it was made from. */
+/** Fine-grained sync/presence dependencies observed while rendering a feature's view or derived selector. */
+interface SyncDeps {
+  collections: Map<string, number>;
+  syncStatus?: number;
+  presence?: number;
+  all?: boolean;
+  allStamp?: number[];
+}
+
+/** Active read-tracking context shared by Salsa `derived` cells and feature `view()` renders. */
+interface ReadTracker {
+  stateDeps: Map<string, Map<string, number>>;
+  derivedDeps: Map<string, number>;
+  syncDeps?: SyncDeps;
+  active: boolean;
+}
+
+/** Salsa incremental derived cache entry with early-cutoff version counter. */
+interface DerivedCell {
+  value: any;
+  version: number;
+  stateDeps: Map<string, Map<string, number>>;
+  derivedDeps: Map<string, number>;
+  syncDeps?: SyncDeps;
+}
+
+/** What the view of a feature (or scoped instance) returned, and its exact fine-grained read dependencies. */
 interface View {
-  from: any[];
+  stateDeps: Map<string, Map<string, number>>;
+  derivedDeps: Map<string, number>;
+  /** Exact `defineInteraction` widget IDs mounted inside this view and their last observed versions. */
+  usedWidgets: Map<string, number>;
+  /** Exact synced collections, `db.sync`, and `db.presence` read during this view. */
+  syncDeps?: SyncDeps;
+  /** Snapshot of all singleton feature `stateChanges` for `__readsAllState` features (e.g. Router) or error recovery. */
+  allStateStamp?: (number | undefined)[];
+  /** Last JSX props passed to a `scoped: true` feature instance. */
+  scopedProps?: Record<string, any>;
+  /** Target state change version captured when `view()` threw, so error boundaries retry only on state/sync changes. */
+  errorTargetChange?: number;
   /** A feature inside it is still an element of its own, because it can change without this one. */
   elements: Element[];
   components: Components;
+}
+
+const MAX_EVENT_DEPTH = 16;
+const EMPTY_OBJ: Record<string, any> = Object.freeze({});
+
+function recordFieldDep(deps: Map<string, Map<string, number>>, targetKey: string, field: string, version: number): void {
+  let map = deps.get(targetKey);
+  if (!map) deps.set(targetKey, (map = new Map()));
+  if (!map.has(field)) map.set(field, version);
+}
+
+function sameShallowProps(a: Record<string, any> | undefined, b: Record<string, any> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let count = 0;
+  for (const key in b) {
+    count++;
+    if (!Object.is(a[key], b[key])) return false;
+  }
+  for (const _ in a) count--;
+  return count === 0;
+}
+
+function splitMemberName(full: string): [targetKey: string, member: string] {
+  const dot = full.lastIndexOf(".");
+  return dot >= 0 ? [full.slice(0, dot), full.slice(dot + 1)] : [full, ""];
+}
+
+function baseFeatureName(targetKey: string): string {
+  const colon = targetKey.indexOf(":");
+  return colon > 0 ? targetKey.slice(0, colon) : targetKey;
 }
 
 /** Timers of interactions are named `widget:<id>#<timer>`. */
@@ -147,14 +232,16 @@ export function redactShapeValues(shape: Shape | undefined, value: any): any {
 /** Returns a privacy-safe copy of `entry` with any `secret()` action inputs or state values redacted. */
 export function redactEntry(app: App<any>, entry: Entry): Entry {
   if (entry.type === "action") {
-    const [fname, aname] = entry.name.split(".");
+    const [targetKey, aname] = splitMemberName(entry.name);
+    const fname = baseFeatureName(targetKey);
     const feature = app.features.find((f) => f.feature === fname);
     const inputShape = aname ? feature?.definition.actions?.[aname]?.input : undefined;
     const redacted = redactShapeValues(inputShape, entry.input);
     return redacted === entry.input ? entry : { ...entry, input: redacted };
   }
   if (entry.type === "set") {
-    const feature = app.features.find((f) => f.feature === entry.name);
+    const fname = baseFeatureName(entry.name);
+    const feature = app.features.find((f) => f.feature === fname);
     const redacted = redactShapeValues(feature?.definition.state, entry.value);
     return redacted === entry.value ? entry : { ...entry, value: redacted };
   }
@@ -172,8 +259,19 @@ export class Engine {
   private readonly features = new Map<string, Feature>();
   private readonly checkedFeatures: Feature[] = [];
   private readonly rejectionListeners: Feature[] = [];
-  /** How many times the state of each feature changed. */
+  /** How many times the state of each feature or scoped instance changed. */
   private readonly stateChanges = new Map<string, number>();
+  /** Per-field monotonic version counters (`targetKey -> field -> version`) for Salsa derived & fine-grained views. */
+  private readonly fieldVersions = new Map<string, Map<string, number>>();
+  /** Salsa incremental derived cache (`"${targetKey}\0${name}" -> DerivedCell`). */
+  private readonly derivedCache = new Map<string, DerivedCell>();
+  private readonly derivedStack: string[] = [];
+  /** Serializable keyed state for mounted `scoped: true` feature instances (`"${feature}:${scopeId}"`). */
+  private readonly scopedStates: Record<string, Record<string, any>> = {};
+  /** Currently mounted scoped instance keys (updated on each `render()`). */
+  private mountedScoped = new Set<string>();
+  /** Mutation-bound UI rollback patches awaiting confirmation or permanent rejection. */
+  private pendingReverts: PendingRevert[] = [];
   private readonly views = new Map<string, View>();
   private screen: Element[] = [];
   /** The components outside of all features. */
@@ -192,7 +290,6 @@ export class Engine {
   private readonly widgetDefs = new Map<string, InteractionDefinition<any, any, any>>();
   private readonly widgetMeta = new Map<string, { id: string; name: string; label?: string; description?: string }>();
   private readonly widgetChanges = new Map<string, number>();
-  private widgetVersion = 0;
   /** Cached `db` facade combining collections + `sync` + `presence`. */
   private cachedDb: Record<string, any> | undefined;
   private cachedDbStamp = "";
@@ -212,17 +309,32 @@ export class Engine {
       this.features.set(feature.feature, feature);
       if (feature.definition.checks && Object.keys(feature.definition.checks).length > 0) this.checkedFeatures.push(feature);
       if (feature.definition.onRejected) this.rejectionListeners.push(feature);
-      this.state[feature.feature] = firstValues(feature.definition.state);
+      if (!feature.definition.scoped) {
+        this.state[feature.feature] = firstValues(feature.definition.state);
+      }
     }
     for (const { feature, definition } of app.features) {
       for (const [as, used] of Object.entries<Feature>(definition.uses ?? {})) {
-        if (!this.features.has(used.feature)) throw new Error(`${feature} uses ${as}, but ${as} isn't in the app's features list`);
+        const reg = this.features.get(used.feature);
+        if (!reg) throw new Error(`${feature} uses ${as}, but ${as} isn't in the app's features list`);
+        if (reg.definition.scoped) {
+          throw new Error(`${feature} can't declare scoped feature "${used.feature}" in uses; use typed events instead`);
+        }
       }
     }
 
     if (from) {
       this.continueStateFrom(structuredClone(from.state));
+      if (from.scoped) {
+        for (const [instanceKey, saved] of Object.entries(from.scoped)) {
+          const resolved = this.parseTargetKey(instanceKey);
+          if (!resolved || resolved.scopeId === undefined) continue;
+          this.scopedStates[instanceKey] = carryShape(resolved.feature.definition.state, structuredClone(saved), instanceKey);
+          this.mountedScoped.add(instanceKey);
+        }
+      }
       if (from.widgets) Object.assign(this.widgets, structuredClone(from.widgets));
+      if (from.pendingReverts) this.pendingReverts = structuredClone(from.pendingReverts);
     }
 
     this.syncSchema = resolveSyncSchema(app);
@@ -239,13 +351,53 @@ export class Engine {
 
   /** Complete engine snapshot for hot-swapping an open app or time-traveling in replay. */
   snapshot(): Snapshot {
+    const hasScoped = Object.keys(this.scopedStates).length > 0;
     const hasWidgets = Object.keys(this.widgets).length > 0;
+    const hasReverts = this.pendingReverts.length > 0;
     return {
       state: structuredClone(this.state),
+      ...(hasScoped && { scoped: structuredClone(this.scopedStates) }),
       ...(hasWidgets && { widgets: structuredClone(this.widgets) }),
+      ...(hasReverts && { pendingReverts: structuredClone(this.pendingReverts) }),
       ...(this.syncStore && { sync: this.syncStore.snapshot() }),
       ...(this.presenceStore && { presence: this.presenceStore.snapshot() }),
     };
+  }
+
+  /** Serializable state snapshot for a mounted `scoped: true` feature instance (e.g. `"editor:doc-1"`). */
+  scopedState(id: string): Record<string, any> | undefined {
+    const raw = this.scopedStates[id];
+    return raw ? structuredClone(raw) : undefined;
+  }
+
+  /** Descriptors for every mounted `scoped: true` feature instance. */
+  scopedInstances(): ScopedInstanceInfo[] {
+    const out: ScopedInstanceInfo[] = [];
+    for (const id of [...this.mountedScoped].sort()) {
+      const raw = this.scopedStates[id];
+      const resolved = this.parseTargetKey(id);
+      if (!raw || !resolved || resolved.scopeId === undefined) continue;
+      out.push({
+        id,
+        feature: resolved.feature.feature,
+        scopeId: resolved.scopeId,
+        state: structuredClone(raw),
+      });
+    }
+    return out;
+  }
+
+  /** Evaluates and returns a feature's (or scoped instance's) memoized `derived` values cleanly for tests & inspection. */
+  derivedOf(targetKey: string): Record<string, any> {
+    const resolved = this.parseTargetKey(targetKey);
+    if (!resolved || !this.stateObjectFor(targetKey)) return {};
+    const defs = resolved.feature.definition.derived;
+    if (!defs) return {};
+    const out: Record<string, any> = {};
+    for (const key of Object.keys(defs)) {
+      out[key] = this.evalDerived(targetKey, resolved.feature, key).value;
+    }
+    return out;
   }
 
   /** Serializable state snapshot for a `defineInteraction` widget instance (e.g. `"combo-picker:fruit-select"`). */
@@ -298,22 +450,217 @@ export class Engine {
 
   private continueStateFrom(saved: Record<string, any>): void {
     for (const { feature, definition } of this.app.features) {
+      if (definition.scoped) continue;
       const name = [feature, definition.was ?? []].flat().find((n) => n in saved);
       this.state[feature] = carryShape(definition.state, name ? saved[name] : undefined, feature);
     }
   }
 
-  private find(name: string): [feature: Feature, part: string] {
-    const [first, part = ""] = name.split(".") as [string, string?];
-    const feature = this.features.get(first);
-    if (!feature) throw new Error(`There is no feature "${first}". Features: ${[...this.features.keys()].join(", ")}`);
-    return [feature, part];
+  private parseTargetKey(targetKey: string): { feature: Feature; scopeId?: string } | undefined {
+    const direct = this.features.get(targetKey);
+    if (direct && !direct.definition.scoped) return { feature: direct };
+    const colon = targetKey.indexOf(":");
+    if (colon > 0) {
+      const base = targetKey.slice(0, colon);
+      const feat = this.features.get(base);
+      if (feat?.definition.scoped) return { feature: feat, scopeId: targetKey.slice(colon + 1) };
+    }
+    return undefined;
+  }
+
+  private stateObjectFor(targetKey: string): Record<string, any> | undefined {
+    return targetKey in this.state ? this.state[targetKey] : this.scopedStates[targetKey];
+  }
+
+  private fieldVersion(targetKey: string, field: string): number {
+    return this.fieldVersions.get(targetKey)?.get(field) ?? 0;
+  }
+
+  private bumpFieldVersion(targetKey: string, field: string): void {
+    let map = this.fieldVersions.get(targetKey);
+    if (!map) this.fieldVersions.set(targetKey, (map = new Map()));
+    map.set(field, (map.get(field) ?? 0) + 1);
+  }
+
+  private findTarget(targetKey: string): { targetKey: string; feature: Feature; scopeId?: string } {
+    const resolved = this.parseTargetKey(targetKey);
+    if (resolved) return { targetKey, ...resolved };
+    if (this.features.get(targetKey)?.definition.scoped) {
+      throw new Error(`Feature "${targetKey}" is scoped; address an instance like "${targetKey}:<id>"`);
+    }
+    throw new Error(`There is no feature "${targetKey}". Features: ${[...this.features.keys()].join(", ")}`);
   }
 
   /** What views get. An object is the same one until something in it changes, so that a component can tell from its props. */
   private readonly readable = new WeakMap<object, any>();
-  private readableState = (feature: Feature) => readOnly(this.state[feature.feature], "State", this.readable);
+  private readableStateOf = (targetKey: string) => readOnly(this.stateObjectFor(targetKey), "State", this.readable);
   private uiControls: UiControls = DEFAULT_UI_CONTROLS;
+
+  private makeTrackedState(targetKey: string, feature: Feature, tracker: ReadTracker): any {
+    const raw = this.stateObjectFor(targetKey);
+    if (!raw || Object.keys(feature.definition.state ?? {}).length === 0) return EMPTY_OBJ;
+    const base = readOnly(raw, "State", this.readable);
+    return new Proxy(base, {
+      get: (target, prop) => {
+        if (tracker.active && typeof prop === "string" && raw && Object.prototype.hasOwnProperty.call(raw, prop)) {
+          recordFieldDep(tracker.stateDeps, targetKey, prop, this.fieldVersion(targetKey, prop));
+        }
+        return target[prop as string];
+      },
+      ownKeys: (target) => {
+        if (tracker.active) {
+          for (const k of Object.keys(feature.definition.state ?? {})) {
+            recordFieldDep(tracker.stateDeps, targetKey, k, this.fieldVersion(targetKey, k));
+          }
+        }
+        return Reflect.ownKeys(target);
+      },
+    });
+  }
+
+  private makeTrackedDb(tracker: ReadTracker): Record<string, any> {
+    if (!this.syncStore || !this.presenceStore) return {};
+    const store = this.syncStore;
+    const presence = this.presenceStore;
+    const baseDb = this.db();
+    const deps: SyncDeps = (tracker.syncDeps ??= { collections: new Map() });
+    return new Proxy(baseDb, {
+      get: (target, prop) => {
+        if (tracker.active && typeof prop === "string" && Object.prototype.hasOwnProperty.call(target, prop)) {
+          if (prop === "sync") {
+            deps.syncStatus = store.getSyncStatusVersion();
+          } else if (prop === "presence") {
+            deps.presence = presence.stateVersion;
+          } else {
+            deps.collections.set(prop, store.collectionVersion(prop));
+          }
+        }
+        return target[prop as string];
+      },
+    });
+  }
+
+  private makeDerivedProxy(targetKey: string, feature: Feature, tracker?: ReadTracker): Record<string, any> {
+    const defs = feature.definition.derived;
+    if (!defs) return EMPTY_OBJ;
+    const keys = Object.keys(defs);
+    if (keys.length === 0) return EMPTY_OBJ;
+    return new Proxy(
+      {},
+      {
+        get: (_, prop) => {
+          if (typeof prop !== "string" || !(prop in defs)) return undefined;
+          const cell = this.evalDerived(targetKey, feature, prop);
+          if (tracker?.active) tracker.derivedDeps.set(`${targetKey}\0${prop}`, cell.version);
+          return cell.value;
+        },
+        has: (_, prop) => typeof prop === "string" && prop in defs,
+        ownKeys: () => keys,
+        getOwnPropertyDescriptor: (_, prop) =>
+          typeof prop === "string" && prop in defs ? { configurable: true, enumerable: true, writable: false } : undefined,
+      },
+    );
+  }
+
+  private depsValid(
+    stateDeps: Map<string, Map<string, number>>,
+    derivedDeps: Map<string, number>,
+    syncDeps: SyncDeps | undefined,
+    hasSync: boolean,
+  ): boolean {
+    for (const [targetKey, fields] of stateDeps) {
+      const current = this.fieldVersions.get(targetKey);
+      for (const [field, ver] of fields) {
+        if ((current?.get(field) ?? 0) !== ver) return false;
+      }
+    }
+    if (hasSync && this.syncStore && this.presenceStore && syncDeps) {
+      if (syncDeps.all) {
+        const stamp = this.syncStore.versionStamp();
+        if (!syncDeps.allStamp || syncDeps.allStamp.length !== stamp.length + 1) return false;
+        for (let i = 0; i < stamp.length; i++) if (syncDeps.allStamp[i] !== stamp[i]) return false;
+        if (syncDeps.allStamp[stamp.length] !== this.presenceStore.stateVersion) return false;
+      } else {
+        if (syncDeps.syncStatus !== undefined && syncDeps.syncStatus !== this.syncStore.getSyncStatusVersion()) return false;
+        if (syncDeps.presence !== undefined && syncDeps.presence !== this.presenceStore.stateVersion) return false;
+        for (const [col, ver] of syncDeps.collections) {
+          if (this.syncStore.collectionVersion(col) !== ver) return false;
+        }
+      }
+    }
+    for (const [depKey, ver] of derivedDeps) {
+      const sep = depKey.indexOf("\0");
+      const depTarget = depKey.slice(0, sep);
+      const depName = depKey.slice(sep + 1);
+      const resolved = this.parseTargetKey(depTarget);
+      if (!resolved || !this.stateObjectFor(depTarget)) return false;
+      const cell = this.evalDerived(depTarget, resolved.feature, depName);
+      if (cell.version !== ver) return false;
+    }
+    return true;
+  }
+
+  /** Evaluates one Salsa incremental `derived` selector with automatic dependency tracking & `deepEquals` early-cutoff. */
+  private evalDerived(targetKey: string, feature: Feature, name: string): DerivedCell {
+    const fn = feature.definition.derived?.[name];
+    if (!fn) throw new Error(`${targetKey} has no derived selector "${name}"`);
+    const cacheKey = `${targetKey}\0${name}`;
+    if (this.derivedStack.includes(cacheKey)) {
+      const chain = [...this.derivedStack, cacheKey].map((k) => k.replace("\0", ".")).join(" -> ");
+      throw new Error(`Circular derived dependency: ${chain}`);
+    }
+    const existing = this.derivedCache.get(cacheKey);
+    const hasSync = Boolean(feature.definition.sync);
+    if (existing && this.depsValid(existing.stateDeps, existing.derivedDeps, existing.syncDeps, hasSync)) {
+      return existing;
+    }
+    const tracker: ReadTracker = {
+      stateDeps: new Map(),
+      derivedDeps: new Map(),
+      ...(hasSync && { syncDeps: { collections: new Map() } }),
+      active: true,
+    };
+    const state = this.makeTrackedState(targetKey, feature, tracker);
+    const db = hasSync ? this.makeTrackedDb(tracker) : {};
+    const uses = this.uses(feature, noActions("A derived selector"), tracker);
+    const ownDerived = this.makeDerivedProxy(targetKey, feature, tracker);
+
+    this.derivedStack.push(cacheKey);
+    let nextValue: any;
+    try {
+      nextValue = fn(state, db, uses, ownDerived);
+      mustNotWait(nextValue, `${targetKey}.derived.${name}`);
+    } finally {
+      tracker.active = false;
+      this.derivedStack.pop();
+    }
+
+    if (!existing) {
+      const cell: DerivedCell = {
+        value: nextValue,
+        version: 1,
+        stateDeps: tracker.stateDeps,
+        derivedDeps: tracker.derivedDeps,
+        syncDeps: tracker.syncDeps,
+      };
+      this.derivedCache.set(cacheKey, cell);
+      return cell;
+    }
+
+    // Salsa early-cutoff: if recomputed output equals the cached value, preserve object identity & version!
+    if (Object.is(existing.value, nextValue) || deepEquals(existing.value, nextValue)) {
+      existing.stateDeps = tracker.stateDeps;
+      existing.derivedDeps = tracker.derivedDeps;
+      existing.syncDeps = tracker.syncDeps;
+      return existing;
+    }
+    existing.value = nextValue;
+    existing.version++;
+    existing.stateDeps = tracker.stateDeps;
+    existing.derivedDeps = tracker.derivedDeps;
+    existing.syncDeps = tracker.syncDeps;
+    return existing;
+  }
 
   /** Connects platform runtime UI helpers (clipboard, safe URL opening, runtime theme toggle, programmatic focus). */
   setUi(controls: UiControls): void {
@@ -325,12 +672,19 @@ export class Engine {
     const target = normalizeShortcut(combo);
     if (!target) return false;
     for (const feature of this.features.values()) {
+      if (feature.definition.scoped) continue;
       const shortcuts = feature.definition.shortcuts;
       if (!shortcuts) continue;
       for (const [spec, handler] of Object.entries<any>(shortcuts)) {
         if (normalizeShortcut(spec) !== target) continue;
         const db = feature.definition.sync ? this.db() : {};
-        handler(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call));
+        handler(
+          this.readableStateOf(feature.feature),
+          this.callsFor(feature.feature, feature, call),
+          db,
+          this.uses(feature, call),
+          this.makeDerivedProxy(feature.feature, feature),
+        );
         return true;
       }
     }
@@ -338,30 +692,40 @@ export class Engine {
   }
 
   private readonly callers = new WeakMap<Call, Map<string, Record<string, (input?: any) => void>>>();
-  private calls({ feature, definition }: Feature, call: Call): Record<string, (input?: any) => void> {
+  private callsFor(targetKey: string, { definition }: Feature, call: Call): Record<string, (input?: any) => void> {
     let callers = this.callers.get(call);
     if (!callers) this.callers.set(call, (callers = new Map()));
-    let calls = callers.get(feature);
+    let calls = callers.get(targetKey);
     if (!calls) {
-      calls = Object.fromEntries(Object.keys(definition.actions).map((action) => [action, (input) => call(`${feature}.${action}`, input ?? {})]));
-      callers.set(feature, calls);
+      calls = Object.fromEntries(
+        Object.keys(definition.actions).map((action) => [action, (input) => call(`${targetKey}.${action}`, input ?? {})]),
+      );
+      callers.set(targetKey, calls);
     }
     return calls;
   }
 
-  private uses(feature: Feature, call: Call): any {
-    const map: Record<string, any> = Object.fromEntries(
-      Object.entries<Feature>(feature.definition.uses ?? {}).map(([as, used]) => [
-        as,
-        {
-          state: this.readableState(used),
-          actions: this.calls(used, call),
-        },
-      ]),
-    );
-    if ((feature.definition as any).__readsAllState) {
+  private uses(feature: Feature, call: Call, tracker?: ReadTracker): any {
+    const declared = feature.definition.uses;
+    const readsAll = Boolean((feature.definition as any).__readsAllState);
+    if (!declared && !readsAll) return EMPTY_OBJ;
+    const map: Record<string, any> = declared
+      ? Object.fromEntries(
+          Object.entries<Feature>(declared).map(([as, used]) => [
+            as,
+            {
+              state: tracker ? this.makeTrackedState(used.feature, used, tracker) : this.readableStateOf(used.feature),
+              actions: this.callsFor(used.feature, used, call),
+              derived: this.makeDerivedProxy(used.feature, used, tracker),
+            },
+          ]),
+        )
+      : {};
+    if (readsAll) {
       map.__allState = Object.fromEntries(
-        [...this.features.entries()].map(([name, f]) => [name, this.readableState(f)]),
+        [...this.features.entries()]
+          .filter(([, f]) => !f.definition.scoped)
+          .map(([name]) => [name, this.readableStateOf(name)]),
       );
     }
     return map;
@@ -370,7 +734,9 @@ export class Engine {
   private computeScope(): Record<string, unknown> | null {
     if (!this.app.scope) return null;
     const map: Record<string, { state: any }> = {};
-    for (const [name, feature] of this.features) map[name] = { state: this.readableState(feature) };
+    for (const [name, feature] of this.features) {
+      if (!feature.definition.scoped) map[name] = { state: this.readableStateOf(name) };
+    }
     const result = unwrap(this.app.scope(map));
     return result === null || result === undefined ? null : (result as Record<string, unknown>);
   }
@@ -378,12 +744,15 @@ export class Engine {
   apply(entry: Entry): Outcome {
     const syncEffect: SyncEffect = { enqueued: [], dismissedRejections: [] };
     const outcome: Outcome = { number: ++this.steps, entry, label: "", changes: [], syncEffect, failedChecks: [] };
-    const changes = new Recorder();
+    const changes = new Recorder((root, field) => this.bumpFieldVersion(root, field));
     const random = randomFrom(entry.seed);
     let uidSeq = 0;
     const uid = () => deterministicUid(entry.at, entry.seed, uidSeq++);
 
-    const syncControls = {
+    let beforePresenceMutate: (() => void) | undefined;
+    let beforeRevertsMutate: (() => void) | undefined;
+
+    const baseSyncControls = {
       pull: () => {
         syncEffect.pullRequested = true;
       },
@@ -406,8 +775,11 @@ export class Engine {
         this.syncStore?.setTransportState({ authRequired: false, error: null });
       },
       signOut: () => {
+        beforePresenceMutate?.();
+        beforeRevertsMutate?.();
         this.syncStore?.clearAll();
         this.presenceStore?.clearPeers();
+        this.pendingReverts = [];
         syncEffect.authChanged = null;
       },
     };
@@ -415,6 +787,7 @@ export class Engine {
     const presenceControls = {
       set: (partial: Record<string, any>) => {
         if (!this.presenceStore) throw new Error("This app has no sync schema with presence");
+        beforePresenceMutate?.();
         const delta = this.presenceStore.setLocalState(partial, entry.at);
         if (delta) {
           syncEffect.presenceChanged = {
@@ -426,6 +799,7 @@ export class Engine {
       },
       setCursor: (cursor: CursorPoint | null) => {
         if (!this.presenceStore) throw new Error("This app has no sync schema with presence");
+        beforePresenceMutate?.();
         const delta = this.presenceStore.setLocalCursor(cursor, entry.at);
         if (delta) {
           syncEffect.presenceChanged = {
@@ -437,33 +811,112 @@ export class Engine {
       },
     };
 
-    const mutateProxy = this.syncStore
-      ? Object.fromEntries(
-          Object.keys(this.syncSchema!.mutators).map((mutatorName) => [
-            mutatorName,
-            (input: any = {}) => {
-              this.syncStore!.enqueue(mutatorName, input, entry.at);
-            },
-          ]),
-        )
-      : {};
+    let mutateProxyCache: Record<string, any> | undefined;
+    const getMutateProxy = () => {
+      if (!this.syncStore) return EMPTY_OBJ;
+      return (mutateProxyCache ??= Object.fromEntries(
+        Object.keys(this.syncSchema!.mutators).map((mutatorName) => [
+          mutatorName,
+          (input: any = {}) => this.syncStore!.enqueue(mutatorName, input, entry.at).mutation.id,
+        ]),
+      ));
+    };
 
-    const context = (feature: Feature) => ({
+    let emitDepth = 0;
+    const emitCache = new WeakMap<EventSchema<any>, Record<string, (payload?: any) => void>>();
+    const makeEmit = (schema: EventSchema<any> | undefined): Record<string, (payload?: any) => void> => {
+      if (!schema) return {};
+      const cached = emitCache.get(schema);
+      if (cached) return cached;
+      const proxy = Object.fromEntries(
+        Object.keys(schema.events).map((eventName) => [
+          eventName,
+          (rawPayload: any = {}) => {
+            const payload = unwrap(rawPayload ?? {});
+            const wrong = shapeProblem(schema.events[eventName] ?? {}, payload, `event "${eventName}" payload`);
+            if (wrong) throw new Error(wrong);
+            if (emitDepth >= MAX_EVENT_DEPTH) {
+              throw new Error(`Event loop detected while emitting "${eventName}" (exceeded depth ${MAX_EVENT_DEPTH})`);
+            }
+            emitDepth++;
+            try {
+              for (const listenerFeature of this.app.features) {
+                if (listenerFeature.definition.scoped) continue;
+                if (listenerFeature.definition.events !== schema) continue;
+                const handler = (listenerFeature.definition.on as Record<string, any> | undefined)?.[eventName];
+                if (!handler) continue;
+                const key = listenerFeature.feature;
+                mustNotWait(
+                  handler(stateOf(key), structuredClone(payload), context(key, listenerFeature)),
+                  `${key}.on.${eventName}`,
+                );
+              }
+              for (const instanceKey of [...this.mountedScoped].sort()) {
+                const resolved = this.parseTargetKey(instanceKey);
+                if (!resolved || resolved.scopeId === undefined) continue;
+                if (resolved.feature.definition.events !== schema) continue;
+                const handler = (resolved.feature.definition.on as Record<string, any> | undefined)?.[eventName];
+                if (!handler || !(instanceKey in this.scopedStates)) continue;
+                mustNotWait(
+                  handler(stateOf(instanceKey), structuredClone(payload), context(instanceKey, resolved.feature, resolved.scopeId)),
+                  `${instanceKey}.on.${eventName}`,
+                );
+              }
+            } finally {
+              emitDepth--;
+            }
+          },
+        ]),
+      );
+      emitCache.set(schema, proxy);
+      return proxy;
+    };
+
+    const stateOf = (targetKey: string) => {
+      const obj = this.stateObjectFor(targetKey);
+      if (!obj) throw new Error(`Target "${targetKey}" has no active state`);
+      return changes.record(obj, targetKey);
+    };
+
+    const context = (targetKey: string, feature: Feature, scopeId?: string) => ({
       now: entry.at,
       random,
       uid,
-      db: feature.definition.sync ? this.db() : {},
-      mutate: feature.definition.sync ? mutateProxy : {},
-      sync: syncControls,
+      ...(scopeId !== undefined && { scopeId }),
+      db: feature.definition.sync ? this.db() : EMPTY_OBJ,
+      mutate: feature.definition.sync ? getMutateProxy() : EMPTY_OBJ,
+      sync: {
+        ...baseSyncControls,
+        revertOnReject: (mutationId: number, patch: Record<string, any>) => {
+          if (typeof mutationId !== "number" || !Number.isInteger(mutationId)) {
+            throw new Error("sync.revertOnReject requires a numeric mutationId returned by mutate.<name>()");
+          }
+          const clean = unwrap(patch);
+          if (typeof clean !== "object" || clean === null || Array.isArray(clean)) {
+            throw new Error("sync.revertOnReject patch must be a plain object");
+          }
+          const shape = feature.definition.state;
+          for (const key of Object.keys(clean)) {
+            if (!(key in shape)) {
+              throw new Error(`${targetKey}.${key} isn't declared. Declared: ${Object.keys(shape).join(", ") || "nothing"}`);
+            }
+            const err = problem(shape[key]!, clean[key], `${targetKey}.${key}`);
+            if (err) throw new Error(err);
+          }
+          beforeRevertsMutate?.();
+          this.pendingReverts.push({ mutationId, target: targetKey, patch: structuredClone(clean) });
+        },
+      },
       presence: presenceControls,
+      derived: this.makeDerivedProxy(targetKey, feature),
+      emit: makeEmit(feature.definition.events),
       ui: this.uiControls,
       uses: this.uses(feature, run),
     });
 
-    const stateOf = (feature: Feature) => changes.record(this.state[feature.feature], feature.feature);
-
     const run: Call = (name, given) => {
-      const [feature, action] = this.find(name);
+      const [targetKey, action] = splitMemberName(name);
+      const { feature, scopeId } = this.findTarget(targetKey);
       const definition = feature.definition.actions[action];
       if (!definition) {
         throw new Error(`${feature.feature} has no action "${action}". Actions: ${Object.keys(feature.definition.actions).join(", ")}`);
@@ -471,19 +924,57 @@ export class Engine {
       const input = unwrap(given);
       const wrong = shapeProblem((definition.input as any) ?? {}, input, `${name} input`);
       if (wrong) throw new Error(wrong);
-      mustNotWait(definition.run(stateOf(feature), input, context(feature)), name);
+      mustNotWait(definition.run(stateOf(targetKey), input, context(targetKey, feature, scopeId)), name);
+    };
+
+    const pruneConfirmedReverts = (prunedIds: readonly number[]) => {
+      if (prunedIds.length === 0 || this.pendingReverts.length === 0) return;
+      const pruned = new Set(prunedIds);
+      this.pendingReverts = this.pendingReverts.filter((r) => !pruned.has(r.mutationId));
     };
 
     /** Runs app code atomically: if it throws or leaves invalid state, state AND optimistic mutations roll back together. */
     const attempt = (body: () => void, what = "") => {
       const before = changes.mark();
-      const prevPresence = this.presenceStore?.snapshot();
+      let prevPresence: PresenceSnapshot | undefined;
+      let prevReverts: PendingRevert[] | undefined;
+      const prevPresenceHook = beforePresenceMutate;
+      const prevRevertsHook = beforeRevertsMutate;
+      beforePresenceMutate = () => {
+        if (!prevPresence && this.presenceStore) prevPresence = this.presenceStore.snapshot();
+      };
+      beforeRevertsMutate = () => {
+        if (!prevReverts) prevReverts = structuredClone(this.pendingReverts);
+      };
       this.syncStore?.beginTransaction();
       try {
         body();
-        for (const name of changes.changedSince(before)) {
-          const wrong = shapeProblem(this.features.get(name)!.definition.state, this.state[name], name);
-          if (wrong) throw new Error(wrong);
+        for (const [name, dirtyFields] of changes.changedFieldsSince(before)) {
+          const resolved = this.parseTargetKey(name);
+          const stateObj = this.stateObjectFor(name);
+          if (!resolved || !stateObj) continue;
+          const shape = resolved.feature.definition.state;
+          for (const [key, indices] of dirtyFields) {
+            if (!(key in shape)) {
+              if (key in stateObj) {
+                throw new Error(`${name}.${key} isn't declared. Declared: ${Object.keys(shape).join(", ") || "nothing"}`);
+              }
+              continue;
+            }
+            const field = shape[key]!;
+            const val = stateObj[key];
+            if (indices !== null && field.kind === "list" && Array.isArray(val)) {
+              for (const idx of indices) {
+                if (idx < val.length) {
+                  const wrong = problem(field.of, val[idx], `${name}.${key}[${idx}]`);
+                  if (wrong) throw new Error(wrong);
+                }
+              }
+            } else {
+              const wrong = problem(field, val, `${name}.${key}`);
+              if (wrong) throw new Error(wrong);
+            }
+          }
         }
         const deltas = this.syncStore?.commitTransaction() ?? [];
         if (deltas.length > 0) {
@@ -495,6 +986,7 @@ export class Engine {
       } catch (error) {
         changes.undoTo(before);
         this.syncStore?.rollbackTransaction();
+        if (prevReverts) this.pendingReverts = prevReverts;
         if (prevPresence && this.presenceStore) {
           this.presenceStore.applySnapshot(prevPresence.peers);
           // Restore local presence state if mutated before throwing
@@ -505,16 +997,27 @@ export class Engine {
           }
         }
         outcome.error = `${what}${error instanceof Error ? error.message : error} (state unchanged)`;
+      } finally {
+        beforePresenceMutate = prevPresenceHook;
+        beforeRevertsMutate = prevRevertsHook;
       }
     };
 
     switch (entry.type) {
       case "action": {
         const input = entry.input ?? {};
-        const [fname, aname] = entry.name.split(".");
-        const inputShape = aname ? this.features.get(fname ?? "")?.definition.actions?.[aname]?.input : undefined;
+        const [targetKey, aname] = splitMemberName(entry.name);
+        const resolved = this.parseTargetKey(targetKey);
+        const inputShape = aname ? resolved?.feature.definition.actions?.[aname]?.input : undefined;
         const shownInput = redactShapeValues(inputShape, input);
         outcome.label = [entry.name, Object.keys(shownInput).length > 0 && short(shownInput, 100), entry.by !== "person" && `(${entry.by})`].filter(Boolean).join(" ");
+        if (resolved?.scopeId !== undefined && !(targetKey in this.scopedStates)) {
+          this.render(this.lastCall ?? this.noopCall, this.lastWidgetCall);
+          if (!(targetKey in this.scopedStates)) {
+            outcome.ignored = `scoped feature "${targetKey}" is not mounted`;
+            break;
+          }
+        }
         attempt(() => run(entry.name, input));
         break;
       }
@@ -541,7 +1044,6 @@ export class Engine {
           const wrong = shapeProblem(def.state, current, entry.id);
           if (wrong) throw new Error(wrong);
           this.readable.delete(current);
-          this.widgetVersion++;
           this.widgetChanges.set(entry.id, (this.widgetChanges.get(entry.id) ?? 0) + 1);
           if (this.describes) outcome.changes.push(`${entry.id}.${entry.transition}`);
         } catch (error) {
@@ -562,16 +1064,22 @@ export class Engine {
           }
           break;
         }
-        const [name, part] = entry.name.split(".") as [string, string];
-        const feature = this.features.get(name);
-        const timer = feature?.definition.timers?.[part];
-        if (feature && timer) attempt(() => mustNotWait(timer.run(stateOf(feature), context(feature)), entry.name));
-        else outcome.ignored = "this version has no such timer";
+        const [targetKey, part] = splitMemberName(entry.name);
+        const resolved = this.parseTargetKey(targetKey);
+        const timer = resolved?.feature.definition.timers?.[part];
+        if (resolved && timer && this.stateObjectFor(targetKey)) {
+          attempt(() => mustNotWait(timer.run(stateOf(targetKey), context(targetKey, resolved.feature, resolved.scopeId)), entry.name));
+        } else {
+          outcome.ignored = "this version has no such timer";
+        }
         break;
       }
       case "set":
         outcome.label = `set ${entry.name}`;
-        attempt(() => Object.assign(stateOf(this.find(entry.name)[0]), entry.value));
+        attempt(() => {
+          const { targetKey } = this.findTarget(entry.name);
+          Object.assign(stateOf(targetKey), entry.value);
+        });
         break;
       case "sync:pushed": {
         outcome.label = `sync push ack (lastMutationId=${entry.response.lastMutationId})`;
@@ -583,14 +1091,42 @@ export class Engine {
           const { rejected, pullCommit } = this.syncStore.applyPushResponse(entry.response, entry.at);
           if (pullCommit) {
             syncEffect.pullCommit = pullCommit;
+            pruneConfirmedReverts(pullCommit.prunedMutationIds);
             if (this.describes && pullCommit.changedCollections.length > 0) {
               outcome.changes.push(`synced: ${pullCommit.changedCollections.join(", ")}`);
             }
           }
           for (const rejection of rejected) {
             if (this.describes) outcome.changes.push(`rejected ${rejection.name}#${rejection.mutationId}: ${rejection.error}`);
+            // Automatically unwind any mutation-bound local UI state registered via `sync.revertOnReject`.
+            if (this.pendingReverts.length > 0) {
+              const matching = this.pendingReverts.filter((r) => r.mutationId === rejection.mutationId);
+              if (matching.length > 0) {
+                this.pendingReverts = this.pendingReverts.filter((r) => r.mutationId !== rejection.mutationId);
+                for (const rev of matching) {
+                  if (!this.stateObjectFor(rev.target)) continue;
+                  attempt(() => Object.assign(stateOf(rev.target), rev.patch), `${rev.target} revertOnReject: `);
+                }
+              }
+            }
             for (const feature of this.rejectionListeners) {
-              attempt(() => mustNotWait(feature.definition.onRejected!(stateOf(feature), rejection, context(feature)), `${feature.feature} onRejected`), `${feature.feature} onRejected: `);
+              if (feature.definition.scoped) continue;
+              attempt(
+                () => mustNotWait(feature.definition.onRejected!(stateOf(feature.feature), rejection, context(feature.feature, feature)), `${feature.feature} onRejected`),
+                `${feature.feature} onRejected: `,
+              );
+            }
+            for (const instanceKey of [...this.mountedScoped].sort()) {
+              const resolved = this.parseTargetKey(instanceKey);
+              if (!resolved || resolved.scopeId === undefined || !resolved.feature.definition.onRejected || !(instanceKey in this.scopedStates)) continue;
+              attempt(
+                () =>
+                  mustNotWait(
+                    resolved.feature.definition.onRejected!(stateOf(instanceKey), rejection, context(instanceKey, resolved.feature, resolved.scopeId)),
+                    `${instanceKey} onRejected`,
+                  ),
+                `${instanceKey} onRejected: `,
+              );
             }
           }
         } catch (error) {
@@ -607,6 +1143,7 @@ export class Engine {
         try {
           const pullCommit = this.syncStore.applyPullResponse(entry.response, entry.at);
           syncEffect.pullCommit = pullCommit;
+          pruneConfirmedReverts(pullCommit.prunedMutationIds);
           if (this.describes) {
             if (pullCommit.changedCollections.length > 0) outcome.changes.push(`synced: ${pullCommit.changedCollections.join(", ")}`);
             if (pullCommit.prunedMutationIds.length > 0) outcome.changes.push(`confirmed mutations: ${pullCommit.prunedMutationIds.join(", ")}`);
@@ -679,20 +1216,21 @@ export class Engine {
     for (const object of changes.changedObjects()) this.readable.delete(object);
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
     if (this.describes) {
-      const secretPaths = new Set<string>();
+      const secretFields = new Set<string>();
       for (const [fname, feature] of this.features) {
         for (const [key, field] of Object.entries<any>(feature.definition.state ?? {})) {
-          if (field?.secure) secretPaths.add(`${fname}.${key}`);
+          if (field?.secure) secretFields.add(`${fname}.${key}`);
         }
       }
       const rawChanges = changes.describe(short);
       outcome.changes.push(
-        ...(secretPaths.size === 0
+        ...(secretFields.size === 0
           ? rawChanges
           : rawChanges.map((line) => {
-              const colon = line.indexOf(":");
+              const colon = line.indexOf(": ");
               const p = colon > 0 ? line.slice(0, colon) : "";
-              return secretPaths.has(p) ? `${p}: [redacted]` : line;
+              const [target, field] = splitMemberName(p);
+              return secretFields.has(`${baseFeatureName(target)}.${field}`) ? `${p}: [redacted]` : line;
             })),
       );
     }
@@ -704,16 +1242,27 @@ export class Engine {
   private failedChecks(): string[] {
     if (this.checkedFeatures.length === 0) return [];
     const failed: string[] = [];
-    for (const feature of this.checkedFeatures) {
+    const runChecks = (targetKey: string, feature: Feature) => {
+      const db = feature.definition.sync ? this.db() : {};
+      const state = this.readableStateOf(targetKey);
+      const uses = this.uses(feature, noActions("A check"));
+      const derived = this.makeDerivedProxy(targetKey, feature);
       for (const [name, check] of Object.entries<any>(feature.definition.checks!)) {
         try {
-          const db = feature.definition.sync ? this.db() : {};
-          if (!check(this.readableState(feature), db, this.uses(feature, noActions("A check")))) {
-            failed.push(`${feature.feature}: ${name}`);
-          }
+          if (!check(state, db, uses, derived)) failed.push(`${targetKey}: ${name}`);
         } catch (error) {
-          failed.push(`${feature.feature}: ${name}: ${error instanceof Error ? error.message : error}`);
+          failed.push(`${targetKey}: ${name}: ${error instanceof Error ? error.message : error}`);
         }
+      }
+    };
+    for (const feature of this.checkedFeatures) {
+      if (!feature.definition.scoped) {
+        runChecks(feature.feature, feature);
+        continue;
+      }
+      for (const instanceKey of [...this.mountedScoped].sort()) {
+        const resolved = this.parseTargetKey(instanceKey);
+        if (resolved?.feature === feature && instanceKey in this.scopedStates) runChecks(instanceKey, feature);
       }
     }
     return failed;
@@ -737,35 +1286,65 @@ export class Engine {
 
   /** The timers that run now. */
   timers(): { name: string; every: number | "frame"; key: string }[] {
-    const inWidgets = [...this.widgetDefs].flatMap(([id, definition]) =>
-      Object.entries(definition.timers ?? {}).flatMap(([timer, { every: due }]) => {
+    const out: { name: string; every: number | "frame"; key: string }[] = [];
+    const collectTimers = (targetKey: string, feature: Feature) => {
+      const timers = feature.definition.timers;
+      if (!timers) return;
+      const db = feature.definition.sync ? this.db() : {};
+      const state = this.readableStateOf(targetKey);
+      for (const [timer, definition] of Object.entries<any>(timers)) {
+        const every = definition.every(state, db);
+        if (every !== null && every !== undefined) {
+          const name = `${targetKey}.${timer}`;
+          out.push({ name, every: every as number | "frame", key: name });
+        }
+      }
+    };
+    for (const feature of this.features.values()) {
+      if (!feature.definition.scoped) collectTimers(feature.feature, feature);
+    }
+    for (const instanceKey of [...this.mountedScoped].sort()) {
+      const resolved = this.parseTargetKey(instanceKey);
+      if (resolved && instanceKey in this.scopedStates) collectTimers(instanceKey, resolved.feature);
+    }
+    for (const [id, definition] of this.widgetDefs) {
+      for (const [timer, { every: due }] of Object.entries(definition.timers ?? {})) {
         const state = this.widgets[id];
         const every = state && due(readOnly(state, "WidgetState", this.readable) as any);
-        const name = `${WIDGET_TIMER}${id}#${timer}`;
-        return typeof every === "number" || every === "frame" ? [{ name, every, key: name }] : [];
-      }),
-    );
-    const inFeatures = [...this.features.values()].flatMap((feature) =>
-      Object.entries<any>(feature.definition.timers ?? {}).flatMap(([timer, definition]) => {
-        const db = feature.definition.sync ? this.db() : {};
-        const every = definition.every(this.readableState(feature), db);
-        const name = `${feature.feature}.${timer}`;
-        return every === null || every === undefined ? [] : [{ name, every: every as number | "frame", key: name }];
-      }),
-    );
-    return inWidgets.length > 0 ? [...inFeatures, ...inWidgets] : inFeatures;
+        if (typeof every === "number" || every === "frame") {
+          const name = `${WIDGET_TIMER}${id}#${timer}`;
+          out.push({ name, every, key: name });
+        }
+      }
+    }
+    return out;
   }
 
-  /** Everything that a view of this feature can show. Identity/version stamps avoid unnecessary re-renders. */
-  private shownBy({ feature, definition }: Feature): any[] {
-    const base: any[] = [this.stateChanges.get(feature), this.widgetVersion];
-    if ((definition as any).__readsAllState) {
-      for (const name of this.features.keys()) base.push(this.stateChanges.get(name));
+  private allSingletonStateStamp(): (number | undefined)[] {
+    const stamp: (number | undefined)[] = [];
+    for (const [name, f] of this.features) {
+      if (!f.definition.scoped) stamp.push(this.stateChanges.get(name));
     }
-    if (definition.sync && this.syncStore && this.presenceStore) {
-      base.push(...this.syncStore.versionStamp(), this.presenceStore.stateVersion);
+    return stamp;
+  }
+
+  /** Returns true when a cached view's exact state fields, derived cells, widgets, sync/presence, and scoped props are unchanged. */
+  private viewMatches(targetKey: string, known: View, hasSync: boolean, readsAllState: boolean, scopedProps?: Record<string, any>): boolean {
+    if (known.errorTargetChange !== undefined && (this.stateChanges.get(targetKey) ?? 0) !== known.errorTargetChange) return false;
+    if (scopedProps !== undefined && !sameShallowProps(known.scopedProps, scopedProps)) return false;
+    if (readsAllState || known.errorTargetChange !== undefined) {
+      const stamp = this.allSingletonStateStamp();
+      if (!known.allStateStamp || known.allStateStamp.length !== stamp.length) return false;
+      for (let i = 0; i < stamp.length; i++) if (known.allStateStamp[i] !== stamp[i]) return false;
     }
-    return base;
+    for (const [id, ver] of known.usedWidgets) {
+      if (!this.widgetDefs.has(id) || (this.widgetChanges.get(id) ?? 0) !== ver) return false;
+    }
+    try {
+      return this.depsValid(known.stateDeps, known.derivedDeps, known.syncDeps, hasSync);
+    } catch {
+      return false;
+    }
   }
 
   private widgetHost(widgetCall: WidgetCall): WidgetExpandHost {
@@ -790,47 +1369,97 @@ export class Engine {
   /** Gets each error that a view had. If it throws, `render` does too. Otherwise the screen shows the error in place of the view. */
   onViewError?: (error: unknown, feature: string) => void;
 
-  private view(feature: Feature, call: Call, host: WidgetExpandHost): Element[] {
+  private viewInstance(
+    targetKey: string,
+    feature: Feature,
+    call: Call,
+    host: WidgetExpandHost,
+    scopedProps?: Record<string, any>,
+  ): Element[] {
     if (this.features.get(feature.feature) !== feature) throw new Error(`Add ${feature.feature} to the app's features list`);
     const { definition } = feature;
-    const from = [feature, ...Object.values<Feature>(definition.uses ?? {})].flatMap((used) => this.shownBy(used));
-    const known = this.views.get(feature.feature);
-    if (known && known.from.length === from.length && known.from.every((value, index) => value === from[index])) return known.elements;
+    if (definition.scoped && !(targetKey in this.scopedStates)) {
+      this.scopedStates[targetKey] = firstValues(definition.state);
+    }
+    const hasSync = Boolean(definition.sync && this.syncStore && this.presenceStore);
+    const readsAllState = Boolean((definition as any).__readsAllState);
+    const known = this.views.get(targetKey);
+    if (known && this.viewMatches(targetKey, known, hasSync, readsAllState, scopedProps)) return known.elements;
+
     const components = known?.components ?? new Components();
-    const db = definition.sync ? this.db() : {};
+    const usedWidgets = new Map<string, number>();
+    const tracker: ReadTracker = {
+      stateDeps: new Map(),
+      derivedDeps: new Map(),
+      ...(hasSync && { syncDeps: { collections: new Map() } }),
+      active: true,
+    };
+    const trackedState = this.makeTrackedState(targetKey, feature, tracker);
+    const trackedDb = hasSync ? this.makeTrackedDb(tracker) : {};
+    const trackedUses = this.uses(feature, call, tracker);
+    const trackedDerived = this.makeDerivedProxy(targetKey, feature, tracker);
+    let allStateStamp = readsAllState ? this.allSingletonStateStamp() : undefined;
+
     let made: Element[];
-    const getWidgetVer = (id: string) => this.widgetChanges.get(id) ?? 0;
+    let errorTargetChange: number | undefined;
+    const getWidgetVer = (id: string) => (this.widgetDefs.has(id) ? (this.widgetChanges.get(id) ?? 0) : -1);
     try {
       made = components.update(
-        () => expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components, components, [], host),
+        () =>
+          expand(
+            definition.view(trackedState, this.callsFor(targetKey, feature, call), trackedDb, trackedUses, trackedDerived, scopedProps ?? EMPTY_OBJ),
+            components,
+            components,
+            [],
+            host,
+          ),
         getWidgetVer,
+        (id, ver) => usedWidgets.set(id, ver),
       );
     } catch (error) {
+      errorTargetChange = this.stateChanges.get(targetKey) ?? 0;
+      allStateStamp = this.allSingletonStateStamp();
+      if (tracker.syncDeps && this.syncStore && this.presenceStore) {
+        tracker.syncDeps.all = true;
+        tracker.syncDeps.allStamp = [...this.syncStore.versionStamp(), this.presenceStore.stateVersion];
+      }
       const msg = error instanceof Error ? error.message : String(error);
-      if (this.onViewError) this.onViewError(error, feature.feature);
-      else console.error(`View error in feature "${feature.feature}":`, error);
+      if (this.onViewError) this.onViewError(error, targetKey);
+      else console.error(`View error in feature "${targetKey}":`, error);
       made = [
         {
           type: "Surface",
           props: {
             color: "danger",
-            label: `${feature.feature} error`,
+            label: `${targetKey} error`,
             children: [
               {
                 type: "Text",
                 props: {
                   role: "alert",
                   color: "danger",
-                  children: [{ type: "text", props: { value: `Render error in ${feature.feature}: ${msg}` } }],
+                  children: [{ type: "text", props: { value: `Render error in ${targetKey}: ${msg}` } }],
                 },
               },
             ],
           },
         },
       ];
+    } finally {
+      tracker.active = false;
     }
     const elements = reuse(known?.elements ?? [], made);
-    this.views.set(feature.feature, { from, elements, components });
+    this.views.set(targetKey, {
+      stateDeps: tracker.stateDeps,
+      derivedDeps: tracker.derivedDeps,
+      usedWidgets,
+      syncDeps: tracker.syncDeps,
+      allStateStamp,
+      scopedProps: scopedProps ? { ...scopedProps } : undefined,
+      errorTargetChange,
+      elements,
+      components,
+    });
     return elements;
   }
 
@@ -844,13 +1473,23 @@ export class Engine {
     this.lastCall = call;
     this.lastWidgetCall = resolvedWidgetCall;
     const host = this.widgetHost(resolvedWidgetCall);
-    const placed = new Set<Feature>();
+    const placedSingletons = new Set<Feature>();
+    const placedScoped = new Set<string>();
     const fillOne = (element: Element): Element | Element[] => {
       const feature: Feature = element.type;
       if (feature.feature) {
-        const view = this.view(feature, call, host);
-        const inside = fill(placed.has(feature) ? copy(view) : view);
-        placed.add(feature);
+        if (feature.definition.scoped) {
+          const props = element.props ?? {};
+          const scopeId = String(props.id ?? props.key ?? "default");
+          const instanceKey = `${feature.feature}:${scopeId}`;
+          const view = this.viewInstance(instanceKey, feature, call, host, props);
+          const inside = fill(placedScoped.has(instanceKey) ? copy(view) : view);
+          placedScoped.add(instanceKey);
+          return inside;
+        }
+        const view = this.viewInstance(feature.feature, feature, call, host);
+        const inside = fill(placedSingletons.has(feature) ? copy(view) : view);
+        placedSingletons.add(feature);
         return inside;
       }
       const { children } = element.props;
@@ -870,11 +1509,60 @@ export class Engine {
       });
       return filled ?? elements;
     };
-    const getWidgetVer = (id: string) => this.widgetChanges.get(id) ?? 0;
-    return (this.screen = reuse(
+    const getWidgetVer = (id: string) => (this.widgetDefs.has(id) ? (this.widgetChanges.get(id) ?? 0) : -1);
+    const mountedWidgets = new Set<string>();
+    const nextScreen = reuse(
       this.screen,
-      fill(this.components.update(() => expand(this.app.view(), this.components, this.components, [], host), getWidgetVer)),
-    ));
+      fill(
+        this.components.update(
+          () => expand(this.app.view(), this.components, this.components, [], host),
+          getWidgetVer,
+          (id) => mountedWidgets.add(id),
+        ),
+      ),
+    );
+    this.screen = nextScreen;
+    this.mountedScoped = placedScoped;
+
+    // Garbage-collect unmounted `defineInteraction` widget instances so dynamic lists/drawers stay O(mounted).
+    if (this.widgetDefs.size > 0 || Object.keys(this.widgets).length > 0) {
+      for (const f of placedSingletons) {
+        const v = this.views.get(f.feature);
+        if (v) for (const id of v.usedWidgets.keys()) mountedWidgets.add(id);
+      }
+      for (const instanceKey of placedScoped) {
+        const v = this.views.get(instanceKey);
+        if (v) for (const id of v.usedWidgets.keys()) mountedWidgets.add(id);
+      }
+      const evict = (id: string) => {
+        if (mountedWidgets.has(id)) return;
+        this.widgetDefs.delete(id);
+        this.widgetMeta.delete(id);
+        this.widgetChanges.delete(id);
+        delete this.widgets[id];
+      };
+      for (const id of this.widgetDefs.keys()) evict(id);
+      for (const id of Object.keys(this.widgets)) evict(id);
+    }
+
+    // Garbage-collect unmounted `scoped: true` feature instances (unless `keepAlive: true`).
+    for (const instanceKey of Object.keys(this.scopedStates)) {
+      if (placedScoped.has(instanceKey)) continue;
+      if (this.parseTargetKey(instanceKey)?.feature.definition.keepAlive) continue;
+      delete this.scopedStates[instanceKey];
+      this.views.delete(instanceKey);
+      this.stateChanges.delete(instanceKey);
+      this.fieldVersions.delete(instanceKey);
+      const prefix = `${instanceKey}\0`;
+      for (const key of this.derivedCache.keys()) {
+        if (key.startsWith(prefix)) this.derivedCache.delete(key);
+      }
+      if (this.pendingReverts.length > 0) {
+        this.pendingReverts = this.pendingReverts.filter((r) => r.target !== instanceKey);
+      }
+    }
+
+    return nextScreen;
   }
 }
 
@@ -900,7 +1588,7 @@ function expand(node: Node, components: Components, by: object = components, ele
   }
   const { type, props } = node;
   if (type === "fragment") return expand(props.children, components, by, elements, host);
-  if (type.feature) elements.push({ type, props: {}, by });
+  if (type.feature) elements.push({ type, props: type.definition.scoped ? { ...props } : {}, by });
   else if (type.foundation) {
     if (type.foundation === "Overlay" && !props.open) {
       return elements;

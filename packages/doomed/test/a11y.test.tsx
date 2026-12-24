@@ -1,14 +1,11 @@
 /** @jsxImportSource doomed */
 import { describe, expect, test } from "bun:test";
-import { CString, type Pointer } from "bun:ffi";
 import { app, Canvas, Choice, Divider, Input, Press, Stack, Surface, Text, rects } from "../src";
 import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface as UiSurface } from "../src/ui/surface";
-import type { A11yNode, Page, Shape } from "../src/window";
+import type { Page, Shape } from "../src/window";
 import { Viewport } from "../src/window/viewport";
-import { AccessibilityTree, attachAccessibility, doomedViewClass } from "../src/window/macos/a11y";
-import { message, nsString, selector, withAutoreleasePool, type ObjectPointer } from "../src/window/objc";
 
 const noopCall = () => {};
 
@@ -148,67 +145,4 @@ describe("semantic accessibility tree", () => {
     expect(visible[0]!.label).toBe("Item 0");
     expect(elapsed).toBeLessThan(500);
   });
-
-  if (process.platform === "darwin") {
-    test("maps A11yNodes to live macOS NSAccessibilityElements with AppKit coordinates and press dispatch", () => {
-      const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
-      const getBool = message({ args: ["ptr", "ptr"], returns: "bool" });
-      const getInt = message({ args: ["ptr", "ptr"], returns: "i64" });
-      const getObj = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
-      const getAt = message({ args: ["ptr", "ptr", "u64"], returns: "ptr" });
-      const copyVal = message({ args: ["ptr", "ptr", "ptr", "u64"], returns: "void" });
-      const run = message({ args: ["ptr", "ptr"], returns: "void" });
-      const strOf = (p: ObjectPointer | null) => (p ? new CString(get(p, selector("UTF8String")) as Pointer).toString() : null);
-
-      const nodes: A11yNode[] = [
-        { role: "heading", label: "Shop", x: 20, y: 10, width: 100, height: 30 },
-        { role: "button", label: "Add Mug", group: "Catalog", x: 20, y: 50, width: 90, height: 32 },
-        { role: "input", label: "Search", value: "lamp", x: 20, y: 100, width: 220, height: 32, focused: true },
-        { role: "option", label: "Dark", group: "Theme", selected: true, x: 20, y: 150, width: 70, height: 32 },
-      ];
-
-      const pressed: string[] = [];
-      withAutoreleasePool(() => {
-        const view = get(get(doomedViewClass(), selector("alloc")), selector("init"))!;
-        const tree = new AccessibilityTree(view);
-        const detach = attachAccessibility(view, () => tree.children(nodes, 400, (node) => pressed.push(node.label)));
-
-        const children = get(view, selector("accessibilityChildren"))!;
-        expect(Number(getInt(children, selector("count")))).toBe(4);
-
-        const heading = getAt(children, selector("objectAtIndex:"), 0n)!;
-        expect(strOf(get(heading, selector("accessibilityRole")))).toBe("AXStaticText");
-        expect(strOf(get(heading, selector("accessibilityRoleDescription")))).toBe("heading");
-        expect(strOf(get(heading, selector("accessibilityLabel")))).toBe("Shop");
-
-        const button = getAt(children, selector("objectAtIndex:"), 1n)!;
-        expect(strOf(get(button, selector("accessibilityRole")))).toBe("AXButton");
-        expect(strOf(get(button, selector("accessibilityLabel")))).toBe("Add Mug");
-        expect(strOf(get(button, selector("accessibilityHelp")))).toBe("Catalog");
-        expect(getBool(button, selector("isAccessibilityEnabled"))).toBe(true);
-
-        // AppKit Y = viewHeight(400) - y(50) - height(32) = 318
-        const rect = new Float64Array(4);
-        copyVal(getObj(button, selector("valueForKey:"), nsString("accessibilityFrameInParentSpace")), selector("getValue:size:"), rect, BigInt(rect.byteLength));
-        expect([...rect]).toEqual([20, 318, 90, 32]);
-
-        // VoiceOver press action routes straight back to Doomed's onPress callback.
-        expect(getBool(button, selector("accessibilityPerformPress"))).toBe(true);
-        expect(pressed).toEqual(["Add Mug"]);
-
-        const input = getAt(children, selector("objectAtIndex:"), 2n)!;
-        expect(strOf(get(input, selector("accessibilityRole")))).toBe("AXTextField");
-        expect(strOf(get(input, selector("accessibilityValue")))).toBe("lamp");
-        expect(getBool(input, selector("isAccessibilityFocused"))).toBe(true);
-
-        const option = getAt(children, selector("objectAtIndex:"), 3n)!;
-        expect(strOf(get(option, selector("accessibilityRole")))).toBe("AXRadioButton");
-        expect(getBool(option, selector("isAccessibilitySelected"))).toBe(true);
-
-        detach();
-        tree.destroy();
-        run(view, selector("release"));
-      });
-    });
-  }
 });

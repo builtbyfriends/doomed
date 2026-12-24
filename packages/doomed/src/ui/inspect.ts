@@ -31,13 +31,15 @@ export const outline = (app: App<any>): string => {
 };
 
 function outlineOf({ feature, definition }: Feature): string {
-  const { uses, state, actions, timers, checks, onRejected } = definition;
+  const { uses, scoped, state, derived, actions, on, timers, checks, onRejected } = definition;
   const lines = (kind: string, items: object = {}, text: (name: string, item: any) => string = (name) => name) =>
     Object.entries(items).map(([name, item]) => `  ${kind.padEnd(8)}${text(name, item)}`);
   return [
-    `feature ${feature}${uses ? ` (uses ${Object.keys(uses).join(", ")})` : ""}`,
+    `${scoped ? "scoped " : ""}feature ${feature}${uses ? ` (uses ${Object.keys(uses).join(", ")})` : ""}`,
     `  state   ${describeShape(state) || "none"}`,
+    ...lines("derived", derived),
     ...lines("action", actions, (name, { input }) => `${name}(${describeShape(input)})`),
+    ...lines("on", on),
     ...lines("timer", timers),
     ...(onRejected ? ["  hook    onRejected"] : []),
     ...lines("check", checks),
@@ -46,9 +48,16 @@ function outlineOf({ feature, definition }: Feature): string {
 
 /** All values in short, or one of them in full, such as `inbox.selectedId` or `db.issues`. */
 export function stateText(engine: Engine, path?: string): string {
+  const featureByName = new Map(engine.app.features.map((f) => [f.feature, f]));
   const all: Record<string, any> = Object.fromEntries(
-    engine.app.features.map((feature) => [feature.feature, redactFeatureState(feature, engine.state[feature.feature])]),
+    engine.app.features
+      .filter((f) => !f.definition.scoped)
+      .map((feature) => [feature.feature, redactFeatureState(feature, engine.state[feature.feature] ?? {})]),
   );
+  for (const inst of engine.scopedInstances()) {
+    const feat = featureByName.get(inst.feature);
+    if (feat) all[inst.id] = redactFeatureState(feat, inst.state);
+  }
   if (engine.syncStore && engine.presenceStore) {
     const db = engine.db();
     const collections = Object.fromEntries(
@@ -104,11 +113,20 @@ export function toMarkdown(engine: Engine, elements: Element[] = engine.render((
   const uiLines = markdownElements(elements, 0);
   sections.push(`## Screen\n${uiLines.length > 0 ? uiLines.join("\n") : "_empty_"}`);
 
+  const featureByName = new Map(engine.app.features.map((f) => [f.feature, f]));
   const stateLines: string[] = [];
   for (const feature of engine.app.features) {
+    if (feature.definition.scoped) continue;
     const pairs: string[] = [];
     for (const [k, v] of Object.entries(redactFeatureState(feature, engine.state[feature.feature] ?? {}))) pairs.push(`\`${k}=${short(v, 80)}\``);
     if (pairs.length > 0) stateLines.push(`- **${feature.feature}**: ${pairs.join(", ")}`);
+  }
+  for (const inst of engine.scopedInstances()) {
+    const feat = featureByName.get(inst.feature);
+    if (!feat) continue;
+    const pairs: string[] = [];
+    for (const [k, v] of Object.entries(redactFeatureState(feat, inst.state))) pairs.push(`\`${k}=${short(v, 80)}\``);
+    if (pairs.length > 0) stateLines.push(`- **${inst.id}**: ${pairs.join(", ")}`);
   }
   if (engine.syncStore && engine.presenceStore) {
     const db = engine.db();
@@ -136,9 +154,17 @@ export function toMarkdown(engine: Engine, elements: Element[] = engine.render((
 
   const actionLines: string[] = [];
   for (const { feature, definition } of engine.app.features) {
+    if (definition.scoped) continue;
     for (const [name, action] of Object.entries<any>(definition.actions ?? {})) {
       const sig = describeShape(action.input);
       actionLines.push(`- \`${feature}.${name}(${sig})\``);
+    }
+  }
+  for (const inst of engine.scopedInstances()) {
+    const feat = featureByName.get(inst.feature);
+    for (const [name, action] of Object.entries<any>(feat?.definition.actions ?? {})) {
+      const sig = describeShape(action.input);
+      actionLines.push(`- \`${inst.id}.${name}(${sig})\``);
     }
   }
   if (actionLines.length > 0) sections.push(`## Actions\n${actionLines.join("\n")}`);

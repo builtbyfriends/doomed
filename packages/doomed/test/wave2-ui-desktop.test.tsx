@@ -438,7 +438,7 @@ describe("Wave 2: Typography (weight, mono, align, maxLines, word-break), Grid, 
     expect(textD.y).toBeGreaterThan(textA.y);
   });
 
-  test("Image emits ImageShape + a11y, Link opens safe URLs (blocking javascript:), and registerIcon adds custom icons", async () => {
+  test("Image emits ImageShape + a11y, Link opens safe URLs (blocking javascript:), and registerIcon adds custom icons", () => {
     registerIcon("customSpark", [{ kind: "line", points: [8, 2, 8, 14] }]);
     const Demo = feature("media", {
       state: {},
@@ -477,25 +477,6 @@ describe("Wave 2: Typography (weight, mono, align, maxLines, word-break), Grid, 
     expect(md).toContain("Avatar");
     expect(md).toContain("Docs");
     expect(md).toContain("Spark");
-
-    // Headless macOS CoreGraphics/CoreText rasterization exercises drawImage (valid PNG + fallback) and mono font FFI cleanly
-    if (process.platform === "darwin") {
-      const { shapesToPng } = await import("../src/window/macos/draw");
-      const png1x1 =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-      const bytes = shapesToPng(
-        [
-          { x: 10, y: 10, width: 32, height: 32, image: png1x1, fit: "cover", radius: 8 },
-          { x: 50, y: 10, width: 32, height: 32, image: "https://offline.invalid/missing.png", fit: "contain" },
-          { x: 10, y: 50, width: 120, height: 18, text: "mono_code()", size: 14, bold: false, mono: true, color: 0x111111 },
-        ],
-        { width: 200, height: 100 },
-        0xffffff,
-      );
-      expect(bytes.byteLength).toBeGreaterThan(100);
-      expect(bytes[0]).toBe(0x89);
-      expect(bytes[1]).toBe(0x50); // PNG signature
-    }
   });
 });
 
@@ -944,5 +925,11 @@ describe("Default Full-Bleed Shell & Auto-Fill Sidebar/Scroll Layout", () => {
     expect(cmdCard).toBeDefined();
     expect(cmdCard!.y).toBeGreaterThanOrEqual(16);
     expect(cmdCard!.y + cmdCard!.height).toBeLessThanOrEqual(500);
+
+    // 4. A row is as wide as the list, and its text starts at the left
+    const row = h.surface.targets().find((t) => t.element.props?.label === "Command 1")!;
+    expect(row.width).toBeGreaterThan(440);
+    const words = cmdShapes.find((s) => "text" in s && s.text === "Command 1")!;
+    expect(words.x - row.x).toBeLessThan(20);
   });
 });

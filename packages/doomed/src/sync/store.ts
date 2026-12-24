@@ -8,10 +8,13 @@ import type {
   PersistedSyncData,
   PullResponse,
   PushResponse,
+  RbsrClientMessage,
+  RbsrRangeRequest,
   SyncCookie,
   SyncStatus,
   SyncStatusKind,
 } from "./protocol";
+import { buildRbsrClientMessage, compareRbsrKeys, fingerprintRecord, rbsrKey, type RbsrEntry } from "./rbsr";
 import {
   indexKeyOf,
   randomDeviceId,
@@ -67,6 +70,8 @@ export interface PullCommitInfo {
   prunedMutationIds: number[];
   changedCollections: string[];
   newRejections: MutationRejection[];
+  /** Present when multi-round RBSR needs another pull round to finish cold reconciliation. */
+  nextReconcile?: RbsrClientMessage;
 }
 
 interface TransactionBackup {
@@ -74,10 +79,9 @@ interface TransactionBackup {
   nextMutationId: number;
   overlay: Map<string, Map<string, OverlayValue>>;
   touchedIds: Map<string, Set<string>>;
-  deltas: EnqueueDelta[];
   undoStack: HistoryEntry[];
   redoStack: HistoryEntry[];
-  pendingHistory: HistoryEntry | null;
+  rejections: MutationRejection[];
 }
 
 /**
@@ -135,8 +139,11 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
   private readonly readableRows = new WeakMap<object, any>();
   private readonly collectionViews = new Map<string, CollectionView<any, any>>();
 
-  /** Active action savepoint for atomic rollback if an action throws mid-flight. */
-  private activeTx: TransactionBackup | undefined;
+  /** Active action transaction state (copy-on-write: `txBackup` is only materialized if a sync mutation occurs). */
+  private txActive = false;
+  private readonly txDeltas: EnqueueDelta[] = [];
+  private txPendingHistory: HistoryEntry | null = null;
+  private txBackup: TransactionBackup | undefined;
 
   constructor(
     readonly schema: S,
@@ -274,6 +281,10 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     return this.versions.get(key) ?? 0;
   }
 
+  getSyncStatusVersion(): number {
+    return this.statusVersion;
+  }
+
   /** Returns the read-only `db.<col>` view handle for every declared collection. */
   collectionsView(): SyncCollectionsView<S> {
     return Object.fromEntries(this.collectionViews) as SyncCollectionsView<S>;
@@ -310,46 +321,62 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     return true;
   }
 
-  /** Starts an atomic savepoint around an action's optimistic mutations. */
+  /** Starts an atomic savepoint around an action's optimistic mutations (lazy: zero clones unless sync state is mutated). */
   beginTransaction(): void {
+    this.txActive = true;
+    this.txDeltas.length = 0;
+    this.txPendingHistory = null;
+    this.txBackup = undefined;
+  }
+
+  /** Lazily snapshots pre-action sync state the first time an action actually mutates outbox/history/rejections. */
+  private ensureTxBackup(): void {
+    if (!this.txActive || this.txBackup) return;
     const overlayCopy = new Map<string, Map<string, OverlayValue>>();
     for (const [k, m] of this.overlay) overlayCopy.set(k, new Map(m));
     const touchedCopy = new Map<string, Set<string>>();
     for (const [k, s] of this.touchedIds) touchedCopy.set(k, new Set(s));
-    this.activeTx = {
+    this.txBackup = {
       outbox: structuredClone(this.outbox),
       nextMutationId: this.nextMutationId,
       overlay: overlayCopy,
       touchedIds: touchedCopy,
-      deltas: [],
       undoStack: structuredClone(this.undoStack),
       redoStack: structuredClone(this.redoStack),
-      pendingHistory: null,
+      rejections: structuredClone(this.rejections),
     };
   }
 
   /** Commits the active action transaction and returns the outbox mutations added or coalesced. */
   commitTransaction(): EnqueueDelta[] {
-    const tx = this.activeTx;
-    this.activeTx = undefined;
-    if (tx?.pendingHistory && tx.pendingHistory.steps.length > 0) {
-      this.pushHistory(this.undoStack, tx.pendingHistory);
+    const pendingHistory = this.txPendingHistory;
+    const deltas = this.txDeltas.length > 0 ? this.txDeltas.splice(0) : [];
+    this.txActive = false;
+    this.txPendingHistory = null;
+    this.txBackup = undefined;
+    if (pendingHistory && pendingHistory.steps.length > 0) {
+      this.pushHistory(this.undoStack, pendingHistory);
       this.redoStack = [];
       this.bumpStatus();
     }
-    return tx?.deltas ?? [];
+    return deltas;
   }
 
   /** Atomically rolls back all optimistic mutations enqueued since `beginTransaction()`. */
   rollbackTransaction(): void {
-    if (!this.activeTx) return;
-    this.outbox = this.activeTx.outbox;
-    this.nextMutationId = this.activeTx.nextMutationId;
-    this.overlay = this.activeTx.overlay;
-    this.touchedIds = this.activeTx.touchedIds;
-    this.undoStack = this.activeTx.undoStack;
-    this.redoStack = this.activeTx.redoStack;
-    this.activeTx = undefined;
+    const backup = this.txBackup;
+    this.txActive = false;
+    this.txDeltas.length = 0;
+    this.txPendingHistory = null;
+    this.txBackup = undefined;
+    if (!backup) return;
+    this.outbox = backup.outbox;
+    this.nextMutationId = backup.nextMutationId;
+    this.overlay = backup.overlay;
+    this.touchedIds = backup.touchedIds;
+    this.undoStack = backup.undoStack;
+    this.redoStack = backup.redoStack;
+    this.rejections = backup.rejections;
     for (const key of this.versions.keys()) this.bumpCollection(key);
     this.bumpStatus();
   }
@@ -369,8 +396,9 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
   /** Selectively undoes this client's latest reversible mutation without clobbering peers' concurrent edits. */
   undo(timestamp: number, actor?: string | null): boolean {
-    const entry = this.undoStack.pop();
-    if (!entry) return false;
+    if (this.undoStack.length === 0) return false;
+    this.ensureTxBackup();
+    const entry = this.undoStack.pop()!;
     const redoSteps: InverseMutation[] = [];
     const redoIds: number[] = [];
     for (const step of entry.steps) {
@@ -385,8 +413,9 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
   /** Reapplies this client's latest selectively undone mutation. */
   redo(timestamp: number, actor?: string | null): boolean {
-    const entry = this.redoStack.pop();
-    if (!entry) return false;
+    if (this.redoStack.length === 0) return false;
+    this.ensureTxBackup();
+    const entry = this.redoStack.pop()!;
     const undoSteps: InverseMutation[] = [];
     const undoIds: number[] = [];
     for (const step of entry.steps) {
@@ -402,6 +431,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
   /** Clears local undo and redo history stacks. */
   clearHistory(): void {
     if (this.undoStack.length === 0 && this.redoStack.length === 0) return;
+    this.ensureTxBackup();
     this.undoStack = [];
     this.redoStack = [];
     this.bumpStatus();
@@ -438,6 +468,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
     if (canCoalesce && tail) {
       // Snapshot tail & recompute overlay cleanly; preserve original pre-coalesce undo inverse!
+      this.ensureTxBackup();
       const prevInput = tail.input;
       const prevTimestamp = tail.timestamp;
       tail.input = structuredClone(mergedInput);
@@ -451,7 +482,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
         throw err;
       }
       const delta: EnqueueDelta = { kind: "coalesced", mutation: structuredClone(tail) };
-      this.activeTx?.deltas.push(delta);
+      if (this.txActive) this.txDeltas.push(delta);
       this.bumpStatus();
       return { delta, capturedInverse: null };
     }
@@ -486,6 +517,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     }
 
     // Commit scratch into live overlay and append to outbox.
+    this.ensureTxBackup();
     const mutation: OutboxMutation = {
       id: this.nextMutationId++,
       clientId: this.clientId,
@@ -518,10 +550,10 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     }
 
     if (recordToUndoStack && capturedInverse) {
-      if (this.activeTx) {
-        this.activeTx.pendingHistory ??= { mutationIds: [], steps: [] };
-        this.activeTx.pendingHistory.mutationIds.push(mutation.id);
-        this.activeTx.pendingHistory.steps.unshift(capturedInverse);
+      if (this.txActive) {
+        this.txPendingHistory ??= { mutationIds: [], steps: [] };
+        this.txPendingHistory.mutationIds.push(mutation.id);
+        this.txPendingHistory.steps.unshift(capturedInverse);
       } else {
         this.pushHistory(this.undoStack, { mutationIds: [mutation.id], steps: [capturedInverse] });
         this.redoStack = [];
@@ -529,7 +561,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     }
 
     const delta: EnqueueDelta = { kind: "enqueued", mutation: structuredClone(mutation) };
-    this.activeTx?.deltas.push(delta);
+    if (this.txActive) this.txDeltas.push(delta);
     this.bumpStatus();
     return { delta, capturedInverse };
   }
@@ -668,14 +700,21 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
       return true;
     });
 
-    this.cookie = structuredClone(response.cookie);
+    const reconcileInProgress = Boolean(response.reconcile && !response.reconcile.done && response.reconcile.ranges?.length);
+    if (!reconcileInProgress) {
+      this.cookie = structuredClone(response.cookie);
+      this.bootstrapped = true;
+    }
     this.lastSyncedAt = at;
-    this.bootstrapped = true;
     this.error = null;
     this.authRequired = false;
 
     const changedCollections = this.rebase(confirmedChanged);
     this.bumpStatus();
+
+    const nextReconcile = reconcileInProgress
+      ? this.buildRbsrMessage(response.reconcile!.ranges, response.reconcile!.round, response.reconcile!.baseVersion)
+      : undefined;
 
     return {
       cookie: this.cookie,
@@ -685,7 +724,41 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
       prunedMutationIds,
       changedCollections,
       newRejections: extraRejections,
+      ...(nextReconcile && { nextReconcile }),
     };
+  }
+
+  /** Total confirmed record count across all synced collections. */
+  confirmedCount(): number {
+    let total = 0;
+    for (const map of this.confirmed.values()) total += map.size;
+    return total;
+  }
+
+  /**
+   * Builds a Range-Based Set Reconciliation (RBSR) payload over the local confirmed mirror so a server whose
+   * CVR was evicted (or restarted) can compute minimal `put`/`del` diffs without sending `{ op: "clear" }`.
+   * Returns `undefined` when local confirmed state is empty and no explicit sub-ranges were requested.
+   */
+  buildRbsrMessage(
+    requests?: readonly RbsrRangeRequest[],
+    round = 0,
+    baseVersion?: number,
+  ): RbsrClientMessage | undefined {
+    if ((!requests || requests.length === 0) && this.confirmedCount() === 0) return undefined;
+    const entries: RbsrEntry[] = [];
+    for (const [colKey, map] of this.confirmed) {
+      for (const [id, row] of map) {
+        entries.push({
+          key: rbsrKey(colKey, id),
+          collection: colKey,
+          id,
+          fp: fingerprintRecord(colKey, id, row),
+        });
+      }
+    }
+    entries.sort((a, b) => compareRbsrKeys(a.key, b.key));
+    return buildRbsrClientMessage(entries, requests, round, baseVersion);
   }
 
   /** Updates transport-driven status fields (online, syncing, error, authRequired). */
@@ -721,13 +794,11 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
   }
 
   dismissRejection(mutationId: number): boolean {
-    const before = this.rejections.length;
+    if (!this.rejections.some((r) => r.mutationId === mutationId)) return false;
+    this.ensureTxBackup();
     this.rejections = this.rejections.filter((r) => r.mutationId !== mutationId);
-    if (this.rejections.length !== before) {
-      this.bumpStatus();
-      return true;
-    }
-    return false;
+    this.bumpStatus();
+    return true;
   }
 
   /** Clears all synced data, cookie, outbox, and rejections (used on `signOut()`). */
@@ -913,35 +984,86 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
   private computeAll(key: string, overlays: Map<string, OverlayValue>[]): Record<string, any>[] {
     const conf = this.confirmed.get(key)!;
-    const rows: Record<string, any>[] = [];
-    const seen = new Set<string>();
+    let nonEmpty = 0;
+    for (let i = 0; i < overlays.length; i++) if (overlays[i]!.size > 0) nonEmpty++;
+    if (nonEmpty === 0) return [...conf.values()];
 
-    const lookupOverlay = (id: string): { hit: boolean; value?: OverlayValue } => {
+    const rows: Record<string, any>[] = [];
+    if (overlays.length === 1) {
+      const ov = overlays[0]!;
+      for (const [id, row] of conf) {
+        if (ov.has(id)) {
+          const val = ov.get(id);
+          if (val !== TOMBSTONE) rows.push(val!);
+        } else {
+          rows.push(row);
+        }
+      }
+      for (const [id, val] of ov) {
+        if (!conf.has(id) && val !== TOMBSTONE) rows.push(val);
+      }
+      return rows;
+    }
+
+    const seen = new Set<string>();
+    for (const [id, row] of conf) {
+      let hit = false;
+      let val: OverlayValue | undefined;
       for (let i = overlays.length - 1; i >= 0; i--) {
         const ov = overlays[i]!;
-        if (ov.has(id)) return { hit: true, value: ov.get(id) };
+        if (ov.has(id)) {
+          hit = true;
+          val = ov.get(id);
+          break;
+        }
       }
-      return { hit: false };
-    };
-
-    for (const [id, row] of conf) {
-      const ov = lookupOverlay(id);
-      if (ov.hit) {
+      if (hit) {
         seen.add(id);
-        if (ov.value !== TOMBSTONE) rows.push(ov.value!);
+        if (val !== TOMBSTONE) rows.push(val!);
       } else {
         rows.push(row);
       }
     }
-    for (const ov of overlays) {
-      for (const [id] of ov) {
+    for (let o = 0; o < overlays.length; o++) {
+      for (const [id] of overlays[o]!) {
         if (seen.has(id) || conf.has(id)) continue;
         seen.add(id);
-        const latest = lookupOverlay(id);
-        if (latest.hit && latest.value !== TOMBSTONE) rows.push(latest.value!);
+        for (let i = overlays.length - 1; i >= 0; i--) {
+          const ov = overlays[i]!;
+          if (ov.has(id)) {
+            const val = ov.get(id);
+            if (val !== TOMBSTONE) rows.push(val!);
+            break;
+          }
+        }
       }
     }
     return rows;
+  }
+
+  /** O(overlay) count without materializing confirmed rows. */
+  private computeCount(key: string, overlays: Map<string, OverlayValue>[]): number {
+    const conf = this.confirmed.get(key)!;
+    let count = conf.size;
+    if (overlays.length === 1) {
+      for (const [id, val] of overlays[0]!) {
+        const inConf = conf.has(id);
+        if (val === TOMBSTONE && inConf) count--;
+        else if (val !== TOMBSTONE && !inConf) count++;
+      }
+      return count;
+    }
+    const seen = new Set<string>();
+    for (let i = overlays.length - 1; i >= 0; i--) {
+      for (const [id, val] of overlays[i]!) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const inConf = conf.has(id);
+        if (val === TOMBSTONE && inConf) count--;
+        else if (val !== TOMBSTONE && !inConf) count++;
+      }
+    }
+    return count;
   }
 
   /** O(matches + k) secondary index lookup combining confirmed index + sparse overlay(s). */
@@ -1007,15 +1129,13 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     const out: Record<string, Pick<CollectionTx<any, any>, "get" | "has" | "all" | "count" | "by">> = {};
     for (const [key, col] of Object.entries<CollectionSchema>(this.schema.collections)) {
       const ov = [this.overlay.get(key)!];
+      const ro = (row: Record<string, any> | undefined) => (row ? readOnly(row, `Collection "${key}"`, this.readableRows) : undefined);
       out[key] = {
-        get: (id) => {
-          const row = this.effectiveRow(key, id);
-          return row ? structuredClone(row) : undefined;
-        },
+        get: (id) => ro(this.effectiveRow(key, id)),
         has: (id) => this.effectiveRow(key, id) !== undefined,
-        all: () => this.computeAll(key, ov).map((r) => structuredClone(r)),
-        count: () => this.computeAll(key, ov).length,
-        by: (indexName, ...values) => this.computeBy(key, col, indexName, values, ov).map((r) => structuredClone(r)),
+        all: () => this.computeAll(key, ov).map((r) => ro(r)!),
+        count: () => this.computeCount(key, ov),
+        by: (indexName, ...values) => this.computeBy(key, col, indexName, values, ov).map((r) => ro(r)!),
       };
     }
     return out;
@@ -1029,34 +1149,28 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
   ): Record<string, CollectionTx<any, any>> {
     const out: Record<string, CollectionTx<any, any>> = {};
     for (const [key, col] of Object.entries<CollectionSchema>(this.schema.collections)) {
-      const ovStack = (): Map<string, OverlayValue>[] => {
-        const stack: Map<string, OverlayValue>[] = [];
-        if (readCurrentOverlay) stack.push(this.overlay.get(key)!);
-        else if (baseOverlay) stack.push(baseOverlay.get(key)!);
-        stack.push(scratch.get(key)!);
-        return stack;
-      };
+      const baseOv = readCurrentOverlay ? this.overlay.get(key)! : baseOverlay?.get(key);
+      const scratchOv = scratch.get(key)!;
+      const ovStack = baseOv ? [baseOv, scratchOv] : [scratchOv];
+      const ro = (row: Record<string, any> | undefined) => (row ? readOnly(row, `Collection "${key}"`, this.readableRows) : undefined);
       const getRow = (id: string): Record<string, any> | undefined => {
-        const stack = ovStack();
-        for (let i = stack.length - 1; i >= 0; i--) {
-          const ov = stack[i]!;
-          if (ov.has(id)) {
-            const val = ov.get(id);
-            return val === TOMBSTONE ? undefined : val;
-          }
+        if (scratchOv.has(id)) {
+          const val = scratchOv.get(id);
+          return val === TOMBSTONE ? undefined : val;
+        }
+        if (baseOv?.has(id)) {
+          const val = baseOv.get(id);
+          return val === TOMBSTONE ? undefined : val;
         }
         return this.confirmed.get(key)!.get(id);
       };
 
       out[key] = {
-        get: (id) => {
-          const row = getRow(id);
-          return row ? structuredClone(row) : undefined;
-        },
+        get: (id) => ro(getRow(id)),
         has: (id) => getRow(id) !== undefined,
-        all: () => this.computeAll(key, ovStack()).map((r) => structuredClone(r)),
-        count: () => this.computeAll(key, ovStack()).length,
-        by: (indexName, ...values) => this.computeBy(key, col, indexName, values, ovStack()).map((r) => structuredClone(r)),
+        all: () => this.computeAll(key, ovStack).map((r) => ro(r)!),
+        count: () => this.computeCount(key, ovStack),
+        by: (indexName, ...values) => this.computeBy(key, col, indexName, values, ovStack).map((r) => ro(r)!),
         put: (rawRow) => {
           const unwrapped = unwrap(rawRow);
           let normalized = normalize({ kind: "record", of: col.fields, first: {} }, unwrapped);

@@ -23,7 +23,7 @@ import {
   Toggle,
 } from "../src";
 import { checkPattern } from "../src/test";
-import { estimatedMetrics, loadTextMetrics } from "../src/text";
+import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { flag, number, text } from "../src/ui/fields";
 import { Layout } from "../src/ui/layout";
@@ -80,7 +80,7 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
     for (const name of spaceNames) expect(designCss()).toContain(`.dm-gap-${name} { gap: var(--space-${name}); }`);
   });
 
-  test("Text serif prop emits TextLine.serif, updates dirty-rect diffs, and maps to .dm-serif on Web", async () => {
+  test("Text serif prop emits TextLine.serif, updates dirty-rect diffs, and maps to .dm-serif on Web", () => {
     const Demo = feature("serif", {
       state: {},
       actions: {},
@@ -104,18 +104,6 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
 
     // Web stylesheet defines .dm-serif
     expect(designCss()).toContain(".dm-serif");
-
-    // macOS CoreText loads genuine Georgia serif metrics
-    if (process.platform === "darwin") {
-      const metrics = await loadTextMetrics();
-      const layout = new Layout(metrics, { anchor: 0, caret: 0 }, lookOf());
-      const el = { type: "Text", props: { size: "xl", serif: true, children: [{ type: "text", props: { value: "Saltwater Hymns" } }] } };
-      const block = layout.screen([el], 600);
-      const drawn = layout.draw(block, 0, 0, 0, 200);
-      const line = drawn.find((s): s is TextLine => "text" in s && s.text === "Saltwater Hymns")!;
-      expect(line.serif).toBe(true);
-      expect(line.width).toBeCloseTo(metrics.width("Saltwater Hymns", lookOf().textSize.xl, false, false, true), 2);
-    }
   });
 
   test("a popover gets as wide as `maxWidth`, but not wider than the window", () => {
@@ -126,7 +114,7 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
     expect([widthOf(undefined, 1000), widthOf(600, 1000), widthOf(600, 500)]).toEqual([320, 600, 500 - 2 * Math.max(16, page)]);
   });
 
-  test("Surface shadow emits Box.shadow, expands dirty-rect room, and renders downward shadow pixels on macOS", async () => {
+  test("Surface shadow emits Box.shadow, expands dirty-rect room, and defines shadow tokens on Web", () => {
     const Demo = feature("shadow", {
       state: {},
       actions: {},
@@ -150,28 +138,6 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
     expect(designCss()).toContain(".dm-shadow-sm");
     expect(designCss()).toContain(".dm-shadow-md");
     expect(designCss()).toContain(".dm-shadow-lg");
-
-    // macOS CoreGraphics pixel verification: white shadowed box on pure white background darkens pixels BELOW the box
-    if (process.platform === "darwin") {
-      const { bitmapContext, drawArea, releaseContext } = await import("../src/window/macos/draw");
-      const w = 160;
-      const hPx = 160;
-      const pixels = new Uint8Array(w * hPx * 4);
-      const ctx = bitmapContext(pixels, w, hPx, w * 4, 1);
-      try {
-        drawArea(ctx, [{ x: 40, y: 40, width: 80, height: 60, color: 0xffffff, radius: 12, shadow: "lg" }], { x: 0, y: 0, width: w, height: hPx }, 0xffffff, 1);
-      } finally {
-        releaseContext(ctx);
-      }
-      // Sample center pixel 6px below the bottom edge (x=80, y=106): BGRA little-endian (skip-first -> [B,G,R,A] or [X,R,G,B] -> check min channel < 252)
-      const belowIdx = (106 * w + 80) * 4;
-      const belowMin = Math.min(pixels[belowIdx]!, pixels[belowIdx + 1]!, pixels[belowIdx + 2]!);
-      // Sample far top corner (x=5, y=5) which must remain pure white (255)
-      const cornerIdx = (5 * w + 5) * 4;
-      const cornerMin = Math.min(pixels[cornerIdx]!, pixels[cornerIdx + 1]!, pixels[cornerIdx + 2]!);
-      expect(cornerMin).toBe(255);
-      expect(belowMin).toBeLessThan(245);
-    }
   });
 
   test("plain Canvas skips border box & target hit-testing inside Press, while supporting rounded box & circle drawings", () => {

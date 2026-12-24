@@ -6,6 +6,7 @@ import {
   CHAOS_PROFILES,
   createChaosProxy,
   runChaos,
+  runOpenLoopHerdBenchmark,
   simulateHttpTraffic,
   type ChaosProfileName,
 } from "../../src/sync/chaos";
@@ -19,6 +20,7 @@ export interface ChaosCliOptions {
   seed?: number;
   profile?: string;
   http?: boolean;
+  herd?: boolean;
   proxy?: boolean;
   port?: number;
   host?: string;
@@ -63,6 +65,35 @@ export async function runChaosCli(loaded: LoadedApp, options: ChaosCliOptions = 
       process.once("SIGTERM", done);
     });
     return true;
+  }
+
+  // Mode 2b: Open-loop reconnect-storm benchmark (`--herd`) with HdrLatencyHistogram + CO correction
+  if (options.herd) {
+    const profile = resolveProfile(options.profile);
+    const server = loaded.createServer() ?? createSyncServer(loaded.app.sync);
+    try {
+      const report = await runOpenLoopHerdBenchmark({
+        schema: loaded.app.sync,
+        server,
+        chaos: { ...CHAOS_PROFILES[profile], retryAfterSec: 0.2 },
+        clients: options.clients ?? 12,
+        seed: options.seed ?? 1,
+      });
+      const h = report.latency;
+      console.log(
+        [
+          `chaos --herd (${profile}, seed=${report.seed}, clients=${report.clients}, waves=${report.wavesCompleted}): ${report.ok ? "CONVERGED" : "DIVERGED"}`,
+          `  arrivals: target=${report.targetRps} rps, achieved=${report.achievedRps} rps, mutations=${report.mutationsEnqueued} (${report.mutationsRejected} rejected)`,
+          `  latency raw: p50=${h.p50Ms}ms p95=${h.p95Ms}ms p99=${h.p99Ms}ms max=${h.maxMs}ms`,
+          `  latency CO-corrected (omitted=${h.omittedCount}): p50=${h.correctedP50Ms}ms p95=${h.correctedP95Ms}ms p99=${h.correctedP99Ms}ms`,
+          `  shed503=${report.shed503Count} rateLimited429=${report.rateLimited429Count} settle=${report.settleMs}ms`,
+          ...(report.divergence ? [`  problem: ${report.divergence}`] : []),
+        ].join("\n"),
+      );
+      return report.ok;
+    } finally {
+      server.stop();
+    }
   }
 
   // Mode 2: Live HTTP/WS traffic & chaos load simulation
@@ -126,12 +157,24 @@ export async function runChaosCli(loaded: LoadedApp, options: ChaosCliOptions = 
       totalPartitions += report.counts.partitions;
 
       if (!report.ok) {
+        const displayTrace = report.shrunkTrace ?? report.trace.slice(-15);
         if (options.json) {
-          console.log(JSON.stringify({ ok: false, seed, failingStep: report.failingStep ?? steps, problem: report.problem, trace: report.trace.slice(-15) }));
+          console.log(
+            JSON.stringify({
+              ok: false,
+              seed,
+              failingStep: report.failingStep ?? steps,
+              problem: report.problem,
+              originalSteps: report.originalSteps,
+              shrunkSteps: report.shrunkSteps,
+              trace: displayTrace,
+            }),
+          );
         } else {
-          console.log(`chaos FAILED on seed=${seed} (step ${report.failingStep ?? steps}): ${report.problem}`);
-          const tail = report.trace.slice(-15);
-          for (const t of tail) {
+          const shrinkNote =
+            report.shrunkSteps !== undefined ? ` [shrunk ${report.originalSteps} -> ${report.shrunkSteps} steps]` : "";
+          console.log(`chaos FAILED on seed=${seed} (step ${report.failingStep ?? steps})${shrinkNote}: ${report.problem}`);
+          for (const t of displayTrace) {
             console.log(`  step ${t.step} [client ${t.client}] ${t.kind}: ${t.detail}`);
           }
           console.log(`Reproduce with: doomed chaos --runs 1 --seed ${seed} --clients ${clients} --steps ${steps}`);

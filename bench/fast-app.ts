@@ -72,7 +72,7 @@ if (process.env[RUN_APP_CODE]) {
     },
     onTitle: (title) => windowRef?.setTitle(title),
     onCopy: (text) => windowRef?.copy(text),
-    onRequest: () => {},
+    onSync: () => {},
     onError: (err) => console.error("APP ERROR:", err),
     onExit: () => {},
   });

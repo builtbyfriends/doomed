@@ -31,8 +31,8 @@ const GUIDE_DIR = resolve(import.meta.dir, "../../docs/guide");
 export const GUIDE_TOPICS: GuideTopicMeta[] = [
   {
     id: "sync",
-    title: "Sync, Collections, Mutators & Presence",
-    summary: "defineSync, collections, optimistic mutators, CRDT richText, rejections, selective undo, presence",
+    title: "Sync, State Model, Derived, Scoped Features & Events",
+    summary: "defineSync, Salsa derived, scoped features, defineEvents, revertOnReject, Cloudflare DO / RBSR, presence",
     file: "docs/guide/sync.md",
     nextActions: [
       { command: "doomed guide testing --json", description: "Test optimistic sync, offline mode, and server rejections" },
@@ -140,7 +140,7 @@ export const CLI_COMMAND_SCHEMA: CommandSchemaEntry[] = [
   { name: "check", category: "agent", summary: "Run types, AST rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt", flags: ["--strict", "--no-cache", "--runs", "--sign-receipt", "--receipt", "--bundle-id", "--check-name", "--tree-sha", "--test-suite-sha", "--runner-id", "--json"] },
   { name: "test", category: "agent", summary: "Run deterministic .test.ts suite", flags: ["--json"] },
   { name: "explore", category: "agent", summary: "Fuzz invariants or replay a dm1_ token", flags: ["--runs", "--replay", "--json"] },
-  { name: "chaos", category: "agent", summary: "Multi-client sync chaos fuzzer or HTTP/proxy fault injector", flags: ["--runs", "--clients", "--steps", "--seed", "--http", "--proxy", "--profile", "--port", "--host", "--json"] },
+  { name: "chaos", category: "agent", summary: "Multi-client sync chaos fuzzer, open-loop herd benchmark, or HTTP/proxy fault injector", flags: ["--runs", "--clients", "--steps", "--seed", "--http", "--herd", "--proxy", "--profile", "--port", "--host", "--json"] },
   { name: "outline", category: "agent", summary: "Show sync schema, features, dependency graph, and dead code", flags: ["--deps", "--dead", "--json"] },
   { name: "map", category: "agent", summary: "Semantic Markdown UI map of controls, state, and actions", flags: ["--at"] },
   { name: "screen", category: "agent", summary: "Compact screen text rendering", flags: ["--at"] },

@@ -7,9 +7,120 @@ import type { SyncEvent } from "../messages";
 import type { PullResponse, PushResponse } from "./protocol";
 import { richTextFrom } from "./richtext";
 import type { SyncSchema } from "./schema";
-import { createSyncServer, type SyncServer } from "./server";
+import { createSyncServer, type SyncServer, type SyncServerStats } from "./server/core";
 import { SyncStore } from "./store";
 import { SyncTransport } from "./transport";
+
+// =============================================================================
+// High-Dynamic-Range Latency Histogram with Coordinated Omission Correction
+// =============================================================================
+
+export interface HdrHistogramSummary {
+  count: number;
+  omittedCount: number;
+  correctedCount: number;
+  minMs: number;
+  maxMs: number;
+  meanMs: number;
+  p50Ms: number;
+  p90Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  p999Ms: number;
+  correctedP50Ms: number;
+  correctedP95Ms: number;
+  correctedP99Ms: number;
+  correctedP999Ms: number;
+}
+
+/**
+ * Zero-dependency High-Dynamic-Range log-linear latency histogram (0.1 ms unit precision) supporting
+ * Gil Tene's Coordinated Omission correction for open-loop sync load benchmarks.
+ */
+export class HdrLatencyHistogram {
+  private readonly subBucketCount: number;
+  private readonly subBucketHalf: number;
+  private readonly unitScale = 10; // 0.1 ms units
+  private readonly maxUnits: number;
+  private readonly rawBuckets = new Map<number, number>();
+  private readonly correctedBuckets = new Map<number, number>();
+  private rawCount = 0;
+  private omittedCount = 0;
+  private rawSumMs = 0;
+  private minMs = Number.POSITIVE_INFINITY;
+  private maxMs = 0;
+
+  constructor(options: { maxValueMs?: number; subBucketBits?: number } = {}) {
+    const bits = Math.max(4, Math.min(11, options.subBucketBits ?? 7)); // 128 sub-buckets => <1% relative error
+    this.subBucketCount = 1 << bits;
+    this.subBucketHalf = this.subBucketCount >>> 1;
+    this.maxUnits = Math.max(100, Math.round((options.maxValueMs ?? 60_000) * this.unitScale));
+  }
+
+  private bucketKey(units: number): number {
+    const clamped = Math.max(0, Math.min(this.maxUnits, Math.round(units)));
+    if (clamped < this.subBucketCount) return clamped;
+    const shift = 31 - Math.clz32(clamped) - Math.log2(this.subBucketHalf);
+    const rounded = (clamped >>> shift) << shift;
+    return rounded;
+  }
+
+  private addTo(map: Map<number, number>, ms: number): void {
+    const key = this.bucketKey(ms * this.unitScale);
+    map.set(key, (map.get(key) ?? 0) + 1);
+  }
+
+  /** Records one measured latency sample, optionally backfilling omitted open-loop intervals. */
+  record(valueMs: number, expectedIntervalMs?: number): void {
+    const ms = Math.max(0, Number.isFinite(valueMs) ? valueMs : 0);
+    this.rawCount++;
+    this.rawSumMs += ms;
+    if (ms < this.minMs) this.minMs = ms;
+    if (ms > this.maxMs) this.maxMs = ms;
+    this.addTo(this.rawBuckets, ms);
+    this.addTo(this.correctedBuckets, ms);
+
+    if (expectedIntervalMs && expectedIntervalMs > 0 && ms > expectedIntervalMs) {
+      for (let missing = ms - expectedIntervalMs; missing > 0; missing -= expectedIntervalMs) {
+        this.omittedCount++;
+        this.addTo(this.correctedBuckets, missing);
+      }
+    }
+  }
+
+  private quantile(map: Map<number, number>, total: number, q: number): number {
+    if (total === 0) return 0;
+    const entries = [...map.entries()].sort((a, b) => a[0] - b[0]);
+    const target = Math.max(1, Math.ceil((q / 100) * total));
+    let acc = 0;
+    for (const [units, count] of entries) {
+      acc += count;
+      if (acc >= target) return Math.round((units / this.unitScale) * 10) / 10;
+    }
+    return Math.round((entries[entries.length - 1]![0] / this.unitScale) * 10) / 10;
+  }
+
+  summary(): HdrHistogramSummary {
+    const correctedTotal = this.rawCount + this.omittedCount;
+    return {
+      count: this.rawCount,
+      omittedCount: this.omittedCount,
+      correctedCount: correctedTotal,
+      minMs: this.rawCount === 0 ? 0 : Math.round(this.minMs * 10) / 10,
+      maxMs: Math.round(this.maxMs * 10) / 10,
+      meanMs: this.rawCount === 0 ? 0 : Math.round((this.rawSumMs / this.rawCount) * 10) / 10,
+      p50Ms: this.quantile(this.rawBuckets, this.rawCount, 50),
+      p90Ms: this.quantile(this.rawBuckets, this.rawCount, 90),
+      p95Ms: this.quantile(this.rawBuckets, this.rawCount, 95),
+      p99Ms: this.quantile(this.rawBuckets, this.rawCount, 99),
+      p999Ms: this.quantile(this.rawBuckets, this.rawCount, 99.9),
+      correctedP50Ms: this.quantile(this.correctedBuckets, correctedTotal, 50),
+      correctedP95Ms: this.quantile(this.correctedBuckets, correctedTotal, 95),
+      correctedP99Ms: this.quantile(this.correctedBuckets, correctedTotal, 99),
+      correctedP999Ms: this.quantile(this.correctedBuckets, correctedTotal, 99.9),
+    };
+  }
+}
 
 /** Deterministic Mulberry32 PRNG for reproducible chaos, latency, and workload generation. */
 export interface SeededRng {
@@ -665,7 +776,7 @@ export interface HttpTrafficReport {
   cursorFramesSent: number;
   opsPerSec: number;
   proxyStats: ChaosProxyStats;
-  serverStats: ReturnType<SyncServer["stats"]>;
+  serverStats: SyncServerStats;
 }
 
 function synthesizeFieldValue(field: Field<any>, key: string, existingIds: string[], rng: SeededRng, tag: string): any {
@@ -732,7 +843,7 @@ function canonicalCollectionMap(data: Record<string, Record<string, any>[]>): Re
 
 /**
  * Runs `N` real `SyncTransport` + `SyncStore` clients over live HTTP & WebSocket (or SSE) traffic against a
- * chaos-proxied `SyncServer`, then heals faults and verifies end-to-end convergence across every client.
+ * chaos-proxied `SyncServer`, then heals faults and verifies end-to-end convergence.
  */
 export async function simulateHttpTraffic<S extends SyncSchema<any, any, any>>(
   options: HttpTrafficOptions<S>,
@@ -788,11 +899,19 @@ export async function simulateHttpTraffic<S extends SyncSchema<any, any, any>>(
       if (ev.type === "pushed") {
         const res = store.applyPushResponse(ev.response as PushResponse, Date.now());
         mutationsRejected += res.rejected.length;
-        if (res.pullCommit) client.pullVersionSeen++;
+        if (res.pullCommit) {
+          client.pullVersionSeen++;
+          if (res.pullCommit.nextReconcile) {
+            client.transport.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: res.pullCommit.nextReconcile });
+          }
+        }
         if (store.pendingMutations().length > 0) pushStore(client);
       } else if (ev.type === "pulled") {
-        store.applyPullResponse(ev.response as PullResponse, Date.now());
+        const commit = store.applyPullResponse(ev.response as PullResponse, Date.now());
         client.pullVersionSeen++;
+        if (commit.nextReconcile) {
+          client.transport.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: commit.nextReconcile });
+        }
         if (store.pendingMutations().length > 0) pushStore(client);
       } else if (ev.type === "status") {
         store.setTransportState({
@@ -948,6 +1067,303 @@ export async function simulateHttpTraffic<S extends SyncSchema<any, any, any>>(
     };
   } finally {
     if (cursorTimer) clearInterval(cursorTimer);
+    for (const c of clients) c.transport.close();
+    listener.stop();
+    if (ownsServer) server.stop();
+  }
+}
+
+// =============================================================================
+// Open-Loop Reconnect-Storm ("Koi Pond") Benchmark with Coordinated Omission
+// =============================================================================
+
+export interface OpenLoopHerdOptions<S extends SyncSchema<any, any, any>> {
+  schema: S;
+  /** Target sync server (defaults to a fresh in-memory `createSyncServer(schema)`). */
+  server?: SyncServer<S>;
+  /** Chaos profile or custom fault config (default `"clean"`). */
+  chaos?: ChaosProfileName | ChaosConfig;
+  /** Total concurrent real `SyncTransport` clients (default `12`). */
+  clients?: number;
+  /** Number of noisy-neighbor clients flooding rapid pushes/pulls to test tenant fairness (default `0`). */
+  noisyClients?: number;
+  /** Open-loop target arrival rate in mutations/sec across the herd (default `80`). */
+  targetRps?: number;
+  /** Total active open-loop run duration in ms (default `400`). */
+  durationMs?: number;
+  /** Number of synchronized post-outage reconnect waves to fire during the run (default `2`). */
+  waves?: number;
+  /** Duration each reconnect wave stays partitioned while queueing offline edits (default `60`). */
+  wavePartitionMs?: number;
+  /** Deterministic PRNG seed (default `1`). */
+  seed?: number;
+  /** Max settle wait after healing faults (default `8_000`). */
+  settleTimeoutMs?: number;
+  generateMutation?: HttpTrafficOptions<S>["generateMutation"];
+}
+
+export interface OpenLoopHerdReport {
+  ok: boolean;
+  converged: boolean;
+  divergence?: string;
+  seed: number;
+  clients: number;
+  noisyClients: number;
+  targetRps: number;
+  achievedRps: number;
+  durationMs: number;
+  settleMs: number;
+  wavesCompleted: number;
+  mutationsEnqueued: number;
+  mutationsRejected: number;
+  shed503Count: number;
+  rateLimited429Count: number;
+  latency: HdrHistogramSummary;
+  quietLatency: HdrHistogramSummary;
+  noisyLatency: HdrHistogramSummary;
+  proxyStats: ChaosProxyStats;
+  serverStats: SyncServerStats;
+}
+
+/**
+ * Slack Koi-Pond / k6-style open-loop reconnect-storm benchmark.
+ * Decouples mutation arrivals from server ACK latency, records Coordinated-Omission-corrected `HdrLatencyHistogram`
+ * percentiles across quiet vs. noisy tenants, triggers synchronized reconnect waves, and verifies bit-for-bit convergence.
+ */
+export async function runOpenLoopHerdBenchmark<S extends SyncSchema<any, any, any>>(
+  options: OpenLoopHerdOptions<S>,
+): Promise<OpenLoopHerdReport> {
+  const seed = options.seed ?? 1;
+  const rng = createRng(seed);
+  const clientCount = Math.max(2, options.clients ?? 12);
+  const noisyCount = Math.max(0, Math.min(clientCount - 1, options.noisyClients ?? 0));
+  const targetRps = Math.max(10, options.targetRps ?? 80);
+  const durationMs = Math.max(100, options.durationMs ?? 400);
+  const waves = Math.max(0, options.waves ?? 2);
+  const wavePartitionMs = Math.max(20, options.wavePartitionMs ?? 60);
+  const settleTimeoutMs = Math.max(500, options.settleTimeoutMs ?? 8_000);
+  const expectedIntervalMs = 1000 / targetRps;
+
+  const ownsServer = !options.server;
+  const server = options.server ?? createSyncServer(options.schema);
+
+  const allHist = new HdrLatencyHistogram();
+  const quietHist = new HdrLatencyHistogram();
+  const noisyHist = new HdrLatencyHistogram();
+  let shed503Count = 0;
+  let rateLimited429Count = 0;
+
+  const noisyGroupIds = new Set<string>();
+  for (let i = 0; i < noisyCount; i++) noisyGroupIds.add(`cg_herd_${seed}_${i}`);
+
+  const baseChaos = resolveConfig(options.chaos);
+  const proxy = createChaosProxy(server, {
+    ...baseChaos,
+    seed: baseChaos.seed ?? seed,
+    onEvent(ev) {
+      baseChaos.onEvent?.(ev);
+      if (ev.status === 503) shed503Count++;
+      if (ev.status === 429) rateLimited429Count++;
+      if (ev.path.endsWith("/push") || ev.path.endsWith("/pull")) {
+        allHist.record(ev.latencyMs, expectedIntervalMs);
+        if (ev.clientGroupId && noisyGroupIds.has(ev.clientGroupId)) noisyHist.record(ev.latencyMs, expectedIntervalMs);
+        else quietHist.record(ev.latencyMs, expectedIntervalMs);
+      }
+    },
+  });
+
+  const listener = proxy.listen();
+  const syncUrl = `${listener.url}/sync`;
+
+  interface HerdClient {
+    index: number;
+    noisy: boolean;
+    store: SyncStore<S>;
+    transport: SyncTransport;
+  }
+
+  const clients: HerdClient[] = [];
+  let mutationsEnqueued = 0;
+  let mutationsRejected = 0;
+  let wavesCompleted = 0;
+
+  const pushStore = (c: HerdClient) => {
+    const pending = c.store.pendingMutations();
+    if (pending.length === 0) return;
+    c.store.markInFlight(pending.map((m) => m.id));
+    c.transport.handle({
+      type: "push",
+      mutations: pending.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
+      cookie: c.store.cookie,
+      scopes: c.store.scopes,
+    });
+  };
+
+  try {
+    for (let i = 0; i < clientCount; i++) {
+      const store = new SyncStore(options.schema, {
+        clientGroupId: `cg_herd_${seed}_${i}`,
+        clientId: `cl_herd_${seed}_${i}`,
+      });
+      const client: HerdClient = { index: i, noisy: i < noisyCount, store, transport: undefined as any };
+      client.transport = new SyncTransport((ev) => {
+        if (ev.type === "pushed") {
+          const res = store.applyPushResponse(ev.response as PushResponse, Date.now());
+          mutationsRejected += res.rejected.length;
+          if (res.pullCommit?.nextReconcile) {
+            client.transport.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: res.pullCommit.nextReconcile });
+          }
+          if (store.pendingMutations().length > 0) pushStore(client);
+        } else if (ev.type === "pulled") {
+          const commit = store.applyPullResponse(ev.response as PullResponse, Date.now());
+          if (commit.nextReconcile) {
+            client.transport.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: commit.nextReconcile });
+          }
+          if (store.pendingMutations().length > 0) pushStore(client);
+        } else if (ev.type === "status") {
+          store.setTransportState({ online: ev.online, syncing: ev.syncing, authRequired: ev.authRequired, error: ev.error });
+        }
+      });
+      client.transport.handle({
+        type: "configure",
+        url: syncUrl,
+        schemaHash: options.schema.schemaHash,
+        clientGroupId: store.clientGroupId,
+        clientId: store.clientId,
+        cookie: store.cookie,
+        scopes: store.scopes,
+        hasPresence: options.schema.presence.cursors || Object.keys(options.schema.presence.state).length > 0,
+      });
+      clients.push(client);
+    }
+
+    // Open-loop fixed-schedule arrivals + synchronized Koi-Pond reconnect waves.
+    const startedAt = performance.now();
+    const totalArrivals = Math.max(clientCount, Math.round((durationMs / 1000) * targetRps));
+    const waveTimes: number[] = [];
+    for (let w = 1; w <= waves; w++) {
+      waveTimes.push(startedAt + Math.floor((durationMs * w) / (waves + 1)));
+    }
+    let nextWaveIdx = 0;
+    const wavePromises: Promise<void>[] = [];
+
+    for (let k = 0; k < totalArrivals; k++) {
+      const targetAt = startedAt + k * expectedIntervalMs;
+      const waitMs = targetAt - performance.now();
+      if (waitMs > 1) await sleep(waitMs);
+
+      // Fire synchronized herd partition + simultaneous reconnect wave on schedule.
+      if (nextWaveIdx < waveTimes.length && performance.now() >= waveTimes[nextWaveIdx]!) {
+        nextWaveIdx++;
+        const waveTargets = clients.filter((_, idx) => idx % 2 === (nextWaveIdx - 1) % 2 || clients.length <= 4);
+        wavePromises.push(
+          (async () => {
+            for (const wc of waveTargets) proxy.partition(wc.store.clientGroupId);
+            await sleep(wavePartitionMs);
+            // Reconnect entire formation on the exact same tick (thundering herd!).
+            for (const wc of waveTargets) {
+              proxy.heal(wc.store.clientGroupId);
+              pushStore(wc);
+              wc.transport.handle({ type: "retry" });
+            }
+            wavesCompleted++;
+          })(),
+        );
+      }
+
+      // Weighted client pick: noisy clients emit 4x the arrivals of quiet clients.
+      const c =
+        noisyCount > 0 && rng.bool(0.65)
+          ? clients[rng.int(0, noisyCount - 1)]!
+          : clients[rng.int(noisyCount, clientCount - 1)]!;
+
+      const tag = `h_${c.index}_${k}`;
+      const gen = options.generateMutation
+        ? options.generateMutation({ clientIndex: c.index, clientId: c.store.clientId, step: k, store: c.store, rng })
+        : defaultGenerateMutation(options.schema, c.store, rng, tag);
+      if (gen) {
+        try {
+          c.store.enqueue(gen.name, gen.input, Date.now());
+          mutationsEnqueued++;
+          pushStore(c);
+        } catch {}
+      }
+    }
+
+    await Promise.all(wavePromises);
+    const activeDurationMs = Math.max(1, Math.round(performance.now() - startedAt));
+    const chaosStatsSnapshot = proxy.stats();
+
+    // Heal faults and verify exact convergence across the entire herd.
+    proxy.healAll();
+    proxy.setConfig("clean");
+
+    const settleStart = performance.now();
+    const deadline = settleStart + settleTimeoutMs;
+    const kickAll = () => {
+      for (const c of clients) {
+        pushStore(c);
+        c.transport.handle({ type: "retry" });
+      }
+    };
+    kickAll();
+
+    let converged = false;
+    let divergence: string | undefined;
+    let lastKick = settleStart;
+
+    while (performance.now() < deadline) {
+      const serverCanon = canonicalCollectionMap(server.data);
+      let allMatch = true;
+      divergence = undefined;
+      for (const c of clients) {
+        if (!c.store.bootstrapped || c.store.pendingMutations().length > 0) {
+          allMatch = false;
+          divergence = `Client ${c.index} not drained (bootstrapped=${c.store.bootstrapped}, pending=${c.store.pendingMutations().length})`;
+          break;
+        }
+        const clientCanon = canonicalCollectionMap(c.store.snapshot().confirmed);
+        if (!deepEquals(clientCanon, serverCanon)) {
+          allMatch = false;
+          divergence = `Client ${c.index} diverged from server after herd`;
+          break;
+        }
+      }
+      if (allMatch) {
+        converged = true;
+        break;
+      }
+      if (performance.now() - lastKick >= 150) {
+        lastKick = performance.now();
+        kickAll();
+      }
+      await sleep(25);
+    }
+
+    const settleMs = Math.round(performance.now() - settleStart);
+    return {
+      ok: converged,
+      converged,
+      ...(divergence && { divergence }),
+      seed,
+      clients: clientCount,
+      noisyClients: noisyCount,
+      targetRps,
+      achievedRps: Math.round((mutationsEnqueued / (activeDurationMs / 1000)) * 10) / 10,
+      durationMs: activeDurationMs,
+      settleMs,
+      wavesCompleted,
+      mutationsEnqueued,
+      mutationsRejected,
+      shed503Count,
+      rateLimited429Count,
+      latency: allHist.summary(),
+      quietLatency: quietHist.summary(),
+      noisyLatency: noisyHist.summary(),
+      proxyStats: chaosStatsSnapshot,
+      serverStats: server.stats(),
+    };
+  } finally {
     for (const c of clients) c.transport.close();
     listener.stop();
     if (ownsServer) server.stop();

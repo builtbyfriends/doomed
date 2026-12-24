@@ -249,6 +249,14 @@ export class AppTest {
   widgetState(id: string): Record<string, any> | undefined {
     return this.simulation.engine.widgetState(id);
   }
+  /** Reads the serializable state snapshot of a mounted `scoped: true` feature instance (e.g. `"editor:doc-1"`). */
+  scopedState(id: string): Record<string, any> | undefined {
+    return this.simulation.engine.scopedState(id);
+  }
+  /** Evaluates and returns a feature's (or scoped instance's) memoized `derived` values. */
+  derivedOf(targetKey: string): Record<string, any> {
+    return this.simulation.engine.derivedOf(targetKey);
+  }
 
   // ---- Real pointer and keys, on the laid-out screen ----
 

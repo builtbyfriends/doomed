@@ -289,7 +289,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
 
   // Derive secondary tonal roles cleanly when an app only customizes the core colors.
   if (!custom.surfaceLow) color.surfaceLow = mix(color.background, color.surface, 0.35);
-  if (!custom.surfaceHigh) color.surfaceHigh = isDark ? mix(color.surface, color.text, 0.06) : mix(color.surface, color.background, 0.45);
+  if (!custom.surfaceHigh) color.surfaceHigh = isDark ? mix(color.surface, color.text, 0.036) : mix(color.surface, color.background, 0.45);
   if (!custom.borderStrong) color.borderStrong = mix(color.border, color.text, 0.18);
   if (!custom.focusRing && custom.accent) color.focusRing = color.accent;
 

@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point, type Space } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Point } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -429,6 +429,8 @@ ${glass}::after {
   mask: var(--shape);
 }
 ${glass}.dm-rad-none { --glass-corner: 0px; }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full) { border-left-color: transparent; }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full)::after { left: calc(-1 * var(--glass-side) - 1px); background-image: linear-gradient(var(--border) 0 0); background-position: var(--glass-side) 0; background-size: 1px 100%; background-repeat: no-repeat; }
 ${glass}.dm-h-fill.dm-h-fill { overflow: visible; --glass-side: var(--glass-room); }
 ${glass}:is(.dm-rad-full, .dm-modal-card > *)::after { inset: 0; padding: 0; border-radius: inherit; -webkit-mask: none; mask: none; }
 .dm-glass.dm-glass-clear::after { display: none; }
@@ -509,6 +511,9 @@ html, body {
 .dm-stack.dm-row > .dm-btn, .dm-stack.dm-row > .dm-choice, .dm-stack.dm-row > .dm-link, .dm-stack.dm-row > .dm-surface.dm-pad-xs.dm-rad-full { align-self: auto; }
 .dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
 .dm-stack.dm-row.dm-has-end > :first-child { min-width: 0; }
+.dm-stack.dm-row.dm-least { align-content: center; }
+.dm-stack.dm-row.dm-least.dm-align-start { align-content: flex-start; }
+.dm-stack.dm-row.dm-least.dm-align-end { align-content: flex-end; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
@@ -517,6 +522,7 @@ html, body {
 .dm-full-bleed .dm-surface.dm-h-fill, .dm-full-bleed .dm-flex-row > .dm-surface.dm-w-fill { overflow-y: auto; }
 .dm-w-sidebar, .dm-stack.dm-row > .dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
 .dm-gap-none { gap: 0; }
+.dm-gap-own { gap: var(--gap); }
 .dm-gap-xs { gap: var(--space-xs); }
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
@@ -538,6 +544,7 @@ html, body {
 .dm-stack:not(.dm-row).dm-align-end > .dm-w-fill { align-self: flex-end; }
 /* As much space above a line as below it. */
 .dm-divided { --divide: 0px; }
+.dm-divided.dm-gap-own { --divide: var(--gap); }
 .dm-divided.dm-gap-xs { --divide: var(--space-xs); }
 .dm-divided.dm-gap-sm { --divide: var(--space-sm); }
 .dm-divided.dm-gap-md { --divide: var(--space-md); }
@@ -783,7 +790,14 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 `;
 }
 
-const spaceVar = (space: "none" | Space): string => (space === "none" ? "0" : `var(--space-${space})`);
+const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);
+
+/** A gap in pixels isn't in the stylesheet, so the element brings it. */
+function syncGap(node: DomElement, gap: Gap | undefined): string[] {
+  const isOwn = typeof gap === "number";
+  node.style.setProperty?.("--gap", isOwn ? `${gap}px` : "");
+  return gap === undefined ? [] : [`dm-gap-${isOwn ? "own" : gap}`];
+}
 
 function inkHex(look: Look, ink: CanvasColor | undefined): string {
   if (typeof ink === "number") return hex(ink);
@@ -1772,8 +1786,7 @@ function syncElement(
       return;
     }
     case "Scroll": {
-      const classes = ["dm-scroll"];
-      if (props.gap) classes.push(`dm-gap-${props.gap}`);
+      const classes = ["dm-scroll", ...syncGap(node, props.gap)];
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       const isStrip = props.direction === "row";
@@ -1822,7 +1835,7 @@ function syncElement(
     }
     case "Grid": {
       const isBento = props.layout === "bento";
-      const classes = ["dm-grid", `dm-gap-${props.gap ?? "sm"}`];
+      const classes = ["dm-grid", ...syncGap(node, props.gap ?? "sm")];
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (endClass) classes.push(endClass);
@@ -1988,7 +2001,8 @@ function syncElement(
       if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
-      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : "";
+      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : typeof props.padding === "number" ? spaceVar(props.padding) : "";
+      node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
@@ -2017,7 +2031,7 @@ function syncElement(
       const hasSidebar = isRow && props.children.some((c: Element) => c.props?.width === "sidebar");
       const gap = props.gap ?? (hasSidebar ? "none" : "sm");
       const divided = props.divided !== undefined ? props.divided : hasSidebar;
-      const classes = ["dm-stack", `dm-gap-${gap}`];
+      const classes = ["dm-stack", ...syncGap(node, gap)];
       if (props.children.some(isPart)) classes.push("dm-parts");
       if (isRow) {
         classes.push("dm-row");
@@ -2031,7 +2045,10 @@ function syncElement(
       if (props.isDocked) classes.push("dm-docked");
       if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
-      if (props.align) classes.push(`dm-align-${props.align}`);
+      const align = props.align ?? (isRow && props.minHeight !== undefined ? "center" : undefined);
+      if (align) classes.push(`dm-align-${align}`);
+      node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
+      if (isRow && props.minHeight !== undefined) classes.push("dm-least");
       if (!isRow && props.divided) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
@@ -2058,7 +2075,7 @@ function syncElement(
 
 /** Places the cards. It does so again when the grid gets another width, because that can change the number of columns. */
 function syncBento(node: DomElement, props: any, look: Look): void {
-  const gap = props.gap === "none" ? 0 : look.space[(props.gap ?? "sm") as keyof Look["space"]];
+  const gap = typeof props.gap === "number" ? props.gap : props.gap === "none" ? 0 : look.space[(props.gap ?? "sm") as keyof Look["space"]];
   const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
   const tiles = (props.children as Element[]).map(({ type, props: { tile } }) => (type === "Overlay" ? null : tile));
   const previous = node.__dmBento;
@@ -2639,6 +2656,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
     if (eff.pullCommit) {
       storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
+      if (eff.pullCommit.nextReconcile) {
+        transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: eff.pullCommit.nextReconcile });
+      }
     } else if (outcome.entry.type === "sync:pushed" && outcome.entry.response.results.some((r) => r.status === "rejected")) {
       const rejectedIds = outcome.entry.response.results.filter((r) => r.status === "rejected").map((r) => r.id);
       const recentRejections = store.rejections.filter((r) => rejectedIds.includes(r.mutationId));
@@ -2653,8 +2673,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       }
       transport?.handle({ type: "auth", credentials: eff.authChanged });
     }
-    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie });
-    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes });
+    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie, reconcile: store.buildRbsrMessage() });
+    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: store.buildRbsrMessage() });
     if (eff.retryRequested) transport?.handle({ type: "retry" });
     if (eff.presenceChanged) {
       transport?.handle({
@@ -2732,6 +2752,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
       authRefreshPath: options.sync?.auth?.refreshPath,
       hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
+      reconcile: engine.syncStore.buildRbsrMessage(),
     });
     pushPendingOutbox();
   }

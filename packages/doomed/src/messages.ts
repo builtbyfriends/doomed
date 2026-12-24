@@ -6,6 +6,7 @@ import type {
   PeerPresence,
   PullResponse,
   PushResponse,
+  RbsrClientMessage,
   SyncCookie,
   WireMutation,
 } from "./sync/protocol";
@@ -32,10 +33,11 @@ export type SyncCommand =
       presence?: { cursor: CursorPoint | null; state: Record<string, any> };
       authRefreshPath?: string;
       hasPresence: boolean;
+      reconcile?: RbsrClientMessage;
     }
   | { type: "push"; mutations: WireMutation[]; cookie: SyncCookie; scopes: Record<string, unknown> | null }
-  | { type: "pull"; cookie: SyncCookie; scopes: Record<string, unknown> | null }
-  | { type: "scopes"; scopes: Record<string, unknown> | null; cookie: SyncCookie }
+  | { type: "pull"; cookie: SyncCookie; scopes: Record<string, unknown> | null; reconcile?: RbsrClientMessage }
+  | { type: "scopes"; scopes: Record<string, unknown> | null; cookie: SyncCookie; reconcile?: RbsrClientMessage }
   | { type: "presence"; seq: number; cursor?: CursorPoint | null; state?: Record<string, any> }
   | { type: "auth"; credentials: AuthCredentials | null }
   | { type: "retry" };

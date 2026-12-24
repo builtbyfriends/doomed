@@ -42,3 +42,10 @@ describe("Material 3-aligned token schema", () => {
     }
   });
 });
+
+test("the selected row of a menu stands out, in both themes", () => {
+  for (const isDark of [true, false]) {
+    const { surfaceHigh, control } = lookOf({}, isDark).color;
+    expect(contrast(surfaceHigh, control)).toBeGreaterThan(1.08);
+  }
+});

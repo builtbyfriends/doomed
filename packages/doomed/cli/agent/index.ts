@@ -66,7 +66,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   motion [file.png] [--at N] [--theme dark] [--json]  Motion X-Ray chronophotograph + choreography report
   motion-gallery [file.png] [--at N] [--theme dark] [--json]  Compare crisp, balanced, expressive, reduced presets
   explore [--runs 300] [--replay TOKEN] [--json]  Fuzz the app and emit a copy-pasteable dm1_ replay token
-  chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --proxy)
+  chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --herd / --proxy)
   test ["part of a name"] [--json] Run the tests in files that end in .test.ts
   check [--strict] [--no-cache] [--receipt [file]] [--json]  Types, rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt
   reset                          Start again cleanly`;
@@ -85,6 +85,7 @@ export interface AgentOptions {
   seed?: number;
   profile?: string;
   http?: boolean;
+  herd?: boolean;
   proxy?: boolean;
   port?: number;
   host?: string;
