@@ -1,5 +1,5 @@
 // A map to drag and zoom. It can fit everything, or only what is selected.
-import { feature, flag, type KeyEvent, list, number, Pad, Press, record, revealView, Stack, text, Text, wheelView, zoomView } from "doomed";
+import { feature, flag, type KeyEvent, list, number, Pad, Press, record, revealView, Stack, Surface, text, Text, wheelView, zoomView } from "doomed";
 import { Labeled, Tool } from "../../components/parts";
 import { drawMap, fit, SIGHTS, VIEW, ZOOM } from "./sights";
 
@@ -62,24 +62,25 @@ export const SightMap = feature("studio-map", {
       return true;
     };
     return (
-      <Stack gap="xs">
-        <Stack
-          direction="row"
-          align="center"
-          start={<Labeled icon="map-trifold" weight="medium">{`Day 3 · ${SIGHTS.length} sights`}</Labeled>}
-          end={
-            <Stack direction="row" gap="xs">
-              <Press id="map-fit" label="Fit all" compact variant="outline" onPress={() => a.fitAll()}><Labeled icon="corners-out">Fit all</Labeled></Press>
-              <Press id="map-selection" label="Zoom to the selection" compact variant="outline" disabled={!s.selected.length} onPress={() => a.fitSelected()}>
-                <Labeled icon="crosshair-simple">{s.selected.length ? `Selection ${s.selected.length}` : "Selection"}</Labeled>
-              </Press>
-            </Stack>
-          }
-        />
+      <Surface color="surface" radius="md" padding="none">
+        <Surface border="none" padding="sm">
+          <Stack
+            direction="row"
+            align="center"
+            start={<Labeled icon="map-trifold-fill" tint="accent" weight="medium">{`Day 3 · ${SIGHTS.length} sights`}</Labeled>}
+            end={
+              <Stack direction="row" gap="xs">
+                <Press id="map-fit" label="Fit all" compact variant="outline" onPress={() => a.fitAll()}><Labeled icon="corners-out">Fit all</Labeled></Press>
+                <Press id="map-selection" label="Zoom to the selection" compact variant="outline" disabled={!s.selected.length} onPress={() => a.fitSelected()}>
+                  <Labeled icon="crosshair-simple">{s.selected.length ? `Selection ${s.selected.length}` : "Selection"}</Labeled>
+                </Press>
+              </Stack>
+            }
+          />
+        </Surface>
         <Pad
           id="sight-map"
           label="Sights map"
-          framed
           {...VIEW}
           shapes={drawMap(s.at, s.selected)}
           parts={SIGHTS.map(({ id, name, kind, x, y }) => ({ id, label: `${name}, ${kind}`, x: s.at.x + x * s.at.zoom - 14, y: s.at.y + y * s.at.zoom - 14, width: 28, height: 28, radius: "full", a11y: { checked: s.selected.includes(id) } }))}
@@ -93,19 +94,21 @@ export const SightMap = feature("studio-map", {
           onEnd={({ part }) => a.drop({ sight: part ?? "" })}
           onKey={onKey}
         />
-        <Stack
-          direction="row"
-          align="center"
-          start={<Text size="xs" color="muted" role="status">{s.selected.length ? `${s.selected.length} selected · Esc clears` : "Click sights to select"}</Text>}
-          end={
-            <Stack direction="row" gap="xs" align="center">
-              <Tool id="map-out" icon="magnifying-glass-minus" label="Zoom out of the map" onPress={() => a.zoomBy({ by: 0.8 })} />
-              <Text size="xs" mono>{`${Math.round(s.at.zoom * 100)}%`}</Text>
-              <Tool id="map-in" icon="magnifying-glass-plus" label="Zoom into the map" onPress={() => a.zoomBy({ by: 1.25 })} />
-            </Stack>
-          }
-        />
-      </Stack>
+        <Surface border="none" padding="sm">
+          <Stack
+            direction="row"
+            align="center"
+            start={<Text size="xs" color="muted" role="status">{s.selected.length ? `${s.selected.length} selected · Esc clears` : "Click sights to select"}</Text>}
+            end={
+              <Stack direction="row" gap="xs" align="center">
+                <Tool id="map-out" icon="magnifying-glass-minus" label="Zoom out of the map" onPress={() => a.zoomBy({ by: 0.8 })} />
+                <Text size="xs" mono>{`${Math.round(s.at.zoom * 100)}%`}</Text>
+                <Tool id="map-in" icon="magnifying-glass-plus" label="Zoom into the map" onPress={() => a.zoomBy({ by: 1.25 })} />
+              </Stack>
+            }
+          />
+        </Surface>
+      </Surface>
     );
   },
 });

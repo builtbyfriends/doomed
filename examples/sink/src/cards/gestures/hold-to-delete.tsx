@@ -1,5 +1,5 @@
 // A button that only works after it was held for a while.
-import { feature, flag, HoldPress, Stack, Text } from "doomed";
+import { feature, flag, HoldPress, Stack, Surface, Text } from "doomed";
 import { Action, Column, IconTile, TwoLines } from "../../components/parts";
 
 export const HoldToDelete = feature("motion-hold", {
@@ -11,10 +11,12 @@ export const HoldToDelete = feature("motion-hold", {
   },
   view: (s, a) => (
     <Column maxWidth={260} gap="md">
-      <Stack direction="row" gap="sm" align="center">
-        <IconTile name="trash" color="danger" />
-        <TwoLines title="acme-storefront" detail="Production · 128 deploys" />
-      </Stack>
+      <Surface padding="sm" border="none" shadow="sm">
+        <Stack direction="row" gap="sm" align="center">
+          <IconTile name="trash" color="danger" soft />
+          <TwoLines title="acme-storefront" detail="Production · 128 deploys" />
+        </Stack>
+      </Surface>
       {s.deleted ? (
         <Stack direction="row" gap="sm" align="center" start={<Text size="sm" role="status">Project deleted.</Text>} end={<Action id="hold-undo" compact variant="ghost" icon="arrow-counter-clockwise" label="Undo" onPress={() => a.undo()} />} />
       ) : (

@@ -21,10 +21,10 @@ export const Shortcuts = feature("language-shortcuts", {
     return (
       <Column maxWidth={270}>
         <Stack align="center"><SegmentedControl id="platform" label="Platform" options={[{ value: "mac", label: "Mac" }, { value: "windows", label: "Windows" }]} value={s.platform} onChange={(platform) => a.choose({ platform })} /></Stack>
-        <Stack gap="none">
+        <Stack gap="xs">
           {SHORTCUTS.map((each) => (
-            <Press key={each.label} label={each.label} variant="ghost" compact width="fill" selected={s.hit === each.label} onKey={onKey} onPress={() => a.flash({ label: each.label })}>
-              <Ends start={<Text size="sm">{each.label}</Text>} end={<Stack direction="row" gap="xs">{each[s.platform].map((cap) => <Kbd key={cap}>{cap}</Kbd>)}</Stack>} />
+            <Press key={each.label} label={each.label} variant="outline" width="fill" selected={s.hit === each.label} onKey={onKey} onPress={() => a.flash({ label: each.label })}>
+              <Ends start={<Text size="sm" weight="medium">{each.label}</Text>} end={<Stack direction="row" gap="xs">{each[s.platform].map((cap) => <Kbd key={cap}>{cap}</Kbd>)}</Stack>} />
             </Press>
           ))}
         </Stack>

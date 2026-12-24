@@ -9,16 +9,18 @@ export const SchemeScope = feature("language-scheme", {
   actions: { choose: { input: { scheme: choice(["dark", "light", "auto"]) }, run: (s, { scheme }) => { s.scheme = scheme; } } },
   view: (s, a) => (
     <Column maxWidth={270}>
-      <Surface palette="ticket" theme={s.scheme === "auto" ? "system" : s.scheme} color="surface" radius="lg" padding="md" shadow="sm" label="Ticket">
+      <Surface palette="ticket" theme={s.scheme === "auto" ? "system" : s.scheme} color="surface" radius="md" padding="sm" border="none" shadow="md" label="Ticket">
         <Stack gap="md">
-          <Stack gap="none">
-            <Text size="xs" color="muted">Nightjet 466</Text>
-            <Text size="md" weight="bold">Wien Hbf → Venezia</Text>
-            <Text size="sm" color="muted">Couchette 4 · 21:27</Text>
-          </Stack>
+          <Surface color="surfaceHigh" radius="sm" padding="sm">
+            <Stack gap="none">
+              <Text size="xs" color="muted">Nightjet 466</Text>
+              <Text size="md" weight="bold">Wien Hbf → Venezia</Text>
+              <Text size="xs" mono color="muted">Couchette 4 · 21:27</Text>
+            </Stack>
+          </Surface>
           <Stack direction="row" gap="xs" roving="horizontal" active={`scheme-${s.scheme}`} label="Color scheme" a11y={{ role: "radiogroup" }}>
             {SCHEMES.map(({ id, label, icon }, i) => (
-              <Press key={id} id={`scheme-${id}`} label={label} compact variant={id === s.scheme ? "solid" : "ghost"} a11y={{ role: "radio", checked: id === s.scheme }} onPress={() => a.choose({ scheme: id })} onKey={(e) => { const by = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (!by) return; a.choose({ scheme: SCHEMES[(i + by) % 3]!.id }); return true; }}>
+              <Press key={id} id={`scheme-${id}`} label={label} compact variant={id === s.scheme ? "default" : "ghost"} a11y={{ role: "radio", checked: id === s.scheme }} onPress={() => a.choose({ scheme: id })} onKey={(e) => { const by = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (!by) return; a.choose({ scheme: SCHEMES[(i + by) % 3]!.id }); return true; }}>
                 <Labeled icon={icon} size="xs">{label}</Labeled>
               </Press>
             ))}

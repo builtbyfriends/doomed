@@ -1,5 +1,5 @@
 // A search that waits until you stop typing, and then loads.
-import { feature, flag, Input, number, Stack, suggestKey, SuggestList, text, Text } from "doomed";
+import { feature, flag, Input, number, Stack, suggestKey, SuggestList, Surface, text, Text } from "doomed";
 import { Cover } from "../../components/Cover";
 import { Column, Framed, TwoLines } from "../../components/parts";
 import { wrap } from "../../components/wrap";
@@ -27,7 +27,7 @@ export const BookSearch = feature("collections-book-search", {
     const book = CATALOG.find(({ title }) => title === s.chosen)!;
     const status = s.loading ? "Searching…" : books.length ? `${books.length} ${books.length === 1 ? "book" : "books"}` : `No books match “${s.found}”.`;
     return (
-      <Column maxWidth={290}>
+      <Column maxWidth={272}>
         <Text size="sm" weight="medium">Find a book</Text>
         <Stack id="book-field">
           <Framed icon="magnifying-glass">
@@ -44,7 +44,7 @@ export const BookSearch = feature("collections-book-search", {
           </Framed>
         </Stack>
         <SuggestList id="books" label="Books" anchor="book-field" open={s.open} at={s.at} status={status} options={books.map(({ title, author, hue }) => ({ id: title, label: title, detail: author, picture: <Cover hue={hue} size={22} /> }))} onPick={(title) => a.choose({ title })} onDismiss={() => a.close()} />
-        <Stack direction="row" gap="sm" align="center"><Cover hue={book.hue} size={44} /><TwoLines title={book.title} detail={`${book.author} · ${book.year}`} /></Stack>
+        <Surface color="surfaceHigh" border="none" padding="sm"><Stack direction="row" gap="sm" align="center"><Cover hue={book.hue} size={44} /><TwoLines title={book.title} detail={`${book.author} · ${book.year}`} /></Stack></Surface>
       </Column>
     );
   },

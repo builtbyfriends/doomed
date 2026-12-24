@@ -15,7 +15,7 @@ export const Stay = feature("language-stay", {
       run: (s, { day }) => {
         s.at = day;
         if (s.from && !s.to && day !== s.from) [s.from, s.to] = day < s.from ? [day, s.from] : [s.from, day];
-        else [s.from, s.to] = [day, ""];
+        else[s.from, s.to] = [day, ""];
       },
     },
     move: { input: { days: number() }, run: (s, { days }) => { s.at = addDays(s.at, days); if (s.at < s.month) s.month = monthsLater(s.month, -1); else if (s.at >= monthsLater(s.month, 2)) s.month = monthsLater(s.month, 1); } },
@@ -30,7 +30,7 @@ export const Stay = feature("language-stay", {
     const shapes = months(s.month).flatMap((place) =>
       monthShapes(place, (day, outside) => {
         if (outside) return;
-        if (day === s.from || day === s.to) return { fill: "accent", round: true, color: "onAccent", bold: true, ring: false };
+        if (day === s.from || day === s.to) return { fill: "accent", color: "onAccent", bold: true, ring: false };
         return { fill: day > s.from && day < end ? "control" : undefined, ring: day === s.hovered };
       }),
     );
@@ -62,7 +62,7 @@ export const Stay = feature("language-stay", {
         </Stack>
         <Stack gap="xs">
           <Text size="sm" color="muted">Alfama, Lisbon</Text>
-          <Text size="xl" weight="bold">{`${nights} ${nights === 1 ? "night" : "nights"}`}</Text>
+          <Stack direction="row" gap="xs" align="center"><Text size="xl" serif>{String(nights)}</Text><Text size="md">{nights === 1 ? "night" : "nights"}</Text></Stack>
           <Text size="sm" role="status">{s.to ? formatRange(s.from, s.to, "en-GB", { day: "numeric", month: "short", year: "numeric" }) : "Pick check-in, then check-out"}</Text>
         </Stack>
       </Stack>

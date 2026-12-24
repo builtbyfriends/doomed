@@ -17,8 +17,10 @@ export const Invite = feature("overlays-invite", {
         {["Jo Brandt", "Ana Okoro", "Sam Reyes"].map((name) => <Initials key={name} of={name} size={40} fill="surface" />)}
         <Initials key="more" of={`+ ${4 + s.sent.length}`} size={40} />
       </Stack>
-      <Text size="md" weight="bold">Helix team</Text>
-      <Text size="sm" color="muted" role="status">{s.sent.length ? `Invite sent to ${s.sent.at(-1)}` : "7 members · 2 admins"}</Text>
+      <Stack gap="xs" align="center">
+        <Text size="lg" serif>Helix team</Text>
+        <Text size="sm" color="muted" role="status">{s.sent.length ? `Invite sent to ${s.sent.at(-1)}` : "7 members · 2 admins"}</Text>
+      </Stack>
       <Action id="invite-open" icon="user-plus" label="Invite people" onPress={() => a.open()} />
       <Dialog
         id="invite"

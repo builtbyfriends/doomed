@@ -1,5 +1,5 @@
 // Releases on a line. Drag along it, or use the arrows.
-import { type Drawing, feature, number, Pad, Stack, Text } from "doomed";
+import { type Drawing, feature, number, Pad, Stack, Surface, Text } from "doomed";
 import { Action } from "../../components/parts";
 
 const RELEASES = [
@@ -23,11 +23,11 @@ export const ReleaseHistory = feature("collections-release-history", {
   view: (s, a) => {
     const release = RELEASES[s.at]!;
     const shapes: Drawing[] = [
-      { points: [place(0), 14, place(LATEST), 14], stroke: 2, color: "accent" },
+      { points: [place(0), 14, place(LATEST), 14], stroke: 2, color: "text" },
       { points: [place(LATEST), 14, place(RELEASES.length - 1), 14], stroke: 2, color: "borderStrong" },
       ...RELEASES.flatMap(({ version, date }, i): Drawing[] => [
-        ...(i === s.at ? [{ circle: true as const, x: place(i), y: 14, radius: 11, color: "control" as const }] : []),
-        { circle: true, x: place(i), y: 14, radius: i === s.at ? 7 : 5, color: i <= LATEST ? "accent" : "surface", border: i <= LATEST ? "accent" : "borderStrong", borderWidth: 2 },
+        ...(i === s.at ? [{ circle: true as const, x: place(i), y: 14, radius: 11, color: "accent" as const, alpha: 0.25 }] : []),
+        { circle: true, x: place(i), y: 14, radius: i === s.at ? 7 : 5, color: i === s.at ? "accent" : i <= LATEST ? "text" : "surface", border: i === s.at ? "accent" : i <= LATEST ? "text" : "borderStrong", borderWidth: 2 },
         { x: place(i), y: 30, text: version, size: "xs", bold: i === s.at, align: "center", color: "text" },
         { x: place(i), y: 46, text: date, size: "xs", align: "center", color: "muted" },
       ]),
@@ -35,15 +35,17 @@ export const ReleaseHistory = feature("collections-release-history", {
     const select = ({ x }: { x: number }) => { const at = Math.floor(x / STEP); if (at !== s.at) a.select({ at }); };
     return (
       <Stack gap="md">
-        <Stack gap="xs">
-          <Stack direction="row" gap="sm" align="center" end={s.at !== LATEST && <Action compact variant="ghost" label="Jump to latest" onPress={() => a.select({ at: LATEST })} />}>
-            <Text size="lg" weight="bold">{`v${release.version}`}</Text>
-            <Text size="xs" color={s.at === LATEST ? "accent" : "muted"} role="status">{s.at === LATEST ? "Latest" : s.at > LATEST ? "Planned" : "Shipped"}</Text>
+        <Surface padding="md" border="none" shadow="sm">
+          <Stack gap="xs">
+            <Stack direction="row" gap="sm" align="center" end={s.at !== LATEST && <Action compact variant="ghost" label="Jump to latest" onPress={() => a.select({ at: LATEST })} />}>
+              <Text size="sm" mono>{`v${release.version}`}</Text>
+              <Surface color={s.at === LATEST ? "accent" : "control"} radius="full" padding="xs"><Text size="xs" role="status">{s.at === LATEST ? "Latest" : s.at > LATEST ? "Planned" : "Shipped"}</Text></Surface>
+            </Stack>
+            <Text size="md" weight="bold">{release.name}</Text>
+            <Text size="sm" color="muted">{release.summary}</Text>
+            <Text size="xs" mono color="muted">{`${release.date} · ${release.commits.toLocaleString("en-US")} commits`}</Text>
           </Stack>
-          <Text size="md" weight="medium">{release.name}</Text>
-          <Text size="sm" color="muted">{release.summary}</Text>
-          <Text size="xs" color="muted">{`${release.date} · ${release.commits.toLocaleString("en-US")} commits`}</Text>
-        </Stack>
+        </Surface>
         <Pad
           id="releases-line"
           label="Releases"

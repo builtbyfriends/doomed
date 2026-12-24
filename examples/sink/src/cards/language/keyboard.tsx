@@ -12,12 +12,12 @@ export const Keyboard = feature("language-keyboard", {
   },
   view: (s, a) => (
     <Stack gap="sm" align="center">
-      <Text size="lg" mono role="status">{`${s.typed}|`}</Text>
+      <Text size="xl" serif role="status">{s.typed}<Text color="accent">|</Text></Text>
       <Stack gap="xs" align="center" roving="both" active={`key-${s.at}`} label="QWERTZ keyboard">
         {ROWS.map((row) => (
           <Stack key={row} direction="row" gap="none">
             {[...row].map((id) => (
-              <Press key={id} id={`key-${id}`} label={id === "⌫" ? "Backspace" : id} compact variant="outline" onPress={() => a.press({ id })} onKey={(e) => { const way = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[e.key]; if (!way) return; a.move({ from: id, way }); return true; }}>
+              <Press key={id} id={`key-${id}`} label={id === "⌫" ? "Backspace" : id} compact radius="sm" onPress={() => a.press({ id })} onKey={(e) => { const way = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[e.key]; if (!way) return; a.move({ from: id, way }); return true; }}>
                 {id === "⌫" ? <Icon name="backspace" /> : <Text size="sm" mono>{id}</Text>}
               </Press>
             ))}

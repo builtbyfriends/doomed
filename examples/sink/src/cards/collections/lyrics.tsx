@@ -1,6 +1,6 @@
 // Lyrics. The line in the middle is the one to sing.
 import { feature, number, Scroll, Stack, Text } from "doomed";
-import { Labeled } from "../../components/parts";
+import { Column, Labeled } from "../../components/parts";
 
 const VERSES = [
   ["The freight yard hums in a minor key", "Sodium light on the overpass", "You fold the map the wrong way round", "And we laugh till the windows fog"],
@@ -17,12 +17,12 @@ export const Lyrics = feature("collections-lyrics", {
   view: (s, a) => {
     const now = Math.round(s.top / LINE) + 2;
     return (
-      <Stack gap="sm">
-        <Labeled icon="music-note" size="xs" color="muted">Four in the Morning, Northbound</Labeled>
+      <Column maxWidth={262}>
+        <Labeled icon="music-note-fill" tint="accent" size="xs">Four in the Morning, Northbound</Labeled>
         <Scroll label="Lyrics" maxHeight={150} gap="none" onScroll={(top) => a.scroll({ top })}>
-          {LINES.map((line, i) => <Stack key={i} gap="none"><Text size="md" serif color={i === now ? "text" : "muted"} weight={i === now ? "bold" : "regular"}>{line || " "}</Text></Stack>)}
+          {LINES.map((line, i) => <Stack key={i} gap="none"><Text size="md" serif color={i === now ? "text" : "muted"}>{line || " "}</Text></Stack>)}
         </Scroll>
-      </Stack>
+      </Column>
     );
   },
 });

@@ -13,11 +13,11 @@ export const Passport = feature("forms-passport", {
   view: (s, a) => {
     const [file] = s.files;
     return (
-      <Column maxWidth={300}>
+      <Column maxWidth={270}>
         <Text size="sm" weight="medium">Passport photo page</Text>
         {file ? (
           <Ends
-            start={<Stack direction="row" gap="sm" align="center"><IconTile name="file-pdf" /><TwoLines title={file.name} detail={`${sizeOf(file.size)} · ready to send`} /></Stack>}
+            start={<Stack direction="row" gap="sm" align="center"><IconTile name="file-pdf-fill" color="accent" fill={0xfde4da} /><TwoLines title={file.name} detail={`${sizeOf(file.size)} · ready to send`} /></Stack>}
             end={<Tool id="passport-remove" icon="x" label={`Remove ${file.name}`} onPress={() => a.remove()} />}
           />
         ) : (

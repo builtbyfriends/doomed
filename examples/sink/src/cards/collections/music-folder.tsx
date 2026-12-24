@@ -53,13 +53,13 @@ export const MusicFolder = feature("collections-music-folder", {
     return (
       <Stack direction="row" gap="md" divided>
         <Stack width="fill">
-          <Scroll label="Folders" maxHeight={208}>
-            <TreeView id="music-files" label="Library folders" nodes={TREE} defaultExpanded={["Music", "Music/Albums", "Music/Albums/Marsh Radio"]} selectedId={s.selected} onSelect={(id) => a.select({ id })} />
+          <Scroll label="Folders" maxHeight={196}>
+            <TreeView id="music-files" label="Library folders" nodes={TREE} defaultExpanded={["Music", "Music/Albums", "Music/Albums/Marsh Radio"]} color="accent" selectedId={s.selected} onSelect={(id) => a.select({ id })} />
           </Scroll>
         </Stack>
         <Stack width="fill" gap="xs">
-          <IconTile name={iconOf(s.selected)} size={36} fill="surface" />
-          <Text size="md" weight="bold" role="status">{path.at(-1)!}</Text>
+          <IconTile name={iconOf(s.selected)} size={40} />
+          <Text size="lg" serif role="status">{path.at(-1)!}</Text>
           <Text size="xs" color="muted">{path.slice(0, -1).join(" / ") || "Library"}</Text>
           {[["Kind", known.kind], ["Size", known.size], ["Details", known.details]].map(([name, value]) => value && <Stack key={name} direction="row" gap="sm"><Text size="xs" color="muted">{name!}</Text><Text size="xs">{value}</Text></Stack>)}
         </Stack>

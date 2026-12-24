@@ -1,5 +1,5 @@
 // Names that turn into text fields.
-import { feature, Input, map, Press, Stack, Text, text } from "doomed";
+import { feature, Input, map, Press, Stack, Surface, Text, text } from "doomed";
 import { Cover } from "../../components/Cover";
 import { Column, Ends, Tool } from "../../components/parts";
 
@@ -15,20 +15,24 @@ export const RenamePlaylists = feature("collections-rename", {
     cancel: { run: (s, _, { ui }) => { ui.focus(s.names[s.editing]!); s.editing = ""; } },
   },
   view: (s, a) => (
-    <Column maxWidth={300} gap="xs">
-      {LISTS.map(([id, count, hue]) => (
-        <Stack key={id} direction="row" gap="sm" align="center">
-          <Cover hue={hue} size={30} />
-          {s.editing === id ? (
-            <Input label="New name" width="fill" value={s.draft} onChange={(to) => a.type({ to })} onSubmit={() => a.save()} onKey={(e) => { if (e.key !== "Escape") return; a.cancel(); return true; }} />
-          ) : (
-            <Press label={s.names[id]!} variant="ghost" compact width="fill" onKey={(e) => { if (e.key !== "F2") return; a.start({ id }); return true; }} onPress={() => a.start({ id })}>
-              <Ends start={<Text size="sm">{s.names[id]!}</Text>} end={<Text size="xs" color="muted">{String(count)}</Text>} />
-            </Press>
-          )}
-          <Tool icon="pencil-simple" label={`Rename ${s.names[id]}`} onPress={() => a.start({ id })} />
+    <Column maxWidth={272}>
+      <Surface padding="sm" border="none" shadow="md">
+        <Stack gap="xs">
+          {LISTS.map(([id, count, hue]) => (
+            <Stack key={id} direction="row" gap="sm" align="center">
+              <Cover hue={hue} size={30} />
+              {s.editing === id ? (
+                <Input label="New name" width="fill" value={s.draft} onChange={(to) => a.type({ to })} onSubmit={() => a.save()} onKey={(e) => { if (e.key !== "Escape") return; a.cancel(); return true; }} />
+              ) : (
+                <Press label={s.names[id]!} variant="ghost" compact width="fill" onKey={(e) => { if (e.key !== "F2") return; a.start({ id }); return true; }} onPress={() => a.start({ id })}>
+                  <Ends start={<Text size="sm" weight="medium">{s.names[id]!}</Text>} end={<Text size="xs" color="muted">{String(count)}</Text>} />
+                </Press>
+              )}
+              <Tool icon="pencil-simple" label={`Rename ${s.names[id]}`} onPress={() => a.start({ id })} />
+            </Stack>
+          ))}
         </Stack>
-      ))}
+      </Surface>
       <Text size="xs" color="muted">Click, Enter or F2 to rename</Text>
     </Column>
   ),

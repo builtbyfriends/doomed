@@ -5,7 +5,7 @@ import { formatNumber } from "../../numbers";
 
 const LETTERS = ["A", "B", "C", "D"];
 const START = [["Stop", "Nights", "Hotel €", "Meals €"], ["Porto", "3", "276", "144"], ["Bologna", "2", "236", "122"], ["Ljubljana", "2", "172", "78"], ["Split", "4", "416", "220"]];
-const CELL = { width: 96, height: 24, left: 26, top: 20 };
+const CELL = { width: 96, height: 25, left: 26, top: 20 };
 const VIEW = { width: CELL.left + 4 * CELL.width, height: CELL.top + 5 * CELL.height };
 const cellAt = (x: number, y: number) => ({ row: Math.max(0, Math.min(4, Math.floor((y - CELL.top) / CELL.height))), col: Math.max(0, Math.min(3, Math.floor((x - CELL.left) / CELL.width))) });
 interface Range { row: number; col: number; toRow: number; toCol: number }
@@ -76,7 +76,7 @@ export const Sheet = feature("language-sheet", {
           <Stack direction="row" gap="xs" align="center"><Kbd>Shift</Kbd><Text size="xs" color="muted">+</Text><Kbd>arrows</Kbd><Text size="xs" color="muted">select, then copy or paste</Text></Stack>
         </Stack>
         <Stack gap="sm">
-          <Text size="lg" mono weight="bold" role="status">{from === to ? from : `${from}:${to}`}</Text>
+          <Text size="xl" serif role="status">{from === to ? from : `${from}:${to}`}</Text>
           <Stack gap="xs">
             <Ends start={<Text size="sm" color="muted">Sum</Text>} end={<Text size="sm" mono>{formatNumber(values.reduce((sum, value) => sum + value, 0), "en-GB")}</Text>} />
             <Ends start={<Text size="sm" color="muted">Count</Text>} end={<Text size="sm" mono>{String(values.length)}</Text>} />

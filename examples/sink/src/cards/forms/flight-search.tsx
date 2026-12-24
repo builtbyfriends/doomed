@@ -1,6 +1,6 @@
 // Two airports that can swap, a kind of trip, and a search.
-import { choice, Combobox, feature, flag, Stack, Text, text, ToggleGroup } from "doomed";
-import { Action, Labeled, Tool } from "../../components/parts";
+import { choice, Combobox, feature, flag, Icon, SegmentedControl, Stack, Surface, Text, text } from "doomed";
+import { Action, Tool } from "../../components/parts";
 
 const AIRPORTS = [
   ["SFO", "San Francisco"],
@@ -15,9 +15,9 @@ const AIRPORTS = [
   ["SYD", "Sydney"],
 ].map(([value, city]) => ({ value: value!, label: `${city} (${value})` }));
 const TRIPS = [
-  { id: "round", label: "Round trip" },
-  { id: "oneway", label: "One way" },
-  { id: "multi", label: "Multi-city" },
+  { value: "round", label: "Round trip" },
+  { value: "oneway", label: "One way" },
+  { value: "multi", label: "Multi-city" },
 ] as const;
 const WAYS = { round: "round-trip", oneway: "one-way", multi: "multi-city" };
 
@@ -50,19 +50,23 @@ export const FlightSearch = feature("forms-flight-search", {
   },
   view: (s, a) => (
     <Stack gap="md">
-      <ToggleGroup id="trip" label="Trip type" value={s.trip} items={TRIPS} onChange={([to]) => a.setTrip({ to: (to ?? s.trip) as typeof s.trip })} />
-      <Stack direction="row" gap="xs" align="end">
-        <Stack width="fill" gap="xs">
-          <Labeled icon="airplane-takeoff" size="xs" color="muted">From</Labeled>
-          <Combobox id="flight-from" label="From" placeholder="City or airport" value={s.from} options={AIRPORTS} onChange={(airport) => a.choose({ end: "from", airport })} />
+      <Stack direction="row"><SegmentedControl id="trip" label="Trip type" value={s.trip} options={TRIPS} onChange={(to) => a.setTrip({ to: to as typeof s.trip })} /></Stack>
+      <Surface border="none" shadow="md" padding="xs">
+        <Stack direction="row" gap="xs" align="center">
+          <Icon name="airplane-takeoff-fill" size={20} color="muted" />
+          <Stack width="fill" gap="none">
+            <Text size="xs" color="muted">From</Text>
+            <Combobox variant="plain" id="flight-from" label="From" placeholder="City or airport" value={s.from} options={AIRPORTS} onChange={(airport) => a.choose({ end: "from", airport })} />
+          </Stack>
+          <Tool id="flight-swap" icon="arrows-left-right" outline round label="Swap origin and destination" onPress={() => a.swap()} />
+          <Icon name="airplane-landing-fill" size={20} color="muted" />
+          <Stack width="fill" gap="none">
+            <Text size="xs" color="muted">To</Text>
+            <Combobox variant="plain" id="flight-to" label="To" placeholder="City or airport" value={s.to} options={AIRPORTS} onChange={(airport) => a.choose({ end: "to", airport })} />
+          </Stack>
+          <Action id="flight-search" label="Search flights" says={s.searching ? "Searching" : "Search"} icon={s.searching ? "circle-notch" : "magnifying-glass"} onPress={() => a.search()} />
         </Stack>
-        <Tool id="flight-swap" icon="arrows-left-right" label="Swap origin and destination" onPress={() => a.swap()} />
-        <Stack width="fill" gap="xs">
-          <Labeled icon="airplane-landing" size="xs" color="muted">To</Labeled>
-          <Combobox id="flight-to" label="To" placeholder="City or airport" value={s.to} options={AIRPORTS} onChange={(airport) => a.choose({ end: "to", airport })} />
-        </Stack>
-        <Action id="flight-search" label="Search flights" says={s.searching ? "Searching" : "Search"} icon={s.searching ? "circle-notch" : "magnifying-glass"} onPress={() => a.search()} />
-      </Stack>
+      </Surface>
       <Text size="sm" color="muted" role="status">{s.result || " "}</Text>
     </Stack>
   ),

@@ -1,5 +1,5 @@
 // The contrast of two colors, and a button that fixes it.
-import { Canvas, choice, feature, Icon, Input, lerpColor, parseHex, Stack, text, Text, toHex } from "doomed";
+import { Canvas, choice, feature, Icon, Input, lerpColor, parseHex, Stack, Surface, text, Text, toHex } from "doomed";
 import { contrast, inkOn } from "../../color";
 import { Action, Ends } from "../../components/parts";
 
@@ -50,34 +50,36 @@ export const ContrastCheck = feature("forms-contrast", {
         <Canvas
           plain
           label="Your order is on its way."
-          width={312}
-          height={118}
+          width={302}
+          height={104}
           shapes={[
-            { box: true, x: 0, y: 0, width: 312, height: 118, radius: 12, color: ground, border: "border" },
-            { x: 18, y: 18, text: "Your order is on its way.", size: "lg", bold: true, color: ink },
-            { x: 18, y: 56, text: "Track it any time from Orders.", size: "sm", color: ink },
-            { x: 18, y: 76, text: "We’ll text you when it’s close.", size: "sm", color: ink },
+            { box: true, x: 1, y: 1, width: 300, height: 98, radius: 14, color: ground, shadow: "sm" },
+            { x: 18, y: 16, text: "Your order is on its way.", size: "md", bold: true, color: ink },
+            { x: 18, y: 44, text: "Track it any time from Orders.", size: "sm", color: ink },
+            { x: 18, y: 64, text: "We’ll text you when it’s close.", size: "sm", color: ink },
           ]}
         />
-        <Ends
-          start={<Stack direction="row" gap="xs" align="end"><Text size="xl" serif role="status">{ratio.toFixed(2)}</Text><Text size="sm" color="muted">: 1</Text></Stack>}
-          end={
-            <Stack gap="none" label="WCAG levels">
-              {LEVELS.map(({ name, min }) => (
-                <Stack key={name} direction="row" gap="xs" align="center">
-                  <Icon name={ratio >= min ? "check" : "x"} size={12} color={ratio >= min ? "success" : "danger"} label={ratio >= min ? "Passes" : "Fails"} />
+        <Stack gap="xs">
+          <Stack direction="row" gap="xs" align="end"><Text size="xl" serif role="status">{ratio.toFixed(2)}</Text><Text size="lg" serif color="muted">: 1</Text></Stack>
+          <Stack direction="row" gap="xs" label="WCAG levels">
+            {LEVELS.map(({ name, min }) => (
+              <Surface key={name} radius="full" padding="xs" color={ratio >= min ? "success" : "surfaceLow"}>
+                <Stack direction="row" gap="xs" align="center">
+                  <Icon name={ratio >= min ? "check" : "x"} size={12} label={ratio >= min ? "Passes" : "Fails"} />
                   <Text size="xs">{name}</Text>
                 </Stack>
-              ))}
-            </Stack>
-          }
-        />
+              </Surface>
+            ))}
+          </Stack>
+        </Stack>
         <Stack direction="row" gap="sm">
           {field("Text", "ink", s.typedInk)}
           {field("Background", "ground", s.typedGround)}
         </Stack>
-        <Text size="sm" color="muted" role="status">{ratio >= 4.5 ? "Body text reads clearly." : "Too faint for body text."}</Text>
-        <Action wide id="contrast-fix" icon="magic-wand" label="Fix text" disabled={ratio >= 4.5} onPress={() => a.fix()} />
+        <Ends
+          start={<Text size="sm" color="muted" role="status">{ratio >= 4.5 ? "Body text reads clearly." : "Too faint for body text."}</Text>}
+          end={<Action id="contrast-fix" icon="magic-wand" label="Fix text" disabled={ratio >= 4.5} onPress={() => a.fix()} />}
+        />
       </Stack>
     );
   },

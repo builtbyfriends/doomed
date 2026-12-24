@@ -19,8 +19,8 @@ export const ActivityFeed = feature("collections-activity-feed", {
     setQuiet: { input: { hour: number() }, run: (s, { hour }) => { if (hour !== s.quiet) note(s, "Quiet after", clock(s.quiet), clock(hour)); s.quiet = hour; } },
   },
   view: (s, a) => (
-    <Stack gap="md">
-      <Surface radius="lg" padding="md">
+    <Stack gap="md" height="fill">
+      <Surface border="none" shadow="md" padding="md">
         <Stack gap="md">
           <Ends start={<Text size="sm">Email digest</Text>} end={<Switch bare id="digest" label="Email digest" checked={s.digest} onChange={(on) => a.setDigest({ on })} />} />
           <Ends start={<Text size="sm">Send</Text>} end={<SegmentedControl id="digest-send" label="Send" value={s.send} options={[{ value: "Daily", label: "Daily" }, { value: "Weekly", label: "Weekly" }]} onChange={(to) => a.setSend({ to })} />} />
@@ -30,8 +30,8 @@ export const ActivityFeed = feature("collections-activity-feed", {
           </Stack>
         </Stack>
       </Surface>
-      <Text size="xs" color="muted">● Changes</Text>
-      {s.changes.length === 0 && <Text size="sm" color="muted">Change a setting.</Text>}
+      <Text size="xs"><Text color="accent">●</Text>{"  Changes"}</Text>
+      {s.changes.length === 0 && <Surface color="surfaceLow" padding="md"><Text size="sm" color="muted" align="center">Change a setting.</Text></Surface>}
       <Stack divided gap="sm">
         {s.changes.map(({ id, label, from, to }) => (
           <Stack key={id} gap="none" motion="spatial">

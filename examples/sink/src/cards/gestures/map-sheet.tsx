@@ -4,10 +4,10 @@ import { glyph } from "../../icons";
 
 const CAFES = [["Café Lumen", "4.8", "2 min"], ["Fábrica Coffee", "4.7", "5 min"], ["Copenhagen Coffee Lab", "4.6", "7 min"], ["Hello, Kristof", "4.6", "9 min"], ["Dear Breakfast", "4.5", "11 min"], ["Comoba", "4.5", "12 min"], ["Café Janis", "4.4", "14 min"], ["Heim Café", "4.4", "15 min"]] as const;
 const FILTERS = [["Open now", 70], ["Wi-Fi", 46], ["Outdoor seats", 92], ["Oat milk", 62]] as const;
-const VIEW = { width: 300, height: 460 };
+const VIEW = { width: 300, height: 540 };
 const STOPS = [64, 230, 450];
 const NAMES = ["Peek", "Half", "Full"];
-const PINS = [[62, 70], [150, 120], [232, 62], [96, 190], [246, 176]] as const;
+const PINS = [[238, 72], [166, 124], [76, 208], [220, 250], [130, 302]] as const;
 const [LOW, , HIGH] = STOPS as [number, number, number];
 const nearest = (at: number) => STOPS.reduce((best, stop, i) => (Math.abs(stop - at) < Math.abs(STOPS[best]! - at) ? i : best), 0);
 
@@ -37,12 +37,12 @@ export const MapSheet = feature("motion-sheet", {
     const top = VIEW.height - s.y;
     const shapes: Drawing[] = [
       { box: true, x: 0, y: 0, ...VIEW, color: 0xe3ecd9 },
-      { points: [-10, 330, 90, 300, 190, 330, 310, 296, 310, 470, -10, 470, -10, 330], stroke: 1, color: 0xb5d8ea, fill: 0xb5d8ea },
-      { points: [-10, 140, 310, 96], stroke: 12, color: 0xffffff },
-      { points: [120, -10, 180, 340], stroke: 10, color: 0xffffff },
-      { points: [-10, 250, 310, 232], stroke: 7, color: 0xffffff },
-      ...PINS.flatMap(([x, y]): Drawing[] => [{ circle: true, x, y, radius: 11, color: "accent", border: 0xffffff, borderWidth: 2, shadow: "sm" }, ...glyph("coffee", x - 6, y - 6, 12, "onAccent")]),
-      { circle: true, x: 196, y: 214, radius: 7, color: 0x2f7be6, border: 0xffffff, borderWidth: 3, shadow: "sm" },
+      { box: true, x: 24, y: 42, width: 102, height: 80, radius: 8, color: 0xb9e2bb },
+      { points: [-10, 200, 310, 128], stroke: 12, color: 0xffffff },
+      { points: [212, -10, 150, 560], stroke: 10, color: 0xffffff },
+      { points: [-10, 300, 310, 380], stroke: 7, color: 0xffffff },
+      ...PINS.flatMap(([x, y]): Drawing[] => [{ circle: true, x, y, radius: 11, color: 0x8a4b22, border: 0xffffff, borderWidth: 2, shadow: "sm" }, ...glyph("coffee-fill", x - 6, y - 6, 12, 0xffffff)]),
+      { circle: true, x: 196, y: 190, radius: 7, color: 0x2f7be6, border: 0xffffff, borderWidth: 3, shadow: "sm" },
       { box: true, x: 0, y: 0, ...VIEW, color: 0x000000, alpha: Math.max(0, Math.min(1, (s.y - LOW) / (HIGH - LOW))) * 0.3 },
       { box: true, x: 0, y: top, width: VIEW.width, height: VIEW.height + 40, radius: 18, color: "surface", shadow: "lg" },
       { box: true, x: VIEW.width / 2 - 18, y: top + 7, width: 36, height: 4, radius: 2, color: "borderStrong" },
@@ -56,7 +56,7 @@ export const MapSheet = feature("motion-sheet", {
         const y = top + 104 + i * 42;
         return [
           ...(i ? [{ points: [16, y, VIEW.width - 16, y], stroke: 1, color: "border" as const }] : []),
-          ...glyph("coffee", 18, y + 13, 16, "accent"),
+          ...glyph("coffee-fill", 18, y + 13, 16, "accent"),
           { x: 44, y: y + 12, text: name, size: "sm", color: "text" },
           ...glyph("star-fill", 214, y + 15, 11, "accent"),
           { x: 228, y: y + 13, text: stars, size: "xs", color: "text" },

@@ -1,6 +1,6 @@
 // Progress of three files. One doesn't know how much there is to do yet.
 import { Canvas, feature, flag, number, record, Stack, Text } from "doomed";
-import { Action, Column, Ends, TwoLines } from "../../components/parts";
+import { Action, Column, Ends, Panel, TwoLines } from "../../components/parts";
 
 const FILES = [
   { id: "dawn", name: "Dawn chorus, Øresund.wav", rate: 3 },
@@ -35,19 +35,23 @@ export const FolderImport = feature("collections-folder-import", {
   view: (s, a) => {
     const done = FILES.every(({ id }) => s.values[id] === 100);
     return (
-      <Column maxWidth={WIDTH}>
+      <Column maxWidth={WIDTH + 30} gap="md">
         <Ends start={<TwoLines title="Field Recordings 2025" detail={done ? "Imported to Library" : s.running ? "Importing…" : "Paused"} />} end={<Action compact id="import-toggle" label={done ? "Import again" : s.running ? "Pause the import" : "Resume the import"} says={done ? "Again" : s.running ? "Pause" : "Resume"} onPress={() => a.press()} />} />
-        {FILES.map(({ id, name }) => {
-          const value = s.values[id];
-          const sweep = ((s.tick * 12) % (WIDTH + 80)) - 80;
-          const bar = value < 0 ? { x: Math.max(0, sweep), width: Math.max(1, Math.min(WIDTH, sweep + 80) - Math.max(0, sweep)) } : { x: 0, width: (value / 100) * WIDTH };
-          return (
-            <Stack key={id} gap="xs">
-              <Ends start={<Text size="xs">{name}</Text>} end={<Text size="xs" mono color="muted">{value < 0 ? "Counting files" : value === 100 ? "Done" : `${value}%`}</Text>} />
-              <Canvas plain label={`Progress of ${name}`} width={WIDTH} height={5} shapes={[{ box: true, x: 0, y: 0, width: WIDTH, height: 5, radius: 2.5, color: "control" }, { box: true, ...bar, y: 0, height: 5, radius: 2.5, color: value === 100 ? "success" : "accent" }]} />
-            </Stack>
-          );
-        })}
+        <Panel maxWidth={WIDTH + 30} padding="md">
+          <Stack gap="md">
+            {FILES.map(({ id, name }) => {
+              const value = s.values[id];
+              const sweep = ((s.tick * 12) % (WIDTH + 80)) - 80;
+              const bar = value < 0 ? { x: Math.max(0, sweep), width: Math.max(1, Math.min(WIDTH, sweep + 80) - Math.max(0, sweep)) } : { x: 0, width: (value / 100) * WIDTH };
+              return (
+                <Stack key={id} gap="xs">
+                  <Ends start={<Text size="xs">{name}</Text>} end={<Text size="xs" mono color="muted">{value < 0 ? "Counting files" : value === 100 ? "Done" : `${value}%`}</Text>} />
+                  <Canvas plain label={`Progress of ${name}`} width={WIDTH} height={5} shapes={[{ box: true, x: 0, y: 0, width: WIDTH, height: 5, radius: 2.5, color: "control" }, { box: true, ...bar, y: 0, height: 5, radius: 2.5, color: value === 100 ? "success" : "accent" }]} />
+                </Stack>
+              );
+            })}
+          </Stack>
+        </Panel>
       </Column>
     );
   },

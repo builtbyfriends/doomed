@@ -1,7 +1,7 @@
 // Three lists of songs in tabs, and the song that plays.
-import { feature, flag, Icon, Meter, number, Press, Scroll, Stack, Tabs, Text, text } from "doomed";
+import { feature, flag, Icon, Meter, number, Press, Scroll, Stack, Surface, Tabs, Text, text } from "doomed";
 import { Cover } from "../../components/Cover";
-import { Ends, Tool, TwoLines } from "../../components/parts";
+import { Ends, Tool } from "../../components/parts";
 
 interface Track { id: string; title: string; artist: string; secs: number; hue: number }
 const track = (id: string, title: string, artist: string, secs: number, hue: number): Track => ({ id, title, artist, secs, hue });
@@ -35,15 +35,14 @@ export const NowPlaying = feature("collections-now-playing", {
   view: (s, a) => {
     const now = find(s.current);
     const songs = (tracks: Track[], label: string, numbered = false) => (
-      <Scroll label={label} maxHeight={176} gap="none" roving="vertical">
+      <Scroll label={label} maxHeight={276} gap="none" roving="vertical">
         {tracks.map(({ id, title, artist, secs, hue }, i) => (
-          <Press key={id} id={`song-${id}`} label={title} variant="ghost" compact width="fill" selected={id === s.current} onPress={() => a.pick({ id })}>
+          <Press key={id} id={`song-${id}`} label={title} variant="ghost" compact width="fill" selected={id === s.current} color={id === s.current ? "accent" : undefined} onPress={() => a.pick({ id })}>
             <Ends
               start={
-                <Stack direction="row" gap="sm" align="center">
-                  {id === s.current && s.playing ? <Icon name="speaker-high" color="accent" /> : numbered ? <Text size="xs" mono color="muted">{`${i + 1} `}</Text> : <Cover hue={hue} size={28} />}
-                  <Text size="sm" weight="medium">{title}</Text>
-                  {!numbered && <Text size="xs" color="muted">{artist}</Text>}
+                <Stack direction="row" gap="md" align="center">
+                  {id === s.current && s.playing ? <Icon name="speaker-high" color="accent" /> : numbered ? <Text size="xs" mono color="muted">{`${i + 1} `}</Text> : <Cover hue={hue} size={32} />}
+                  <Stack gap="none"><Text size="sm" weight="medium" color="text">{title}</Text><Text size="xs" color="muted">{artist}</Text></Stack>
                 </Stack>
               }
               end={<Text size="xs" mono color="muted">{clock(secs)}</Text>}
@@ -54,10 +53,10 @@ export const NowPlaying = feature("collections-now-playing", {
     );
     return (
       <Stack align="center">
-        <Stack maxWidth={520} width="fill" gap="md">
+        <Stack width="fill" gap="md">
           <Stack direction="row" gap="md" align="center">
-            <Cover hue={210} size={92} title="Saltwater Hymns" />
-            <Stack gap="xs"><Text size="xs" color="muted">Album</Text><Text size="lg" weight="bold">Saltwater Hymns</Text><Text size="xs" color="muted">The Low Orchard · 2026 · 8 songs, 32 min</Text></Stack>
+            <Cover hue={210} size={96} title="Saltwater Hymns" />
+            <Stack gap="xs"><Text size="xs" color="muted">Album</Text><Text size="xl" serif>Saltwater Hymns</Text><Text size="xs" color="muted">The Low Orchard · 2026 · 8 songs, 32 min</Text></Stack>
           </Stack>
           <Tabs
             id="songs"
@@ -69,15 +68,17 @@ export const NowPlaying = feature("collections-now-playing", {
               { id: "played", label: "Played", content: songs(PLAYED, "Recently played") },
             ]}
           />
-          <Ends
-            start={
-              <Stack direction="row" gap="sm" align="center">
-                <Tool id="song-toggle" icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the song" : "Play the song"} outline onPress={() => a.toggle()} />
-                <TwoLines title={now.title} detail={now.artist} />
-              </Stack>
-            }
-            end={<Stack direction="row" gap="sm" align="center"><Meter bare label="Playback position" value={s.elapsed} max={now.secs} width={190} /><Text size="xs" mono color="muted">{`${clock(s.elapsed)} / ${clock(now.secs)}`}</Text></Stack>}
-          />
+          <Surface color="surfaceHigh" border="none" padding="sm">
+            <Ends
+              start={
+                <Stack direction="row" gap="md" align="center">
+                  <Tool id="song-toggle" icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the song" : "Play the song"} on round onPress={() => a.toggle()} />
+                  <Stack gap="xs"><Text size="sm" weight="medium">{now.title}<Text color="muted" weight="regular">{`  ${now.artist}`}</Text></Text><Meter bare label="Playback position" value={s.elapsed} max={now.secs} width={460} /></Stack>
+                </Stack>
+              }
+              end={<Text size="xs" mono color="muted">{`${clock(s.elapsed)} / ${clock(now.secs)}`}</Text>}
+            />
+          </Surface>
         </Stack>
       </Stack>
     );

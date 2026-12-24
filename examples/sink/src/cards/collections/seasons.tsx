@@ -12,8 +12,8 @@ export const Seasons = feature("collections-seasons", {
   state: {},
   actions: {},
   view: () => (
-    <Column maxWidth={300} gap="xs">
-      <Text size="sm" weight="bold">Low Tide Radio</Text>
+    <Column maxWidth={276} gap="sm">
+      <Text size="sm" color="muted">Low Tide Radio</Text>
       <Accordion
         id="seasons"
         defaultExpanded={["s3"]}

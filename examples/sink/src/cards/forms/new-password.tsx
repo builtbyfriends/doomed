@@ -20,13 +20,13 @@ export const NewPassword = feature("forms-new-password", {
     const passed = RULES.filter(({ test }) => test(s.password)).length;
     const score = s.password ? Math.min(4, passed + (s.password.length >= 12 ? 1 : 0)) : 0;
     return (
-      <Column maxWidth={300}>
+      <Column maxWidth={270}>
         <Ends start={<Text size="sm" weight="medium">New password</Text>} end={<Text size="xs" color={INKS[score]} role="status">{WORDS[score]}</Text>} />
         <Framed end={<Tool id="password-show" icon={s.shown ? "eye-slash" : "eye"} label={s.shown ? "Hide password" : "Show password"} onPress={() => a.toggle()} />}>
           <Input label="New password" variant="plain" width="fill" secure={!s.shown} value={s.password} onChange={(to) => a.type({ to })} />
         </Framed>
-        <Canvas plain label={`Strength ${score} of 4`} width={300} height={5} shapes={[0, 1, 2, 3].map((i) => ({ box: true, x: i * 76, y: 0, width: 72, height: 5, radius: 2.5, color: i < score ? INKS[score]! : "borderStrong" }))} />
-        <Stack gap="xs" label="Password rules">
+        <Canvas plain label={`Strength ${score} of 4`} width={270} height={5} shapes={[0, 1, 2, 3].map((i) => ({ box: true, x: i * 68, y: 0, width: 64, height: 5, radius: 2.5, color: i < score ? INKS[score]! : "borderStrong" }))} />
+        <Stack direction="row" gap="md" label="Password rules">
           {RULES.map(({ label, test }) => {
             const met = test(s.password);
             return (

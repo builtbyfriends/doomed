@@ -1,5 +1,5 @@
 // A song to scrub. The playhead snaps to where a part starts.
-import { type Drawing, feature, flag, hsvToRgb, Kbd, number, Pad, Stack, Text } from "doomed";
+import { type Drawing, feature, flag, hsvToRgb, Kbd, number, Pad, Stack, Surface, Text } from "doomed";
 import { Ends } from "../../components/parts";
 
 const PARTS = [{ at: 0, label: "Intro", hue: 215 }, { at: 9.5, label: "Verse", hue: 178 }, { at: 24, label: "Chorus", hue: 38 }, { at: 38.5, label: "Bridge", hue: 140 }, { at: 52, label: "Outro", hue: 10 }];
@@ -31,7 +31,7 @@ export const TimelineDemo = feature("drag-timeline", {
     const part = partAt(s.time);
     const exact = part.at === s.time;
     const shapes: Drawing[] = [
-      ...PARTS.flatMap(({ at, label, hue }, i): Drawing[] => [{ box: true, x: x(at) + 1, y: 0, width: x((PARTS[i + 1]?.at ?? SONG) - at) - 2, height: 20, radius: 5, color: color(hue), alpha: exact && label === part.label ? 1 : 0.28 }, { x: x(at) + 8, y: 2, text: label, size: "xs", color: exact && label === part.label ? 0x15110d : color(hue) }]),
+      ...PARTS.flatMap(({ at, label, hue }, i): Drawing[] => [{ box: true, x: x(at) + 1, y: 0, width: x((PARTS[i + 1]?.at ?? SONG) - at) - 2, height: 20, radius: 5, color: color(hue), alpha: exact && label === part.label ? 1 : 0.28 }, { x: x(at) + 8, y: 2, text: label, size: "xs", bold: true, color: exact && label === part.label ? 0x15110d : color(hue) }, { box: true, x: x(at) + 1, y: 0, width: 2, height: 20, radius: 1, color: color(hue) }]),
       ...BARS.map(({ time, color, size }, i): Drawing => ({ box: true, x: (i + 0.18) * (VIEW.width / 120), y: 60 - size * 30, width: 3.4, height: size * 60, radius: 1.5, color, alpha: time <= s.time ? 1 : 0.32 })),
       { box: true, x: x(s.time) - 1, y: 22, width: 2, height: 74, radius: 1, color: "text" },
       { circle: true, x: Math.max(6, Math.min(VIEW.width - 6, x(s.time))), y: 26, radius: 6, color: "text" },
@@ -40,7 +40,7 @@ export const TimelineDemo = feature("drag-timeline", {
     return (
       <Stack gap="sm">
         <Ends
-          start={<Stack direction="row" gap="sm" align="center"><Text size="lg" mono weight="bold">{clock(s.time)}</Text><Text size="xs" mono color="muted">/ 1:00.0</Text><Text size="sm" color={exact ? "accent" : "muted"} role="status">{exact ? part.label : `In ${part.label}`}</Text></Stack>}
+          start={<Stack direction="row" gap="sm" align="center"><Surface color="surface" padding="xs"><Stack direction="row" gap="sm" align="center"><Text size="lg" mono color="accent">{clock(s.time)}</Text><Text size="xs" mono color="muted">/ 1:00.0</Text></Stack></Surface><Text size="sm" color={exact ? "accent" : "muted"} role="status">{exact ? part.label : `In ${part.label}`}</Text></Stack>}
           end={<Stack direction="row" gap="xs" align="center"><Text size="xs" color="muted">Glasshouse · demo 3</Text><Kbd>⌘</Kbd><Text size="xs" color="muted">scrubs freely</Text></Stack>}
         />
         <Pad

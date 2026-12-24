@@ -1,20 +1,20 @@
 // A list to put in order: drag a row, or press Alt and an arrow.
-import { feature, Icon, list, ReorderList, Stack, text } from "doomed";
-import { Column, Labeled } from "../../components/parts";
+import { feature, Icon, list, ReorderList, Stack, Text, text } from "doomed";
+import { Column, IconTile } from "../../components/parts";
 import type { SinkIcon } from "../../icons";
 
 const LAYERS: { id: string; label: string; icon: SinkIcon }[] = [
-  { id: "headline", label: "Sale headline", icon: "text-t" },
-  { id: "shot", label: "Product shot", icon: "image" },
-  { id: "badge", label: "Price badge", icon: "seal-percent" },
-  { id: "fill", label: "Gradient fill", icon: "gradient" },
+  { id: "headline", label: "Sale headline", icon: "text-t-fill" },
+  { id: "shot", label: "Product shot", icon: "image-fill" },
+  { id: "badge", label: "Price badge", icon: "seal-percent-fill" },
+  { id: "fill", label: "Gradient fill", icon: "gradient-fill" },
 ];
 
 export const SortableLayers = feature("motion-layers", {
   state: { order: { ...list(text()), first: LAYERS.map(({ id }) => id) } },
   actions: { reorder: { input: { order: list(text()) }, run: (s, { order }) => { s.order = order; } } },
   view: (s, a) => (
-    <Column maxWidth={250}>
+    <Column maxWidth={270}>
       <ReorderList
         id="poster"
         label="Poster layers"
@@ -23,7 +23,8 @@ export const SortableLayers = feature("motion-layers", {
         renderItem={({ label, icon }) => (
           <Stack direction="row" gap="sm" align="center">
             <Icon name="dots-six-vertical" color="muted" />
-            <Labeled icon={icon}>{label}</Labeled>
+            <IconTile name={icon} size={24} soft color="accent" />
+            <Text size="sm" weight="medium">{label}</Text>
           </Stack>
         )}
       />

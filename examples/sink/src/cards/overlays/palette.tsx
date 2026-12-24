@@ -1,6 +1,6 @@
 // A command palette with pages, always open.
 import { type CommandItem, CommandPalette, feature, Stack, Text, text } from "doomed";
-import { Ends, Initials } from "../../components/parts";
+import { Ends, Initials, Keycap } from "../../components/parts";
 
 const PROJECTS = [["atlas-api", "Go · iad1"], ["web-dashboard", "Next.js · edge"], ["billing-worker", "Rust · queue"], ["docs-site", "Astro · static"]] as const;
 const PEOPLE = [["Priya Raman", "Backend"], ["Tomás Ortega", "Payments"], ["Mei Lin", "Design systems"]] as const;
@@ -55,7 +55,7 @@ export const Palette = feature("overlays-palette", {
               },
             ]}
             extraItems={(query, page) => (!page && query.length >= 3 && "vercel".startsWith(query.toLowerCase()) ? [command("vercel", "▲  vercel --prod", "rocket-launch")] : [])}
-            status={<Ends start={<Text size="xs" color={s.waits ? "muted" : "success"} role="status">{s.result || " "}</Text>} end={<Text size="xs" color="muted">↵ Run   ⌫ Back</Text>} />}
+            status={<Ends start={<Text size="xs" color={s.waits ? "muted" : "success"} role="status">{s.result || " "}</Text>} end={<Stack direction="row" gap="xs" align="center"><Keycap>↵</Keycap><Text size="xs" color="muted">Run</Text></Stack>} />}
           />
         </Stack>
       </Stack>

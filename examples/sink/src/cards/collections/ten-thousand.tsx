@@ -35,7 +35,7 @@ export const TenThousand = feature("collections-ten-thousand", {
     return (
       <Stack gap="sm">
         <Ends
-          start={<Stack gap="none"><Text size="md" weight="bold">10,000 tracks</Text><Text size="xs" color="muted" role="status">{`${rows} rows exist`}</Text></Stack>}
+          start={<Stack gap="none"><Stack direction="row" gap="xs" align="end"><Text size="xl" serif>10,000</Text><Text size="sm" color="muted">tracks</Text></Stack><Text size="xs" color="muted" role="status">{`${rows} rows exist`}</Text></Stack>}
           end={<Action compact variant="outline" id="library-jump" icon="shuffle" label="Jump" onPress={() => a.jump()} />}
         />
         <VirtualList

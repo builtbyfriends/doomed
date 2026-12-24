@@ -32,7 +32,7 @@ export const Page = feature("page", {
         </Bento>
         {shown.length === 0 && <Text size="lg" serif align="center" color="muted">No card uses all of those together.</Text>}
         <Overlay kind="toast" label="Filters" open={s.picked.length > 0}>
-          <Surface palette="ink" radius="md" padding="sm" shadow="lg">
+          <Surface palette="ink" radius="md" padding="sm" border="none" shadow="lg">
             <Stack gap="sm">
               <Stack
                 direction="row"

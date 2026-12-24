@@ -32,15 +32,15 @@ export const RadialMenu = feature("motion-radial", {
   },
   view: (s, a) => {
     const shapes: Drawing[] = [
-      ...(s.open ? [{ circle: true as const, x: MIDDLE, y: MIDDLE, radius: 84, color: "surface" as const, alpha: 0.6 }] : []),
+      { circle: true, x: MIDDLE, y: MIDDLE, radius: 84, color: "surface", alpha: s.open ? 0.7 : 0.4 },
       ...ACTIONS.flatMap(({ icon }, i): Drawing[] => {
         if (!s.open) return [];
         const [x, y] = [MIDDLE + Math.sin((i * Math.PI) / 2) * RING, MIDDLE - Math.cos((i * Math.PI) / 2) * RING];
         const on = i === s.active;
         return [{ circle: true, x, y, radius: on ? 23 : 20, color: on ? "accent" : "surface", border: "border", shadow: "sm" }, ...glyph(icon, x - 9, y - 9, 18, on ? "onAccent" : "text")];
       }),
-      { circle: true, x: MIDDLE, y: MIDDLE, radius: 22, color: "contrast", shadow: "md" },
-      ...glyph("map-pin", MIDDLE - 9, MIDDLE - 9, 18, "surface"),
+      { circle: true, x: MIDDLE, y: MIDDLE, radius: 22, color: "accent", border: "surface", borderWidth: 2.5, shadow: "md" },
+      ...glyph("map-pin-fill", MIDDLE - 9, MIDDLE - 9, 18, "onAccent"),
     ];
     return (
       <Stack gap="xs">

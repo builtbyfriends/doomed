@@ -1,13 +1,14 @@
 // Notes to move around, with the pointer or with Tab and the arrows.
-import { feature, list, number, Pad, record, text } from "doomed";
+import { type Drawing, feature, list, number, Pad, record, text } from "doomed";
 
 const NOTES: Record<string, { lines: string[]; color: number }> = { kickoff: { lines: ["Kickoff", "notes"], color: 0xf8e88e }, lena: { lines: ["Ask Lena", "about fonts"], color: 0xbfe6c4 }, friday: { lines: ["Ship on", "Friday"], color: 0xf6c4bb } };
 const NOTE = { width: 108, height: 62 };
-const VIEW = { width: 290, height: 190 };
+const VIEW = { width: 300, height: 184 };
+const DOTS = Array.from({ length: 20 * 12 }, (_, i): Drawing => ({ circle: true, x: 8 + (i % 20) * 15, y: 8 + Math.floor(i / 20) * 15, radius: 0.8, color: "borderStrong", alpha: 0.6 }));
 
 export const Stickies = feature("motion-stickies", {
   state: {
-    notes: { ...list(record({ id: text(), x: number(), y: number() })), first: [{ id: "kickoff", x: 14, y: 12 }, { id: "lena", x: 146, y: 40 }, { id: "friday", x: 44, y: 106 }] },
+    notes: { ...list(record({ id: text(), x: number(), y: number() })), first: [{ id: "kickoff", x: 14, y: 12 }, { id: "lena", x: 146, y: 40 }, { id: "friday", x: 44, y: 94 }] },
     held: text(""),
     grabX: number(0),
     grabY: number(0),
@@ -33,10 +34,13 @@ export const Stickies = feature("motion-stickies", {
       id="stickies"
       label="Sticky notes"
       {...VIEW}
+      framed
       shapes={[
-        { x: 14, y: VIEW.height - 16, text: "Tab + arrows to nudge", size: "xs", color: "muted" },
+        { box: true, x: 0, y: 0, ...VIEW, color: "surface", alpha: 0.6 },
+        ...DOTS,
+        { x: VIEW.width - 10, y: VIEW.height - 20, text: "Tab + arrows to nudge", size: "xs", mono: true, align: "end", color: "muted" },
         ...s.notes.flatMap(({ id, x, y }) => [
-          { box: true as const, x, y: id === s.held ? y - 2 : y, ...NOTE, radius: 6, color: NOTES[id]!.color, shadow: id === s.held ? ("lg" as const) : ("sm" as const) },
+          { box: true as const, x, y: id === s.held ? y - 2 : y, ...NOTE, radius: 3, color: NOTES[id]!.color, shadow: id === s.held ? ("lg" as const) : ("sm" as const) },
           ...NOTES[id]!.lines.map((line, i) => ({ x: x + 10, y: (id === s.held ? y - 2 : y) + 8 + i * 18, text: line, size: "sm" as const, bold: true, color: 0x362512 })),
         ]),
       ]}

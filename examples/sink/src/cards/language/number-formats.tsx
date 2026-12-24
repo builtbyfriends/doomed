@@ -1,5 +1,5 @@
 // One amount in five places. The arrows go around.
-import { feature, Press, Stack, Text, text } from "doomed";
+import { feature, SegmentedControl, Stack, Text, text } from "doomed";
 import { money } from "../../numbers";
 
 const PLACES = [
@@ -18,16 +18,10 @@ export const NumberFormats = feature("language-number-format", {
     return (
       <Stack gap="md" align="center">
         <Stack gap="none" align="center">
-          <Text size="lg" weight="bold" role="status">{money(1234567.89, place.id, place.currency)}</Text>
+          <Text size="xl" serif role="status">{money(1234567.89, place.id, place.currency)}</Text>
           <Text size="sm" color="muted">{place.rule}</Text>
         </Stack>
-        <Stack direction="row" gap="xs" roving="horizontal" active={`place-${s.place}`} label="Number format" a11y={{ role: "radiogroup" }}>
-          {PLACES.map(({ id, label, name }, i) => (
-            <Press key={id} id={`place-${id}`} label={name} compact variant={id === s.place ? "solid" : "outline"} a11y={{ role: "radio", checked: id === s.place }} onPress={() => a.choose({ place: id })} onKey={(e) => { const by = { ArrowRight: 1, ArrowLeft: 4 }[e.key]; if (!by) return; a.choose({ place: PLACES[(i + by) % 5]!.id }); return true; }}>
-              <Text size="sm" weight="medium">{label}</Text>
-            </Press>
-          ))}
-        </Stack>
+        <SegmentedControl id="number-place" label="Number format" value={place.id} options={PLACES.map(({ id, label }) => ({ value: id, label }))} onChange={(id) => a.choose({ place: id })} />
       </Stack>
     );
   },

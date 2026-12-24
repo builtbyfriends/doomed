@@ -1,6 +1,6 @@
 // Type @ in the note to mention a reader.
-import { feature, flag, number, Stack, suggestKey, SuggestList, text, Text, TextArea } from "doomed";
-import { Column, Initials, TwoLines } from "../../components/parts";
+import { feature, flag, number, suggestKey, SuggestList, text, Text, TextArea } from "doomed";
+import { Column, Ends, Initials } from "../../components/parts";
 import { wrap } from "../../components/wrap";
 
 const READERS = ["Priya Raman", "Oskar Lind", "Hana Mori", "Leo Brandt", "Ama Owusu"];
@@ -20,8 +20,8 @@ export const ClubNote = feature("collections-club-note", {
     const open = typed(s.note) !== undefined && !s.closed;
     const found = find(s.note);
     return (
-      <Column maxWidth={290} gap="xs">
-        <TwoLines title="Tuesday book club" detail="The Salt Archive · ch. 9" />
+      <Column maxWidth={272}>
+        <Ends start={<Text size="xs" weight="medium">Tuesday book club</Text>} end={<Text size="xs" color="muted">The Salt Archive · ch. 9</Text>} />
         <TextArea
           id="club-note"
           label="Tuesday book club"

@@ -1,6 +1,6 @@
 // Every change of a card is in a list, and a click goes back to it.
 import { choice, feature, flag, Kbd, type KeyEvent, list, number, optional, Press, record, Scroll, SegmentedControl, Stack, Surface, Switch, text, Text } from "doomed";
-import { Action, Ends, Labeled, Tool } from "../../components/parts";
+import { Action, Ends, Labeled, Panel, Tool } from "../../components/parts";
 
 const COLUMNS = ["To do", "Doing", "Done"] as const;
 const PRIORITIES = ["Low", "Medium", "High"] as const;
@@ -45,12 +45,12 @@ export const BoardHistory = feature("collections-board-history", {
       <Stack gap="md" onKey={onKey}>
         <Stack direction="row" gap="sm">
           {COLUMNS.map((column) => (
-            <Surface key={column} width="fill" color="surfaceHigh" radius="lg" padding="sm" border={column === status ? "strong" : "none"}>
+            <Surface key={column} width="fill" color="control" radius="md" padding="sm" border={column === status ? "strong" : "none"}>
               <Stack gap="xs">
                 <Text size="xs" color="muted">{column}</Text>
                 <Surface radius="md" padding="sm" border="none"><Text size="xs">{OTHERS[column]}</Text></Surface>
                 {column === status && (
-                  <Surface radius="md" padding="sm" shadow="sm" motion="spatial">
+                  <Surface radius="md" padding="sm" border="none" shadow="sm" motion="spatial">
                     <Text size="xs" weight="bold">Offline drafts</Text>
                     <Text size="xs" color={priority === "High" ? "danger" : "muted"}>{blocked ? `${priority} · Blocked` : priority}</Text>
                   </Surface>
@@ -64,25 +64,29 @@ export const BoardHistory = feature("collections-board-history", {
           <SegmentedControl id="card-priority" label="Card priority" value={priority as "Medium"} options={PRIORITIES.map((value) => ({ value, label: value }))} onChange={(to) => a.setPriority({ to })} />
           <Switch id="card-blocked" label="Blocked" checked={blocked} onChange={(on) => a.setBlocked({ on })} />
         </Stack>
-        <Ends
-          start={<Stack direction="row" gap="xs" align="center"><Text size="sm" weight="medium">History</Text><Kbd>⌘Z</Kbd></Stack>}
-          end={<Stack direction="row" gap="xs"><Tool id="card-undo" icon="arrow-counter-clockwise" label="Undo the card" disabled={s.at === 0} onPress={() => a.seek({ to: s.at - 1 })} /><Tool id="card-redo" icon="arrow-clockwise" label="Redo the card" disabled={s.at === s.steps.length - 1} onPress={() => a.seek({ to: s.at + 1 })} /></Stack>}
-        />
-        <Scroll label="Changes" maxHeight={132} gap="none" stickToBottom roving="vertical">
-          {s.steps.map(({ says, agent }, i) => (
-            <Press key={i} id={`change-${i}`} label={says} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.seek({ to: i })}>
-              <Ends start={<Text size="xs" color={i > s.at ? "muted" : "text"} line={i > s.at ? "through" : undefined}>{says}</Text>} end={agent ? <Text size="xs" color="accent">Agent</Text> : undefined} />
-            </Press>
-          ))}
-          {s.steps.length === 1 && <Text size="xs" color="muted">Change the card, then press ⌘Z.</Text>}
-        </Scroll>
-        <Surface color="surfaceHigh" radius="lg" padding="sm">
-          {s.staged === null ? (
-            <Ends start={<Labeled icon="sparkle">Looks shipped. Close it out?</Labeled>} end={<Action compact variant="outline" label="Preview" disabled={status === "Done" && priority === "High"} onPress={() => a.suggest()} />} />
-          ) : (
-            <Ends start={<Labeled icon="sparkle">Agent moved it to Done.</Labeled>} end={<Stack direction="row" gap="xs"><Action compact variant="ghost" label="Discard the changes" says="Discard" onPress={() => a.discard()} /><Action compact label="Keep the changes" says="Keep" onPress={() => a.keep()} /></Stack>} />
-          )}
-        </Surface>
+        <Panel maxWidth={661} padding="sm">
+          <Stack gap="sm">
+            <Ends
+              start={<Stack direction="row" gap="xs" align="center"><Text size="sm" weight="medium">History</Text><Kbd>⌘Z</Kbd></Stack>}
+              end={<Stack direction="row" gap="xs"><Tool id="card-undo" icon="arrow-counter-clockwise" label="Undo the card" disabled={s.at === 0} onPress={() => a.seek({ to: s.at - 1 })} /><Tool id="card-redo" icon="arrow-clockwise" label="Redo the card" disabled={s.at === s.steps.length - 1} onPress={() => a.seek({ to: s.at + 1 })} /></Stack>}
+            />
+            <Scroll label="Changes" maxHeight={170} gap="none" stickToBottom roving="vertical">
+              {s.steps.map(({ says, agent }, i) => (
+                <Press key={i} id={`change-${i}`} label={says} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.seek({ to: i })}>
+                  <Ends start={<Text size="xs" color={i > s.at ? "muted" : "text"} line={i > s.at ? "through" : undefined}>{says}</Text>} end={agent ? <Text size="xs" color="accent">Agent</Text> : undefined} />
+                </Press>
+              ))}
+              {s.steps.length === 1 && <Text size="xs" color="muted">Change the card, then press ⌘Z.</Text>}
+            </Scroll>
+            <Surface color="surfaceHigh" border="none" radius="sm" padding="sm">
+              {s.staged === null ? (
+                <Ends start={<Labeled icon="sparkle">Looks shipped. Close it out?</Labeled>} end={<Action compact variant="outline" label="Preview" disabled={status === "Done" && priority === "High"} onPress={() => a.suggest()} />} />
+              ) : (
+                <Ends start={<Labeled icon="sparkle">Agent moved it to Done.</Labeled>} end={<Stack direction="row" gap="xs"><Action compact variant="ghost" label="Discard the changes" says="Discard" onPress={() => a.discard()} /><Action compact label="Keep the changes" says="Keep" onPress={() => a.keep()} /></Stack>} />
+              )}
+            </Surface>
+          </Stack>
+        </Panel>
       </Stack>
     );
   },

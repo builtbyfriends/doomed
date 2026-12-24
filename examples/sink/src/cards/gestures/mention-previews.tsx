@@ -1,6 +1,6 @@
 // Names in a message. Pointing at one shows who it is, and a press keeps it open.
 import { feature, flag, Overlay, Press, Stack, Surface, Text, text } from "doomed";
-import { Ends, Initials, TwoLines } from "../../components/parts";
+import { Column, Ends, Initials, TwoLines } from "../../components/parts";
 
 const PEOPLE: Record<string, { name: string; role: string; time: string }> = {
   Maya: { name: "Maya Chen", role: "Design lead", time: "4:12 PM in Lisbon" },
@@ -22,24 +22,26 @@ export const MentionPreviews = feature("motion-mentions", {
     const person = PEOPLE[s.person]!;
     return (
       <Stack gap="md" onKey={(e) => { if (e.key !== "Escape" || !s.open) return; a.close(); return true; }}>
-        <Ends start={<Text size="xs" color="muted">Hover a name to preview it. Click to pin.</Text>} end={<Text size="xs" color="muted" role="status">{s.how}</Text>} />
-        <Stack direction="row" gap="sm" align="start">
-          <Initials of="Alex Lindqvist" />
-          <Stack width="fill" gap="xs">
-            <Stack direction="row" gap="xs" align="center"><Text size="sm" weight="bold">Alex Lindqvist</Text><Text size="xs" color="muted">10:24</Text></Stack>
-            <Stack direction="row" gap="xs" align="center">
-              {WORDS.map((word, i) => {
-                const id = word.startsWith("@") ? word.slice(1) : "";
-                if (!id) return <Text key={i} size="md">{word}</Text>;
-                return (
-                  <Press key={i} id={`mention-${id}`} label={word} variant="ghost" compact selected={s.open === id} a11y={{ expanded: s.open === id }} onHoverChange={(on) => a.point({ id: on ? id : "" })} onKey={(e) => { if (e.key !== "Enter" && e.key !== " ") return; a.toggle({ id, how: "Opened from the keyboard" }); return true; }} onPress={() => a.toggle({ id, how: "Opened by click" })}>
-                    <Text size="md" color="accent" weight="medium">{word}</Text>
-                  </Press>
-                );
-              })}
+        <Column maxWidth={500}><Ends start={<Text size="xs" color="muted">Hover a name to preview it. Click to pin.</Text>} end={<Text size="xs" color="muted" role="status">{s.how}</Text>} />
+          <Surface padding="md" border="none" shadow="md">
+            <Stack direction="row" gap="sm" align="start">
+              <Initials of="Alex Lindqvist" fill="accent" color="onAccent" />
+              <Stack width="fill" gap="xs">
+                <Stack direction="row" gap="xs" align="center"><Text size="sm" weight="bold">Alex Lindqvist</Text><Text size="xs" color="muted">10:24</Text></Stack>
+                <Stack direction="row" gap="xs" align="center">
+                  {WORDS.map((word, i) => {
+                    const id = word.startsWith("@") ? word.slice(1) : "";
+                    if (!id) return <Text key={i} size="sm">{word}</Text>;
+                    return (
+                      <Press key={i} id={`mention-${id}`} label={word} variant="ghost" flush color="accent" selected a11y={{ expanded: s.open === id }} onHoverChange={(on) => a.point({ id: on ? id : "" })} onKey={(e) => { if (e.key !== "Enter" && e.key !== " ") return; a.toggle({ id, how: "Opened from the keyboard" }); return true; }} onPress={() => a.toggle({ id, how: "Opened by click" })}>
+                        <Text size="sm" weight="medium">{word}</Text>
+                      </Press>
+                    );
+                  })}
+                </Stack>
+              </Stack>
             </Stack>
-          </Stack>
-        </Stack>
+          </Surface></Column>
         <Overlay kind="toast" open={!!s.open} label={person.name} anchor={`mention-${s.open || "Maya"}`} placement="bottom-start" onDismiss={() => a.close()}>
           <Stack onHoverChange={(on) => { if (on) a.keep(); else a.point({ id: "" }); }}>
             <Surface color="surface" border="default" radius="lg" padding="sm" shadow="lg">

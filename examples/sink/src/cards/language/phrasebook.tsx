@@ -20,14 +20,14 @@ export const Phrasebook = feature("language-phrasebook", {
     const align = rtl ? "end" : "start";
     return (
       <Column maxWidth={270}>
-        <Press id="phrase" label={`Phrase ${s.at + 1} of 5: ${text}`} variant="outline" radius="lg" width="fill" onPress={() => a.go({ by: 1 })} onKey={(e) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!by) return; a.go({ by: rtl ? -by : by }); return true; }}>
+        <Press id="phrase" label={`Phrase ${s.at + 1} of 5: ${text}`} variant="outline" radius="md" width="fill" onPress={() => a.go({ by: 1 })} onKey={(e) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!by) return; a.go({ by: rtl ? -by : by }); return true; }}>
           <Stack gap="xs">
             <Text size="xs" color="muted" align={align}>{name}</Text>
-            <Text size="lg" weight="bold" align={align}>{text}</Text>
-            <Text size="sm" color="accent" align={align}>{money(fare, locale, currency)}</Text>
+            <Text size="lg" weight="medium" align={align}>{text}</Text>
+            <Text size="sm" color="muted" align={align}>{money(fare, locale, currency)}</Text>
           </Stack>
         </Press>
-        <Stack direction="row" align="center" gap="xs" start={<Tool icon="caret-left" label="Previous phrase" onPress={() => a.go({ by: -1 })} />} end={<Tool icon="caret-right" label="Next phrase" onPress={() => a.go({ by: 1 })} />}>
+        <Stack direction="row" align="center" gap="xs" start={<Tool icon="caret-left" round outline label="Previous phrase" onPress={() => a.go({ by: -1 })} />} end={<Tool icon="caret-right" round outline label="Next phrase" onPress={() => a.go({ by: 1 })} />}>
           <Stack width="fill"><Text size="xs" mono align="center">{`${tag} → ${locale} · ${rtl ? "RTL" : "LTR"}`}</Text></Stack>
         </Stack>
       </Column>

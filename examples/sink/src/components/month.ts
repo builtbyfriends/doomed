@@ -18,7 +18,7 @@ export function monthShapes({ month, locale, first, x, y, cell, row, six, rtl }:
       return [
         ...(day.fill && !day.round ? [{ box: true as const, x: px, y: py + 1, width: cell + 0.5, height: row - 2, color: day.fill }] : []),
         ...(day.round && day.fill ? [{ box: true as const, x: px + (cell - size) / 2, y: py + (row - size) / 2, width: size, height: size, radius: size / 2, color: day.fill }] : []),
-        ...(day.ring ? [{ box: true as const, x: px + (cell - size) / 2, y: py + (row - size) / 2, width: size, height: size, radius: size / 2, border: "accent" as const, borderWidth: 1.5, color: "surfaceHigh" as const, alpha: 0.6 }] : []),
+        ...(day.ring ? [{ box: true as const, x: px + (cell - size) / 2, y: py + (row - size) / 2, width: size, height: size, radius: 7, border: "borderStrong" as const, borderWidth: 1.5, color: "surface" as const, alpha: 0.7 }] : []),
         { x: px + cell / 2, y: py + row / 2 - 9, text: formatDate(iso, locale, { day: "numeric" }).replace(/\D+$/u, (end) => (/\p{N}/u.test(end) ? end : "")), size: "xs", align: "center", bold: day.bold, color: day.color ?? (outside ? "borderStrong" : "text") },
       ];
     }),

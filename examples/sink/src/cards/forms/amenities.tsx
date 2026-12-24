@@ -1,5 +1,5 @@
 // Several choices in one list, with a count that follows them.
-import { feature, list, Select, Text, text } from "doomed";
+import { feature, list, Select, Stack, Text, text } from "doomed";
 import { Column } from "../../components/parts";
 
 const AMENITIES = [
@@ -17,7 +17,10 @@ export const Amenities = feature("forms-amenities", {
     <Column maxWidth={280}>
       <Text size="sm" weight="medium">Hotel amenities</Text>
       <Select id="amenities" multiple label="Hotel amenities" placeholder="Any amenities" options={AMENITIES} values={s.chosen} onValuesChange={(to) => a.set({ to })} />
-      <Text size="sm" color="muted" role="status">{`${Math.round(AMENITIES.reduce((stays, { value, share }) => (s.chosen.includes(value) ? stays * share : stays), 640))} stays in Kyoto match`}</Text>
+      <Stack direction="row" gap="sm" align="center">
+        <Text size="lg" serif role="status">{`${Math.round(AMENITIES.reduce((stays, { value, share }) => (s.chosen.includes(value) ? stays * share : stays), 640))}`}</Text>
+        <Text size="sm" color="muted">stays in Kyoto match</Text>
+      </Stack>
     </Column>
   ),
 });

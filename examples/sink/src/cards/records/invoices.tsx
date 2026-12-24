@@ -1,6 +1,6 @@
 // 1,269 invoices, six at a time.
-import { feature, number, Pagination, Stack, Text } from "doomed";
-import { Ends, TwoLines } from "../../components/parts";
+import { feature, number, Pagination, Stack, Surface, Text } from "doomed";
+import { Ends, Row, TwoLines } from "../../components/parts";
 
 const COUNT = 1269;
 const PER_PAGE = 6;
@@ -19,21 +19,22 @@ export const Invoices = feature("collections-invoice-pages", {
     return (
       <Stack gap="md">
         <Ends start={<Text size="md" weight="bold">Invoices</Text>} end={<Text size="xs" color="muted">{`${first + 1}–${first + count} of ${COUNT.toLocaleString("en-US")}`}</Text>} />
-        <Stack key={String(s.page)} divided gap="sm" label={`Invoices, page ${s.page}`} motion="effects">
-          {Array.from({ length: count }, (_, offset) => {
-            const i = first + offset;
-            const [status, color] = STATUSES[(i * 3 + s.page) % STATUSES.length]!;
-            return (
-              <Ends
-                key={String(i)}
-                start={<TwoLines title={CUSTOMERS[(i * 7) % CUSTOMERS.length]!} detail={`INV-${String(24180 - i).padStart(5, "0")}`} mono />}
-                end={<Stack gap="none" align="end"><Text size="sm" mono>{dollars.format(120 + ((i * 937) % 4800))}</Text><Text size="xs" color={color}>{status}</Text></Stack>}
-              />
-            );
-          })}
-        </Stack>
-        <Text size="xs" color="muted" role="status">{`Page ${s.page} of ${PAGES}`}</Text>
-        <Pagination id="invoice-pages" label="Invoice pages" page={s.page} totalPages={PAGES} siblings={0} onPageChange={(page) => a.go({ page })} />
+        <Surface key={String(s.page)} padding="none" border="none" shadow="md">
+          <Stack divided gap="none" label={`Invoices, page ${s.page}`} motion="effects">
+            {Array.from({ length: count }, (_, offset) => {
+              const i = first + offset;
+              const [status, color] = STATUSES[(i * 3 + s.page) % STATUSES.length]!;
+              return (
+                <Row key={String(i)}><Ends
+                  start={<TwoLines title={CUSTOMERS[(i * 7) % CUSTOMERS.length]!} detail={`INV-${String(24180 - i).padStart(5, "0")}`} mono />}
+                  end={<Stack gap="none" align="end"><Text size="sm" mono>{dollars.format(120 + ((i * 937) % 4800))}</Text><Text size="xs" color={color}>{status}</Text></Stack>}
+                /></Row>
+              );
+            })}
+          </Stack>
+        </Surface>
+        <Text size="xs" color="muted" role="status" align="center">{`Page ${s.page} of ${PAGES}`}</Text>
+        <Stack align="center"><Pagination id="invoice-pages" label="Invoice pages" page={s.page} totalPages={PAGES} siblings={0} onPageChange={(page) => a.go({ page })} /></Stack>
       </Stack>
     );
   },

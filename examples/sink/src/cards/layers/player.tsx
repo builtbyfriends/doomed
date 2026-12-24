@@ -17,25 +17,25 @@ export const Player = feature("overlays-player", {
   view: (s, a) => {
     // The page behind a dialog doesn't take clicks, so the player goes into the dialog.
     const player = (
-      <Surface radius="lg" padding="sm" label="Player">
-        <Stack gap="xs">
+      <Surface radius="md" padding="md" label="Player">
+        <Stack gap="sm">
           <Ends
             start={
               <Stack direction="row" gap="sm" align="center">
-                <Canvas plain label="" width={30} height={30} shapes={[{ box: true, x: 0, y: 0, width: 30, height: 30, radius: 8, color: "accent" }, ...[8, 14, 10].map((height, i) => ({ box: true as const, x: 8 + i * 6, y: 15 - height / 2, width: 3, height, radius: 1.5, color: "onAccent" as const }))]} />
+                <Canvas plain label="" width={40} height={40} shapes={[{ box: true, x: 0, y: 0, width: 40, height: 40, radius: 9, color: 0xe5484d, gradient: { to: 0x5b2a86, angle: 160 } }, { circle: true, x: 28, y: 13, radius: 7, color: 0xffc53d }, { points: [6, 30, 14, 22, 20, 28, 27, 20, 34, 30], stroke: 2, color: 0xffffff, alpha: 0.7 }]} />
                 <TwoLines title="Shipping on Fridays" detail="Changelog Radio · Ep. 112" />
               </Stack>
             }
           />
           <Stack direction="row" gap="xs" align="center">
             <Text size="xs" mono color="muted">{clock(s.elapsed)}</Text>
-            <Canvas plain label={`Played ${clock(s.elapsed)}`} width={130} height={4} shapes={[{ box: true, x: 0, y: 0, width: 130, height: 4, radius: 2, color: "control" }, { box: true, x: 0, y: 0, width: (s.elapsed / LENGTH) * 130, height: 4, radius: 2, color: "accent" }]} />
+            <Canvas plain label={`Played ${clock(s.elapsed)}`} width={150} height={4} shapes={[{ box: true, x: 0, y: 0, width: 150, height: 4, radius: 2, color: "control" }, { box: true, x: 0, y: 0, width: (s.elapsed / LENGTH) * 150, height: 4, radius: 2, color: "accent" }]} />
             <Text size="xs" mono color="muted">{`-${clock(LENGTH - s.elapsed)}`}</Text>
           </Stack>
           <Stack align="center">
-            <Stack direction="row" gap="xs">
+            <Stack direction="row" gap="sm" align="center">
               <Tool icon="arrow-counter-clockwise" label="Back 15 seconds" onPress={() => a.skip({ by: -15 })} />
-              <Tool id={s.sharing ? "player-toggle-dialog" : "player-toggle"} icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the episode" : "Play the episode"} outline onPress={() => a.toggle()} />
+              <Tool id={s.sharing ? "player-toggle-dialog" : "player-toggle"} icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the episode" : "Play the episode"} main round onPress={() => a.toggle()} />
               <Tool icon="arrow-clockwise" label="Forward 30 seconds" onPress={() => a.skip({ by: 30 })} />
             </Stack>
           </Stack>
@@ -45,10 +45,10 @@ export const Player = feature("overlays-player", {
     return (
       <Column maxWidth={290}>
         {!s.sharing && player}
-        <Stack align="center"><Action id="player-share" variant="outline" icon="share-network" label="Share episode" onPress={() => a.share({ open: true })} /></Stack>
+        <Stack align="center"><Action id="player-share" variant="default" icon="share-network" label="Share episode" onPress={() => a.share({ open: true })} /></Stack>
         <Dialog id="player-dialog" title="Share episode" open={s.sharing} onDismiss={() => a.share({ open: false })} footer={<Stack direction="row" end={<Action label="Done" onPress={() => a.share({ open: false })} />} />}>
           <Text size="sm" color="muted">The player keeps going. Pause or skip it while you’re here.</Text>
-          <Framed icon="link"><Input label="Episode link" variant="plain" width="fill" value={`changelog.fm/112?t=${s.elapsed}`} onChange={() => {}} /></Framed>
+          <Framed icon="link"><Input label="Episode link" variant="plain" width="fill" value={`changelog.fm/112?t=${s.elapsed}`} onChange={() => { }} /></Framed>
           {player}
         </Dialog>
       </Column>

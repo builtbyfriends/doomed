@@ -1,5 +1,5 @@
 // Three layers on each other. Escape closes only the top one.
-import { AlertDialog, feature, flag, Kbd, list, Menu, Popover, record, Stack as Row, Text, text } from "doomed";
+import { AlertDialog, feature, flag, Kbd, list, Menu, Popover, record, Stack as Row, Surface, Text, text } from "doomed";
 import { Action, Ends, IconTile, Initials, TwoLines } from "../../components/parts";
 
 const PEOPLE = [
@@ -31,15 +31,15 @@ export const Stack = feature("overlays-stack", {
     const layers = [s.sharing && "Share popover", s.menu && `Role menu · ${first(s.menu)}`, s.asks && `Confirm · Remove ${first(s.asks)}?`].filter((layer): layer is string => Boolean(layer));
     return (
       <Row direction="row" gap="lg" align="center">
-        <Row width="fill">
+        <Surface width="fill" padding="sm" border="none" shadow="md">
           <Ends
-            start={<Row direction="row" gap="sm" align="center"><IconTile name="file-pdf" size={40} fill="surface" /><TwoLines title="Q3 report.pdf" detail={`Shared with ${s.people.length} ${s.people.length === 1 ? "person" : "people"}`} /></Row>}
+            start={<Row direction="row" gap="sm" align="center"><IconTile name="file-pdf-fill" size={40} fill={0xfbdcdc} color={0xb3261e} /><TwoLines title="Q3 report.pdf" detail={`Shared with ${s.people.length} ${s.people.length === 1 ? "person" : "people"}`} /></Row>}
             end={<Action id="report-share" label="Share" onPress={() => a.share({ open: !s.sharing })} />}
           />
-        </Row>
+        </Surface>
         <Row width="fill" gap="xs">
           <Text size="xs" color="muted">Open layers</Text>
-          {layers.length === 0 && <Text size="sm" color="muted" role="status">Nothing open</Text>}
+          {layers.length === 0 && <Surface color="surfaceLow" padding="xs" radius="sm"><Text size="sm" color="muted" role="status">Nothing open</Text></Surface>}
           {layers.map((layer, i) => <Ends key={layer} start={<Text size="sm" weight={i === layers.length - 1 ? "bold" : "regular"}>{layer}</Text>} end={i === layers.length - 1 ? <Kbd>Esc</Kbd> : undefined} />)}
         </Row>
         <Popover id="report" label="Share report" open={s.sharing} anchor="report-share" placement="bottom-end" onDismiss={() => a.share({ open: false })}>

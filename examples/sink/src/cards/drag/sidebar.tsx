@@ -6,7 +6,8 @@ import { glyph, type SinkIcon } from "../../icons";
 const PLACES: { label: string; icon: SinkIcon; count: number }[] = [{ label: "All notes", icon: "note-pencil", count: 24 }, { label: "Field logs", icon: "notebook", count: 9 }, { label: "Specimens", icon: "images", count: 31 }, { label: "Site maps", icon: "map-trifold", count: 4 }];
 const COUNTS = [3, 4, 4, 6, 8, 7, 11, 12, 14];
 const [MIN, MAX] = [168, 300];
-const HEIGHT = 384;
+const TEAL = 0x0e7f93;
+const HEIGHT = 560;
 
 /** Under the smallest width, the edge stays near 0 or near the smallest width, whichever is closer. */
 function edge(at: number): { width: number; landing: number } {
@@ -32,27 +33,27 @@ export const SidebarDemo = feature("drag-sidebar", {
     const right = Math.max(MIN, shown);
     const nav: Drawing[] = [
       { box: true, x: 0, y: 0, width: right, height: HEIGHT, color: "surfaceHigh" },
-      { box: true, x: 12, y: 14, width: 26, height: 26, radius: 8, color: "accent" },
-      ...glyph("waves", 17, 19, 16, "onAccent"),
+      { box: true, x: 12, y: 14, width: 26, height: 26, radius: 8, color: TEAL },
+      ...glyph("waves-fill", 17, 19, 16, 0xffffff),
       { x: 46, y: 18, text: "Cove survey", size: "sm", bold: true, color: "text" },
       ...PLACES.flatMap(({ label, icon, count }, i): Drawing[] => {
         const y = 58 + i * 34;
-        return [...(i === 1 ? [{ box: true as const, x: 8, y, width: right - 16, height: 30, radius: 8, color: "surface" as const, border: "border" as const }] : []), ...glyph(icon, 17, y + 7, 16, i === 1 ? "accent" : "muted"), { x: 42, y: y + 6, text: label, size: "sm", bold: i === 1, color: "text" }, { x: right - 18, y: y + 7, text: String(count), size: "xs", align: "end", color: "muted" }];
+        return [...(i === 1 ? [{ box: true as const, x: 8, y, width: right - 16, height: 30, radius: 8, color: "surface" as const, border: "border" as const }] : []), ...glyph(icon, 17, y + 7, 16, i === 1 ? TEAL : "muted"), { x: 42, y: y + 6, text: label, size: "sm", bold: i === 1, color: "text" }, { x: right - 18, y: y + 7, text: String(count), size: "xs", align: "end", color: "muted" }];
       }),
     ];
     return (
-      <Surface radius="lg" border="default" padding="none" label="Notebook">
+      <Surface radius="md" border="default" padding="none" label="Notebook">
         <Stack direction="row" gap="none">
           {shown > 0 && <Canvas label="Cove survey: All notes 24, Field logs 9, Specimens 31, Site maps 4" width={shown} height={HEIGHT} shapes={nav} />}
           <Press
             id="sidebar-edge"
             label="Resize sidebar"
             variant="ghost"
-            compact
+            flush
             cursor="ew-resize"
             dragSlop={0}
             a11y={{ role: "slider", valueMin: 0, valueMax: MAX, valueNow: shown }}
-            onPress={() => {}}
+            onPress={() => { }}
             onDragMove={(e) => { if (e.dx || s.draft >= 0) a.drag({ by: e.dx }); }}
             onDragEnd={(e) => { if (e.cancelled) a.cancel(); else a.drop(); }}
             onKey={(e) => {
@@ -63,7 +64,7 @@ export const SidebarDemo = feature("drag-sidebar", {
               return true;
             }}
           >
-            <Canvas plain label="" width={10} height={HEIGHT - 20} shapes={[{ box: true, x: 3, y: HEIGHT / 2 - 32, width: 4, height: 40, radius: 2, color: s.draft >= 0 ? "accent" : "borderStrong" }]} />
+            <Canvas plain label="" width={24} height={HEIGHT} shapes={[{ box: true, x: 10, y: HEIGHT / 2 - 20, width: 4, height: 40, radius: 2, color: s.draft >= 0 ? "accent" : "borderStrong" }]} />
           </Press>
           <Stack width="fill">
             <Surface padding="md" radius="none" border="none" color="surface">
@@ -73,13 +74,13 @@ export const SidebarDemo = feature("drag-sidebar", {
                   end={<Text size="xs" mono color="muted">{shown ? `${shown} px` : "Hidden"}</Text>}
                 />
                 <Stack gap="xs">
-                  <Text size="xs" color="muted">Nov 3 · Low tide 06:42</Text>
-                  <Text size="lg" serif weight="bold">Ochre sea stars return</Text>
-                  <Text size="sm">Fourteen adults on the north ledge of transect B, up from three in March. Most sit just under the kelp line, out of the afternoon sun.</Text>
+                  <Text size="xs" mono color="muted">Nov 3 · Low tide 06:42</Text>
+                  <Text size="lg" serif>Ochre sea stars return</Text>
+                  <Text size="md">Fourteen adults on the north ledge of transect B, up from three in March. Most sit just under the kelp line, out of the afternoon sun.</Text>
                 </Stack>
-                <Canvas plain label="Adults counted, March to November" width={220} height={64} shapes={COUNTS.map((count, i): Drawing => ({ box: true, x: i * 24, y: 64 - (count / 14) * 60, width: 16, height: (count / 14) * 60, radius: 3, color: "accent", alpha: i === 8 ? 1 : 0.45 }))} />
+                <Canvas plain label="Adults counted, March to November" width={300} height={96} shapes={COUNTS.map((count, i): Drawing => ({ box: true, x: i * 31, y: 96 - (count / 14) * 92, width: 25, height: (count / 14) * 92, radius: 3, color: TEAL, alpha: i === 8 ? 1 : 0.32 }))} />
                 <Text size="xs" color="muted">Adults counted, March to November</Text>
-                <Text size="xs" color={s.landing === 0 ? "danger" : s.draft >= 0 ? "accent" : "muted"} role="status">{hint}</Text>
+                <Stack align="center"><Surface color="surfaceHigh" border="none" radius="full" padding="xs"><Text size="xs" color={s.landing === 0 ? "danger" : s.draft >= 0 ? "accent" : "muted"} role="status">{hint}</Text></Surface></Stack>
               </Stack>
             </Surface>
           </Stack>

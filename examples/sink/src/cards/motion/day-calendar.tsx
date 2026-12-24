@@ -1,11 +1,11 @@
 // A day. Drag on a free place to make an event.
-import { choice, dragSpan, type Drawing, feature, grabSpan, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, spanLanes, type SpanRules, Stack, text, Text } from "doomed";
-import { Ends, Labeled } from "../../components/parts";
+import { choice, dragSpan, type Drawing, feature, grabSpan, Icon, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, spanLanes, type SpanRules, Stack, text, Text } from "doomed";
+import { Display, Ends } from "../../components/parts";
 import { clock } from "../../clock";
 
 const [START, END] = [8 * 60, 19 * 60];
 const RULES: SpanRules = { min: START, max: END, step: 15, minSize: 30, overlap: true, tracks: ["thu"], newTitle: "New event" };
-const VIEW = { width: 300, height: 440 };
+const VIEW = { width: 300, height: 500 };
 const LEFT = 44;
 const HOUR = VIEW.height / 11;
 const y = (minutes: number) => ((minutes - START) / 60) * HOUR;
@@ -39,16 +39,17 @@ export const DayCalendar = feature("motion-day", {
       ...drawn.flatMap(({ span, x, y: top, width, height }): Drawing[] => {
         const fresh = span.title === "New event";
         return [
-          { box: true, x, y: top + 1, width, height, radius: 6, color: fresh ? "surfaceHigh" : "accent", border: span.id === s.active ? "text" : "accent", borderWidth: span.id === s.active ? 2 : 1, shadow: span.id === s.held ? "md" : undefined },
-          { x: x + 8, y: top + 3, text: span.title, size: "xs", bold: true, color: fresh ? "text" : "onAccent" },
-          ...(height > 34 ? [{ x: x + 8, y: top + 18, text: `${clock(span.start)}–${clock(span.end)}`, size: "xs" as const, color: fresh ? ("muted" as const) : ("onAccent" as const) }] : []),
-          { box: true, x: x + width / 2 - 10, y: top + height - 4, width: 20, height: 2, radius: 1, color: fresh ? "accent" : "onAccent", alpha: 0.6 },
+          { box: true, x, y: top + 1, width, height, radius: 6, color: "surfaceHigh", border: span.id === s.active ? "accent" : "border", borderWidth: span.id === s.active ? 1.5 : 1, shadow: span.id === s.held ? "md" : undefined },
+          { box: true, x: x + 1, y: top + 2, width: 3, height: height - 2, radius: 1.5, color: fresh ? "borderStrong" : "accent" },
+          { x: x + 10, y: top + 3, text: span.title, size: "xs", bold: true, color: "text" },
+          ...(height > 34 ? [{ x: x + 10, y: top + 18, text: `${clock(span.start)}–${clock(span.end)}`, size: "xs" as const, color: "muted" as const }] : []),
+          { box: true, x: x + width / 2 - 10, y: top + height - 4, width: 20, height: 2, radius: 1, color: "borderStrong", alpha: 0.6 },
         ];
       }),
     ];
     return (
       <Stack gap="sm">
-        <Ends start={<Labeled icon="calendar-blank" weight="bold">Thursday</Labeled>} end={<Text size="xs" color="muted">Nov 5</Text>} />
+        <Ends start={<Stack direction="row" gap="sm" align="center"><Icon name="calendar-blank-fill" color="accent" /><Display>Thursday</Display><Text size="xs" mono color="muted">Nov 5</Text></Stack>} />
         <Pad
           id="thursday"
           label="Thursday"

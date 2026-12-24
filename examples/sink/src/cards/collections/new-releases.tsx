@@ -12,14 +12,14 @@ export const NewReleases = feature("collections-new-releases", {
     <Carousel
       id="releases"
       label="New releases"
-      width={640}
-      itemWidth={108}
-      itemHeight={146}
+      width={661}
+      itemWidth={116}
+      itemHeight={154}
       title={<TwoLines title="New this Friday" detail={s.played ? `Playing ${s.played}` : "8 albums from artists you follow"} />}
       slides={RELEASES.map(([title, artist, hue]) => ({
         id: title,
         label: `${title} by ${artist}`,
-        draw: (x, y) => [...coverShapes(hue, x, y, 108, title), { x, y: y + 112, text: title, size: "xs", bold: true, color: "text" }, { x, y: y + 128, text: artist, size: "xs", color: "muted" }],
+        draw: (x, y) => [...coverShapes(hue, x, y, 116, title), { x, y: y + 121, text: title, size: "xs", bold: true, color: "text" }, { x, y: y + 137, text: artist, size: "xs", color: "muted" }],
       }))}
       onSelect={(title) => a.play({ title })}
     />

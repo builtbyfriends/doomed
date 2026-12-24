@@ -1,6 +1,6 @@
 // Shortcuts that work anywhere in the window.
-import { feature, Kbd, number, Press, Stack, Text } from "doomed";
-import { Column, Ends } from "../../components/parts";
+import { feature, number, Press, Stack, Text } from "doomed";
+import { Column, Ends, Keycap } from "../../components/parts";
 
 const KEYS = [
   { keys: ["⌥", "⌘", "N"], label: "New branch", result: "Created feat/usage-caps" },
@@ -18,10 +18,10 @@ export const QuickKeys = feature("overlays-quick-keys", {
     "alt+shift+i": (_, a) => a.run({ index: 2 }),
   },
   view: (s, a) => (
-    <Column maxWidth={300} gap="xs">
+    <Column maxWidth={270} gap="xs">
       {KEYS.map(({ keys, label }, i) => (
-        <Press key={label} id={`quick-${i}`} label={label} width="fill" variant={s.flashes === i ? "solid" : "outline"} onPress={() => a.run({ index: i })}>
-          <Ends start={<Text size="sm" weight="medium">{label}</Text>} end={<Stack direction="row" gap="xs">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</Stack>} />
+        <Press key={label} id={`quick-${i}`} label={label} width="fill" variant={s.flashes === i ? "solid" : "default"} onPress={() => a.run({ index: i })}>
+          <Ends start={<Text size="sm" weight="medium">{label}</Text>} end={<Stack direction="row" gap="xs">{keys.map((key) => <Keycap key={key} color="control" border="borderStrong">{key}</Keycap>)}</Stack>} />
         </Press>
       ))}
       <Text size="sm" color="muted" role="status">{KEYS[s.last]?.result ?? "Works from anywhere on the page"}</Text>

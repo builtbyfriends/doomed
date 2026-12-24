@@ -4,11 +4,11 @@ import { Ends, Labeled } from "../../components/parts";
 import type { SinkIcon } from "../../icons";
 
 const FILES: Record<string, { name: string; icon: SinkIcon; path: string; line: string }> = {
-  button: { name: "Button.tsx", icon: "file-tsx", path: "src/components", line: 'export function Button({ tone = "neutral" }) {' },
-  tokens: { name: "tokens.css", icon: "file-css", path: "src/styles", line: "--radius-control: 10px;" },
-  changelog: { name: "CHANGES.md", icon: "file-md", path: "docs", line: "## 2.4.0 · Focus rings follow the accent" },
-  index: { name: "index.ts", icon: "file-ts", path: "src", line: 'export { Button } from "./components/Button"' },
-  tsconfig: { name: "tsconfig.json", icon: "brackets-curly", path: "app", line: '"moduleResolution": "bundler",' },
+  button: { name: "Button.tsx", icon: "file-tsx-fill", path: "src/components", line: 'export function Button({ tone = "neutral" }) {' },
+  tokens: { name: "tokens.css", icon: "file-css-fill", path: "src/styles", line: "--radius-control: 10px;" },
+  changelog: { name: "CHANGES.md", icon: "file-md-fill", path: "docs", line: "## 2.4.0 · Focus rings follow the accent" },
+  index: { name: "index.ts", icon: "file-ts-fill", path: "src", line: 'export { Button } from "./components/Button"' },
+  tsconfig: { name: "tsconfig.json", icon: "brackets-curly-fill", path: "app", line: '"moduleResolution": "bundler",' },
 };
 
 export const TabsDemo = feature("drag-tabs", {
@@ -22,7 +22,7 @@ export const TabsDemo = feature("drag-tabs", {
     const file = FILES[s.selected]!;
     return (
       <Stack gap="xs">
-        <Surface color="surfaceHigh" padding="xs" radius="lg">
+        <Surface color="control" border="none" padding="xs" radius="sm">
           <Stack direction="row" gap="none" roving="horizontal" active={`file-${s.selected}`} label="Open files" a11y={{ role: "tablist" }}>
             {s.order.map((id) => (
               <Press
@@ -43,15 +43,15 @@ export const TabsDemo = feature("drag-tabs", {
                   if (next) a.select({ id: next });
                 }}
               >
-                <Labeled icon={FILES[id]!.icon} size="xs">{FILES[id]!.name}</Labeled>
+                <Labeled icon={FILES[id]!.icon} size="xs" tint={id === s.selected ? "accent" : "muted"}>{FILES[id]!.name}</Labeled>
               </Press>
             ))}
           </Stack>
         </Surface>
-        <Surface radius="lg" padding="sm" label={file.name}>
+        <Surface border="none" shadow="sm" padding="sm" label={file.name}>
           <Stack gap="sm">
-            <Ends start={<Labeled icon={file.icon} size="xs" color="muted">{`${file.path} / ${file.name}`}</Labeled>} end={<Text size="xs" color="muted">{`Tab ${s.order.indexOf(s.selected) + 1} of 5`}</Text>} />
-            <Stack direction="row" gap="md"><Text size="sm" mono color="muted">1</Text><Text size="sm" mono>{file.line}</Text></Stack>
+            <Ends start={<Labeled icon={file.icon} size="xs" mono color="muted" tint="accent">{`${file.path} / ${file.name}`}</Labeled>} end={<Text size="xs" color="muted">{`Tab ${s.order.indexOf(s.selected) + 1} of 5`}</Text>} />
+            <Stack direction="row" gap="md"><Text size="sm" mono color="muted">1</Text><Text size="sm" mono>{code(file.line)}</Text></Stack>
           </Stack>
         </Surface>
         <Stack direction="row" gap="xs" align="center"><Kbd>⌥</Kbd><Kbd>←</Kbd><Kbd>→</Kbd><Text size="xs" color="muted">moves the focused tab</Text></Stack>
@@ -59,3 +59,10 @@ export const TabsDemo = feature("drag-tabs", {
     );
   },
 });
+
+/** Its words and strings in the colors of code. */
+function code(line: string) {
+  return line.split(/("[^"]*"|\b(?:export|function|import|from|const)\b)/).filter(Boolean).map((part, i) => (
+    <Text key={i} color={part.startsWith('"') ? "string" : /^(export|function|import|from|const)$/.test(part) ? "keyword" : "text"}>{part}</Text>
+  ));
+}

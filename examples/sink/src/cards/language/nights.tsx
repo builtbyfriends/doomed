@@ -24,9 +24,9 @@ export const Nights = feature("language-nights", {
           return true;
         }}
       >
-        <Press label="One day fewer" radius="full" variant="outline" disabled={days === 1} onPress={() => a.set({ days: days - 1 })}><Icon name="minus" /></Press>
-        <Text size="xl" weight="bold" role="status">{String(days)}</Text>
-        <Press label="One day more" radius="full" variant="outline" disabled={days === 90} onPress={() => a.set({ days: days + 1 })}><Icon name="plus" /></Press>
+        <Press label="One day fewer" radius="full" disabled={days === 1} onPress={() => a.set({ days: days - 1 })}><Icon name="minus" /></Press>
+        <Text size="xl" serif role="status">{String(days)}</Text>
+        <Press label="One day more" radius="full" disabled={days === 90} onPress={() => a.set({ days: days + 1 })}><Icon name="plus" /></Press>
       </Stack>
       <Text size="sm">{`In ${short(ARRIVAL)} → out ${short(addDays(ARRIVAL, days))}`}</Text>
     </Stack>

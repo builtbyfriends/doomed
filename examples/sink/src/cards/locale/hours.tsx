@@ -1,6 +1,6 @@
 // A dial that stops at each quarter of an hour.
 import { type Drawing, feature, number, Pad, Stack, Text } from "doomed";
-import { Column, Ends } from "../../components/parts";
+import { Column } from "../../components/parts";
 
 const [MAX, STEP, SWEEP] = [8, 0.25, 270];
 const SIZE = 144;
@@ -30,7 +30,7 @@ export const Hours = feature("language-hours", {
     ];
     return (
       <Column maxWidth={240} gap="xs">
-        <Ends start={<Text size="sm" weight="medium">Lantern redesign</Text>} end={<Text size="xs" color="muted">Tue</Text>} />
+        <Text size="xs" weight="medium" align="center">Lantern redesign<Text weight="regular" color="muted">{"  Tue"}</Text></Text>
         <Pad
           id="hours"
           label={`Hours on Lantern redesign, ${hours} hours ${Number(minutes)} minutes`}

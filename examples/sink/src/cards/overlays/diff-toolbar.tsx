@@ -27,8 +27,8 @@ export const DiffToolbar = feature("overlays-review", {
       return true;
     };
     return (
-      <Column maxWidth={290} gap="md">
-        <Surface radius="lg" padding="xs" onKey={onKey}>
+      <Column maxWidth={270} gap="md">
+        <Surface radius="md" padding="xs" border="none" shadow="sm" onKey={onKey}>
           <Ends
             start={
               <Toolbar label="Review">
@@ -43,7 +43,7 @@ export const DiffToolbar = feature("overlays-review", {
         <Stack gap="xs">
           <Text size="sm" mono role="status">{path}</Text>
           <Ends start={<Stack direction="row" gap="sm"><Text size="xs" mono color="success">{`+${added}`}</Text><Text size="xs" mono color="danger">{`−${removed}`}</Text></Stack>} end={<Text size="xs" color="muted">{`${s.viewed.length} of ${FILES.length} viewed`}</Text>} />
-          <Canvas plain label="Files" width={290} height={5} shapes={FILES.map((_, i) => ({ box: true, x: i * 74, y: 0, width: 68, height: 5, radius: 2.5, color: s.viewed.includes(i) ? "success" : i === s.at ? "accent" : "control" }))} />
+          <Canvas plain label="Files" width={270} height={5} shapes={FILES.map((_, i) => ({ box: true, x: i * 69, y: 0, width: 63, height: 5, radius: 2.5, color: s.viewed.includes(i) ? "success" : i === s.at ? "borderStrong" : "control" }))} />
         </Stack>
       </Column>
     );
