@@ -1,6 +1,6 @@
 // Feature-hashed incremental test/explore verdict cache and signed check receipt builder.
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import {
@@ -71,17 +71,19 @@ export function computeDoomedTestSuiteSha(project: Project, loaded: LoadedApp): 
   return `sha256:${sha256(parts.join("\n"))}`;
 }
 
-const SCRIPTS = { ".ts": "ts", ".tsx": "tsx", ".mts": "ts", ".js": "js", ".jsx": "jsx", ".mjs": "js" } as const;
+const SCRIPTS = { ".ts": "ts", ".tsx": "tsx", ".mts": "ts", ".cts": "ts", ".js": "js", ".jsx": "jsx", ".mjs": "js", ".cjs": "js" } as const;
 
 /**
- * Hashes the code that the app and its tests import, except for the files with features, which have their own hashes.
+ * Hashes the code that the app, its tests and its config import, except for the files with features, which have their own hashes.
  * So it changes with a component, the app's own file, a package of the workspace, or Doomed itself.
  */
 export function computeSharedCodeSha(project: Project, loaded: LoadedApp, analysis: AppAnalysis, testFiles: string[]): string {
-  const featureFiles = new Set(analysis.features.flatMap(({ file }) => (file ? [resolve(project.directory, file)] : [])));
+  // `Bun.resolveSync` follows links, so these do too. Otherwise one file has two paths.
+  const real = (...path: string[]) => [resolve(...path)].filter((file) => existsSync(file)).map((file) => realpathSync(file));
+  const featureFiles = new Set(analysis.features.flatMap(({ file }) => (file ? real(project.directory, file) : [])));
   const entry = resolve(project.directory, project.config.entry);
-  const waiting = [entry, resolve(dirname(entry), "api.ts"), ...testFiles.map((file) => resolve(loaded.directory, file))].filter((file) => existsSync(file));
-  const seen = new Set(waiting);
+  const seen = new Set([...real(entry), ...real(dirname(entry), "api.ts"), ...real(project.directory, "doomed.config.ts"), ...testFiles.flatMap((file) => real(loaded.directory, file))]);
+  const waiting = [...seen];
   const parts: string[] = [];
   for (let file = waiting.pop(); file; file = waiting.pop()) {
     const content = readFileSync(file);

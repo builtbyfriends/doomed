@@ -3,7 +3,7 @@
 // canary/lkgr channels, receipt-gated publishing, crash incident quarantine, and rollback replay capture.
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -177,6 +177,32 @@ test("check runs the tests again when code that isn't a feature changes", () => 
     expect(check()).toEqual({ exitCode: 0, passed: 2, cached: 0, isExploreCached: false });
     edit("node_modules/parts/index.ts", "Add to Cart", "Buy");
     expect(check()).toMatchObject({ exitCode: 1, passed: 1, cached: 0 });
+    edit("node_modules/parts/index.ts", "Buy", "Add to Cart");
+
+    // What only the config imports, and what only a CommonJS file requires.
+    writeFileSync(join(dir, "src/sizes.cjs"), "module.exports = { sm: 8 };\n");
+    writeFileSync(join(dir, "src/space.cts"), 'module.exports = require("./sizes.cjs");\n');
+    const config = readFileSync(join(dir, "doomed.config.ts"), "utf8");
+    writeFileSync(join(dir, "doomed.config.ts"), `import "./src/space.cts";\n${config}`);
+    expect(check()).toMatchObject({ exitCode: 0, cached: 0 });
+    expect(check()).toMatchObject({ exitCode: 0, cached: 2, isExploreCached: true });
+    edit("src/sizes.cjs", "8", "6");
+    expect(check()).toMatchObject({ exitCode: 0, cached: 0, isExploreCached: false });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("a change in one feature keeps the results of the others when the code is behind a link", () => {
+  const dir = createMiniFeatureProject();
+  try {
+    renameSync(join(dir, "src"), join(dir, "node_modules/code"));
+    symlinkSync(join(dir, "node_modules/code"), join(dir, "src"), "junction");
+    const check = () => JSON.parse(Bun.spawnSync([process.execPath, CLI, "check", "--runs", "5", "--json"], { cwd: dir }).stdout.toString()).tests;
+    expect(check()).toMatchObject({ passed: 2, cached: 0 });
+    const file = join(dir, "src/cart.tsx");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\n// Changed`);
+    expect(check()).toMatchObject({ passed: 2, cached: 1 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
