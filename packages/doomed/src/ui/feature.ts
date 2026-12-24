@@ -169,8 +169,10 @@ export const app = <S extends SyncSchema<any, any, any> | undefined = undefined>
 // The foundations. There are no other elements or styles.
 
 export type Space = "xs" | "sm" | "md" | "lg" | "xl";
+/** A token, or pixels where a design needs an exact size. */
+export type Gap = "none" | Space | number;
 /** The same all around, or `x` for the sides and `y` for the top and bottom. */
-export type Padding = "none" | "xs" | "sm" | "md" | "lg" | { x: "none" | Space; y: "none" | Space };
+export type Padding = "none" | "xs" | "sm" | "md" | "lg" | number | { x: Gap; y: Gap };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -619,13 +621,15 @@ export const Stack = foundation<
   WithChildren &
     InteractiveProps &
     BackdropProps & {
-    gap?: "none" | Space;
+    gap?: Gap;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
     /** Maximum content width in logical pixels (centers/clamps wide prose columns). */
     maxWidth?: number;
+    /** The least height in pixels. A row keeps its children in the middle of it. */
+    minHeight?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;
     /** Where the children of a column go when it's taller than they are. */
@@ -679,11 +683,13 @@ export const Surface = foundation<
     width?: WidthRole;
     /** Maximum content width in logical pixels. */
     maxWidth?: number;
+    /** The least height in pixels, with its padding. */
+    minHeight?: number;
     /** Stretches the surface to fill available vertical height. */
     height?: HeightRole;
     /** How much of a `bento` grid it takes. */
     tile?: TileSize;
-    /** Space inside (defaults to `md`): one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    /** Space inside (defaults to `md`): one token or number of pixels all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
     padding?: Padding;
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
     radius?: "none" | RadiusName;
@@ -782,7 +788,7 @@ export const Scroll = foundation<
       label?: string;
       /** `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more. */
       direction?: "column" | "row";
-      gap?: "none" | Space;
+      gap?: Gap;
       width?: WidthRole;
       height?: HeightRole;
       maxHeight?: number;
@@ -811,7 +817,7 @@ export const Grid = foundation<
       layout?: "rows" | "bento";
       /** Minimum track width in logical pixels when `columns="auto"` (default 220) or `layout="bento"` (default 240). */
       minColumnWidth?: number;
-      gap?: "none" | Space;
+      gap?: Gap;
       width?: WidthRole;
       roving?: RovingOrientation;
       label?: string;
