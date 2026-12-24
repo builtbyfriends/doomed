@@ -1135,28 +1135,7 @@ function syncElement(
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
-        const win = globalThis as unknown as DomWindow;
-        let anchorRect: { x: number; y: number; width: number; height: number } | undefined;
-        if (props.anchor) {
-          const anchorEl = doc.getElementById(String(props.anchor));
-          if (anchorEl) {
-            const r = anchorEl.getBoundingClientRect();
-            anchorRect = { x: r.left, y: r.top, width: r.width, height: r.height };
-          }
-        } else if (props.anchorPoint) {
-          anchorRect = { x: props.anchorPoint.x, y: props.anchorPoint.y, width: 0, height: 0 };
-        }
-        if (anchorRect) {
-          const popRect = node.getBoundingClientRect();
-          const pos = computeAnchoredPosition(
-            anchorRect,
-            { width: popRect.width || 200, height: popRect.height || 120 },
-            { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
-            { placement: props.placement ?? "bottom-start", offset: props.offset ?? 6 },
-          );
-          node.style.left = `${Math.round(pos.x)}px`;
-          node.style.top = `${Math.round(pos.y)}px`;
-        }
+        if (props.anchor || props.anchorPoint) toPlace.push(() => placePopover(doc, node, props));
       } else {
         node.setAttribute("role", "status");
         node.setAttribute("aria-live", "polite");
@@ -1329,6 +1308,25 @@ function reconcileKeyOf(element: Element): string | undefined {
     return `c:${type}:${String(props.label)}`;
   }
   return undefined;
+}
+
+/** Popovers to place once all of a render is in the document, because only then do they have a size. */
+const toPlace: (() => void)[] = [];
+
+function placePopover(doc: DomDocument, node: DomElement, props: any): void {
+  const win = globalThis as unknown as DomWindow;
+  const at = props.anchor && doc.getElementById(props.anchor)?.getBoundingClientRect();
+  if (props.anchor && !at) return;
+  // Where it was before can leave it less room than it needs.
+  node.style.left = "0";
+  const { x, y } = computeAnchoredPosition(
+    at ? { x: at.left, y: at.top, width: at.width, height: at.height } : { ...props.anchorPoint, width: 0, height: 0 },
+    node.getBoundingClientRect(),
+    { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
+    props,
+  );
+  node.style.left = `${Math.round(x)}px`;
+  node.style.top = `${Math.round(y)}px`;
 }
 
 function patchChildren(
@@ -1539,6 +1537,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (!hadBlockingOverlay && hasBlocking) savedFocusBeforeOverlay = doc.activeElement;
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     patchChildren(doc, options.root, elements, look, dpr, -1, false);
+    for (const place of toPlace.splice(0)) place();
     if (hadBlockingOverlay && !hasBlocking) {
       savedFocusBeforeOverlay?.focus?.();
       savedFocusBeforeOverlay = null;
