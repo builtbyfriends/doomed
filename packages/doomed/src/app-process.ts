@@ -1,7 +1,11 @@
 import type { AppContext } from ".";
-import { RUN_APP_CODE, type FromProgram, type Input, type SyncCommand, type ToProgram } from "./messages";
+import { DRIVE, RUN_APP_CODE, type FromProgram, type Input, type SyncCommand, type ToProgram } from "./messages";
 import type { CursorKind, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
+
+declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
+/** An app that was built to be installed never lets agents in, whatever its environment says. */
+const canBeDriven = typeof __DOOMED_STRIP_CHECKS__ === "undefined" || !__DOOMED_STRIP_CHECKS__;
 
 const START_TIMEOUT_MS = 3_000;
 const STOP_TIMEOUT_MS = 1_000;
@@ -36,6 +40,7 @@ export class AppProcess {
   private readonly started = Promise.withResolvers<void>();
   private readonly stopped = Promise.withResolvers<AppContext["state"] | undefined>();
   private phase: "loading" | "running" | "closing" = "loading";
+  private readonly driving: boolean;
   private stderrBuf = "";
   private readonly stderrDone: Promise<void>;
 
@@ -48,6 +53,7 @@ export class AppProcess {
     this.ready.promise.catch(() => {});
     this.started.promise.catch(() => {});
 
+    this.driving = canBeDriven && Boolean({ ...process.env, ...options.env }[DRIVE]);
     const argv = Array.isArray(command) ? command : [command];
     const captureStderr = Boolean(options.onStderr || options.quietStderr);
     this.child = Bun.spawn(argv, {
@@ -138,7 +144,7 @@ export class AppProcess {
   async start(state: AppContext["state"], size: Size, onTrial: boolean, shm?: ShmInfo): Promise<void> {
     this.phase = "running";
     // If it is still loading, it gets this as soon as it can.
-    this.send({ type: "start", state, size, onTrial, shm });
+    this.send({ type: "start", state, size, onTrial, driving: this.driving, shm });
     await this.ready.promise;
     await within(START_TIMEOUT_MS, this.started.promise, "The app's start function took too long");
   }

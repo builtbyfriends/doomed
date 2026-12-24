@@ -271,7 +271,8 @@ test("an update that adds code carries far less than the app", async () => {
   );
   await app.waitForColor(GREEN);
   expect(await computer.waitForReport("total")).toBe("24");
-  expect(project.network.downloaded - before).toBeLessThan(1_000_000);
+  // The app is about 20 times as large. The exact size moves by 100 KB when unrelated code moves.
+  expect(project.network.downloaded - before).toBeLessThan(1_500_000);
 }, TIMEOUT_MS);
 
 test("the installed app can't be made to run other code", async () => {

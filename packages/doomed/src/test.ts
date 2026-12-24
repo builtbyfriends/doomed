@@ -6,7 +6,7 @@ import { estimatedMetrics } from "./text";
 import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/audit";
 import { checkPattern, type PatternName } from "./ui/conformance";
 import type { Engine, Outcome, Snapshot } from "./ui/engine";
-import type { App, Element } from "./ui/feature";
+import type { App, Element, Point } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation } from "./ui/simulation";
 import { isSafeUrl, Surface } from "./ui/surface";
@@ -41,6 +41,7 @@ export class AppTest {
   private readonly sharedServer: SyncServer | undefined;
   private simulation: Simulation;
   private readonly siblings: AppTest[] = [];
+  private surface: Surface | undefined;
 
   constructor(
     private readonly app: App<any>,
@@ -57,6 +58,7 @@ export class AppTest {
     options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
   ): Simulation {
     let seed = 0;
+    this.surface = undefined;
     const simulation = new Simulation(
       this.app,
       this.sharedServer,
@@ -238,6 +240,85 @@ export class AppTest {
   /** Reads the serializable state snapshot of a `defineInteraction` widget instance. */
   widgetState(id: string): Record<string, any> | undefined {
     return this.simulation.engine.widgetState(id);
+  }
+
+  // ---- Real pointer and keys, on the laid-out screen ----
+
+  /** The window that `click`, `drag` and `key` use. It keeps its focus between them. */
+  private window(): Surface {
+    this.surface ??= new Surface({
+      metrics: estimatedMetrics,
+      width: 1200,
+      height: 900,
+      now: () => this.simulation.now,
+      render: () => this.simulation.screen(),
+      draw() {},
+      copy: (text) => void this.clipboard.push(text),
+      onOpenUrl: (url) => void this.openedUrls.push(url),
+      onShortcut: (combo) => this.simulation.shortcut(combo),
+    });
+    this.surface.draw();
+    return this.surface;
+  }
+  /** The middle of an element with this label or `id`, scrolled into view. */
+  private middleOf(name: string): Point {
+    const window = this.window();
+    const element = window.named(name);
+    if (!element) throw new Error(`Nothing is labeled "${name}"${this.shown()}`);
+    window.reveal(element, "nearest");
+    window.draw();
+    // Drawing makes new elements.
+    const found = window.targets().find((target) => target.element === window.named(name));
+    if (!found) throw new Error(`"${name}" can't be clicked or dragged${this.shown()}`);
+    const { x, y, width, height } = found;
+    return { x: x + width / 2, y: y - window.scrolled + height / 2 };
+  }
+  /** Clicks the middle of a control, as a person does with the mouse. */
+  click(name: string): void {
+    const at = this.middleOf(name);
+    this.window().handle({ type: "down", ...at, clicks: 1, shift: false });
+    this.window().handle({ type: "up", ...at });
+    this.window();
+  }
+  /**
+   * Drags an element with the mouse, by a distance or to the middle of another one.
+   * `ms` is how long it takes, so a short time is a flick. `hold` runs before the release.
+   */
+  drag(name: string, by: { x?: number; y?: number; to?: string; ms?: number; hold?: () => void }): void {
+    // Showing the one can scroll the other, so both are in view before either is measured.
+    if (by.to !== undefined) this.middleOf(by.to);
+    const from = this.middleOf(name);
+    const end = by.to === undefined ? { x: from.x + (by.x ?? 0), y: from.y + (by.y ?? 0) } : this.middleOf(by.to);
+    const steps = 8;
+    this.window().handle({ type: "down", ...from, clicks: 1, shift: false });
+    for (let step = 1; step <= steps; step++) {
+      this.simulation.now += (by.ms ?? 400) / steps;
+      const part = step / steps;
+      this.window().handle({ type: "move", x: from.x + (end.x - from.x) * part, y: from.y + (end.y - from.y) * part });
+    }
+    this.window();
+    by.hold?.();
+    this.window().handle({ type: "up", ...end });
+    this.window();
+  }
+  /** Presses a key where the focus is, such as `"ArrowDown"`, `"Tab"` or `"alt+ArrowUp"`. */
+  key(combo: string): void {
+    const parts = combo.split("+");
+    const key = parts.pop() || "+";
+    const has = (name: string) => parts.includes(name);
+    this.window().handle({
+      type: "key",
+      key,
+      text: key.length === 1 && !has("mod") ? key : "",
+      shift: has("shift"),
+      option: has("alt"),
+      command: has("mod"),
+    });
+    this.window();
+  }
+  /** The label of the control that has the focus after `click` and `key`. */
+  get focused(): string | undefined {
+    return this.window().focusedLabel;
   }
 
   /** Lets time pass, and runs timers. */

@@ -10,7 +10,9 @@ import type {
 } from "../sync/schema";
 import type { A11yRole, CursorKind, ShadowSize } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
+import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
+import type { DragAxis } from "./gesture";
 import type { IconName } from "./icons";
 import type { MotionPreset } from "./motion";
 import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
@@ -245,6 +247,16 @@ class PackedBatch {
     return new Uint8Array(this.buffer.slice(this.byteOffset, this.byteOffset + length));
   }
 
+  /** The packed bytes with all positions and sizes multiplied. The last number of each shape is its color. */
+  scaledBytes(scale: number): Uint8Array {
+    const bytes = this.bytes().slice();
+    const floats = new Float32Array(bytes.buffer);
+    for (let index = 0; index < floats.length; index++) {
+      if (index % this.stride !== this.stride - 1) floats[index] = floats[index]! * scale;
+    }
+    return bytes;
+  }
+
   /** Direct typed-array views over the packed shape records (for zero-copy rendering in browsers and tests). */
   view(): { floats: Float32Array; uints: Uint32Array; count: number; stride: number } {
     return { floats: this.floats, uints: this.uints, count: this.count, stride: this.stride };
@@ -474,6 +486,14 @@ export interface DragEvent {
   height: number;
   ratioX: number;
   ratioY: number;
+  /** Pointer speed in pixels per millisecond. It's 0 if the pointer rested before the release. */
+  vx: number;
+  vy: number;
+  /**
+   * The elements with an `id` under the pointer, innermost first, without the one that is dragged.
+   * The ratios say where in the element the pointer is: `ratioY > 0.5` is its lower half.
+   */
+  over: { id: string; ratioX: number; ratioY: number }[];
   shift: boolean;
   mod: boolean;
   alt: boolean;
@@ -505,6 +525,15 @@ interface InteractiveProps {
   cursor?: CursorKind;
   /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
   dragSlop?: number;
+  /**
+   * The element follows the pointer along this axis while it's dragged. After the release, it springs to where the layout has it.
+   * Elements with `drag` also glide when their order changes, so give them a `key`.
+   */
+  drag?: DragAxis;
+  /** The `id` of an element inside this one that the ratios, `width` and `height` of `DragEvent` are measured on, such as a slider's track. */
+  dragTrack?: string;
+  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there. */
+  active?: string | null;
   onDragStart?: (event: DragEvent) => void;
   onDragMove?: (event: DragEvent) => void;
   onDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
@@ -531,6 +560,10 @@ export const Stack = foundation<
     maxWidth?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;
+    /** Where the children of a column go when it's taller than they are. */
+    justify?: Align;
+    /** How much of a `bento` grid it takes. */
+    tile?: TileSize;
     /** Left indentation token for nested tree items (`sm` = 16px, `md` = 28px). */
     indent?: "sm" | "md";
     /** Draws a subtle 1px vertical tree connector along the left of an indented column. */
@@ -573,6 +606,8 @@ export const Surface = foundation<
     maxWidth?: number;
     /** Stretches the surface to fill available vertical height. */
     height?: HeightRole;
+    /** How much of a `bento` grid it takes. */
+    tile?: TileSize;
     /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
     padding?: "none" | "xs" | "sm" | "md";
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
@@ -668,16 +703,22 @@ export const Scroll = foundation<
       contentHeight?: number;
       /** Optional vertical offset in px applied to children inside a virtualized scroll area. */
       contentOffset?: number;
+      /** Scrolls to this offset in px when the value changes. Give back what `onScroll` said to keep both in step. */
+      scrollTop?: number;
       /** Fires when the scroll container's vertical offset changes. */
       onScroll?: (scrollTop: number) => void;
     }
 >("Scroll");
-/** Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). */
+/**
+ * Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). With `layout="bento"`, children
+ * take the size in their `tile`, fill all gaps, and get fewer columns in a narrow window. `Bento` has the usual settings.
+ */
 export const Grid = foundation<
   WithChildren &
     InteractiveProps & {
       columns?: number | "auto";
-      /** Minimum track width in logical pixels when `columns="auto"` (default 220). */
+      layout?: "rows" | "bento";
+      /** Minimum track width in logical pixels when `columns="auto"` (default 220) or `layout="bento"` (default 240). */
       minColumnWidth?: number;
       gap?: "none" | Space;
       width?: WidthRole;
@@ -739,6 +780,8 @@ export const Choice = foundation<{
 /** Free drawing. `onStart` and `onMove` get the points of each line that someone draws in it. */
 export const Canvas = foundation<{
   key?: string | number;
+  /** Stable ID, for `dragTrack` and `DragEvent.over`. */
+  id?: string;
   label: string;
   width: number;
   height: number;
@@ -747,5 +790,7 @@ export const Canvas = foundation<{
   plain?: boolean;
   onStart?: (point: Point) => void;
   onMove?: (point: Point) => void;
+  /** The end of a line. */
+  onEnd?: () => void;
   disabled?: boolean;
 }>("Canvas");

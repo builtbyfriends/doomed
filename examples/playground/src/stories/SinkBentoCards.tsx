@@ -1,15 +1,14 @@
 // Middle Bento cards: Choose your cabin (Radio cards), Helix team (Avatars + Dialog), 10,000 tracks (VirtualList), Rank the layers (ReorderList).
 import {
   Avatar,
+  BentoCard,
   Canvas,
   Dialog,
   Input,
-  Kbd,
   Press,
   RadioGroup,
   ReorderList,
   Stack,
-  Surface,
   Text,
   VirtualList,
   type Drawing,
@@ -37,38 +36,26 @@ function trackSwatch(idx: number): Drawing[] {
   ];
 }
 
-export function CabinAndTeamRow({ s, a }: { s: any; a: any }) {
+export function CabinAndTeamCards({ s, a }: { s: any; a: any }) {
   return (
-    <Stack gap="md">
-      <Surface color="surface" radius="lg" padding="md" shadow="sm" label="Choose Your Cabin">
-        <Stack gap="md">
-          <RadioGroup
-            id="sink-cabin"
-            label="Cabin Class"
-            variant="cards"
-            orientation="horizontal"
-            value={s.cabin}
-            options={[
-              { value: "economy", label: "Economy", meta: "$412", icon: "columns" },
-              { value: "premium", label: "Premium", meta: "$689", icon: "board" },
-              { value: "business", label: "Business", meta: "$1,940", icon: "inbox" },
-            ]}
-            onChange={(v) => a.setCabin({ v })}
-          />
-          <Stack gap="xs">
-            <Stack direction="row" gap="xs" align="center">
-              <Text size="sm" weight="bold">Choose your cabin.</Text>
-              <Text size="sm" color="muted">Whole cards select, arrows included.</Text>
-            </Stack>
-            <Stack direction="row" gap="xs" align="center">
-              <Kbd>RadioGroup</Kbd>
-              <Kbd>variant=&quot;cards&quot;</Kbd>
-            </Stack>
-          </Stack>
-        </Stack>
-      </Surface>
+    <>
+      <BentoCard size="wide" label="Choose Your Cabin" title="Choose your cabin." detail="Whole cards select, arrows included." tags={["RadioGroup"]}>
+        <RadioGroup
+          id="sink-cabin"
+          label="Cabin Class"
+          variant="cards"
+          orientation="horizontal"
+          value={s.cabin}
+          options={[
+            { value: "economy", label: "Economy", meta: "$412", icon: "columns" },
+            { value: "premium", label: "Premium", meta: "$689", icon: "board" },
+            { value: "business", label: "Business", meta: "$1,940", icon: "inbox" },
+          ]}
+          onChange={(v) => a.setCabin({ v })}
+        />
+      </BentoCard>
 
-      <Surface color="surface" radius="lg" padding="md" shadow="sm" label="Helix Team">
+      <BentoCard color="surfaceLow" label="Helix Team" title="Bring people in." detail="The dialog keeps the focus." tags={["Avatar", "Dialog"]}>
         <Stack gap="md" align="center">
           <Stack direction="row" gap="xs" align="center">
             <Avatar name="Jane Brooks" size={34} color="control" />
@@ -110,19 +97,9 @@ export function CabinAndTeamRow({ s, a }: { s: any; a: any }) {
               />
             </Stack>
           </Dialog>
-          <Stack gap="xs" align="center">
-            <Stack direction="row" gap="xs" align="center">
-              <Text size="sm" weight="bold">Bring people in.</Text>
-              <Text size="sm" color="muted">Circular avatars + focus-trapped dialog.</Text>
-            </Stack>
-            <Stack direction="row" gap="xs" align="center">
-              <Kbd>Avatar</Kbd>
-              <Kbd>Dialog</Kbd>
-            </Stack>
-          </Stack>
         </Stack>
-      </Surface>
-    </Stack>
+      </BentoCard>
+    </>
   );
 }
 
@@ -133,120 +110,95 @@ const LAYER_COLORS: Record<string, { bg: number; glyph: string }> = {
   "Gradient fill": { bg: 0xea580c, glyph: "G" },
 };
 
-export function VirtualTracksAndLayers({ s, a }: { s: any; a: any }) {
+export function TracksAndLayersCards({ s, a }: { s: any; a: any }) {
   const layerItems = (s.layers as string[]).map((name) => ({ id: name, label: name }));
 
   return (
-    <Stack gap="md">
-      <Surface color="surface" radius="lg" padding="md" shadow="sm" label="Ten Thousand Tracks">
-        <Stack gap="sm">
-          <Stack
-            direction="row"
-            align="center"
-            start={
-              <Stack gap="none">
-                <Stack direction="row" gap="xs" align="end">
-                  <Text size="xl" serif>10,000</Text>
-                  <Text size="sm" color="muted">tracks</Text>
-                </Stack>
-                <Text size="xs" mono color="muted">Only visible rows mounted</Text>
+    <>
+      <BentoCard size="tall" label="Ten Thousand Tracks" title="Ten thousand tracks." detail="Only the rows that show are drawn." tags={["VirtualList"]}>
+        <Stack
+          direction="row"
+          align="center"
+          start={
+            <Stack gap="none">
+              <Stack direction="row" gap="xs" align="end">
+                <Text size="xl" serif>10,000</Text>
+                <Text size="sm" color="muted">tracks</Text>
               </Stack>
-            }
-            end={
-              <Press id="sink-jump-tracks" label="Jump" variant="outline" compact onPress={() => a.jumpTracks()} />
-            }
-          />
+              <Text size="xs" mono color="muted">Only visible rows mounted</Text>
+            </Stack>
+          }
+          end={
+            <Press id="sink-jump-tracks" label="Jump" variant="outline" compact onPress={() => a.jumpTracks()} />
+          }
+        />
 
-          <VirtualList
-            id="sink-10k-tracks"
-            label="10,000 Tracks"
-            count={10_000}
-            itemHeight={44}
-            height={224}
-            scrollTop={s.trackScroll}
-            onScroll={(top) => a.setTrackScroll({ top })}
-            renderItem={(idx) => {
-              const title = `${ADJECTIVES[idx % ADJECTIVES.length]} ${NOUNS[(idx * 3) % NOUNS.length]}`;
-              const artist = ARTISTS[(idx * 5) % ARTISTS.length]!;
-              const mins = 2 + (idx % 4);
-              const secs = String((idx * 17 + 12) % 60).padStart(2, "0");
-              return (
-                <Stack
-                  direction="row"
-                  gap="sm"
-                  align="center"
-                  start={
-                    <Stack direction="row" gap="sm" align="center">
-                      <Canvas plain label={`Art ${idx}`} width={32} height={32} shapes={trackSwatch(idx)} />
-                      <Stack gap="none">
-                        <Text size="sm" weight="medium">{title}</Text>
-                        <Text size="xs" color="muted">{artist}</Text>
-                      </Stack>
+        <VirtualList
+          id="sink-10k-tracks"
+          label="10,000 Tracks"
+          count={10_000}
+          itemHeight={44}
+          height={224}
+          scrollTop={s.trackScroll}
+          onScroll={(top) => a.setTrackScroll({ top })}
+          renderItem={(idx) => {
+            const title = `${ADJECTIVES[idx % ADJECTIVES.length]} ${NOUNS[(idx * 3) % NOUNS.length]}`;
+            const artist = ARTISTS[(idx * 5) % ARTISTS.length]!;
+            const mins = 2 + (idx % 4);
+            const secs = String((idx * 17 + 12) % 60).padStart(2, "0");
+            return (
+              <Stack
+                direction="row"
+                gap="sm"
+                align="center"
+                start={
+                  <Stack direction="row" gap="sm" align="center">
+                    <Canvas plain label={`Art ${idx}`} width={32} height={32} shapes={trackSwatch(idx)} />
+                    <Stack gap="none">
+                      <Text size="sm" weight="medium">{title}</Text>
+                      <Text size="xs" color="muted">{artist}</Text>
                     </Stack>
-                  }
-                  end={
-                    <Stack gap="none" align="end">
-                      <Text size="xs" mono color="muted">{`${mins}:${secs}`}</Text>
-                      <Text size="xs" mono color="muted">{`#${idx + 1}`}</Text>
-                    </Stack>
-                  }
+                  </Stack>
+                }
+                end={
+                  <Stack gap="none" align="end">
+                    <Text size="xs" mono color="muted">{`${mins}:${secs}`}</Text>
+                    <Text size="xs" mono color="muted">{`#${idx + 1}`}</Text>
+                  </Stack>
+                }
+              />
+            );
+          }}
+        />
+      </BentoCard>
+
+      <BentoCard label="Rank the Layers" title="Rank the layers." detail="Drag a row, or press Alt and an arrow." tags={["ReorderList"]}>
+        <ReorderList
+          id="sink-layers"
+          label="Canvas Layers"
+          items={layerItems}
+          onReorder={(next) => a.setLayers({ items: next.map((n) => n.label) })}
+          renderItem={(item) => {
+            const meta = LAYER_COLORS[item.label] ?? { bg: 0x3b82f6, glyph: "L" };
+            return (
+              <Stack direction="row" gap="sm" align="center">
+                <Text size="xs" color="muted">⋮⋮</Text>
+                <Canvas
+                  plain
+                  label={`${item.label} badge`}
+                  width={22}
+                  height={22}
+                  shapes={[
+                    { box: true, x: 0, y: 0, width: 22, height: 22, radius: 6, color: meta.bg },
+                    { x: 11, y: 3, text: meta.glyph, size: "xs", bold: true, align: "center", color: 0xffffff },
+                  ]}
                 />
-              );
-            }}
-          />
-
-          <Stack gap="xs">
-            <Stack direction="row" gap="xs" align="center">
-              <Text size="sm" weight="bold">Ten thousand tracks.</Text>
-              <Text size="sm" color="muted">Windowed 120 FPS VirtualList.</Text>
-            </Stack>
-            <Stack direction="row" gap="xs" align="center">
-              <Kbd>VirtualList</Kbd>
-              <Kbd>Scroll</Kbd>
-            </Stack>
-          </Stack>
-        </Stack>
-      </Surface>
-
-      <Surface color="surface" radius="lg" padding="md" shadow="sm" label="Rank the Layers">
-        <Stack gap="md">
-          <ReorderList
-            id="sink-layers"
-            label="Canvas Layers"
-            items={layerItems}
-            onReorder={(next) => a.setLayers({ items: next.map((n) => n.label) })}
-            renderItem={(item) => {
-              const meta = LAYER_COLORS[item.label] ?? { bg: 0x3b82f6, glyph: "L" };
-              return (
-                <Stack direction="row" gap="sm" align="center">
-                  <Text size="xs" color="muted">⋮⋮</Text>
-                  <Canvas
-                    plain
-                    label={`${item.label} badge`}
-                    width={22}
-                    height={22}
-                    shapes={[
-                      { box: true, x: 0, y: 0, width: 22, height: 22, radius: 6, color: meta.bg },
-                      { x: 11, y: 3, text: meta.glyph, size: "xs", bold: true, align: "center", color: 0xffffff },
-                    ]}
-                  />
-                  <Text size="sm" weight="medium">{item.label}</Text>
-                </Stack>
-              );
-            }}
-          />
-          <Stack gap="xs">
-            <Stack direction="row" gap="xs" align="center">
-              <Text size="sm" weight="bold">Rank the layers.</Text>
-              <Text size="sm" color="muted">Drag a row, or press Alt+Arrow.</Text>
-            </Stack>
-            <Stack direction="row" gap="xs" align="center">
-              <Kbd>ReorderList</Kbd>
-              <Kbd>Alt+↑/↓</Kbd>
-            </Stack>
-          </Stack>
-        </Stack>
-      </Surface>
-    </Stack>
+                <Text size="sm" weight="medium">{item.label}</Text>
+              </Stack>
+            );
+          }}
+        />
+      </BentoCard>
+    </>
   );
 }

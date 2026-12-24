@@ -1,4 +1,4 @@
-// Storybook catalog metadata for all 28 focused stories across Layers 1-5 (~50 primitives).
+// Storybook catalog metadata for all 30 focused stories across Layers 1-5 (~50 primitives).
 import type { PatternName } from "doomed";
 import { OVERLAY_AND_DATA_STORIES } from "./catalog-overlays";
 
@@ -33,7 +33,7 @@ const CORE_STORIES: readonly StoryMeta[] = [
     summary: "Editorial Bento showcase inspired by ui-sdk.dev/sink: Now playing, Wire the flow, Cabin cards, Helix team, 10,000 tracks, Reorder layers, and Cove survey.",
     keys: ["Tab", "Arrow Keys", "⌘K"],
     presets: ["Default"],
-    code: `<Grid columns={2} gap="md">\n  <NowPlayingCard />\n  <WireFlowCard />\n  <RadioGroup variant="cards" ... />\n</Grid>`,
+    code: `<Bento label="Showcase">\n  <BentoCard size="large" title="Now playing.">...</BentoCard>\n  <BentoCard size="wide" title="Choose your cabin.">\n    <RadioGroup variant="cards" ... />\n  </BentoCard>\n</Bento>`,
   },
   {
     id: "typography-icons",
@@ -54,6 +54,16 @@ const CORE_STORIES: readonly StoryMeta[] = [
     keys: ["Wheel", "PageUp / PageDown"],
     presets: ["Default", "4 Columns"],
     code: `<Grid columns={4} gap="xs">\n  <Surface color="surfaceLow"><Text>Low</Text></Surface>\n  <Surface color="surfaceHigh"><Text>High</Text></Surface>\n</Grid>`,
+  },
+  {
+    id: "bento-layout",
+    title: "Bento",
+    layer: "L3",
+    category: "Data & Display",
+    summary: "Cards of different sizes in one grid without gaps. Fewer columns in a narrow window.",
+    keys: ["Tab"],
+    presets: ["4 Columns", "3 Columns", "2 Columns"],
+    code: `<Bento label="Overview">\n  <BentoCard size="wide" title="Pick a plan." detail="Arrow keys move." tags={["RadioGroup"]}>...</BentoCard>\n  <BentoCard size="tall" title="Put it in order.">...</BentoCard>\n  <BentoCard color="accent" title="Set the volume.">...</BentoCard>\n</Bento>`,
   },
   {
     id: "press-inputs",

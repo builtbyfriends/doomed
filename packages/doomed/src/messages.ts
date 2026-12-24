@@ -53,7 +53,8 @@ export type Input = { type: "event"; event: InputEvent } | { type: "sync"; event
 
 /** `taken` is the answer to each `draw`. See `Drawings`. `frame` ticks on each display refresh while animating. */
 export type ToProgram =
-  | { type: "start"; state: AppContext["state"]; size: Size; onTrial: boolean; shm?: ShmInfo }
+  // The process with the window decides on `driving`, so that agents keep the app through an update.
+  | { type: "start"; state: AppContext["state"]; size: Size; onTrial: boolean; driving: boolean; shm?: ShmInfo }
   | { type: "stop" }
   | { type: "taken" }
   | { type: "frame" }

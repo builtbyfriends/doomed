@@ -356,7 +356,6 @@ describe("Layer 3: Primitive Component Kit (Tabs, Select, Combobox, Menu, Accord
     expect(h.surface.a11y.some((n) => n.role === "option" && n.label === "Japan")).toBe(true);
 
     // Typeahead "g" jumps to Germany, Enter selects it & closes
-    h.pressKey("Tab");
     h.pressKey("g", { text: "g" });
     h.pressKey("Enter");
     expect(h.engine.state["select-demo"].country).toBe("de");
@@ -518,7 +517,7 @@ describe("Layer 3: Controls & Data Primitives (Checkbox, Switch, Slider, TreeVie
     expect(swNode.role).toBe("switch");
     expect(swNode.checked).toBe(false);
 
-    const slNode = h.surface.a11y.find((n) => n.label === "Volume")!;
+    const slNode = h.surface.a11y.find((n) => n.label === "Volume" && n.role === "slider")!;
     expect(slNode.role).toBe("slider");
     expect(slNode.valueMin).toBe(0);
     expect(slNode.valueMax).toBe(100);

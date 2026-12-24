@@ -3,6 +3,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildExecutable } from "../cli/build";
+import { loadProject } from "../cli/project";
 import { endProcessesIn, endProcessesWithTests } from "./leftovers";
 import { UpdateProxy } from "./proxy";
 
@@ -89,6 +91,11 @@ export class TestProject {
     });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
     if (exitCode !== 0) throw new Error(`doomed ${command.join(" ")} failed:\n${stdout}${stderr}`);
+  }
+
+  /** Builds the app as `doomed start` does, without opening it. */
+  async buildForAgents(): Promise<void> {
+    await buildExecutable(await loadProject(this.directory), false);
   }
 
   /** What a command of the CLI prints, also if it fails. */

@@ -2,10 +2,11 @@
 import type { TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
 import type { ActivePreset, AnimatedSegment } from "./animator";
+import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
 import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./icons";
 import type { MotionPreset } from "./motion";
-import { computeAnchoredPosition } from "./positioning";
+import { canvasScale, computeAnchoredPosition } from "./positioning";
 import { optionsOf, pathTo, textOf } from "./screen";
 import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 
@@ -49,7 +50,7 @@ function applyA11yProps(node: A11yNode, props: any): A11yNode {
 const isInteractiveContainer = (element: Element | undefined): boolean =>
   element !== undefined &&
   (element.type === "Surface" || element.type === "Stack" || element.type === "Scroll" || element.type === "Grid") &&
-  Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
+  Boolean(element.props.drag || element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
 
 /** Active scrollable container region recorded in page coordinates during draw. */
 export interface ScrollRegion {
@@ -111,6 +112,8 @@ export interface Attention {
   typing?: Element;
   /** Persistent per-`<Scroll>` vertical scroll offsets keyed by container ID. */
   scrollOffsets?: Map<string, number>;
+  /** What `scrollTop` of each `<Scroll>` was, and the positions its `onScroll` told since. */
+  scrollGiven?: Map<string, { value?: number; told: number[] }>;
   /** Tracks whether a `stickToBottom` `<Scroll>` is currently pinned to the bottom edge. */
   scrollAtBottom?: Map<string, boolean>;
 }
@@ -180,6 +183,13 @@ function intersectArea(a: Area | undefined, b: Area): Area {
   return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
+const SCALED = new Set(["x", "y", "width", "height", "radius", "borderWidth", "stroke", "size"]);
+/** A shape of a drawing with all its sizes multiplied. */
+const scaled = (shape: Shape, scale: number): Shape =>
+  Object.fromEntries(
+    Object.entries(shape).map(([name, value]) => [name, SCALED.has(name) ? (value as number) * scale : name === "points" ? (value as number[]).map((at) => at * scale) : value]),
+  ) as unknown as Shape;
+
 function clipShape(shape: Shape, clip: Area): Shape {
   const prev = "clip" in shape ? shape.clip : undefined;
   return { ...shape, clip: intersectArea(prev, clip) };
@@ -190,7 +200,7 @@ const isTextBold = (props: any): boolean =>
 
 const isMultilineInput = (element: Element): boolean => element.type === "TextArea" || Boolean(element.props.multiline);
 
-const scrollIdOf = (element: Element, group: string): string =>
+export const scrollIdOf = (element: Element, group: string): string =>
   element.props.key !== undefined
     ? `sk:${String(element.props.key)}`
     : element.props.label
@@ -245,6 +255,8 @@ export class Layout {
   /** What the last screen was made of. */
   private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
+  /** How high each card of a bento is on its own, before it's as high as its row. */
+  private readonly cardHeights = new WeakMap<Element, { width: number; ink: number; height: number }>();
   private readonly estimates = new WeakMap<Element, Size>();
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
@@ -310,15 +322,17 @@ export class Layout {
     let choiceSeg: AnimatedSegment | undefined;
 
     if (segments && el) {
-      const motion = el.props?.motion as MotionPreset | undefined;
-      const hasMotion = motion !== undefined && motion !== "none";
+      const drag = el.props?.drag !== undefined;
+      const motion = (el.props?.motion ?? (drag ? "spatial" : undefined)) as MotionPreset | undefined;
+      const hasMotion = drag || (motion !== undefined && motion !== "none");
       if (hasMotion) {
-        const keyVal = el.props.key ?? el.props.label;
+        const keyVal = el.props.key ?? (drag ? el.props.id : undefined) ?? el.props.label;
         const id = keyVal !== undefined ? uniqueId(`k:${String(keyVal)}`) : uniqueId(`m:${group}:${el.type}`);
         elementSeg = {
           id,
           kind: "element",
-          preset: motion as ActivePreset,
+          preset: (motion === "none" ? "spatial" : motion) as ActivePreset,
+          ...(drag && { element: el }),
           start: startIdx,
           end: startIdx,
           area: { x, y, width: this.ownWidth(block), height: block.height },
@@ -394,6 +408,7 @@ export class Layout {
       const sid = scrollIdOf(el, group);
       const offsets = this.attention.scrollOffsets;
       const atBottomMap = this.attention.scrollAtBottom;
+      this.takeGivenScroll(el, sid);
       let scrollTop = offsets?.get(sid);
       if (el.props.stickToBottom) {
         const wasAtBottom = scrollTop === undefined || atBottomMap?.get(sid) !== false;
@@ -468,15 +483,32 @@ export class Layout {
     const blocks = content.inside;
     if (!blocks) return undefined;
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const scrollShift =
-      el?.type === "Scroll"
-        ? this.scrollOffsetFor(el, scrollPath, content.scrollContentHeight ?? block.height, block.height)
-        : 0;
+    const scrollShift = el?.type === "Scroll" ? this.scrollShift(el, scrollPath, content, block) : 0;
     for (const placed of blocks) {
       const found = this.findAreaById(id, placed.block, x + placed.x, y - scrollShift + placed.y, nextPath);
       if (found) return found;
     }
     return undefined;
+  }
+
+  /** The elements with an `id` at a point, innermost first, without `except` and what is in it. */
+  idsAt(point: { x: number; y: number }, block: Block, x: number, y: number, except?: Element, scrollPath = ""): { id: string; area: Area }[] {
+    const el = block.element;
+    if (el?.type === "Overlay" || el === except) return [];
+    if (point.y < y || point.y >= y + block.height || point.x < x || point.x >= x + block.width) return [];
+    const content = this.contentOf(block);
+    const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
+    const top = el?.type === "Scroll" ? y - this.scrollShift(el, scrollPath, content, block) : y;
+    const blocks = content.inside ?? [];
+    const found: { id: string; area: Area }[] = [];
+    const start = content.ordered && blocks.length > 32 ? firstVisible(blocks, top, point.y) : 0;
+    for (let i = start; i < blocks.length; i++) {
+      const placed = blocks[i]!;
+      if (content.ordered && top + placed.y > point.y) break;
+      found.push(...this.idsAt(point, placed.block, x + placed.x, top + placed.y, except, nextPath));
+    }
+    if (el?.props?.id !== undefined) found.push({ id: String(el.props.id), area: { x, y, width: this.ownWidth(block), height: block.height } });
+    return found;
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
@@ -488,6 +520,7 @@ export class Layout {
     scrollRegions?: ScrollRegion[],
     rootBlock?: Block,
     pagePadding = this.look.page,
+    segments?: AnimatedSegment[],
   ): OverlayLayer {
     const kind: "modal" | "popover" | "toast" = overlay.props.kind ?? "modal";
     const side: "left" | "right" | "bottom" | undefined = kind === "modal" ? overlay.props.side : undefined;
@@ -552,9 +585,26 @@ export class Layout {
       shapes.push({ x: 0, y: scroll, width: viewportWidth, height: viewportHeight, color: 0x000000, alpha: 0.45 });
     }
     const overlayPath = overlay.props.label ? `/${overlay.props.label}` : "";
-    this.draw(block, cardX, cardY, scroll, scroll + viewportHeight, shapes, undefined, overlayPath, undefined, scrollRegions);
+    this.draw(block, cardX, cardY, scroll, scroll + viewportHeight, shapes, segments, overlayPath, undefined, scrollRegions);
     const a11y = this.a11y(block, cardX, cardY, scroll, scroll + viewportHeight, [], overlay.props.label, overlayPath);
     return { overlay, kind, cardArea, block, x: cardX, y: cardY, shapes, a11y };
+  }
+
+  /** Scrolls to the `scrollTop` that the app gives, unless it only gives back what `onScroll` told it. */
+  private takeGivenScroll(el: Element, sid: string): void {
+    const value = el.props.scrollTop as number | undefined;
+    const given = (this.attention.scrollGiven ??= new Map());
+    const last = given.get(sid);
+    if (last ? last.value === value : value === undefined) return;
+    if (value !== undefined && !last?.told.includes(value)) this.attention.scrollOffsets?.set(sid, value);
+    given.set(sid, { value, told: last?.told ?? [] });
+  }
+
+  /** How far what is in a `<Scroll>` is above where it would be without scrolling. */
+  private scrollShift(el: Element, scrollPath: string, content: Content, block: Block): number {
+    const offsetTop = el.props.contentOffset ?? 0;
+    const height = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
+    return this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop;
   }
 
   private scrollOffsetFor(el: Element, scrollPath: string, contentHeight: number, viewHeight: number): number {
@@ -577,15 +627,14 @@ export class Layout {
   }
 
   /** Where an element is. `path` has everything that it's in. */
-  areaOf(path: Element[], block: Block, x: number, y: number): Area {
-    let scrollPath = "";
+  areaOf(path: Element[], block: Block, x: number, y: number, scrollPath = ""): Area {
     for (const element of path) {
       const content = this.contentOf(block);
       const next = content.inside?.find((placed) => placed.block.element === element);
       if (!next) break;
       const scrollShift =
         block.element?.type === "Scroll"
-          ? this.scrollOffsetFor(block.element, scrollPath, content.scrollContentHeight ?? block.height, block.height)
+          ? this.scrollShift(block.element, scrollPath, content, block)
           : 0;
       if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
       ({ block, x, y } = { block: next.block, x: x + next.x, y: y - scrollShift + next.y });
@@ -604,8 +653,7 @@ export class Layout {
     let innerTop = top;
     let innerBottom = bottom;
     if (el?.type === "Scroll") {
-      const scrollTop = this.scrollOffsetFor(el, scrollPath, content.scrollContentHeight ?? block.height, block.height);
-      baseY = y - scrollTop;
+      baseY = y - this.scrollShift(el, scrollPath, content, block);
       innerTop = Math.max(top, y);
       innerBottom = Math.min(bottom, y + block.height);
     }
@@ -973,7 +1021,7 @@ export class Layout {
   private labelWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => lineHeight(this.look.textSize.md) + 2 * CONTROL_PADDING_Y;
 
-  private place(element: Element, room: number, ink = this.look.color.text, minHeight = 0, fullBleedPane = false): Block {
+  private place(element: Element, room: number, ink = this.look.color.text, minHeight = 0, fullBleedPane = false, isStretched = false): Block {
     const clampedRoom = element.props?.maxWidth !== undefined ? Math.min(room, element.props.maxWidth) : room;
     // Canvas & Image positions are in pixels, so they don't stretch wider than their declared width.
     const width = element.type === "Canvas" || element.type === "Image" ? Math.min(clampedRoom, element.props.width) : clampedRoom;
@@ -981,6 +1029,7 @@ export class Layout {
       element.props?.height === "fill" ||
       element.props?.width === "sidebar" ||
       element.props?.width === "fill" ||
+      isStretched ||
       (element.type === "Scroll" && element.props?.maxHeight === undefined) ||
       isSidebarRow(element) ||
       (element.type === "Stack" && minHeight > 0);
@@ -1103,6 +1152,7 @@ export class Layout {
       align?: "start" | "center" | "end",
       endCount = 0,
       targetMinHeight = 0,
+      justify?: "start" | "center" | "end",
     ) => {
       const children = rawChildren.filter((c) => c.type !== "Overlay");
       const between = gapOf(gap, isDivided);
@@ -1112,7 +1162,7 @@ export class Layout {
         const isFillChild = (c: Element): boolean =>
           c.props?.height === "fill" ||
           (c.type === "Scroll" && c.props?.maxHeight === undefined) ||
-          (c.type === "Stack" && children.length === 1);
+          (c.type === "Stack" && children.length === 1 && justify === undefined);
         for (let i = 0; i < children.length; i++) {
           if (isFillChild(children[i]!)) fillIndices.push(i);
         }
@@ -1159,6 +1209,14 @@ export class Layout {
       const used = Math.max(0, cursor - between - y);
       const height = Math.max(used, targetMinHeight);
       const free = height - used;
+      if (free > 0 && (justify === "center" || justify === "end")) {
+        const pinned = Math.min(endCount, inside.length);
+        const down = justify === "center" ? Math.floor(free / 2) : free;
+        for (let i = 0; i < inside.length - pinned; i++) {
+          const placed = inside[i]!;
+          inside[i] = { ...placed, y: placed.y + down, line: placed.line === undefined ? undefined : placed.line + down };
+        }
+      }
       if (free > 0 && endCount > 0 && endCount <= inside.length) {
         for (let i = inside.length - endCount; i < inside.length; i++) {
           inside[i] = { ...inside[i]!, y: inside[i]!.y + free };
@@ -1229,7 +1287,7 @@ export class Layout {
       case "Input":
         return { height: isMultilineInput(element) ? this.textareaHeight(element) : this.controlHeight() };
       case "Canvas":
-        return { height: props.height, shapes: this.canvas(element, width) };
+        return this.canvas(element, width);
       case "Choice":
         return this.options(element, width);
       case "Scroll": {
@@ -1249,6 +1307,7 @@ export class Layout {
       case "Grid": {
         const gap = this.gapPx(props.gap);
         const items = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        if (props.layout === "bento") return this.bento(props, items, width, gap, ink);
         const cols =
           props.columns === "auto"
             ? Math.max(1, Math.floor((width + gap) / ((props.minColumnWidth ?? 220) + gap)))
@@ -1312,7 +1371,7 @@ export class Layout {
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
         }
         const indent = this.indentPx(props.indent);
-        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight);
+        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
         if (props.guide && indent > 0 && res.inside.length > 0) {
           const gx = Math.min(16, Math.floor(indent * 0.6));
           const last = res.inside[res.inside.length - 1]!;
@@ -1328,6 +1387,44 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  private bento(props: any, items: Element[], width: number, gap: number, ink: number): Content {
+    const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
+    const columns = columnsThatFit(width, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most);
+    const { cells, evenRows } = packBento(
+      items.map((item) => item.props.tile),
+      columns,
+    );
+    const left = (column: number) => Math.round((column * (width + gap)) / columns);
+    const widths = cells.map((cell) => left(cell.column + cell.columns) - gap - left(cell.column));
+    const heights = new Array<number>(evenRows.length).fill(0);
+    let even = 0;
+    cells.forEach((cell, index) => {
+      const own = this.cardHeight(items[index]!, widths[index]!, ink);
+      if (evenRows[cell.row]) even = Math.max(even, Math.ceil((own - gap * (cell.rows - 1)) / cell.rows));
+      else heights[cell.row] = own;
+    });
+    const tops: number[] = [];
+    let y = 0;
+    for (const [row, isEven] of evenRows.entries()) {
+      tops.push(y);
+      y += (isEven ? even : heights[row]!) + gap;
+    }
+    tops.push(y);
+    const inside = cells.map((cell, index): Placed => {
+      const top = tops[cell.row]!;
+      return { block: this.place(items[index]!, widths[index]!, ink, tops[cell.row + cell.rows]! - gap - top, false, true), x: left(cell.column), y: top };
+    });
+    return { inside, height: Math.max(0, y - gap) };
+  }
+
+  private cardHeight(element: Element, width: number, ink: number): number {
+    const known = this.cardHeights.get(element);
+    if (known && known.width === width && known.ink === ink) return known.height;
+    const { height } = this.place(element, width, ink);
+    this.cardHeights.set(element, { width, ink, height });
+    return height;
   }
 
   /** Next to each other, and on another line when there is no more room (or flex panes when children declare `width`). */
@@ -1360,7 +1457,9 @@ export class Layout {
       const dividerGap = isDivided ? LINE : 0;
       const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
       const remaining = Math.max(0, width - fixed - totalGap);
-      const eachFill = fills > 0 ? Math.max(120, Math.floor(remaining / fills)) : 0;
+      // Next to panes that take all the room, a pane still gets some. But that must not make a narrow row wider than it is.
+      const fairShare = Math.max(1, Math.floor((width - totalGap) / children.length));
+      const eachFill = fills > 0 ? Math.max(Math.min(120, fairShare), Math.floor(remaining / fills)) : 0;
       let fillLeft = remaining - eachFill * fills;
       let cursor = 0;
       const line: Placed[] = [];
@@ -1880,23 +1979,26 @@ export class Layout {
   /** Someone who draws adds to one shape at a time, so the others are kept. */
   private readonly drawings = new WeakMap<Drawing, Shape>();
 
-  private canvas({ props }: Element, width: number): Shape[] {
+  /** With less room than its width, all of a drawing gets smaller, as on a web page. */
+  private canvas({ props }: Element, width: number): Content {
+    const scale = canvasScale(props.width, width);
+    const height = Math.round(props.height * scale);
     const isPlain = Boolean(props.plain);
-    const clip = isPlain ? undefined : { x: 1, y: 1, width: width - 2, height: props.height - 2 };
+    const clip = isPlain ? undefined : { x: 1, y: 1, width: width - 2, height: height - 2 };
     const shapes: Shape[] = isPlain
       ? []
-      : [{ x: 0, y: 0, width, height: props.height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
+      : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
     for (const drawing of props.shapes as readonly Drawing[]) {
       if (isPackedBatch(drawing)) {
         if (drawing.count > 0) {
-          const shm = drawing.shmRef();
+          const shm = scale === 1 ? drawing.shmRef() : undefined;
           shapes.push({
             x: 0,
             y: 0,
             width,
-            height: props.height,
+            height,
             batch: drawing.kind,
-            ...(shm ? { shm } : { data: drawing.bytes() }),
+            ...(shm ? { shm } : { data: scale === 1 ? drawing.bytes() : drawing.scaledBytes(scale) }),
             count: drawing.count,
             palette: this.palette,
             ...(clip && { clip }),
@@ -1907,9 +2009,10 @@ export class Layout {
       if ("points" in drawing && drawing.points.length < 2) continue;
       let shape = this.drawings.get(drawing);
       if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+      if (scale !== 1) shape = scaled(shape, scale);
       shapes.push(clip ? { ...shape, clip } : shape);
     }
-    return shapes;
+    return { height, shapes };
   }
 
   private resolveCanvasColor(c: CanvasColor): number {

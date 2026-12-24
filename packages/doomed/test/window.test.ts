@@ -241,7 +241,7 @@ test("an update that would lose saved state isn't published until the app says w
   await app.type("Ann");
   const renamed = (field: string) =>
     form()
-      .replace("name: text()", `person: ${field}`)
+      .replace("state: { name: text() }", `state: { person: ${field} }`)
       .replaceAll("s.name", "s.person")
       .replace("Text, text }", "Text, text, was }");
   await expect(project.publish(renamed("text()"))).rejects.toThrow(/form\.name is gone.*was\("name"/);
@@ -342,6 +342,7 @@ const board = (title: string) => `
 
 test("an agent uses the open app, also through an update", async () => {
   await using project = await TestProject.create(board("One"), { entry: "src/app.tsx" });
+  await project.buildForAgents();
   await using computer = await Computer.create();
   await using app = await computer.launch(project, { DOOMED_DRIVE: "1" });
   const drive = (...lines: string[]) => project.command(["drive"], { env: computer.environment, input: lines.join("\n") });
@@ -364,7 +365,8 @@ test("an agent uses the open app, also through an update", async () => {
 test("agents can't reach an app that isn't opened for them", async () => {
   await using project = await TestProject.create(board("One"), { entry: "src/app.tsx" });
   await using computer = await Computer.create();
-  await using app = await computer.launch(project);
+  // Whatever the environment says.
+  await using app = await computer.launch(project, { DOOMED_DRIVE: "1" });
   await app.waitForColor(SURFACE, 100, 120);
   expect(await project.command(["drive", "screen"], { env: computer.environment })).toContain("isn't open to agents");
 }, TIMEOUT_MS);

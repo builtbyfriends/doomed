@@ -129,7 +129,7 @@
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
 
-Built-in UI kit: `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).
 
 - Fixed colors, spacing, sizes, and motion tokens
@@ -138,6 +138,8 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Apps change token values
 - Unreadable colors fail the check
 - Lists with lines between rows
+- Bento grid without gaps
+- Sidebar folds in narrow windows
 - Rows with `spread` or `start`/`end` slots
 - Cross-axis alignment (`start`, `center`, `end`)
 - One button for the main action
@@ -149,6 +151,11 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Keyboard focus with Tab
 - Enter or Space presses buttons
 - Arrow keys change choices
+- Elements follow the pointer (`drag`)
+- Flicks have a speed
+- Lists and tabs reorder live
+- Dialogs keep and return focus
+- Press twice to confirm (`ConfirmPress`)
 - Select, copy, cut and paste
 - Double click selects a word
 - Word and line cursor shortcuts
@@ -251,6 +258,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 
 - Tests use labels like people
 - Tests run in milliseconds
+- Tests click, drag and type
 - Recorded agent sessions export straight to `.test.ts`
 - Tests simulate slow, failed replies
 - Failed checks fail the test

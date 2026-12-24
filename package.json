@@ -9,5 +9,6 @@
     "bench:fps": "bun bench/fps.ts",
     "bench:fast": "bun bench/fast.ts"
   },
+  "devDependencies": { "doomed": "workspace:*" },
   "engines": { "bun": ">=1.5.0" }
 }

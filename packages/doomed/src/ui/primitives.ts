@@ -13,8 +13,8 @@ import {
   rangeFromRatio,
   rangeKey,
   ratioFromRange,
+  reorderByDrag,
   reorderKey,
-  reorderList,
   resizeByDelta,
   resizeFields,
   resizeKey,
@@ -56,6 +56,50 @@ import {
 import { flag, list, number, optional, text } from "./fields";
 import type { Signal, SurfaceTone } from "./tokens";
 
+// What `Tabs` and `ReorderList` share: during a drag the items show in the new order, and the app gets it at the release.
+const draggedOrderFields = () => ({ order: list(text()) });
+const draggedOrderTransitions = {
+  arrange: (s: { order: string[] }, input: { order: string[] }) => {
+    s.order = input.order;
+  },
+  settle: (s: { order: string[] }) => {
+    s.order = [];
+  },
+};
+
+function inDraggedOrder<T extends { id: string }>(items: readonly T[], order: readonly string[]): readonly T[] {
+  if (order.length !== items.length || !items.every(({ id }) => order.includes(id))) return items;
+  return order.map((id) => items.find((item) => item.id === id)!);
+}
+
+function reorderDrag<T extends { id: string }>({ id, items, order, prefix, axis, send, onReorder, onStart }: {
+  id: string;
+  items: readonly T[];
+  order: readonly string[];
+  prefix: string;
+  axis: "x" | "y";
+  send: { arrange: (input: { order: string[] }) => void; settle: (input?: {}) => void };
+  onReorder: (items: T[]) => void;
+  onStart?: () => void;
+}) {
+  const now = inDraggedOrder(items, order).map((item) => item.id);
+  return {
+    drag: axis,
+    cursor: "grab" as const,
+    onDragStart: () => onStart?.(),
+    onDragMove: ({ over }: DragEvent) => {
+      const next = reorderByDrag(now, id, over, { prefix, axis });
+      if (next.some((each, index) => each !== now[index])) send.arrange({ order: next });
+    },
+    onDragEnd: ({ over, cancelled }: DragEvent & { cancelled: boolean }) => {
+      send.settle({});
+      if (cancelled) return;
+      const next = reorderByDrag(now, id, over, { prefix, axis });
+      if (next.some((each, index) => each !== items[index]!.id)) onReorder([...inDraggedOrder(items, next)]);
+    },
+  };
+}
+
 // ============================================================================
 // 1. Tabs (tablist / tab / tabpanel + roving + single Tab stop)
 // ============================================================================
@@ -76,6 +120,8 @@ export interface TabsProps {
   defaultValue?: string;
   orientation?: "horizontal" | "vertical";
   onChange?: (id: string) => void;
+  /** Lets people reorder the tabs by dragging, or with Alt and an arrow. */
+  onReorder?: (items: TabItem[]) => void;
 }
 
 export const Tabs = /* @__PURE__ */ (() =>
@@ -83,14 +129,18 @@ export const Tabs = /* @__PURE__ */ (() =>
   description: "Tabbed interface with roving keyboard navigation and tabpanel switching.",
   state: {
     activeId: optional(text()),
+    ...draggedOrderFields(),
   },
   transitions: {
     select: (s, input: { id: string }) => {
       s.activeId = input.id;
     },
+    ...draggedOrderTransitions,
   },
-  view: (s, send, props: TabsProps) => {
+  view: (s, send, given: TabsProps) => {
+    const props = { ...given, items: inDraggedOrder(given.items, s.order) };
     const orientation = props.orientation ?? "horizontal";
+    const { onReorder } = props;
     const firstEnabled = props.items.find((i) => !i.disabled)?.id ?? props.items[0]?.id ?? "";
     const current = props.value ?? s.activeId ?? props.defaultValue ?? firstEnabled;
     const activeItem = props.items.find((i) => i.id === current) ?? props.items[0];
@@ -104,8 +154,14 @@ export const Tabs = /* @__PURE__ */ (() =>
       direction: orientation === "vertical" ? "column" : "row",
       gap: "xs",
       roving: orientation,
+      active: `${props.id}-tab-${current}`,
       a11y: { role: "tablist" },
       onKey: (e: KeyEvent) => {
+        if (e.alt && onReorder) {
+          const reordered = reorderKey(props.items, props.items.findIndex(({ id }) => id === current), e.key, true);
+          if (reordered) onReorder(reordered.items);
+          return reordered !== null;
+        }
         const moved = rovingKey({ activeId: current }, e.key, props.items, { orientation, loop: true });
         if (moved?.activeId && moved.activeId !== current) {
           selectTab(moved.activeId);
@@ -128,6 +184,9 @@ export const Tabs = /* @__PURE__ */ (() =>
             ...(isActive && { controls: `${props.id}-panel-${item.id}` }),
           },
           onPress: () => selectTab(item.id),
+          ...(onReorder &&
+            !item.disabled &&
+            reorderDrag({ id: item.id, items: given.items, order: s.order, prefix: `${props.id}-tab-`, axis: orientation === "vertical" ? "y" : "x", send, onReorder, onStart: () => selectTab(item.id) })),
           children: jsx(Text, {
             size: "sm",
             weight: isActive ? "medium" : "regular",
@@ -325,6 +384,7 @@ export const Select = /* @__PURE__ */ (() =>
             padding: "xs",
             shadow: "lg",
             roving: "vertical",
+            active: activeVal && `${props.id}-opt-${activeVal}`,
             a11y: { role: "listbox" },
             onKey: (e: KeyEvent) => {
               if ((e.key === "Enter" || e.key === " ") && activeVal) {
@@ -626,6 +686,7 @@ export const Menu = /* @__PURE__ */ (() =>
             padding: "xs",
             shadow: "lg",
             roving: "vertical",
+            active: s.activeId && `${props.id}-item-${s.activeId}`,
             a11y: { role: "menu" },
             onKey: (e: KeyEvent) => {
               if ((e.key === "Enter" || e.key === " ") && s.activeId) {
@@ -721,6 +782,7 @@ export const Accordion = /* @__PURE__ */ (() =>
       id: props.id,
       gap: "xs",
       roving: "vertical",
+      active: s.activeId && `${props.id}-hdr-${s.activeId}`,
       onKey: (e: KeyEvent) => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
           send.move({ key: e.key, items: rovingItems });
@@ -933,6 +995,9 @@ export function Switch({
   });
 }
 
+/** The thumb's middle is 9 px from the ends of a slider's drawing. */
+const trackRatio = (ratio: number, width: number): number => (ratio * width - 9) / (width - 18);
+
 export function Slider({
   id,
   label,
@@ -943,6 +1008,7 @@ export function Slider({
   width = 160,
   disabled,
   color = "accent",
+  format = String,
   onChange,
 }: {
   id?: string;
@@ -955,6 +1021,8 @@ export function Slider({
   width?: number;
   disabled?: boolean;
   color?: Signal;
+  /** What the value says next to the track, such as `1:04` for 64 seconds. */
+  format?: (value: number) => string;
   onChange: (value: number) => void;
 }) {
   const cfg = { min, max, step };
@@ -965,37 +1033,40 @@ export function Slider({
   const thumbX = 9 + Math.round(usable * ratio);
   const fillW = Math.max(4, thumbX - 9);
 
-  const updateFromRatio = (r: number) => {
-    const next = rangeFromRatio(r, cfg);
+  const track = `${id ?? `slider-${label}`}-track`;
+  const follow = ({ ratioX }: DragEvent) => {
+    const next = rangeFromRatio(trackRatio(ratioX, trackW), cfg);
     if (next !== clamped) onChange(next);
   };
 
-  return jsx(Press, {
-    id,
-    label,
-    variant: "ghost",
-    compact: true,
-    disabled,
-    cursor: "ew-resize",
-    dragSlop: 0,
-    a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: clamped },
-    onPress: () => {},
-    onDragStart: (e: DragEvent) => updateFromRatio(e.ratioX),
-    onDragMove: (e: DragEvent) => updateFromRatio(e.ratioX),
-    onKey: (e: KeyEvent) => {
-      const next = rangeKey(clamped, e.key, cfg);
-      if (next !== clamped) {
-        onChange(next);
-        return true;
-      }
-    },
-    children: jsx(Stack, {
-      direction: "row",
-      gap: "sm",
-      align: "center",
-      children: [
-        jsx(Text, { size: "sm", children: label }),
-        jsx(Canvas, {
+  return jsx(Stack, {
+    direction: "row",
+    gap: "sm",
+    align: "center",
+    children: [
+      jsx(Text, { size: "sm", children: label }),
+      jsx(Press, {
+        id,
+        label,
+        variant: "ghost",
+        compact: true,
+        disabled,
+        cursor: "ew-resize",
+        dragSlop: 0,
+        dragTrack: track,
+        a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: clamped },
+        onPress: () => {},
+        onDragStart: follow,
+        onDragMove: follow,
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(clamped, e.key, cfg);
+          if (next !== clamped) {
+            onChange(next);
+            return true;
+          }
+        },
+        children: jsx(Canvas, {
+          id: track,
           plain: true,
           label: `${label} track`,
           width: trackW,
@@ -1006,9 +1077,9 @@ export function Slider({
             { circle: true, x: thumbX, y: 10, radius: 7.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
           ],
         }),
-        jsx(Text, { size: "sm", mono: true, color: "muted", children: String(clamped) }),
-      ],
-    }),
+      }),
+      jsx(Text, { size: "sm", mono: true, color: "muted", children: format(clamped) }),
+    ],
   });
 }
 
@@ -1057,6 +1128,13 @@ export function RangeSlider({
     if (clamped !== hi) onChange([lo, clamped]);
   };
 
+  /** The closest thumb follows the pointer. */
+  const follow = ({ ratioX }: DragEvent) => {
+    const at = rangeFromRatio(trackRatio(ratioX, trackW), cfg);
+    if (at <= lo || (at < hi && at - lo < hi - at)) setLo(at);
+    else setHi(at);
+  };
+
   return jsx(Stack, {
     id,
     label,
@@ -1072,12 +1150,8 @@ export function RangeSlider({
         variant: "outline",
         radius: "full",
         disabled,
-        cursor: "ew-resize",
-        dragSlop: 0,
         a11y: { role: "slider", valueMin: min, valueMax: hi, valueNow: lo },
         onPress: () => {},
-        onDragStart: (e: DragEvent) => setLo(rangeFromRatio(e.ratioX, cfg)),
-        onDragMove: (e: DragEvent) => setLo(rangeFromRatio(e.ratioX, cfg)),
         onKey: (e: KeyEvent) => {
           const next = rangeKey(lo, e.key, loCfg);
           if (next !== lo) {
@@ -1087,17 +1161,22 @@ export function RangeSlider({
         },
         children: jsx(Text, { size: "xs", mono: true, color, children: String(lo) }),
       }),
-      jsx(Canvas, {
-        plain: true,
-        label: `${label} range`,
-        width: trackW,
-        height: 20,
-        shapes: [
-          { box: true, x: 9, y: 8, width: usable, height: 4, radius: 2, color: "control" },
-          { box: true, x: loX, y: 8, width: Math.max(4, hiX - loX), height: 4, radius: 2, color },
-          { circle: true, x: loX, y: 10, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
-          { circle: true, x: hiX, y: 10, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
-        ],
+      jsx(Stack, {
+        cursor: "ew-resize",
+        dragSlop: 0,
+        ...(!disabled && { onDragStart: follow, onDragMove: follow }),
+        children: jsx(Canvas, {
+          plain: true,
+          label: `${label} range`,
+          width: trackW,
+          height: 24,
+          shapes: [
+            { box: true, x: 9, y: 10, width: usable, height: 4, radius: 2, color: "control" },
+            { box: true, x: loX, y: 10, width: Math.max(4, hiX - loX), height: 4, radius: 2, color },
+            { circle: true, x: loX, y: 12, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+            { circle: true, x: hiX, y: 12, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+          ],
+        }),
       }),
       jsx(Press, {
         id: id ? `${id}-max` : undefined,
@@ -1106,12 +1185,8 @@ export function RangeSlider({
         variant: "outline",
         radius: "full",
         disabled,
-        cursor: "ew-resize",
-        dragSlop: 0,
         a11y: { role: "slider", valueMin: lo, valueMax: max, valueNow: hi },
         onPress: () => {},
-        onDragStart: (e: DragEvent) => setHi(rangeFromRatio(e.ratioX, cfg)),
-        onDragMove: (e: DragEvent) => setHi(rangeFromRatio(e.ratioX, cfg)),
         onKey: (e: KeyEvent) => {
           const next = rangeKey(hi, e.key, hiCfg);
           if (next !== hi) {
@@ -1177,6 +1252,7 @@ export const TreeView = /* @__PURE__ */ (() =>
       label: props.label,
       gap: "xs",
       roving: "vertical",
+      active: activeId && `${props.id}-node-${activeId}`,
       a11y: { role: "tree" },
       onKey: (e: KeyEvent) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -1275,7 +1351,9 @@ export const SplitPane = /* @__PURE__ */ (() =>
         jsx(Stack, {
           id: `${props.id}-first`,
           maxWidth: isHoriz ? current : undefined,
-          children: props.first,
+          gap: "none",
+          // Keeps the pane as wide as its size when what is in it is narrower.
+          children: isHoriz ? [props.first, jsx(Canvas, { plain: true, label: "", width: current, height: 1, shapes: [] })] : props.first,
         }),
         jsx(Press, {
           id: `${props.id}-handle`,
@@ -1328,62 +1406,62 @@ export interface ReorderListProps<T extends ReorderItem = ReorderItem> {
   id: string;
   key?: string | number;
   label: string;
+  orientation?: "horizontal" | "vertical";
   items: readonly T[];
   onReorder: (items: T[]) => void;
   renderItem?: (item: T, index: number) => Node;
 }
 
-export function ReorderList<T extends ReorderItem>({
-  id,
-  label,
-  items,
-  onReorder,
-  renderItem,
-}: ReorderListProps<T>) {
-  return jsx(Stack, {
-    id,
-    label,
-    gap: "xs",
-    children: items.map((item, idx) =>
-      jsx(Press, {
-        key: item.id,
-        id: `${id}-item-${item.id}`,
-        label: item.label,
-        variant: "outline",
-        disabled: item.disabled,
-        cursor: "grab",
-        dragSlop: 4,
-        onPress: () => {},
-        onDragEnd: (e: DragEvent & { cancelled: boolean }) => {
-          if (e.cancelled) return;
-          const stepH = Math.max(24, e.height);
-          const delta = Math.round(e.dy / stepH);
-          if (delta !== 0) {
-            const toIdx = Math.max(0, Math.min(items.length - 1, idx + delta));
-            if (toIdx !== idx) onReorder(reorderList(items, idx, toIdx));
-          }
-        },
-        onKey: (e: KeyEvent) => {
-          const moved = reorderKey(items, idx, e.key, e.alt);
-          if (moved) {
-            onReorder(moved.items);
-            return true;
-          }
-        },
-        children: renderItem
-          ? renderItem(item, idx)
-          : jsx(Stack, {
-              direction: "row",
-              gap: "sm",
-              align: "center",
-              children: [
-                jsx(Text, { size: "xs", color: "muted", children: "⋮⋮" }),
-                jsx(Text, { children: item.label }),
-              ],
-            }),
-      }),
-    ),
-  });
+const ReorderWidget = /* @__PURE__ */ (() =>
+  defineInteraction("reorder-list", {
+    description: "List that people reorder by dragging, or with Alt and an arrow.",
+    state: draggedOrderFields(),
+    transitions: draggedOrderTransitions,
+    view: (s, send, props: ReorderListProps) => {
+      const items = inDraggedOrder(props.items, s.order);
+      const isRow = props.orientation === "horizontal";
+      return jsx(Stack, {
+        id: props.id,
+        label: props.label,
+        direction: isRow ? "row" : "column",
+        gap: "xs",
+        children: items.map((item, idx) =>
+          jsx(Press, {
+            key: item.id,
+            id: `${props.id}-item-${item.id}`,
+            label: item.label,
+            variant: "outline",
+            disabled: item.disabled,
+            onPress: () => {},
+            ...(!item.disabled &&
+              reorderDrag({ id: item.id, items: props.items, order: s.order, prefix: `${props.id}-item-`, axis: isRow ? "x" : "y", send, onReorder: props.onReorder })),
+            onKey: (e: KeyEvent) => {
+              const moved = reorderKey(items, idx, e.key, e.alt);
+              if (moved) {
+                props.onReorder(moved.items);
+                return true;
+              }
+            },
+            children: props.renderItem
+              ? props.renderItem(item, idx)
+              : jsx(Stack, {
+                  direction: "row",
+                  gap: "sm",
+                  align: "center",
+                  children: [
+                    jsx(Text, { size: "xs", color: "muted", children: "⋮⋮" }),
+                    jsx(Text, { children: item.label }),
+                  ],
+                }),
+          }),
+        ),
+      });
+    },
+  }))();
+
+/** The dragged item follows the pointer, and the others make room. `onReorder` gets the new order at the release. */
+export function ReorderList<T extends ReorderItem>(props: ReorderListProps<T>) {
+  return jsx(ReorderWidget, props as unknown as ReorderListProps);
 }
 
 // ============================================================================
@@ -1430,6 +1508,7 @@ export const VirtualList = /* @__PURE__ */ (() =>
         gap: "none",
         contentHeight: win.totalHeight,
         contentOffset: win.offsetTop,
+        scrollTop: props.scrollTop,
         onScroll: (top: number) => {
           send.scroll({ top });
           props.onScroll?.(top);
@@ -1515,6 +1594,7 @@ export const Listbox = /* @__PURE__ */ (() =>
       label: props.label,
       padding: "xs",
       roving: "vertical",
+      active: s.activeId && `${props.id}-opt-${s.activeId}`,
       a11y: { role: "listbox" },
       onKey: (e: KeyEvent) => {
         if (e.mod && e.key.toLowerCase() === "a" && mode === "multiple") {
@@ -1950,6 +2030,7 @@ export const ContextMenu = /* @__PURE__ */ (() =>
               padding: "xs",
               shadow: "lg",
               roving: "vertical",
+              active: s.activeId && `${props.id}-item-${s.activeId}`,
               a11y: { role: "menu" },
               onKey: (e: KeyEvent) => {
                 if ((e.key === "Enter" || e.key === " ") && s.activeId) {
@@ -2175,6 +2256,7 @@ export const Calendar = /* @__PURE__ */ (() =>
               columns: 7,
               gap: "xs",
               roving: "both",
+              active: focused && `${props.id}-day-${focused}`,
               a11y: { role: "grid" },
               onKey: (e: KeyEvent) => {
                 if ((e.key === "Enter" || e.key === " ") && focused) {

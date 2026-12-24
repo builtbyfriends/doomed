@@ -222,7 +222,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
         rule: "clip-overflow",
         severity: "warning",
         label: name,
-        detail: `Canvas "${name}" requests ${t.element.props.width} px width but is clipped to ${Math.round(t.width)} px`,
+        detail: `Canvas "${name}" requests ${t.element.props.width} px width but only has ${Math.round(t.width)} px, so it's drawn smaller`,
         rect,
       });
     }

@@ -2,7 +2,7 @@
 // and communicating with the long-lived SyncTransport + native window in the window process.
 import type { AppContext, SyncConfig } from "..";
 import { listenForAgents } from "../drive-socket";
-import { DRIVE, type SyncEvent } from "../messages";
+import type { SyncEvent } from "../messages";
 import type { CursorPoint, PersistedSyncData } from "../sync/protocol";
 import { SqliteSyncStorage } from "../sync/storage-sqlite";
 import { macosReduceMotion } from "../window/appearance";
@@ -27,16 +27,18 @@ export interface AppOptions {
 }
 
 const SAVE_STATE_DEBOUNCE_MS = 250;
-declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
 
 // Loaded before the previous app process stops, so this doesn't add to hot-swap latency.
 const metrics = await loadTextMetrics();
 const isDark = await systemIsDark();
 
-export function startApp(app: App<any>, options: AppOptions, context: AppContext, onTrial: boolean): () => void {
+export function startApp(app: App<any>, options: AppOptions, context: AppContext, onTrial: boolean, driving = false): () => void {
   const storage = SqliteSyncStorage.forApp(options.id);
   const hotSwap = context.state.engine as Snapshot | undefined;
-  if (hotSwap) return run(app, options, context, storage, hotSwap);
+  /** On trial, a view that fails is a reason to go back to the version before. */
+  const open = (from: Snapshot | undefined, persistedSync: PersistedSyncData | undefined, viewsMustWork: boolean) =>
+    run(app, options, context, storage, driving, viewsMustWork, from, persistedSync);
+  if (hotSwap) return open(hotSwap, undefined, onTrial);
 
   let persistedSync: PersistedSyncData | undefined;
   let savedFeatureState: Record<string, any> | undefined;
@@ -51,16 +53,23 @@ export function startApp(app: App<any>, options: AppOptions, context: AppContext
     console.error("Could not load durable sync database; continuing cleanly.", error);
   }
 
+  const from: Snapshot | undefined = savedFeatureState && { state: savedFeatureState };
   try {
-    const from: Snapshot | undefined = savedFeatureState ? { state: savedFeatureState } : undefined;
-    return run(app, options, context, storage, from, persistedSync);
+    return open(from, persistedSync, onTrial || from !== undefined);
   } catch (error) {
     if (onTrial) {
       storage.close();
       throw error;
     }
     console.error("The app can't open with its saved state, so it opens without.", error);
-    return run(app, options, context, storage, undefined, persistedSync);
+  }
+  try {
+    return open(undefined, persistedSync, from !== undefined);
+  } catch (error) {
+    if (!from) throw error;
+    // It isn't because of what was saved, so that stays, and the screen shows what's wrong.
+    console.error("The app can't open without its saved state either.", error);
+    return open(from, persistedSync, false);
   }
 }
 
@@ -75,13 +84,19 @@ function run(
   options: AppOptions,
   { window, state, sync: syncIpc }: AppContext,
   storage: SqliteSyncStorage,
+  driving: boolean,
+  viewsMustWork: boolean,
   from?: Snapshot,
   persistedSync?: PersistedSyncData,
 ): () => void {
   const { id, version, design } = options;
-  const isProdBuild = typeof __DOOMED_STRIP_CHECKS__ !== "undefined" && __DOOMED_STRIP_CHECKS__;
-  const driving = !isProdBuild && Boolean(process.env[DRIVE]);
   const engine = new Engine(app, from, false, driving, persistedSync);
+  let isOpen = false;
+  engine.onViewError = (error, feature) => {
+    if (viewsMustWork && !isOpen) throw error;
+    console.error(`View error in feature "${feature}":`, error);
+    if (isOpen) reportError(error);
+  };
   const syncUrl = resolveSyncUrl(options);
   const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
 
@@ -350,6 +365,7 @@ function run(
   // First draw validates the state before subscribing to events or network.
   let record: ReturnType<typeof startRecording> | undefined;
   surface.draw();
+  isOpen = true;
   if (engine.presenceStore) surface.syncPeers(engine.presenceStore.rawPeers());
 
   const redactSnap = (snap: Snapshot): Snapshot => ({
