@@ -1,7 +1,7 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`; `role`: `heading|status|alert`)
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono` or `serif`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
 - `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`

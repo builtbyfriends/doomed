@@ -857,6 +857,15 @@ export class Engine {
   }
 }
 
+/** What a `Text` inside a `Text` can have. The rest is for the whole paragraph. */
+const PART_PROPS = ["key", "children", "color", "weight", "mono", "serif"];
+
+function checkPart({ type, props }: Element): void {
+  if (type !== "Text") return;
+  const wrong = Object.keys(props).find((name) => props[name] !== undefined && !PART_PROPS.includes(name));
+  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have color, weight, mono and serif`);
+}
+
 /** Runs components, and leaves foundations, plain text and features. */
 function expand(node: Node, components: Components, by: object = components, elements: Element[] = [], host?: WidgetExpandHost): Element[] {
   if (node === null || node === undefined || typeof node === "boolean" || node === "") return elements;
@@ -887,7 +896,9 @@ function expand(node: Node, components: Components, by: object = components, ele
         by,
       });
     } else {
-      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by, [], host) }, by });
+      const children = expand(props.children, components, by, [], host);
+      if (type.foundation === "Text") for (const child of children) checkPart(child);
+      elements.push({ type: type.foundation, props: { ...props, children }, by });
     }
   } else if (type.interaction && host) {
     const { name, definition } = type.interaction;
