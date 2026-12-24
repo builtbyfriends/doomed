@@ -944,5 +944,11 @@ describe("Default Full-Bleed Shell & Auto-Fill Sidebar/Scroll Layout", () => {
     expect(cmdCard).toBeDefined();
     expect(cmdCard!.y).toBeGreaterThanOrEqual(16);
     expect(cmdCard!.y + cmdCard!.height).toBeLessThanOrEqual(500);
+
+    // 4. A row is as wide as the list, and its text starts at the left
+    const row = h.surface.targets().find((t) => t.element.props?.label === "Command 1")!;
+    expect(row.width).toBeGreaterThan(440);
+    const words = cmdShapes.find((s) => "text" in s && s.text === "Command 1")!;
+    expect(words.x - row.x).toBeLessThan(20);
   });
 });

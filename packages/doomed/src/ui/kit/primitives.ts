@@ -2071,7 +2071,7 @@ export const CommandPalette = /* @__PURE__ */ (() =>
       const row = (item: CommandItem) => {
         const start = item.picture ?? (item.icon && jsx(Icon, { name: item.icon, color: activeItem?.id === item.id ? "accent" : "muted" }));
         const hasEnd = Boolean(item.shortcut || item.detail || item.page);
-        if (!start && !hasEnd) return undefined;
+        if (!start && !hasEnd) return jsx(Text, { children: item.label });
         return jsx(Stack, {
           direction: "row",
           gap: "md",
@@ -2161,6 +2161,7 @@ export const CommandPalette = /* @__PURE__ */ (() =>
                             label: item.label,
                             variant: "ghost",
                             keepFocus: true,
+                            width: "fill",
                             disabled: item.disabled,
                             selected: activeItem?.id === item.id,
                             color: activeItem?.id === item.id ? "accent" : undefined,

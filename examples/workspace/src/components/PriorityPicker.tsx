@@ -104,13 +104,17 @@ export const PriorityPicker = defineInteraction("priority-picker", {
                 id={`${props.id}-opt-${p.id}`}
                 label={p.label}
                 variant="ghost"
+                compact
+                width="fill"
                 selected={p.id === (s.activeId ?? props.value)}
                 a11y={{ role: "option" }}
                 onPress={() => {
                   props.onChange(p.id);
                   send.close({});
                 }}
-              />
+              >
+                <Text size="sm">{p.label}</Text>
+              </Press>
             ))}
           </Surface>
         </Overlay>
