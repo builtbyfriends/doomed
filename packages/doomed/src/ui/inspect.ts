@@ -152,6 +152,20 @@ function shapeCountMd(shapes: readonly Drawing[]): number {
   return total;
 }
 
+/** One line, or a block of code for text that has more of them, because its line breaks and spaces count. */
+function said(indent: string, before: string, text: string, after = ""): string[] {
+  if (!text.trim().includes("\n")) return [`${indent}- ${before}${text}${after}`];
+  const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length + 1)));
+  const block = [fence, ...text.replace(/^\n+|\s+$/g, "").split("\n"), fence];
+  const name = `${before.trim()}${after}`.trim();
+  if (name) return [`${indent}- ${name}`, ...block.map((line) => (line ? `${indent}  ${line}` : ""))];
+  return block.map((line, index) => (index === 0 ? `${indent}- ${line}` : line ? `${indent}  ${line}` : ""));
+}
+
+/** The texts inside, one for each that stands on its own. */
+const textsIn = (elements: Element[] = []): string[] =>
+  elements.flatMap((element) => (element.type === "Text" || element.type === "text" ? [textOf(element).trim()] : textsIn(element.props.children))).filter(Boolean);
+
 const bare = (text: string) => text.replace(/\s+/g, "");
 
 /** What is left to say of elements whose text is already said. */
@@ -189,18 +203,19 @@ function markdownElements(elements: Element[], depth: number): string[] {
         out.push(`${indent}- Link **${props.label}** (${props.href})${suffix}`);
         break;
       case "text":
-        if (String(props.value).trim()) out.push(`${indent}- ${props.value}`);
+        if (String(props.value).trim()) out.push(...said(indent, "", String(props.value)));
         break;
       case "Text": {
         const text = textOf(element);
-        if (!text.trim()) break;
+        // A bullet that the app draws. Each line here has its own.
+        if (!text.trim() || text.trim() === "•") break;
         const prefix = props.role === "heading" ? "Heading: " : props.role ? `[${props.role}] ` : "";
-        out.push(`${indent}- ${prefix}${text}${suffix}`);
+        out.push(...said(indent, prefix, text, suffix));
         break;
       }
       case "Press": {
-        const body = props.children?.length ? textOf(element) : "";
-        const extra = body && body !== props.label ? ` — ${body}` : "";
+        const body = textOf(element) === props.label ? [] : textsIn(props.children).filter((text) => text !== props.label);
+        const extra = body.length > 0 ? ` — ${body.join(" · ")}` : "";
         out.push(`${indent}- Button **${props.label}**${extra}${suffix}`);
         break;
       }
@@ -226,7 +241,9 @@ function markdownElements(elements: Element[], depth: number): string[] {
       case "Canvas":
         // Without a label and shapes, it only makes room.
         if (!props.label && shapeCountMd(props.shapes) === 0) break;
-        out.push(`${indent}- Canvas **${props.label}** *(${props.width}×${props.height}, ${shapeCountMd(props.shapes)} shapes)*${suffix}`);
+        const size = ` *(${props.width}×${props.height}, ${shapeCountMd(props.shapes)} shapes)*${suffix}`;
+        if (props.label?.includes("\n")) out.push(...said(indent, "Canvas", props.label, size));
+        else out.push(`${indent}- Canvas **${props.label}**${size}`);
         break;
       default: {
         if (props.label && bare(textOf(element)) === bare(props.label)) {

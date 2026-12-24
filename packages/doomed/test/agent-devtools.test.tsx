@@ -539,3 +539,37 @@ test("the markdown map gives a paragraph drawn word by word as one line, with it
   const engine = new Engine(app({ title: "Prose", features: [Prose], view: () => <Prose /> }));
   expect(toMarkdown(engine)).toContain(["- Run bun test, then read the guide.", "  - Button **guide**", "- **Totals**", "  - 12", "  - 13"].join("\n"));
 });
+
+test("the markdown map keeps lines of code in a code block, and the texts of a button apart", () => {
+  const Code = feature("code", {
+    state: {},
+    actions: {},
+    view: () => (
+      <Stack label="Page">
+        <Text mono>{"if (ok) {\n  land();\n\n}"}</Text>
+        <Canvas label={"a();\n```"} width={8} height={8} shapes={[{ points: [0, 0, 8, 8] }]} />
+        <Press label="hub.ts" onPress={() => {}}><Stack direction="row"><Text>hub.ts</Text><Text>+247</Text><Text>new</Text></Stack></Press>
+        <Stack direction="row"><Text>•</Text><Text>An item</Text></Stack>
+      </Stack>
+    ),
+  });
+  const engine = new Engine(app({ title: "Code", features: [Code], view: () => <Code /> }));
+  expect(toMarkdown(engine)).toContain(
+    [
+      "- **Page**",
+      "  - ```",
+      "    if (ok) {",
+      "      land();",
+      "",
+      "    }",
+      "    ```",
+      "  - Canvas *(8×8, 1 shapes)*",
+      "    ````",
+      "    a();",
+      "    ```",
+      "    ````",
+      "  - Button **hub.ts** — +247 · new",
+      "  - An item",
+    ].join("\n"),
+  );
+});
