@@ -5,7 +5,7 @@ import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Padding, type Placement, type Rects, type Space } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
@@ -1118,8 +1118,8 @@ export class Layout {
     return width;
   }
 
-  private gapPx(gap: "none" | Space | undefined): number {
-    return gap === "none" ? 0 : this.look.space[(gap ?? "sm") as Space];
+  private gapPx(gap: Gap = "sm"): number {
+    return typeof gap === "number" ? gap : gap === "none" ? 0 : this.look.space[gap];
   }
 
   private indentPx(indent: "sm" | "md" | undefined): number {
@@ -1250,7 +1250,10 @@ export class Layout {
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
   private estimate(element: Element): Size {
     let size = this.estimates.get(element);
-    if (!size) this.estimates.set(element, (size = this.unwrapped(element)));
+    if (!size) {
+      const { width, height } = this.unwrapped(element);
+      this.estimates.set(element, (size = { width, height: Math.max(height, element.props?.minHeight ?? 0) }));
+    }
     return size;
   }
 
@@ -1555,7 +1558,7 @@ export class Layout {
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
         const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
         const { inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH);
-        const height = Math.max(inner + 2 * pad.y, minHeight);
+        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radiusProp = props.radius ?? (isEdgePane ? "none" : "md");
         const corner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
         const radius = corner > 0 ? Math.min(corner, Math.floor(height / 2)) : 0;
@@ -1586,14 +1589,18 @@ export class Layout {
         if (props.direction === "row") {
           const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
-          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
+          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align ?? (props.minHeight === undefined ? undefined : "center"), divided, minHeight, hasSidebar, props.minHeight);
         }
         if (props.isDocked) {
           const { children, isDocked, ...column } = props;
           return this.docked(children, width, ink, (others) => this.contents({ ...element, props: { ...column, children: others } }, width, ink, minHeight, fullBleedPane));
         }
         const indent = this.indentPx(props.indent);
-        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
+        // Only these use the room that `minHeight` adds.
+        const usesRoom = props.justify || props.endCount || (props.children as Element[]).some((child) => child.props?.height === "fill");
+        const room = usesRoom ? Math.max(minHeight, props.minHeight ?? 0) : minHeight;
+        const placed = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, room, props.justify);
+        const res = { ...placed, height: Math.max(placed.height, props.minHeight ?? 0) };
         const parts = (props.children as Element[]).filter(isPart);
         if (parts.length > 0 && res.inside[0]) return { height: res.height, inside: [...res.inside, ...this.parts(parts, res.inside[0], ink)] };
         if (props.guide && indent > 0 && res.inside.length > 0) {
@@ -1694,7 +1701,10 @@ export class Layout {
     isDivided = false,
     minHeight = 0,
     hasSidebar = false,
+    /** What the row itself asks for. Its children don't get higher by it, except with `height="fill"`. */
+    leastHeight = 0,
   ): Content {
+    const down = (free: number, side: Align) => (free <= 0 || side === "start" ? 0 : side === "center" ? Math.round(free / 2) : free);
     const hasFlex = children.some((child) => child.props?.width === "fill" || child.props?.width === "sidebar");
     if (hasFlex && children.length > 0) {
       let fixed = 0;
@@ -1749,7 +1759,9 @@ export class Layout {
         line.map(({ block }) => block),
         align ?? "start",
       );
-      const height = Math.max(naturalH, minHeight);
+      const height = Math.max(naturalH, minHeight, leastHeight);
+      const moved = down(height - Math.max(naturalH, minHeight), align ?? "start");
+      for (const index of tops.keys()) tops[index]! += moved;
       // A pane that takes the full height is as high as the highest one next to it, as on the web.
       for (const [index, placed] of line.entries()) {
         const child = children[index]!;
@@ -1802,7 +1814,9 @@ export class Layout {
       y += height + gap;
       return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
     });
-    return { inside, height: Math.max(0, y - gap) };
+    const height = Math.max(0, y - gap);
+    const moved = down(leastHeight - height, align ?? "center");
+    return { inside: moved > 0 ? inside.map((placed) => ({ ...placed, y: placed.y + moved })) : inside, height: Math.max(height, leastHeight) };
   }
 
   /** Where things on one line go. Single lines of text stand on the same line, whatever their size, unless `align` overrides it. */
@@ -2070,6 +2084,7 @@ export class Layout {
 
   private surfacePadding(size: Padding = "md"): { x: number; y: number } {
     if (typeof size === "object") return { x: this.gapPx(size.x), y: this.gapPx(size.y) };
+    if (typeof size === "number") return { x: size, y: size };
     if (size === "none") return { x: 0, y: 0 };
     if (size === "xs") return { x: 7, y: 2 };
     if (size === "sm") return { x: 10, y: 8 };
