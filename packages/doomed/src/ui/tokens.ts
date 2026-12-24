@@ -206,22 +206,22 @@ export const inkOn = (fill: number, readable = READABLE): number => (readable < 
 
 /**
  * Derives an M3 `on*Container` / readable signal ink: preserves the exact signal color when already
- * `>= 4.5:1` against all target backgrounds (`fill`, `surface`, `background`), and gently deepens/lightens
+ * readable (4.5:1, or the design's own `minContrast`) against all target backgrounds (`fill`, `surface`, `background`), and gently deepens/lightens
  * along the hue only when a vivid color (like light-mode yellow, green, or blue) needs extra contrast for text.
  */
-function readableInk(signal: number, backgrounds: number[], isDark: boolean, fallback: number): number {
+function readableInk(signal: number, backgrounds: number[], isDark: boolean, fallback: number, readable = READABLE): number {
   const minContrast = (fg: number) => Math.min(...backgrounds.map((bg) => contrast(fg, bg)));
-  if (minContrast(signal) >= READABLE) return signal;
+  if (minContrast(signal) >= readable) return signal;
   const target = isDark ? 0xffffff : 0x111111;
   let low = 0;
   let high = 1;
   for (let i = 0; i < 12; i++) {
     const mid = (low + high) / 2;
-    if (minContrast(mix(signal, target, mid)) >= READABLE) high = mid;
+    if (minContrast(mix(signal, target, mid)) >= readable) high = mid;
     else low = mid;
   }
   const candidate = mix(signal, target, high);
-  return minContrast(candidate) >= READABLE ? candidate : fallback;
+  return minContrast(candidate) >= readable ? candidate : fallback;
 }
 
 /** Tonal container mixing ratios (M3 container + outline). */
@@ -255,7 +255,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
   const makeTint = (name: Signal): SignalContainer => {
     const fill = mix(color.surface, color[name], fillMix);
     const border = mix(color.surface, color[name], TINT.border);
-    const ink = readableInk(color[name], [fill, color.surface, color.background], isDark, color.text);
+    const ink = readableInk(color[name], [fill, color.surface, color.background], isDark, color.text, design.minContrast);
     return { fill, border, ink };
   };
   const [added, removed] = [makeTint("success"), makeTint("danger")];
@@ -290,7 +290,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
       success: added,
     },
     /** The colors of highlighted code, as text shows them. */
-    code: Object.fromEntries(codeColorNames.map((name) => [name, readableInk(color[name], codeBackgrounds, isDark, color.text)])) as Record<CodeColor, number>,
+    code: Object.fromEntries(codeColorNames.map((name) => [name, readableInk(color[name], codeBackgrounds, isDark, color.text, design.minContrast)])) as Record<CodeColor, number>,
     space,
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
