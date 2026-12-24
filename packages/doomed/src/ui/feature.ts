@@ -834,8 +834,6 @@ export const Overlay = foundation<
       placement?: Placement;
       /** For a submenu: the popover that has the anchor stays usable, and a press there doesn't dismiss this one. */
       attached?: boolean;
-      /** How wide a popover can get in logical pixels (default 320). It's never wider than the window. */
-      maxWidth?: number;
       /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
       offset?: number;
       /** How wide a popover can get (defaults to `320`). It never gets wider than the window. */
