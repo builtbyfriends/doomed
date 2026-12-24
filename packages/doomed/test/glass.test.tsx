@@ -92,6 +92,8 @@ describe("Glass in a browser", () => {
     expect(css).toContain("prefers-reduced-transparency: reduce");
   });
 
+  test("goes on below the line between two panes", () => expect(designCss(design)).toContain(".dm-row-divided > * + .dm-glass::after { left: calc(-1 * var(--glass-side) - 1px); }"));
+
   test("adds nothing to an app without it", () => expect(designCss({ page: 0 })).not.toContain("glass"));
 });
 
