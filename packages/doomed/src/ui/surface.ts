@@ -1,7 +1,7 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
-import type { A11yNode, Area, Box, CursorKind, InputEvent, Line, Page, Shape, Size, TextLine } from "../window";
+import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, TextLine } from "../window";
 import { getShmWriter } from "../window/shm";
 import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } from "./motion/animator";
 import { captureCursorPoint, CursorOverlay } from "./motion/cursors";
@@ -152,6 +152,10 @@ export interface SurfaceOptions {
   onOpenUrl?(url: string): void;
   /** Updates the OS pointer cursor shape on hover. */
   onCursor?(cursor: CursorKind): void;
+  /** A press asks for files. They come back as a `files` event. */
+  onChooseFiles?(choice: FileChoice): void;
+  /** Whether files can be dropped where they are now. */
+  onTakeFiles?(active: boolean): void;
   /** Dispatches global keyboard shortcuts (returns `true` if handled). */
   onShortcut?(combo: string): boolean;
   /** Throttled local pointer callback for live multiplayer cursor presence. */
@@ -313,7 +317,7 @@ export class Surface {
   private overlayLayers: OverlayLayer[] = [];
   private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
-  private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
+  private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name; choosing?: Name; filesOver?: Name };
   private askedFocus?: string;
   /** The open modals and popovers, and what had the focus before each. */
   private openOverlays: { key: string; before?: Name }[] = [];
@@ -1108,8 +1112,41 @@ export class Surface {
         if (this.focused && isMultiline(this.focused)) this.insert(event.text);
         else this.insert(event.text.replace(/\s*\n\s*/g, " "));
         break;
+      case "files": {
+        const taker = event.x === undefined ? this.findAny(this.names.choosing) : this.takerAt({ x: event.x, y: event.y! });
+        this.names.choosing = undefined;
+        this.holdFilesOver(undefined);
+        if (!taker?.props.disabled) taker?.props.onFiles?.(event.files);
+        break;
+      }
+      case "filesOver":
+        this.holdFilesOver(event.x === undefined ? undefined : this.takerAt({ x: event.x, y: event.y! }));
+        break;
     }
     this.changed();
+  }
+
+  /** The innermost element at a place that takes dropped files. Nothing behind a modal does. */
+  private takerAt({ x, y }: Point): Element | undefined {
+    const modal = this.overlayLayers.findLast(({ kind }) => kind === "modal")?.overlay;
+    let taker: Element | undefined;
+    findAnyElement(modal ? [modal] : this.elements, (element) => {
+      if (!element.props?.onFiles || element.props.disabled) return false;
+      const area = this.placeOf(element);
+      const top = area.y - this.scroll;
+      if (x >= area.x && x < area.x + area.width && y >= top && y < top + area.height) taker = element;
+      return false;
+    });
+    return taker;
+  }
+
+  private holdFilesOver(next: Element | undefined): void {
+    const before = this.findAny(this.names.filesOver);
+    if (before === next) return;
+    this.names.filesOver = next && this.nameOf(next);
+    this.options.onTakeFiles?.(next !== undefined);
+    before?.props.onFilesOver?.(false);
+    next?.props.onFilesOver?.(true);
   }
 
   /** A pinch or wheel for what is under the pointer. Without the focus, the wheel alone stays for scrolling. */
@@ -1201,6 +1238,11 @@ export class Surface {
       return this.layout.areaOf(inside, layer.block, layer.x, layer.y, labelPath([layer.overlay]));
     }
     return this.layout.areaOf(path, this.block!, page, page);
+  }
+
+  /** Where an element is on the page, also one that can't be used. */
+  placeOf(element: Element): Area {
+    return this.areaOf(pathTo(this.elements, element)!);
   }
 
   /** The element with this `id`, or else this label, also if it's scrolled out of view. */
@@ -1689,9 +1731,16 @@ export class Surface {
     return this.layout.locate(control, this.block!, this.pagePadding(), this.top);
   }
 
-  private use({ element: { type, props }, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
+  private use({ element, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
+    const { type, props } = element;
     if (props.disabled) return;
-    if (type === "Press") props.onPress(mods);
+    if (type === "Press") {
+      props.onPress(mods);
+      if (props.chooseFiles) {
+        this.names.choosing = this.nameOf(element);
+        this.options.onChooseFiles?.(props.chooseFiles);
+      }
+    }
     if (type === "Choice" && option !== props.value) props.onChange(option);
     if (type === "Link") {
       if (props.onOpen) props.onOpen(props.href);

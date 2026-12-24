@@ -21,7 +21,7 @@ export const Passport = feature("forms-passport", {
             end={<Tool id="passport-remove" icon="x" label={`Remove ${file.name}`} onPress={() => a.remove()} />}
           />
         ) : (
-          <FileInput id="passport" label="Drop a scan here" accept={["image/*", ".pdf"]} maxBytes={10_000_000} files={s.files} onFilesChange={(files) => a.set({ files: files.map(({ name, size }) => ({ name, size })) })} />
+          <FileInput id="passport" label="Drop a scan here" accept={["image/*", ".pdf"]} maxBytes={10_000_000} multiple={false} hint="" files={s.files} onFilesChange={(files) => a.set({ files: files.map(({ name, size }) => ({ name, size })) })} />
         )}
         <Text size="xs" color="muted">JPG, PNG or PDF, up to 10 MB.</Text>
       </Column>

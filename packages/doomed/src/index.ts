@@ -12,7 +12,7 @@ import type {
 import { Field as FieldComponent } from "./ui/kit";
 import type { Field as FieldSchema } from "./ui/fields";
 import type { Design, Fonts } from "./ui/tokens";
-import type { AppWindow, CursorKind, InputEvent } from "./window";
+import type { AppWindow, CursorKind, FileChoice, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "./ui/fields";
 export {
@@ -376,7 +376,7 @@ export type {
   MacKeychainMode,
   MacKeychainPlan,
 } from "./sync/keychain-macos";
-export type { CursorKind, ImageShape, InputEvent, ShadowSize, Shape } from "./window";
+export type { ChosenFile, CursorKind, FileChoice, ImageShape, InputEvent, ShadowSize, Shape } from "./window";
 export type {
   AuthCredentials,
   CursorAnchor,
@@ -426,6 +426,10 @@ export interface AppContext {
     setCursor?(cursor: CursorKind): void;
     /** Opens a safe external URL in the OS default browser/handler. */
     openUrl?(url: string): void;
+    /** Opens the file dialog. What someone chooses comes as a `files` event. */
+    chooseFiles?(choice: FileChoice): void;
+    /** Whether files can be dropped where they are now. */
+    takeFiles?(active: boolean): void;
     /** Gives the window the app's own fonts, as `data:` URLs. */
     setFonts?(fonts: Fonts): void;
   };

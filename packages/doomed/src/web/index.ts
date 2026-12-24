@@ -22,6 +22,7 @@ import type { RouterFeature } from "../ui/router";
 import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
 import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
 import { isPart, partAt, placeOf } from "../ui/parts";
+import type { ChosenFile, FileChoice } from "../window";
 import { zoomOf } from "../window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
@@ -38,8 +39,17 @@ interface DomNode {
   textContent: string | null;
   parentNode: DomNode | null;
 }
+/** What someone drags over the page. */
+interface DataFiles {
+  types: readonly string[];
+  dropEffect: string;
+  files: ArrayLike<ChosenFile>;
+  items?: ArrayLike<{ webkitGetAsEntry?(): { isDirectory: boolean } | null }>;
+}
 interface DomEvent {
   target: any;
+  relatedTarget?: any;
+  dataTransfer?: DataFiles | null;
   key?: string;
   shiftKey?: boolean;
   metaKey?: boolean;
@@ -54,6 +64,8 @@ interface DomEvent {
   deltaMode?: number;
   pointerId?: number;
   button?: number;
+  /** An element takes the files that are held over it. */
+  __dmTakesFiles?: boolean;
   /** The dragged element's own listener had it already. */
   __dmSeen?: boolean;
   preventDefault?(): void;
@@ -109,6 +121,11 @@ interface DomElement extends DomNode {
   getBoundingClientRect(): { left: number; top: number; width: number; height: number };
   setPointerCapture?(id: number): void;
   releasePointerCapture?(id: number): void;
+  contains?(other: DomElement | null): boolean;
+  click?(): void;
+  /** What someone chose, for an input of files. */
+  files?: ArrayLike<ChosenFile> | null;
+  __dmFilesOver?: boolean;
   __dmHandlers?: Record<string, ((event: DomEvent) => void) | undefined>;
   __dmTag?: string;
   __dmKey?: string | number;
@@ -1136,6 +1153,8 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
     });
   } else if (node.__dmHandlers) node.__dmHandlers.wheel = undefined;
 
+  syncFiles(node, props);
+
   if (props.onFocus) setHandler(node, "focus", () => props.onFocus(isPartPress || node.matches?.(":focus-visible") === false ? "pointer" : "key"));
   else if (node.__dmHandlers?.focus) node.__dmHandlers.focus = undefined;
 
@@ -1149,6 +1168,57 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
   }
 
   syncDrag(node, props, doc);
+}
+
+const hasFiles = (e: DomEvent): boolean => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files"));
+/** Only what the app may know about them. */
+const describeFiles = (files: ArrayLike<ChosenFile>): ChosenFile[] => Array.from(files, ({ name, size, type }) => ({ name, size, type }));
+
+/** The element takes files that are dropped on it. The innermost one gets them. */
+function syncFiles(node: DomElement, props: any): void {
+  const takes = props.onFiles && !props.disabled;
+  if (!takes && !node.__dmHandlers?.drop) return;
+  const hold = (over: boolean) => {
+    if (Boolean(node.__dmFilesOver) === over) return;
+    node.__dmFilesOver = over;
+    props.onFilesOver?.(over);
+  };
+  setHandler(node, "dragover", takes && ((e) => {
+    if (!hasFiles(e)) return;
+    const isTaken = Boolean(e.__dmTakesFiles);
+    e.__dmTakesFiles = true;
+    if (!isTaken) e.dataTransfer!.dropEffect = "copy";
+    hold(!isTaken);
+  }));
+  setHandler(node, "dragleave", takes && ((e) => void (node.contains?.(e.relatedTarget ?? null) || hold(false))));
+  setHandler(node, "drop", takes && ((e) => {
+    hold(false);
+    if (!hasFiles(e) || e.__dmTakesFiles) return;
+    e.__dmTakesFiles = true;
+    const { files, items } = e.dataTransfer!;
+    const chosen = describeFiles(files).filter((_, i) => !items?.[i]?.webkitGetAsEntry?.()?.isDirectory);
+    if (chosen.length > 0) props.onFiles(chosen);
+  }));
+}
+
+/** Opens the browser's file dialog, which only works during a click. */
+function openFileDialog(node: DomElement, doc: DomDocument, { accept, multiple }: FileChoice): void {
+  const input = doc.createElement("input");
+  input.setAttribute("type", "file");
+  if (accept?.length) input.setAttribute("accept", accept.join(","));
+  if (multiple) input.setAttribute("multiple", "");
+  input.style.display = "none";
+  const close = () => void doc.body?.removeChild(input);
+  input.addEventListener("cancel", close);
+  input.addEventListener("change", () => {
+    const files = describeFiles(input.files ?? []);
+    close();
+    const { props } = node.__dmElement ?? {};
+    if (files.length > 0 && !props?.disabled) props?.onFiles?.(files);
+  });
+  // Safari needs it in the page.
+  doc.body?.appendChild(input);
+  input.click?.();
 }
 
 /** Dragging. The listeners are on the window during a drag, because moving an element in the page ends its pointer capture. */
@@ -1514,6 +1584,7 @@ function syncElement(
             mod: Boolean(e.metaKey || e.ctrlKey),
             alt: Boolean(e.altKey),
           });
+          if (props.chooseFiles) openFileDialog(node, doc, props.chooseFiles);
         }
       });
       syncInteractiveAttrs(node, props, doc);
@@ -2612,6 +2683,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     (e.shiftKey ? stops.at(-1) : stops[0])?.focus?.();
   };
 
+  /** Without this, files that miss their place open instead of the app. */
+  const onStrayFiles = (e: DomEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault?.();
+    if (!e.__dmTakesFiles) e.dataTransfer!.dropEffect = "none";
+  };
   const onKeyDown = (e: DomEvent) => {
     if (!e?.key) return;
     if (e.key === "Tab") return trapTab(e);
@@ -2706,6 +2783,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     scheduleRender();
   };
   win.addEventListener?.("keydown", onKeyDown);
+  win.addEventListener?.("dragover", onStrayFiles);
+  win.addEventListener?.("drop", onStrayFiles);
   win.addEventListener?.("pointerdown", onPressOutside, true);
   win.addEventListener?.("mousedown", onMouseOutside, true);
   win.addEventListener?.("click", onClickOutside, true);
@@ -2843,6 +2922,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     media?.removeEventListener?.("change", onTheme);
     doc.fonts?.removeEventListener("loadingdone", onFonts);
     win.removeEventListener?.("keydown", onKeyDown);
+    win.removeEventListener?.("dragover", onStrayFiles);
+    win.removeEventListener?.("drop", onStrayFiles);
     win.removeEventListener?.("pointerdown", onPressOutside, true);
     win.removeEventListener?.("mousedown", onMouseOutside, true);
     win.removeEventListener?.("click", onClickOutside, true);

@@ -210,6 +210,21 @@ export interface Page {
   a11y?: A11yNode[];
 }
 
+/** A file that a person chose or dropped. */
+export interface ChosenFile {
+  name: string;
+  /** In bytes. */
+  size: number;
+  /** Such as "image/png", or empty if the computer doesn't know it. */
+  type: string;
+}
+/** What the file dialog offers. */
+export interface FileChoice {
+  /** Such as `[".pdf", "image/*"]`. Without it, all files. */
+  accept?: readonly string[];
+  multiple?: boolean;
+}
+
 export type InputEvent =
   /** `clicks` is 2 for the second press of a double click. */
   | { type: "down"; x: number; y: number; clicks: number; shift: boolean; button?: "left" | "right" | "middle"; command?: boolean; option?: boolean }
@@ -238,6 +253,10 @@ export type InputEvent =
     }
   | { type: "composition"; phase: "start" | "update" | "end"; text: string }
   | { type: "paste"; text: string }
+  /** Files that were dropped at a place, or without one, chosen in the dialog of `chooseFiles`. */
+  | { type: "files"; files: ChosenFile[]; x?: number; y?: number }
+  /** Someone holds files over the window, or without a place, no longer. The answer is `takeFiles`. */
+  | { type: "filesOver"; x?: number; y?: number }
   /** Someone changed the computer to its light or dark theme. */
   | { type: "theme"; isDark: boolean }
   /** Someone toggled the OS Reduce Motion accessibility preference. */
@@ -255,6 +274,10 @@ export interface AppWindow {
   setCursor?(cursor: CursorKind): void;
   /** Opens a safe external URL (`https:`, `http:`, `mailto:`) in the OS default handler. */
   openUrl?(url: string): void;
+  /** Opens the file dialog. What someone chooses comes as a `files` event. */
+  chooseFiles?(choice: FileChoice): void;
+  /** Whether files can be dropped where they are now. */
+  takeFiles?(active: boolean): void;
   setTitle(title: string): void;
   /** Draws text with the app's own fonts, as `data:` URLs, from the next picture on. */
   setFonts?(fonts: Fonts): void;

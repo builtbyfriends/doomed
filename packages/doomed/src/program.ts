@@ -59,6 +59,8 @@ export function runProgram(entry: AppVersion | { default: App<any> }, options: A
               copy: (text) => send({ type: "copy", text }),
               setCursor: (cursor) => send({ type: "cursor", cursor }),
               openUrl: (url) => send({ type: "openUrl", url }),
+              chooseFiles: (choice) => send({ type: "chooseFiles", choice }),
+              takeFiles: (active) => send({ type: "takeFiles", active }),
               onEvent: (handler) => void (onEvent = handler),
               onFrame: (handler) => void (onFrame = handler),
             },

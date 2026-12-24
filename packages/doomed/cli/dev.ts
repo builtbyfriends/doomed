@@ -259,6 +259,12 @@ export class DevHost {
         onOpenUrl: (url) => {
           if (this.process === proc) this.events.onOpenUrl?.(url);
         },
+        onChooseFiles: (choice) => {
+          if (this.process === proc) this.events.onChooseFiles?.(choice);
+        },
+        onTakeFiles: (active) => {
+          if (this.process === proc) this.events.onTakeFiles?.(active);
+        },
         onSync: (command) => {
           if (this.process === proc) this.events.onSync(command);
         },
@@ -457,6 +463,8 @@ export async function devDesktop(project: Project): Promise<void> {
       onCopy: (text) => window?.copy(text),
       onCursor: (cursor) => window?.setCursor?.(cursor),
       onOpenUrl: (url) => window?.openUrl?.(url),
+      onChooseFiles: (choice) => window?.chooseFiles?.(choice),
+      onTakeFiles: (active) => window?.takeFiles?.(active),
       onFonts: (own) => {
         fonts = own;
         window?.setFonts?.(own);

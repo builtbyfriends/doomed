@@ -23,6 +23,7 @@ import {
   Surface,
   Text,
   type DragEvent,
+  type CanvasColor,
   type Drawing,
   type KeyEvent,
   type Node,
@@ -1136,7 +1137,7 @@ export const ColorPicker = /* @__PURE__ */ (() =>
   }))();
 
 // ============================================================================
-// 11. FileInput (deterministic validation for accept extensions/MIME + maxBytes)
+// 11. FileInput (a file dialog and a place to drop files, with checks for the type and the size)
 // ============================================================================
 
 export interface FileEntry {
@@ -1154,6 +1155,9 @@ export interface FileInputProps {
   multiple?: boolean;
   files?: readonly FileEntry[];
   disabled?: boolean;
+  /** The line about types and size. Without it, `accept` and `maxBytes` make it. Empty hides it. */
+  hint?: string;
+  /** Gets the files that pass `accept` and `maxBytes`, and none after Clear. */
   onFilesChange?: (files: FileEntry[]) => void;
 }
 
@@ -1171,10 +1175,10 @@ function matchesAccept(file: FileEntry, accept?: readonly string[]): boolean {
 }
 
 /** A dashed line around an area where something can be dropped. */
-export function dashedEdge({ width, height }: { width: number; height: number }): Drawing[] {
+export function dashedEdge({ width, height }: { width: number; height: number }, color: CanvasColor = "borderStrong"): Drawing[] {
   const [dash, step, corner] = [4, 7, 14];
   const dashes: Drawing[] = [];
-  const line = (points: number[]) => dashes.push({ points, stroke: 1, color: "borderStrong" });
+  const line = (points: number[]) => dashes.push({ points, stroke: 1, color });
   for (let x = corner; x < width - corner; x += step) {
     const end = Math.min(x + dash, width - corner);
     line([x, 0.5, end, 0.5]);
@@ -1198,33 +1202,38 @@ export function dashedEdge({ width, height }: { width: number; height: number })
 
 const fileSize = (bytes: number): string => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${Number((bytes / 1_000_000).toFixed(1))} MB`);
 
+/** The files that a field takes, and why it doesn't take the others. */
+function sortFiles(files: readonly FileEntry[], { accept, maxBytes, multiple }: Pick<FileInputProps, "accept" | "maxBytes" | "multiple">): { valid: FileEntry[]; rejected: string[] } {
+  const rejected: string[] = [];
+  const valid = files.filter((file) => {
+    if (!matchesAccept(file, accept)) rejected.push(`${file.name} (unsupported type)`);
+    else if (maxBytes !== undefined && file.size > maxBytes) rejected.push(`${file.name} (over ${fileSize(maxBytes)})`);
+    else return true;
+    return false;
+  });
+  return { valid: multiple === false ? valid.slice(0, 1) : valid, rejected };
+}
+
 export const FileInput = /* @__PURE__ */ (() =>
   defineInteraction("file-input", {
-    description: "Accessible file input with deterministic accept-type and maxBytes validation.",
+    description: "Files from the file dialog, or dropped on it, with checks for their type and size.",
     state: {
       accepted: list(record({ name: text(), size: number(0) })),
       error: optional(text()),
+      /** Someone holds files over it. */
+      over: flag(false),
     },
     transitions: {
       select: (
         s,
         input: { files: readonly FileEntry[]; accept?: readonly string[]; maxBytes?: number; multiple?: boolean },
       ) => {
-        const valid: { name: string; size: number }[] = [];
-        const rejected: string[] = [];
-        for (const f of input.files) {
-          if (!matchesAccept(f, input.accept)) {
-            rejected.push(`${f.name} (unsupported type)`);
-            continue;
-          }
-          if (input.maxBytes !== undefined && f.size > input.maxBytes) {
-            rejected.push(`${f.name} (over ${fileSize(input.maxBytes)})`);
-            continue;
-          }
-          valid.push({ name: f.name, size: f.size });
-        }
-        s.accepted = input.multiple === false ? valid.slice(0, 1) : valid;
+        const { valid, rejected } = sortFiles(input.files, input);
+        s.accepted = valid.map(({ name, size }) => ({ name, size }));
         s.error = rejected.length > 0 ? `Rejected: ${rejected.join(", ")}` : null;
+      },
+      over: (s, { over }: { over: boolean }) => {
+        s.over = over;
       },
       clear: (s) => {
         s.accepted = [];
@@ -1232,8 +1241,15 @@ export const FileInput = /* @__PURE__ */ (() =>
       },
     },
     view: (s, send, props: FileInputProps) => {
-      const shownFiles = s.accepted.length > 0 ? s.accepted : (props.files ?? []);
-      const hint = [
+      const shownFiles = props.files ?? s.accepted;
+      const { accept, maxBytes, multiple } = props;
+      const take = (files: readonly FileEntry[]) => {
+        const { valid } = sortFiles(files, props);
+        send.select({ files, accept, maxBytes, multiple });
+        if (valid.length > 0) props.onFilesChange?.(valid);
+      };
+      const isOver = s.over && !props.disabled;
+      const hint = props.hint ?? [
         props.accept?.length ? `Accepts ${props.accept.join(", ")}` : null,
         props.maxBytes !== undefined ? `Up to ${fileSize(props.maxBytes)}` : null,
       ]
@@ -1243,9 +1259,11 @@ export const FileInput = /* @__PURE__ */ (() =>
       return jsx(Surface, {
         id: props.id,
         label: props.label,
-        color: "surfaceHigh",
+        color: isOver ? "surface" : "surfaceHigh",
         border: "none",
-        backdrop: dashedEdge,
+        backdrop: (size: { width: number; height: number }) => dashedEdge(size, isOver ? "accent" : "borderStrong"),
+        onFiles: props.disabled ? undefined : take,
+        onFilesOver: (over: boolean) => send.over({ over }),
         children: jsx(Stack, {
           gap: "xs",
           align: "center",
@@ -1254,6 +1272,17 @@ export const FileInput = /* @__PURE__ */ (() =>
             jsx(Text, { size: "sm", weight: "medium", children: props.label }),
             hint ? jsx(Text, { size: "xs", color: "muted", children: hint }) : null,
             ...shownFiles.map((f) => jsx(Text, { key: f.name, size: "xs", mono: true, children: `${f.name} (${fileSize(f.size)})` })),
+            jsx(Press, {
+              id: `${props.id}-browse`,
+              label: `Browse: ${props.label}`,
+              compact: true,
+              variant: "outline",
+              disabled: props.disabled,
+              chooseFiles: { accept, multiple: multiple !== false },
+              onPress: () => {},
+              onFiles: take,
+              children: jsx(Text, { size: "xs", children: "Browse" }),
+            }),
             shownFiles.length > 0
               ? jsx(Press, {
                   id: `${props.id}-clear`,

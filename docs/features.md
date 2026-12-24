@@ -182,6 +182,9 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Half stars in ratings
 - Any color from an area
 - Slides change with a flick
+- Buttons open the file dialog
+- Drop files on elements
+- File inputs check type, size
 - Drawers and toasts drag away
 - Time blocks move and resize
 - Tree rows change their level
@@ -299,6 +302,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Tests use labels like people
 - Tests run in milliseconds
 - Tests click, drag and type
+- Tests choose and drop files
 - Recorded agent sessions export straight to `.test.ts`
 - Tests simulate slow, failed replies
 - Failed checks fail the test

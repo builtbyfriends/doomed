@@ -1,6 +1,7 @@
 // Native macOS VoiceOver accessibility tree built lazily from Doomed's semantic UI nodes.
 // Zero Objective-C accessibility objects or FFI bindings are initialized unless VoiceOver queries the view.
 import { dlopen, ptr } from "bun:ffi";
+import { DROP_METHODS } from "./files";
 import { cstring, defineClass, getClass, loadFramework, message, nsString, selector, withAutoreleasePool, type ObjectPointer } from "../objc";
 import type { A11yNode, A11yRole } from "..";
 
@@ -126,6 +127,7 @@ export function doomedViewClass(): ObjectPointer {
           return provider ? provider() : get(getClass("NSArray"), selector("array"))!;
         },
       },
+      ...DROP_METHODS,
     });
   }
   return viewClass;

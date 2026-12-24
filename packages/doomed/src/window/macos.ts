@@ -2,6 +2,7 @@ import { CString, dlopen, type Pointer } from "bun:ffi";
 import { macosIsDark } from "./appearance";
 import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos/a11y";
 import { nsColor } from "./macos/draw";
+import { droppedFiles, showFileDialog, takeDrops } from "./macos/files";
 import { Pictures } from "./macos/picture";
 import { useFonts } from "./macos/text";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
@@ -178,6 +179,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let retrying = false;
   let framePending = false;
   let lastFrameSent = -Infinity;
+  /** The file dialog is open, and gets all clicks and keys. */
+  let choosing = false;
+  /** What is under the dragged files takes them. */
+  let takesFiles = false;
+  let filesAt = "";
 
   /** For what macOS tells the delegate. That can happen during a sleep, and doesn't end it. */
   function used(): void {
@@ -326,6 +332,32 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       viewport.tell({ type: "up", x: cx, y: cy });
     }),
   );
+  const placeOf = (drag: ObjectPointer) => {
+    const [x, fromBottom] = structOf(drag, "draggingLocation", 2) as [number, number];
+    return { x, y: size().height - fromBottom };
+  };
+  const noFiles = () => {
+    used();
+    takesFiles = false;
+    filesAt = "";
+    viewport.tell({ type: "filesOver" });
+  };
+  const stopDrops = takeDrops(contentView, {
+    over(drag) {
+      used();
+      const at = placeOf(drag);
+      // macOS asks again and again, also when nothing moves.
+      if (filesAt !== (filesAt = `${at.x},${at.y}`)) viewport.tell({ type: "filesOver", ...at });
+      return takesFiles;
+    },
+    left: noFiles,
+    drop(drag) {
+      const [at, files] = [placeOf(drag), droppedFiles(drag)];
+      noFiles();
+      if (files.length > 0) viewport.tell({ type: "files", files, ...at });
+      return files.length > 0;
+    },
+  });
   const scaleOf = () => getNumber(window, selector("backingScaleFactor"));
   viewport.scale = scaleOf();
   const now = () => animation.CACurrentMediaTime() * 1000;
@@ -514,7 +546,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
         if (Number(getInteger(event, selector("type"))) === WOKEN) continue;
         lastUse = performance.now();
-        if (!handle(event)) setObject(app, selector("sendEvent:"), event);
+        if (choosing || !handle(event)) setObject(app, selector("sendEvent:"), event);
       }
     });
   }
@@ -603,6 +635,18 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       });
     },
 
+    chooseFiles(choice) {
+      if (choosing) return;
+      choosing = true;
+      showFileDialog(window, choice, (files) => {
+        choosing = false;
+        used();
+        if (files.length > 0) viewport.tell({ type: "files", files });
+      });
+    },
+
+    takeFiles: (active) => void (takesFiles = active),
+
     setFonts: (fonts) => void useFonts(fonts),
     openUrl(url) {
       if (!isSafeExternalUrl(url)) return;
@@ -625,7 +669,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           lastFrameSent = now();
           onFrame?.();
         }
-        const inUse = animating || scrolling.moving || performance.now() - lastUse < IN_USE_MS;
+        const inUse = animating || choosing || scrolling.moving || performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
@@ -650,6 +694,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         await Bun.sleep(inUse ? Math.min(animating ? 2 : CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
       detachA11y();
+      stopDrops();
       a11yTree.destroy();
     },
   };
