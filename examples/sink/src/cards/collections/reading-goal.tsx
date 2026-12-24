@@ -24,16 +24,16 @@ export const ReadingGoal = feature("collections-reading-goal", {
           height={SIZE}
           shapes={[
             { points: arc(1), stroke: 10, color: "control" },
-            ...(s.read ? [{ points: arc(s.read / GOAL), stroke: 10, color: "contrast" as const }] : []),
+            ...(s.read ? [{ points: arc(s.read / GOAL), stroke: 10, color: "accent" as const }] : []),
             { x: SIZE / 2, y: 34, text: String(s.read), size: "xl", serif: true, align: "center", color: "text" },
             { x: SIZE / 2, y: 74, text: `of ${GOAL} books`, size: "xs", align: "center", color: "muted" },
           ]}
         />
         <Stack gap="xs">
           <Text size="xs" color="muted">2026 reading goal</Text>
-          <Text size="lg" weight="bold" role="status">{s.read >= GOAL ? "Goal met" : `${GOAL - s.read} to go`}</Text>
+          <Text size="lg" serif role="status">{s.read >= GOAL ? "Goal met" : `${GOAL - s.read} to go`}</Text>
           <Text size="xs" color="muted">{s.read >= GOAL ? "Every book is a bonus." : "Ahead of pace."}</Text>
-          <Stack direction="row" gap="xs"><Tool id="book-remove" icon="minus" label="Remove a book" outline disabled={s.read === 0} onPress={() => a.log({ by: -1 })} /><Action compact id="book-log" icon="plus" label="Log a book" disabled={s.read === GOAL} onPress={() => a.log({ by: 1 })} /></Stack>
+          <Stack direction="row" gap="xs"><Tool id="book-remove" icon="minus" label="Remove a book" outline round disabled={s.read === 0} onPress={() => a.log({ by: -1 })} /><Action compact id="book-log" icon="plus" label="Log a book" disabled={s.read === GOAL} onPress={() => a.log({ by: 1 })} /></Stack>
         </Stack>
       </Stack>
     </Stack>

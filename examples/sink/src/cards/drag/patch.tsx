@@ -4,9 +4,9 @@ import { type Drawing, feature, list, number, Pad, record, text } from "doomed";
 const SOURCES = ["mic", "gtr", "bass"];
 const CHANNELS = ["ch1", "ch2", "ch3"];
 const PORTS: Record<string, { label: string; name: string; color: number }> = {
-  mic: { label: "MIC", name: "Mic", color: 0xd8502c },
-  gtr: { label: "GTR", name: "Guitar", color: 0x2d7f86 },
-  bass: { label: "BASS", name: "Bass", color: 0xc99018 },
+  mic: { label: "MIC", name: "Mic", color: 0xf0605a },
+  gtr: { label: "GTR", name: "Guitar", color: 0xf0b429 },
+  bass: { label: "BASS", name: "Bass", color: 0x5b8def },
   ch1: { label: "CH 1", name: "Channel 1", color: 0 },
   ch2: { label: "CH 2", name: "Channel 2", color: 0 },
   ch3: { label: "CH 3", name: "Channel 3", color: 0 },
@@ -46,8 +46,8 @@ export const PatchDemo = feature("drag-patch", {
     const end = over ? jack(over) : { x: s.x, y: s.y };
     const plugAt = ({ x, y }: Point, color: number): Drawing[] => [{ circle: true, x, y, radius: 7, color }, { circle: true, x, y, radius: 3, color: 0xfff6e8 }];
     const shapes: Drawing[] = [
-      { box: true, x: 0, y: 0, ...VIEW, color: 0x2b2723 },
-      ...[[10, 10], [270, 10], [10, 166], [270, 166]].map(([x, y]): Drawing => ({ circle: true, x: x!, y: y!, radius: 3, color: 0x6b6259 })),
+      { box: true, x: 0, y: 0, ...VIEW, radius: 12, color: 0x3a3c44, gradient: { to: 0x1f2026 } },
+      ...[[10, 10], [270, 10], [10, 166], [270, 166]].map(([x, y]): Drawing => ({ circle: true, x: x!, y: y!, radius: 3.5, color: 0xa7abb5, border: 0x14151a, borderWidth: 1 })),
       { x: 24, y: 14, text: "SOURCE", size: "xs", mono: true, color: 0xb3a798 },
       { x: VIEW.width - 24, y: 14, text: "CHANNEL", size: "xs", mono: true, align: "end", color: 0xb3a798 },
       ...[...SOURCES, ...CHANNELS].flatMap((port): Drawing[] => {
@@ -55,9 +55,10 @@ export const PatchDemo = feature("drag-patch", {
         const source = SOURCES.includes(port);
         const lit = s.cables.find(({ to }) => to === port);
         return [
+          { box: true, x: source ? 16 : 200, y: y - 11, width: 64, height: 22, radius: 6, color: 0x17181d },
           { circle: true, x: source ? 28 : VIEW.width - 28, y, radius: 4, color: source ? PORTS[port]!.color : lit ? PORTS[lit.from]!.color : 0x5b534a },
           { x: source ? 40 : VIEW.width - 40, y: y - 8, text: PORTS[port]!.label, size: "xs", mono: true, align: source ? "start" : "end", color: 0xf4eadc },
-          { circle: true, x, y, radius: 10, color: 0x14110f, border: port === over ? 0xf4eadc : 0x7c7267, borderWidth: 2 },
+          { circle: true, x, y, radius: 12, color: port === over ? 0xf4eadc : 0xb9bdc7, border: 0x101115, borderWidth: 1 }, { circle: true, x, y, radius: 8, color: 0x3a3c44 }, { circle: true, x, y, radius: 5.5, color: 0x08090b },
         ];
       }),
       ...s.cables.flatMap(({ from, to }): Drawing[] => [{ points: hang(jack(from), jack(to)), stroke: 5, color: PORTS[from]!.color }, ...plugAt(jack(from), PORTS[from]!.color), ...plugAt(jack(to), PORTS[from]!.color)]),

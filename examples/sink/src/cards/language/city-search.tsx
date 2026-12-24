@@ -1,6 +1,6 @@
 // Search that accepts missing letters and accents, with three ways to match.
 import { choice, feature, Input, matchLetters, type MatchMode, matchPieces, matchScore, Meter, number, Press, Scroll, SegmentedControl, Stack, text, Text } from "doomed";
-import { Framed } from "../../components/parts";
+import { Column, Framed } from "../../components/parts";
 import { clockIn } from "../../dates";
 
 const CITIES = [["Santiago", "Chile", "America/Santiago"], ["San Juan", "Puerto Rico", "America/Puerto_Rico"], ["Santorini", "Greece", "Europe/Athens"], ["Busan", "South Korea", "Asia/Seoul"], ["Santa Marta", "Colombia", "America/Bogota"], ["Saint Petersburg", "Russia", "Europe/Moscow"], ["Kyoto", "Japan", "Asia/Tokyo"], ["Reykjavík", "Iceland", "Atlantic/Reykjavik"], ["São Paulo", "Brazil", "America/Sao_Paulo"], ["Kraków", "Poland", "Europe/Warsaw"], ["Marrakesh", "Morocco", "Africa/Casablanca"], ["Tbilisi", "Georgia", "Asia/Tbilisi"], ["Vancouver", "Canada", "America/Vancouver"], ["Cape Town", "South Africa", "Africa/Johannesburg"], ["Kathmandu", "Nepal", "Asia/Kathmandu"], ["Hanoi", "Vietnam", "Asia/Ho_Chi_Minh"], ["Auckland", "New Zealand", "Pacific/Auckland"], ["Istanbul", "Türkiye", "Europe/Istanbul"], ["Oaxaca", "Mexico", "America/Mexico_City"], ["Tallinn", "Estonia", "Europe/Tallinn"], ["Zanzibar", "Tanzania", "Africa/Dar_es_Salaam"], ["Muscat", "Oman", "Asia/Muscat"], ["Honolulu", "Hawaii", "Pacific/Honolulu"], ["Montevideo", "Uruguay", "America/Montevideo"]].map(([name, country, zone]) => ({ name: name!, country: country!, zone: zone! }));
@@ -25,7 +25,7 @@ export const CitySearch = feature("language-city-search", {
     const results = resultsFor(s.query, s.mode);
     const next = CITIES.find(({ name }) => name === s.picked)!;
     return (
-      <Stack gap="sm">
+      <Column maxWidth={560} gap="md">
         <Stack direction="row" gap="sm" align="center" start={<SegmentedControl id="match" label="Match mode" options={MODES} value={s.mode} onChange={(mode) => a.match({ mode })} />} end={<Text size="sm" color="muted" role="status">{`Next stop ${s.picked} ${clockIn(next.zone, s.now).time}`}</Text>} />
         <Framed icon="magnifying-glass" end={<Text size="xs" color="muted">{`${results.length} of ${CITIES.length}`}</Text>}>
           <Input
@@ -44,7 +44,7 @@ export const CitySearch = feature("language-city-search", {
             }}
           />
         </Framed>
-        <Scroll id="cities" label="Cities" a11y={{ role: "listbox" }} maxHeight={330} gap="none">
+        <Scroll id="cities" label="Cities" a11y={{ role: "listbox" }} maxHeight={400} gap="none">
           {results.map(({ name, country, zone, found, score }, i) => {
             const clock = clockIn(zone, s.now);
             return (
@@ -54,19 +54,19 @@ export const CitySearch = feature("language-city-search", {
                   gap="md"
                   align="center"
                   start={
-                    <Stack direction="row" gap="sm" align="center">
-                      <Stack direction="row" gap="none">{matchPieces(name.replaceAll(" ", "\u00a0"), found).map((piece, key) => <Text key={key} size="sm" weight={piece.hit ? "bold" : "regular"} color={piece.hit ? "accent" : "text"}>{piece.text}</Text>)}</Stack>
+                    <Stack gap="none">
+                      <Text size="md">{matchPieces(name.replaceAll(" ", "\u00a0"), found).map((piece, key) => <Text key={key} weight="medium" color={piece.hit ? "accent" : "text"}>{piece.text}</Text>)}</Text>
                       <Text size="xs" color="muted">{country}</Text>
                     </Stack>
                   }
-                  end={<Stack direction="row" gap="md" align="center"><Stack maxWidth={64}><Meter bare id={`score-${i}`} label={`How well ${name} matches`} value={score} min={0} max={1} /></Stack><Text size="xs" mono>{clock.time}</Text><Text size="xs" mono color="muted">{clock.offset}</Text></Stack>}
+                  end={<Stack direction="row" gap="md" align="center"><Stack maxWidth={64}><Meter bare id={`score-${i}`} label={`How well ${name} matches`} value={score} min={0} max={1} /></Stack><Stack gap="none" align="end"><Text size="sm" mono>{clock.time}</Text><Text size="xs" color="muted">{clock.offset}</Text></Stack></Stack>}
                 />
               </Press>
             );
           })}
           {!results.length && <Text size="sm" color="muted" align="center">{`No city matches “${s.query}”.`}</Text>}
         </Scroll>
-      </Stack>
+      </Column>
     );
   },
 });

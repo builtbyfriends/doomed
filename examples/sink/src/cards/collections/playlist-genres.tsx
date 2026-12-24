@@ -18,14 +18,14 @@ export const PlaylistGenres = feature("collections-playlist-genres", {
   view: (s, a) => {
     const found = find(s.query);
     return (
-      <Column maxWidth={300}>
+      <Column maxWidth={272}>
         <Stack direction="row" gap="sm" align="center"><Cover hue={265} size={36} /><TwoLines title="Night Bus Mix" detail={s.picked.length ? `About ${s.picked.length * 37 + 12} songs match` : "Add a genre to fill it"} /></Stack>
         <Text size="xs" weight="medium">Genres</Text>
-        <Surface id="genre-field" radius="md" padding="xs" border="strong">
+        <Surface id="genre-field" radius="sm" padding="xs">
           <Stack gap="xs">
             {Array.from({ length: Math.ceil(s.picked.length / 2) }, (_, row) => (
               <Stack key={row} direction="row" gap="xs">
-                {s.picked.slice(row * 2, row * 2 + 2).map((name) => <Press key={name} label={`Remove ${name}`} compact radius="full" motion="spatial" onPress={() => a.toggle({ name })}><Text size="xs">{`${name} ×`}</Text></Press>)}
+                {s.picked.slice(row * 2, row * 2 + 2).map((name) => <Press key={name} label={`Remove ${name}`} compact radius="full" variant="solid" motion="spatial" onPress={() => a.toggle({ name })}><Text size="xs">{`${name} ×`}</Text></Press>)}
               </Stack>
             ))}
             <Input

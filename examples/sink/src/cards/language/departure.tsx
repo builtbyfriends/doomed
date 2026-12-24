@@ -14,10 +14,10 @@ export const Departure = feature("language-departure", {
     open: { input: { open: flag() }, run: (s, { open }) => { s.open = open; } },
   },
   view: (s, a) => (
-    <Column maxWidth={240}>
-      <Text size="sm" weight="medium">Train from Zürich</Text>
+    <Column maxWidth={256}>
+      <Text size="xs" weight="medium">Train from Zürich</Text>
       <Stack id="departure">
-        <Framed end={<Tool icon="calendar-blank" label="Open calendar" onPress={() => a.open({ open: !s.open })} />}>
+        <Framed end={<Tool icon="calendar-blank-fill" label="Open calendar" onPress={() => a.open({ open: !s.open })} />}>
           <Input label="Train from Zürich" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} />
         </Framed>
       </Stack>

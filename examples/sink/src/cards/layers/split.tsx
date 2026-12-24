@@ -6,9 +6,9 @@ import type { SinkIcon } from "../../icons";
 const ROOM = 280;
 const DEFAULT = 106;
 const FOLDERS: { label: string; icon: SinkIcon; count: number }[] = [
-  { label: "Inbox", icon: "tray", count: 12 },
-  { label: "Starred", icon: "star", count: 3 },
-  { label: "Sent", icon: "paper-plane-tilt", count: 0 },
+  { label: "Inbox", icon: "tray-fill", count: 12 },
+  { label: "Starred", icon: "star-fill", count: 3 },
+  { label: "Sent", icon: "paper-plane-tilt-fill", count: 0 },
 ];
 
 export const Split = feature("overlays-split", {

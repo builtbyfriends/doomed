@@ -1,6 +1,6 @@
 // The contents of a book as a tree with page numbers.
-import { feature, text, TreeView } from "doomed";
-import { Column, TwoLines } from "../../components/parts";
+import { feature, Scroll, Stack, Text, text, TreeView } from "doomed";
+import { Column } from "../../components/parts";
 
 const chapter = (n: number, label: string, page: number) => ({ id: `ch-${n}`, label: `${n}  ${label}`, detail: String(page) });
 const CONTENTS = [
@@ -13,9 +13,11 @@ export const BookContents = feature("collections-book-contents", {
   state: { at: text("ch-2") },
   actions: { open: { input: { id: text() }, run: (s, { id }) => { s.at = id; } } },
   view: (s, a) => (
-    <Column maxWidth={300}>
-      <TwoLines title="The Cartographer’s Daughter" detail="Ines Varga · 204 pages" />
-      <TreeView id="book" label="Contents" nodes={CONTENTS} defaultExpanded={["part-1"]} selectedId={s.at} onSelect={(id) => a.open({ id })} />
+    <Column maxWidth={262}>
+      <Stack gap="none"><Text size="lg" serif>The Cartographer’s Daughter</Text><Text size="xs" color="muted">Ines Varga · 204 pages</Text></Stack>
+      <Scroll label="Pages" maxHeight={104}>
+        <TreeView id="book" label="Contents" nodes={CONTENTS} defaultExpanded={["part-1"]} selectedId={s.at} onSelect={(id) => a.open({ id })} />
+      </Scroll>
     </Column>
   ),
 });

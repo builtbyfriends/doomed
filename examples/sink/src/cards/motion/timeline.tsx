@@ -39,7 +39,7 @@ export const Timeline = feature("motion-timeline", {
     const shapes: Drawing[] = [
       ...Array.from({ length: 9 }, (_, i): Drawing => ({ x: x(OPEN + i * 60), y: 0, text: String(9 + i), size: "xs", mono: true, align: i === 8 ? "end" : i ? "center" : "start", color: "muted" })),
       ...ROOMS.flatMap(([, name], i): Drawing[] => [
-        { x: 0, y: TOP + i * ROW + 12, text: name, size: "xs", color: "muted" },
+        { x: 0, y: TOP + i * ROW + 12, text: name, size: "xs", bold: true, color: "text" },
         { box: true, x: LEFT, y: TOP + i * ROW, width: VIEW.width - LEFT, height: ROW - 6, radius: 8, color: "surfaceHigh" },
         ...Array.from({ length: 7 }, (_, j): Drawing => ({ points: [x(OPEN + (j + 1) * 60), TOP + i * ROW, x(OPEN + (j + 1) * 60), TOP + i * ROW + ROW - 6], stroke: 1, color: "border" })),
       ]),
@@ -48,10 +48,10 @@ export const Timeline = feature("motion-timeline", {
         const width = x(end) - x(start) - 2;
         const hold = title === "Hold";
         return [
-          { box: true, x: x(start) + 1, y, width, height: ROW - 12, radius: 6, color: hold ? "surface" : "accent", border: id === s.active ? "text" : hold ? "borderStrong" : "accent", borderWidth: id === s.active ? 2 : 1, shadow: id === s.held ? "md" : undefined },
-          { box: true, x: x(start) + 5, y: y + 10, width: 2, height: 14, radius: 1, color: hold ? "borderStrong" : "onAccent", alpha: 0.6 },
-          { box: true, x: x(end) - 8, y: y + 10, width: 2, height: 14, radius: 1, color: hold ? "borderStrong" : "onAccent", alpha: 0.6 },
-          ...(width > 60 ? [{ x: x(start) + 12, y: y + 9, text: title, size: "xs" as const, bold: true, color: hold ? ("text" as const) : ("onAccent" as const) }] : []),
+          { box: true, x: x(start) + 1, y, width, height: ROW - 12, radius: 6, color: hold ? "surface" : "text", border: id === s.active ? "accent" : hold ? "borderStrong" : "text", borderWidth: id === s.active ? 2 : 1, shadow: id === s.held ? "md" : undefined },
+          { box: true, x: x(start) + 5, y: y + 10, width: 2, height: 14, radius: 1, color: hold ? "borderStrong" : "surface", alpha: 0.6 },
+          { box: true, x: x(end) - 8, y: y + 10, width: 2, height: 14, radius: 1, color: hold ? "borderStrong" : "surface", alpha: 0.6 },
+          ...(width > 60 ? [{ x: x(start) + 12, y: y + 9, text: title, size: "xs" as const, bold: true, color: hold ? ("text" as const) : ("surface" as const) }] : []),
         ];
       }),
     ];
@@ -85,7 +85,7 @@ export const Timeline = feature("motion-timeline", {
           }}
         />
         <Ends
-          start={<Text size="xs" color="muted" role="status">{free ? `Next free hour: ${ROOMS.find(([id]) => id === free.track)![1]} at ${clock(free.start)}` : "Fully booked"}</Text>}
+          start={<Text size="xs" mono color="muted" role="status">{free ? `Next free hour: ${ROOMS.find(([id]) => id === free.track)![1]} at ${clock(free.start)}` : "Fully booked"}</Text>}
           end={<Action compact variant="outline" id="hold-add" icon="plus" label="Add hold" disabled={!free} onPress={() => a.addHold()} />}
         />
       </Stack>

@@ -1,5 +1,5 @@
 // A big number to step, and the dates that follow from it.
-import { feature, number, Stack, Text } from "doomed";
+import { feature, number, Stack, Surface, Text } from "doomed";
 import { Tool } from "../../components/parts";
 
 const DAY = 86_400_000;
@@ -22,14 +22,14 @@ export const Nights = feature("forms-nights", {
           return Boolean(by);
         }}
       >
-        <Tool id="nights-less" icon="minus" label="One night fewer" outline disabled={s.nights <= 1} onPress={() => a.step({ by: -1 })} />
+        <Tool id="nights-less" icon="minus" label="One night fewer" outline round disabled={s.nights <= 1} onPress={() => a.step({ by: -1 })} />
         <Stack align="center" gap="none">
           <Text size="xl" serif role="status">{String(s.nights)}</Text>
           <Text size="sm" color="muted">{s.nights === 1 ? "night" : "nights"}</Text>
         </Stack>
-        <Tool id="nights-more" icon="plus" label="One more night" outline disabled={s.nights >= 21} onPress={() => a.step({ by: 1 })} />
+        <Tool id="nights-more" icon="plus" label="One more night" outline round disabled={s.nights >= 21} onPress={() => a.step({ by: 1 })} />
       </Stack>
-      <Text size="sm" color="muted">{`${dates.format(CHECK_IN)} → ${dates.format(CHECK_IN + s.nights * DAY)}`}</Text>
+      <Surface border="none" color="control" radius="full" padding="xs"><Text size="sm" color="muted">{`  ${dates.format(CHECK_IN)} → ${dates.format(CHECK_IN + s.nights * DAY)}  `}</Text></Surface>
     </Stack>
   ),
 });

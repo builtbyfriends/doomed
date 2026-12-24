@@ -1,5 +1,5 @@
 // Names and emails that become tokens, however they are pasted.
-import { feature, Input, list, Press, record, Stack, Surface, Text, text } from "doomed";
+import { feature, Grid, Input, list, Press, record, Stack, Surface, Text, text } from "doomed";
 import { Action, Ends } from "../../components/parts";
 
 const EMAIL = /^(?:"?([^"<]*?)"?\s*<)?([^\s<>@,;]+@[^\s<>@,;]+\.[a-z]{2,})>?$/i;
@@ -36,20 +36,24 @@ export const Recipients = feature("language-recipients", {
   },
   checks: { "nobody is in it twice": (s) => new Set(s.people.map(({ email }) => email)).size === s.people.length },
   view: (s, a) => (
-    <Stack gap="xs">
-      <Stack direction="row" gap="sm" align="center">
-        <Stack width="fill" gap="none">{SHEET.split("\n").map((line) => <Text key={line} size="xs" mono color="muted">{line}</Text>)}</Stack>
-        <Action compact variant="outline" icon="clipboard-text" label="Paste these" onPress={() => a.paste()} />
-      </Stack>
-      <Surface radius="md" border="strong" padding="xs">
-        <Stack direction="row" gap="xs" align="center">
-          <Text size="sm" color="muted">To</Text>
-          {s.people.map(({ name, email }) => <Press key={email} label={`Remove ${name}`} compact radius="full" onPress={() => a.remove({ email })}><Text size="xs">{`${name} ×`}</Text></Press>)}
-          <Input label="Recipients" placeholder={s.people.length ? "Add more" : "Paste names and emails"} variant="plain" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} onKey={(e) => { if (e.key !== "Backspace" || s.typed || !s.people.length) return; a.removeLast(); return true; }} />
+    <Grid columns="auto" minColumnWidth={260} gap="md">
+      <Surface color="surfaceLow" radius="sm" padding="sm">
+        <Stack gap="sm">
+          <Stack gap="none">{SHEET.split(/\n|(?<=[,;]) /).map((line) => <Text key={line} size="xs" mono color="muted">{line}</Text>)}</Stack>
+          <Stack direction="row"><Action compact variant="outline" icon="clipboard-text" label="Paste these" onPress={() => a.paste()} /></Stack>
         </Stack>
       </Surface>
-      <Ends start={<Text size="xs" role="status">{`${s.people.length} ${s.people.length === 1 ? "recipient" : "recipients"}${s.typed ? ` · “${s.typed}” isn’t an email` : ""}`}</Text>} end={<Action compact variant="ghost" label="Clear" disabled={!s.people.length && !s.typed} onPress={() => a.clear()} />} />
-      <Text size="xs" mono color="muted" truncate>{s.people.map(write).join(", ") || " "}</Text>
-    </Stack>
+      <Stack width="fill" gap="xs">
+        <Surface padding="sm" border="none" shadow="sm">
+          <Stack direction="row" gap="xs" align="center">
+            <Text size="sm" color="muted">To</Text>
+            {s.people.map(({ name, email }) => <Press key={email} label={`Remove ${name}`} compact radius="sm" onPress={() => a.remove({ email })}><Text size="xs">{`${name} ×`}</Text></Press>)}
+            <Input label="Recipients" placeholder={s.people.length ? "Add more" : "Paste names and emails"} variant="plain" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} onKey={(e) => { if (e.key !== "Backspace" || s.typed || !s.people.length) return; a.removeLast(); return true; }} />
+          </Stack>
+        </Surface>
+        <Ends start={<Text size="xs" role="status">{`${s.people.length} ${s.people.length === 1 ? "recipient" : "recipients"}${s.typed ? ` · “${s.typed}” isn’t an email` : ""}`}</Text>} end={<Action compact variant="ghost" label="Clear" disabled={!s.people.length && !s.typed} onPress={() => a.clear()} />} />
+        <Text size="xs" mono color="muted" truncate>{s.people.map(write).join(", ") || " "}</Text>
+      </Stack>
+    </Grid>
   ),
 });

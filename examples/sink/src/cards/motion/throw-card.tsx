@@ -3,9 +3,9 @@ import { type Drawing, feature, flag, list, number, Pad, projectDistance, type S
 import { glyph } from "../../icons";
 
 const PLACES: Record<string, { name: string; kind: string }> = { graca: { name: "Miradouro da Graça", kind: "Viewpoint · Lisbon" }, market: { name: "Time Out Market", kind: "Food hall · Lisbon" }, lello: { name: "Livraria Lello", kind: "Bookshop · Porto" } };
-const VIEW = { width: 310, height: 190 };
-const CARD = { width: 220, height: 130 };
-const HOME = { x: (VIEW.width - CARD.width) / 2, y: 16 };
+const VIEW = { width: 310, height: 196 };
+const CARD = { width: 220, height: 142 };
+const HOME = { x: (VIEW.width - CARD.width) / 2, y: 34 };
 
 export const ThrowCard = feature("motion-throw", {
   state: { deck: { ...list(text()), first: Object.keys(PLACES) }, leaves: flag(false), grabX: number(0), grabY: number(0), ...springFields() },
@@ -20,14 +20,18 @@ export const ThrowCard = feature("motion-throw", {
     const shapes = s.deck.flatMap((id, depth): Drawing[] => {
       const inset = depth * 10;
       const x = HOME.x + (depth ? inset : s.x);
-      const y = HOME.y + (depth ? depth * 14 : s.y);
+      const y = HOME.y - (depth ? depth * 13 : -s.y);
       const width = CARD.width - inset * 2;
       const alpha = depth ? 1 : Math.max(0, 1 - Math.abs(s.x) / VIEW.width);
       return [
-        { box: true, x, y, width, height: CARD.height, radius: 16, color: 0xfffbf5, border: 0xe0b79f, alpha, shadow: "md" },
-        ...glyph("map-pin", x + 16, y + 16, 20, 0xbf4306),
-        { x: x + 16, y: y + 72, text: PLACES[id]!.name, size: "md", bold: true, color: 0x2a140c, alpha },
-        { x: x + 16, y: y + 96, text: PLACES[id]!.kind, size: "xs", color: 0x7a4a34, alpha },
+        { box: true, x, y, width, height: CARD.height, radius: 14, color: 0xfffbf5, border: 0xefd9c8, alpha, shadow: "md" },
+        { box: true, x: x + 8, y: y + 8, width: width - 16, height: 72, radius: 10, color: 0xe9e3d3, alpha },
+        { points: [x + 8, y + 58, x + 52, y + 44, x + 96, y + 62, x + 130, y + 80, x + 8, y + 80], fill: 0xcfe0c2, stroke: 0, alpha },
+        { points: [x + 128, y + 8, x + 146, y + 36, x + width - 8, y + 50, x + width - 8, y + 8], fill: 0xa9d3ea, stroke: 0, alpha },
+        { points: [x + 8, y + 30, x + 70, y + 34, x + 120, y + 60, x + width - 8, y + 68], stroke: 3, color: 0xffffff, alpha },
+        ...glyph("map-pin-fill", x + width / 2 - 11, y + 32, 22, 0xe9622e),
+        { x: x + 16, y: y + 90, text: PLACES[id]!.name, size: "md", bold: true, color: 0x2a140c, alpha },
+        { x: x + 16, y: y + 113, text: PLACES[id]!.kind, size: "xs", color: 0x7a4a34, alpha },
       ];
     });
     // The top card is drawn last.

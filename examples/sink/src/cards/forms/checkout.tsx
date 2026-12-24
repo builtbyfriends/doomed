@@ -1,6 +1,6 @@
 // A payment form that says what is missing.
-import { Checkbox, choice, feature, flag, Input, Select, Stack, Text, text } from "doomed";
-import { Action, Column, Ends, FieldTop, Framed } from "../../components/parts";
+import { Checkbox, choice, Divider, feature, flag, Input, Select, Stack, Text, text } from "doomed";
+import { Action, Ends, FieldTop, Framed, Panel } from "../../components/parts";
 
 const COUNTRIES = [
   { value: "pt", label: "Portugal" },
@@ -50,36 +50,39 @@ export const Checkout = feature("forms-checkout", {
   view: (s, a) => {
     const errors = s.tried ? errorsOf(s) : undefined;
     return (
-      <Column maxWidth={520} gap="md">
-        <Ends
-          start={<Stack gap="none"><Text size="lg" weight="bold">Lisbon → Tokyo</Text><Text size="sm" color="muted">2 travelers · Oct 9 – 23</Text></Stack>}
-          end={<Text size="lg" serif>$1,284.60</Text>}
-        />
-        <Stack gap="xs">
-          <FieldTop label="Name on card" error={errors?.name} />
-          <Input label={LABELS.name} placeholder="Maya Okafor" value={s.name} onChange={(to) => a.fill({ field: "name", to })} />
-        </Stack>
-        <Stack gap="xs">
-          <FieldTop label="Card number" error={errors?.card} />
-          <Framed icon="credit-card"><Input label={LABELS.card} variant="plain" width="fill" placeholder="1234 1234 1234 1234" value={s.card} onChange={(to) => a.fillCard({ to })} /></Framed>
-        </Stack>
-        <Stack direction="row" gap="sm">
-          <Stack gap="xs" width="fill">
-            <FieldTop label="Expires" error={errors?.expiry} />
-            <Input label={LABELS.expiry} placeholder="MM / YY" value={s.expiry} onChange={(to) => a.fill({ field: "expiry", to })} />
+      <Panel maxWidth={480} padding="lg">
+        <Stack gap="md">
+          <Ends
+            start={<Stack gap="none"><Text size="md" weight="bold">Lisbon → Tokyo</Text><Text size="sm" color="muted">2 travelers · Oct 9 – 23</Text></Stack>}
+            end={<Text size="lg" serif>$1,284.60</Text>}
+          />
+          <Divider />
+          <Stack gap="xs">
+            <FieldTop label="Name on card" error={errors?.name} />
+            <Input label={LABELS.name} placeholder="Maya Okafor" value={s.name} onChange={(to) => a.fill({ field: "name", to })} />
           </Stack>
-          <Stack gap="xs" width="fill">
-            <FieldTop label="CVC" error={errors?.cvc} />
-            <Input label={LABELS.cvc} placeholder="123" value={s.cvc} onChange={(to) => a.fill({ field: "cvc", to })} />
+          <Stack gap="xs">
+            <FieldTop label="Card number" error={errors?.card} />
+            <Framed icon="credit-card-fill"><Input label={LABELS.card} variant="plain" width="fill" placeholder="1234 1234 1234 1234" value={s.card} onChange={(to) => a.fillCard({ to })} /></Framed>
           </Stack>
-          <Stack gap="xs" width="fill">
-            <FieldTop label="Billing country" error={errors?.country} />
-            <Select id="checkout-country" label={LABELS.country} placeholder="Choose" value={s.country} options={COUNTRIES} onChange={(to) => a.fill({ field: "country", to })} />
+          <Stack direction="row" gap="sm">
+            <Stack gap="xs" width="fill">
+              <FieldTop label="Expires" error={errors?.expiry} />
+              <Input label={LABELS.expiry} placeholder="MM / YY" value={s.expiry} onChange={(to) => a.fill({ field: "expiry", to })} />
+            </Stack>
+            <Stack gap="xs" width="fill">
+              <FieldTop label="CVC" error={errors?.cvc} />
+              <Input label={LABELS.cvc} placeholder="123" value={s.cvc} onChange={(to) => a.fill({ field: "cvc", to })} />
+            </Stack>
+            <Stack gap="xs" width="fill">
+              <FieldTop label="Billing country" error={errors?.country} />
+              <Select id="checkout-country" label={LABELS.country} placeholder="Choose" value={s.country} options={COUNTRIES} onChange={(to) => a.fill({ field: "country", to })} />
+            </Stack>
           </Stack>
+          <Checkbox size="sm" label="Save card for future bookings" checked={s.keep} onChange={(on) => a.setKeep({ on })} />
+          <Action wide id="checkout-pay" label="Pay now" says={s.phase === "busy" ? "Processing…" : s.phase === "paid" ? "Payment approved" : "Pay now"} icon={s.phase === "busy" ? "circle-notch" : s.phase === "paid" ? "check" : "lock-simple-fill"} onPress={() => a.pay()} />
         </Stack>
-        <Checkbox label="Save card for future bookings" checked={s.keep} onChange={(on) => a.setKeep({ on })} />
-        <Action wide id="checkout-pay" label="Pay now" says={s.phase === "busy" ? "Processing…" : s.phase === "paid" ? "Payment approved" : "Pay now"} icon={s.phase === "busy" ? "circle-notch" : s.phase === "paid" ? "check" : "lock-simple"} onPress={() => a.pay()} />
-      </Column>
+      </Panel>
     );
   },
 });

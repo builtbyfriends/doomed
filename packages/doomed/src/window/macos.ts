@@ -3,6 +3,7 @@ import { macosIsDark } from "./appearance";
 import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos/a11y";
 import { nsColor } from "./macos/draw";
 import { Pictures } from "./macos/picture";
+import { useFonts } from "./macos/text";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
@@ -602,6 +603,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       });
     },
 
+    setFonts: (fonts) => void useFonts(fonts),
     openUrl(url) {
       if (!isSafeExternalUrl(url)) return;
       withAutoreleasePool(() => {

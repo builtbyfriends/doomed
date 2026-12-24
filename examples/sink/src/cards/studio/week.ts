@@ -67,9 +67,10 @@ export function drawWeek(plans: readonly Plan[], picked: string, ghost: { day: n
   }
   for (const plan of plans) {
     const box = boxOf(plan, plans);
-    shapes.push({ box: true, ...box, radius: 6, color: plan.color, border: plan.id === picked ? "text" : plan.color, borderWidth: 2, shadow: plan.id === picked ? "md" : undefined });
-    shapes.push({ x: box.x + 7, y: box.y + 3, text: plan.title.length * 7 > box.width - 8 ? `${plan.title.slice(0, Math.floor(box.width / 7) - 2)}…` : plan.title, size: "xs", bold: true, color: 0xffffff });
-    if (box.height > 36 && box.width > 82) shapes.push({ x: box.x + 7, y: box.y + 19, text: `${clock(plan.start)}–${clock(plan.end)}`, size: "xs", color: 0xffffff });
+    shapes.push({ box: true, ...box, radius: 6, color: "surface", shadow: plan.id === picked ? "md" : undefined }, { box: true, ...box, radius: 6, color: plan.color, alpha: 0.16 }, { box: true, x: box.x, y: box.y, width: 3, height: box.height, radius: 1.5, color: plan.color });
+    if (plan.id === picked) shapes.push({ points: [box.x + 1, box.y + 1, box.x + box.width - 1, box.y + 1, box.x + box.width - 1, box.y + box.height - 1, box.x + 1, box.y + box.height - 1, box.x + 1, box.y + 1], stroke: 1.5, color: plan.color });
+    shapes.push({ x: box.x + 9, y: box.y + 3, text: plan.title.length * 7 > box.width - 8 ? `${plan.title.slice(0, Math.floor(box.width / 7) - 2)}…` : plan.title, size: "xs", bold: true, color: "text" });
+    if (box.height > 36 && box.width > 82) shapes.push({ x: box.x + 9, y: box.y + 19, text: `${clock(plan.start)}–${clock(plan.end)}`, size: "xs", mono: true, color: "muted" });
   }
   return shapes;
 }

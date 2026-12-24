@@ -1,5 +1,5 @@
 // Stars that show the rating you point at.
-import { feature, number, optional, Rating as Stars, Stack, Text } from "doomed";
+import { feature, number, optional, Rating as Stars, Stack, Surface, Text } from "doomed";
 
 const WORDS = ["Not rated yet", "Poor", "Fair", "Good", "Great", "Wonderful"];
 
@@ -12,8 +12,8 @@ export const Rating = feature("language-rating", {
   view: (s, a) => (
     <Stack gap="md" align="center">
       <Text size="sm">Ryokan Kikuya, Kanazawa</Text>
-      <Stars id="verdict" label="Rate your stay" size={30} value={s.value} onChange={(value) => a.rate({ value })} onPreview={(at) => a.point({ at })} />
-      <Text size="sm" weight="medium" role="status">{WORDS[s.pointed ?? s.value]!}</Text>
+      <Surface radius="full" padding="xs" border="none" shadow="sm"><Stars id="verdict" label="Rate your stay" size={30} value={s.value} onChange={(value) => a.rate({ value })} onPreview={(at) => a.point({ at })} /></Surface>
+      <Text size="lg" serif role="status">{WORDS[s.pointed ?? s.value]!}</Text>
     </Stack>
   ),
 });

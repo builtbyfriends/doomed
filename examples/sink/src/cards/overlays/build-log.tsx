@@ -1,6 +1,6 @@
 // A log in a drawer, with a button that starts the build again.
-import { choice, Drawer, feature, flag, Scroll, Stack, Text } from "doomed";
-import { Action, Ends } from "../../components/parts";
+import { choice, Drawer, feature, flag, Scroll, Stack, Surface, Text } from "doomed";
+import { Action, Column, Ends } from "../../components/parts";
 
 const LOG = [
   ["00:01", "Cloning acme/payments-gateway"],
@@ -26,11 +26,13 @@ export const BuildLog = feature("overlays-build-log", {
     build: { every: (s) => (s.status === "queued" ? 2200 : null), run: (s) => { s.status = "ready"; } },
   },
   view: (s, a) => (
-    <Stack align="center" gap="xs">
-      <Text size="sm" color={STATUS[s.status][1]} role="status">{STATUS[s.status][0]}</Text>
-      <Text size="lg" weight="bold">payments-gateway</Text>
-      <Text size="sm" color="muted">Build 4821 · 48s</Text>
-      <Action variant="outline" id="log-open" icon="terminal-window" label="View log" onPress={() => a.setOpen({ open: true })} />
+    <Column maxWidth={250}>
+      <Surface color={STATUS[s.status][1]} radius="full" padding="xs"><Text size="xs" role="status">{STATUS[s.status][0]}</Text></Surface>
+      <Stack gap="xs">
+        <Text size="lg" serif>payments-gateway</Text>
+        <Text size="sm" color="muted">Build 4821 · 48s</Text>
+      </Stack>
+      <Stack direction="row"><Action variant="outline" id="log-open" icon="terminal-window" label="View log" onPress={() => a.setOpen({ open: true })} /></Stack>
       <Drawer id="build-log" side="bottom" title="Build 4821" open={s.open} onDismiss={() => a.setOpen({ open: false })}>
         <Ends start={<Text size="sm" color="muted">payments-gateway failed after 48s.</Text>} end={<Action id="log-retry" label="Retry build" says={s.queuing ? "Queuing…" : "Retry build"} disabled={s.status !== "failed" || s.queuing} onPress={() => a.retry()} />} />
         <Scroll label="Log" maxHeight={240} gap="xs">
@@ -42,6 +44,6 @@ export const BuildLog = feature("overlays-build-log", {
           ))}
         </Scroll>
       </Drawer>
-    </Stack>
+    </Column>
   ),
 });

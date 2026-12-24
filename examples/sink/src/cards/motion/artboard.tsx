@@ -32,9 +32,9 @@ export const Artboard = feature("motion-frame", {
         shapes={[
           ...Array.from({ length: 15 * 9 }, (_, i): Drawing => ({ circle: true, x: 12 + (i % 15) * 19, y: 14 + Math.floor(i / 15) * 20, radius: 1, color: "border" })),
           { box: true, x, y, width, height, radius: 2, color: "surface", border: "accent", borderWidth: 1.5 },
-          ...glyph("frame-corners", x + 10, y + 10, 14, "muted"),
-          { x: x + 28, y: y + 9, text: width > 110 ? "Hero banner" : "Hero", size: "xs", color: "text" },
-          { box: true, x: x + width / 2 - 39, y: y + height - 24, width: 78, height: 18, radius: 9, color: "accent" },
+          ...glyph("frame-corners-fill", x + 10, y + 10, 14, "muted"),
+          { x: x + 28, y: y + 9, text: width > 110 ? "Hero banner" : "Hero", size: "xs", bold: true, color: "text" },
+          { box: true, x: x + width / 2 - 39, y: y + height - 24, width: 78, height: 18, radius: 5, color: "accent" },
           { x: x + width / 2, y: y + height - 23, text: size, size: "xs", mono: true, align: "center", color: "onAccent" },
           ...handles,
         ]}

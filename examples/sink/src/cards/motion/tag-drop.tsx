@@ -32,11 +32,11 @@ export const TagDrop = feature("motion-tags", {
           </Press>
         ))}
       </Stack>
-      <Surface id="tag-task" radius="lg" padding="md" shadow="sm" color={s.over ? "surfaceHigh" : "surface"} border={s.over ? "strong" : "default"} label="Redesign pricing page">
+      <Surface id="tag-task" radius="md" padding="md" shadow="md" color={s.over ? "surfaceHigh" : "surface"} border={s.over ? "strong" : "default"} label="Redesign pricing page">
         <Stack gap="sm">
           <Text size="sm" weight="bold">Redesign pricing page</Text>
           <Stack direction="row" gap="xs">
-            {s.tags.map((tag) => <Press key={tag} label={`Remove ${tag}`} compact radius="full" motion="spatial" onPress={() => a.remove({ tag })}><Text size="xs">{`${tag} ×`}</Text></Press>)}
+            {s.tags.map((tag) => <Press key={tag} label={`Remove ${tag}`} compact radius="sm" color="accent" selected motion="spatial" onPress={() => a.remove({ tag })}><Text size="xs">{`${tag} ×`}</Text></Press>)}
             {s.tags.length === 0 && <Text size="xs" color="muted">No labels</Text>}
           </Stack>
         </Stack>

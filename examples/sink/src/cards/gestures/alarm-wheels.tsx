@@ -1,5 +1,5 @@
 // Three wheels. Scroll or drag them, click a value, or use the arrows.
-import { feature, list, number, Stack, WheelPicker } from "doomed";
+import { feature, list, number, Stack, Surface, WheelPicker } from "doomed";
 import { Labeled } from "../../components/parts";
 
 const WHEELS = [
@@ -16,13 +16,15 @@ export const AlarmWheels = feature("motion-wheel", {
     return (
       <Stack gap="md" align="center">
         <Labeled icon="alarm" color="muted">{`Wake up at ${hour}:${minute} ${half}`}</Labeled>
-        <Stack direction="row" gap="xs" align="center">
-          {WHEELS.map(({ label, options }, wheel) => (
-            <Stack key={label}>
-              <WheelPicker id={`pick-${wheel}`} label={label} options={options} value={s.chosen[wheel]!} onChange={(to) => a.choose({ wheel, to })} />
-            </Stack>
-          ))}
-        </Stack>
+        <Surface border="none" radius="md" padding="xs">
+          <Stack direction="row" gap="none" align="center">
+            {WHEELS.map(({ label, options }, wheel) => (
+              <Stack key={label}>
+                <WheelPicker id={`pick-${wheel}`} label={label} options={options} value={s.chosen[wheel]!} onChange={(to) => a.choose({ wheel, to })} />
+              </Stack>
+            ))}
+          </Stack>
+        </Surface>
       </Stack>
     );
   },

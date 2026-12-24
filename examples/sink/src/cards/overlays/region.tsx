@@ -1,6 +1,6 @@
 // A dialog that gives back a value.
 import { Dialog, feature, flag, Press, Stack, Text, text } from "doomed";
-import { Action, Ends, Labeled } from "../../components/parts";
+import { Action, Column, Ends, Labeled } from "../../components/parts";
 
 const REGIONS = [
   { id: "iad1", city: "Washington, D.C.", ms: "18 ms" },
@@ -18,11 +18,13 @@ export const Region = feature("overlays-region", {
   timers: { copy: { every: (s) => (s.moving ? 1400 : null), run: (s) => { s.region = s.moving; s.moving = ""; } } },
   checks: { "the region exists": (s) => REGIONS.some(({ id }) => id === s.region) },
   view: (s, a) => (
-    <Stack align="center" gap="xs">
-      <Labeled icon="database" color="muted">pg-main</Labeled>
-      <Text size="lg" serif role="status">{s.moving ? "Migrating…" : REGIONS.find(({ id }) => id === s.region)!.city}</Text>
-      <Text size="sm" color="muted">{s.moving ? `Copying to ${s.moving}, writes paused` : `${s.region} · primary · 2.4 GB`}</Text>
-      <Action variant="outline" id="region-open" label="Move region…" disabled={s.moving !== ""} onPress={() => a.setOpen({ open: true })} />
+    <Column maxWidth={240}>
+      <Stack gap="xs">
+        <Labeled icon="database-fill" mono>pg-main</Labeled>
+        <Text size="xl" serif role="status">{s.moving ? "Migrating…" : REGIONS.find(({ id }) => id === s.region)!.city}</Text>
+        <Text size="sm" color="muted">{s.moving ? `Copying to ${s.moving}, writes paused` : `${s.region} · primary · 2.4 GB`}</Text>
+      </Stack>
+      <Stack direction="row"><Action variant="outline" id="region-open" label="Move region…" disabled={s.moving !== ""} onPress={() => a.setOpen({ open: true })} /></Stack>
       <Dialog id="region" title="Move pg-main" open={s.open} onDismiss={() => a.setOpen({ open: false })}>
         <Text size="sm" color="muted">Pick the region nearest your traffic.</Text>
         <Stack gap="xs" roving="vertical" label="Regions">
@@ -33,6 +35,6 @@ export const Region = feature("overlays-region", {
           ))}
         </Stack>
       </Dialog>
-    </Stack>
+    </Column>
   ),
 });

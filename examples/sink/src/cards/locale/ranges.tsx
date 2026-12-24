@@ -1,5 +1,5 @@
 // Quick ranges of dates, for each place's own week.
-import { Canvas, feature, number, Press, SegmentedControl, Stack, text, Text } from "doomed";
+import { Canvas, feature, number, Press, SegmentedControl, Stack, Surface, text, Text } from "doomed";
 import { monthShapes } from "../../components/month";
 import { Column } from "../../components/parts";
 import { addDays, daysBetween, endOfMonth, firstDayOf, formatDate, formatRange, isoOf, monthsLater, startOfWeek } from "../../dates";
@@ -27,21 +27,23 @@ export const Ranges = feature("language-ranges", {
     const today = isoOf(s.now);
     const [start, end] = PRESETS[s.preset]!(today, first);
     const shapes = monthShapes({ month: start, locale: s.place, first, x: 0, y: 0, cell: 38, row: 30, six: true, rtl }, (day, outside) => {
-      if (day === start || day === end) return { fill: "accent", round: true, color: "onAccent", bold: true };
+      if (day === start || day === end) return { fill: "accent", color: "onAccent", bold: true };
       const inside = day > start && day < end;
-      return { fill: inside ? "surfaceHigh" : undefined, ring: day === today, color: outside && !inside ? "muted" : "text" };
+      return { fill: inside ? "control" : undefined, ring: day === today, color: outside && !inside ? "borderStrong" : "text" };
     });
     const facts = [`${daysBetween(start, end) + 1} days`, start.slice(0, 7) === end.slice(0, 7) ? formatDate(start, s.place, { month: "long" }) : "Across two months", start === today ? "From today" : ""];
     return (
       <Column maxWidth={266} gap="md">
-        <SegmentedControl id="range-place" label="Locale of the range" options={PLACES} value={s.place} onChange={(place) => a.choosePlace({ place })} />
+        <Stack align="center"><SegmentedControl id="range-place" label="Locale of the range" options={PLACES} value={s.place} onChange={(place) => a.choosePlace({ place })} /></Stack>
         <Stack direction="row" gap="xs" label="Out of office">
-          {Object.keys(PRESETS).map((preset) => <Press key={preset} label={preset} compact radius="full" variant={preset === s.preset ? "solid" : "outline"} a11y={{ checked: preset === s.preset }} onPress={() => a.choose({ preset })}><Text size="xs">{preset}</Text></Press>)}
+          {Object.keys(PRESETS).map((preset) => <Press key={preset} label={preset} compact radius="full" variant={preset === s.preset ? "solid" : "line"} color={preset === s.preset ? "accent" : undefined} a11y={{ checked: preset === s.preset }} onPress={() => a.choose({ preset })}><Text size="xs">{preset}</Text></Press>)}
         </Stack>
-        <Stack gap="none">
-          <Text size="md" weight="bold" align={rtl ? "end" : "start"} role="status">{s.now ? formatRange(start, end, s.place, { weekday: "short", day: "numeric", month: "short" }) : " "}</Text>
-          <Text size="xs" color="muted">{s.now ? facts.filter(Boolean).join(" · ") : " "}</Text>
-        </Stack>
+        <Surface padding="md" border="none" shadow="md">
+          <Stack gap="xs">
+            <Text size="md" weight="bold" align="center" role="status">{s.now ? formatRange(start, end, s.place, { weekday: "short", day: "numeric", month: "short" }) : " "}</Text>
+            <Text size="xs" color="muted" align="center">{s.now ? facts.filter(Boolean).join(" · ") : " "}</Text>
+          </Stack>
+        </Surface>
         <Canvas plain label={s.now ? formatDate(start, "en-GB", { month: "long", year: "numeric" }) : ""} width={266} height={202} shapes={s.now ? shapes : []} />
       </Column>
     );

@@ -1,5 +1,5 @@
 // Finds which parts of the window a change touches, so that only those are drawn again.
-import type { Area, Clip, Shape, Size, TextLine } from ".";
+import type { Area, Box, Clip, Shape, Size, TextLine } from ".";
 import { movedClip } from "./clip";
 
 /** Smooth edges and slanted letters can reach a little outside a shape. */
@@ -73,9 +73,11 @@ const clipKey = (c: Clip | undefined) => (c ? `${areaKey(c)}${c.round ? `,${area
 const alphaKey = (a: number | undefined) => (a === undefined || a >= 0.999 ? "" : Math.round(a * 1_000));
 const sameAlpha = (a: number | undefined, b: number | undefined) => Math.round((a ?? 1) * 1_000) === Math.round((b ?? 1) * 1_000);
 
+const gradientKey = (g: Box["gradient"]) => (g ? `${g.to},${g.toAlpha ?? 1},${g.radial ? "r" : (g.angle ?? 180)}` : "");
+
 function keyOf(shape: Shape): string {
   if ("text" in shape) {
-    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.serif ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
+    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.serif ? 1 : 0}|${shape.italic ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
   }
   if ("batch" in shape) {
     const src = shape.shm ? `s:${shape.shm.slot}:${shape.shm.offset}:${shape.shm.gen}` : shape.data ? `d:${shape.data.byteLength}:${Bun.hash(shape.data)}` : "";
@@ -89,7 +91,7 @@ function keyOf(shape: Shape): string {
     for (let i = 0; i < shape.points.length; i++) pts += (i ? "," : "") + Math.round(shape.points[i]! * 1_000);
     return `L|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${roundInt(shape.stroke)}|${shape.color}|${shape.fill ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${pts}`;
   }
-  return `B|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${shape.shadow ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
+  return `B|${gradientKey(shape.gradient)}|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${shape.shadow ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
 }
 
 /** Fast structural equality for Shape values, matching `keyOf`. */
@@ -98,7 +100,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
   if (!a || !b) return false;
   if (!sameNum(a.x, b.x) || !sameNum(a.y, b.y) || !sameNum(a.width, b.width) || !sameNum(a.height, b.height)) return false;
   if ("text" in a) {
-    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && Boolean(a.mono) === Boolean(b.mono) && Boolean(a.serif) === Boolean(b.serif) && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
+    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && Boolean(a.mono) === Boolean(b.mono) && Boolean(a.serif) === Boolean(b.serif) && Boolean(a.italic) === Boolean(b.italic) && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
   }
   if ("batch" in a) {
     if (!("batch" in b) || a.batch !== b.batch || a.count !== b.count || !sameClip(a.clip, b.clip)) return false;
@@ -121,7 +123,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
     for (let i = 0; i < a.points.length; i++) if (!sameNum(a.points[i], b.points[i])) return false;
     return true;
   }
-  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && a.shadow === b.shadow && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
+  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && gradientKey(a.gradient) === gradientKey(b.gradient) && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && a.shadow === b.shadow && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
 }
 
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */

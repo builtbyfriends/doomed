@@ -1,6 +1,6 @@
 // The parts of `Carousel` and `ImageCropper` that move a drawing behind a frame.
 import { jsx } from "../../jsx-runtime";
-import { Canvas, type Drawing, Icon, type KeyEvent, type Node, Press, Stack } from "../feature";
+import { type Drawing, Icon, type KeyEvent, type Node, Press, Stack } from "../feature";
 import { number, optional, record, text } from "../fields";
 import { projectDistance } from "../motion/gesture";
 import { defineInteraction } from "./behaviors";
@@ -74,7 +74,7 @@ export const Strip = /* @__PURE__ */ (() =>
             direction: "row",
             align: "center",
             start: title,
-            end: jsx(Stack, { direction: "row", gap: "xs", children: [button("prev", "caret-left", `Previous in ${label}`, -page, to === 0), button("next", "caret-right", `Next in ${label}`, page, to >= end)] }),
+            end: jsx(Stack, { direction: "row", gap: "xs", children: [button("prev", "chevronLeft", `Previous in ${label}`, -page, to === 0), button("next", "chevronRight", `Next in ${label}`, page, to >= end)] }),
           }),
           jsx(Pad, {
             id,
@@ -160,15 +160,13 @@ export function cropShapes({ picture, frame, width, height, size, round = true, 
     }
     return placed;
   };
-  // Lines around the frame, because a drawing can't have a hole.
-  const line = 2;
-  const around = Array.from({ length: Math.ceil(height / line) }, (_, i) => i * line).flatMap((y): Drawing[] => {
-    const far = Math.abs(y + line / 2 - height / 2);
-    const half = far >= size / 2 ? 0 : round ? Math.sqrt((size / 2) ** 2 - far * far) : size / 2;
-    const side = width / 2 - half;
-    return [{ box: true, x: 0, y, width: side, height: line, color: cover, alpha }, { box: true, x: width - side, y, width: side, height: line, color: cover, alpha }];
-  });
-  return [...picture.draw(place, scale), ...around];
+  // One shape around the frame. A seam at the left joins its outside to the hole.
+  const half = size / 2;
+  const hole = round
+    ? Array.from({ length: 65 }, (_, i) => [width / 2 - Math.cos((i / 32) * Math.PI) * half, height / 2 + Math.sin((i / 32) * Math.PI) * half]).flat()
+    : [-1, 0, -1, 1, 1, 1, 1, -1, -1, -1, -1, 0].map((side, i) => (i % 2 ? height : width) / 2 + side * half);
+  const around: Drawing = { points: [0, height / 2, 0, 0, width, 0, width, height, 0, height, 0, height / 2, ...hole], stroke: 0, color: cover, fill: cover, alpha };
+  return [...picture.draw(place, scale), around];
 }
 
 export interface FrameCropperProps {
@@ -185,6 +183,8 @@ export interface FrameCropperProps {
   /** Where the frame is. Without it, the cropper remembers that. */
   frame?: CropFrame | null;
   onFrameChange?: (frame: CropFrame) => void;
+  /** Only the picture, for a screen that has its own zoom and turn controls. */
+  bare?: boolean;
 }
 
 const SHADE = 0x14100d;
@@ -204,7 +204,7 @@ export const FrameCropper = /* @__PURE__ */ (() =>
       },
     },
     view: (s, send, props: FrameCropperProps) => {
-      const { id, label, image, width = 330, height = 200, minZoom = 1, maxZoom = 4, round = false } = props;
+      const { id, label, image, width = 330, height = 200, minZoom = 1, maxZoom = 4, round = false, bare = false } = props;
       const limits = { min: minZoom, max: maxZoom };
       const size = Math.min(width, height) - 24;
       const at = keptIn(props.frame ?? s.frame ?? { x: image.width / 2, y: image.height / 2, zoom: 1, turns: 0 }, image, limits);
@@ -247,13 +247,13 @@ export const FrameCropper = /* @__PURE__ */ (() =>
               return true;
             },
           }),
-          jsx(Stack, {
+          !bare && jsx(Stack, {
             direction: "row",
             gap: "sm",
             align: "center",
             children: [
               jsx(Slider, { id: `${id}-zoom`, label: "Zoom", min: minZoom, max: maxZoom, step: 0.1, width: Math.min(180, width - 60), value: at.zoom, format: (zoom: number) => `${zoom.toFixed(1)}×`, onChange: (zoom: number) => change({ zoom }) }),
-              jsx(Press, { id: `${id}-turn`, label: "Rotate", variant: "outline", compact: true, onPress: () => change({ turns: (at.turns + 1) % 4 }), children: jsx(Icon, { name: "arrow-clockwise", size: 16 }) }),
+              jsx(Press, { id: `${id}-turn`, label: "Rotate", variant: "outline", compact: true, onPress: () => change({ turns: (at.turns + 1) % 4 }), children: jsx(Icon, { name: "refresh", size: 16 }) }),
             ],
           }),
         ],

@@ -1,6 +1,6 @@
 // One question for many rows: which token to revoke.
 import { AlertDialog, feature, list, Stack, Text, text } from "doomed";
-import { Action, Column, Ends, Labeled, TwoLines } from "../../components/parts";
+import { Action, Column, Ends, Labeled, Row, Rows, TwoLines } from "../../components/parts";
 
 const TOKENS = [
   { name: "ci-runner", code: "sk_live_…4f2a" },
@@ -26,14 +26,14 @@ export const Tokens = feature("overlays-tokens", {
     restore: { run: (s) => { s.left = TOKENS.map(({ name }) => name); } },
   },
   view: (s, a) => (
-    <Column maxWidth={290}>
-      <Labeled icon="key" weight="medium">API tokens</Labeled>
+    <Column maxWidth={276}>
+      <Labeled icon="key-fill">API tokens</Labeled>
       {s.left.length ? (
-        <Stack divided gap="xs">
+        <Rows>
           {TOKENS.filter(({ name }) => s.left.includes(name)).map(({ name, code }) => (
-            <Ends key={name} start={<TwoLines title={name} detail={code} mono />} end={<Action compact variant="outline" color="danger" label={`Revoke ${name}`} says="Revoke" onPress={() => a.ask({ name })} />} />
+            <Row key={name}><Ends start={<TwoLines title={name} detail={code} mono monoTitle />} end={<Action compact variant="outline" label={`Revoke ${name}`} says="Revoke" onPress={() => a.ask({ name })} />} /></Row>
           ))}
-        </Stack>
+        </Rows>
       ) : (
         <Stack gap="sm" align="center">
           <Text size="sm" color="muted">No active tokens</Text>

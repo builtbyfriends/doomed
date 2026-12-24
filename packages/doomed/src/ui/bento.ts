@@ -32,8 +32,22 @@ const SPANS: Record<TileSize, [columns: number, rows: number]> = {
   full: [Infinity, 1],
 };
 
-/** Puts each card in the first place where it fits, then makes cards larger until there are no gaps. */
+/**
+ * Puts each card in the first place where it fits, then makes cards larger until there are no gaps.
+ * If a card that is already high would have to grow, some of the last small cards are placed after the others, so that they fill the end.
+ */
 export function packBento(sizes: readonly (TileSize | undefined)[], columns: number): Packed {
+  const packed = pack(sizes, columns);
+  if (!packed.stretchedHigh) return packed;
+  const small = sizes.flatMap((size, index) => ((size ?? "small") === "small" ? [index] : []));
+  for (let count = 1; count <= Math.min(small.length, 2 * columns); count++) {
+    const next = pack(sizes, columns, new Set(small.slice(-count)));
+    if (!next.stretchedHigh) return next;
+  }
+  return packed;
+}
+
+function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: ReadonlySet<number> = new Set()): Packed & { stretchedHigh: boolean } {
   const grid: (Cell | undefined)[][] = [];
   const at = (row: number, column: number) => (grid[row] ??= new Array<Cell | undefined>(columns).fill(undefined))[column];
   const occupy = (cell: Cell, owner: Cell | undefined) => {
@@ -51,7 +65,7 @@ export function packBento(sizes: readonly (TileSize | undefined)[], columns: num
   };
 
   let firstOpen = 0;
-  const cells = sizes.map((size) => {
+  const put = (size: TileSize | undefined): Cell => {
     const [wanted, high] = SPANS[size ?? "small"];
     const width = Math.min(wanted, columns);
     const cell: Cell = { column: 0, row: firstOpen, columns: width, rows: width === columns ? 1 : high };
@@ -64,9 +78,12 @@ export function packBento(sizes: readonly (TileSize | undefined)[], columns: num
     occupy(cell, cell);
     while (grid[firstOpen]?.every(Boolean)) firstOpen++;
     return cell;
-  });
+  };
+  const cells = sizes.map((size, index) => (last.has(index) ? undefined : put(size))).map((cell, index) => cell ?? put(sizes[index]));
 
   const height = cells.reduce((most, { row, rows }) => Math.max(most, row + rows), 0);
+  const area = ({ columns: width, rows }: Cell) => width * rows;
+  const areas = cells.map((cell) => (cell.rows > 1 ? area(cell) : Infinity));
   for (let row = 0; row < height; row++) {
     for (let start = 0; start < columns; start++) {
       if ((at(row, start)?.rows ?? 1) > 1) continue;
@@ -117,9 +134,9 @@ export function packBento(sizes: readonly (TileSize | undefined)[], columns: num
     const gap = grid[row]!.indexOf(undefined);
     if (gap < 0) continue;
     const beside = cells.findIndex((cell, index) => cell.row <= row && row < cell.row + cell.rows && SPANS[sizes[index] ?? "small"][1] > 1);
-    return packBento(sizes.map((size, index) => (index === beside ? "wide" : size)), columns);
+    return pack(sizes.map((size, index) => (index === beside ? "wide" : size)), columns, last);
   }
 
   const evenRows = Array.from({ length: height }, (_, row) => at(row, 0)?.columns !== columns);
-  return { cells, evenRows };
+  return { cells, evenRows, stretchedHigh: cells.some((cell, index) => area(cell) > areas[index]!) };
 }

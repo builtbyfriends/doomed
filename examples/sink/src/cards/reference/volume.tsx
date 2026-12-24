@@ -10,9 +10,9 @@ export const Volume = feature("reference-volume", {
   view: (s, a) => (
     <Stack gap="sm" align="center">
       <Stack direction="row" gap="xs" align="center">
-        <Icon name="speaker-low" color="muted" />
-        <Slider bare id="volume" label="Volume" width={170} value={s.volume} onChange={(to) => a.setVolume({ to })} />
-        <Icon name="speaker-high" color="muted" />
+        <Icon name="speaker-low-fill" color="muted" />
+        <Slider bare color="contrast" id="volume" label="Volume" width={170} value={s.volume} onChange={(to) => a.setVolume({ to })} />
+        <Icon name="speaker-high-fill" color="muted" />
       </Stack>
       <Text size="xl" serif role="status">{`${s.volume}%`}</Text>
     </Stack>

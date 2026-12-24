@@ -1,5 +1,5 @@
 // Cards that go from one column to the other.
-import { Board as Columns, feature, list, map, number, Text, text } from "doomed";
+import { Board as Columns, feature, Icon, list, map, number, Stack, Text, text } from "doomed";
 import { Ends } from "../../components/parts";
 
 const CARDS: Record<string, { title: string; tag: string }> = { icons: { title: "Export app icons", tag: "Assets" }, kerning: { title: "Fix nav kerning", tag: "Type" }, legend: { title: "Map legend colors", tag: "Maps" }, onboarding: { title: "Onboarding flow v3", tag: "Flows" } };
@@ -24,7 +24,7 @@ export const Board = feature("motion-board", {
       id="plan"
       label="Plan"
       columns={COLUMNS.map(([id, label]) => ({ id, label, items: s.lists[id]!.map((card) => ({ id: card, label: CARDS[card]!.title })) }))}
-      renderItem={({ id, label }) => <Ends start={<Text size="sm">{label}</Text>} end={<Text size="xs" color="muted">{CARDS[id]!.tag}</Text>} />}
+      renderItem={({ id, label }) => <Ends start={<Stack direction="row" gap="xs" align="center"><Icon name="dots-six-vertical" size={12} color="muted" /><Text size="sm" weight="medium">{label}</Text></Stack>} end={<Text size="xs" weight="medium" color="accent">{CARDS[id]!.tag}</Text>} />}
       onMove={(to) => a.put(to)}
     />
   ),

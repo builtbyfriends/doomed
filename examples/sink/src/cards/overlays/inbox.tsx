@@ -1,11 +1,11 @@
 // Archived messages can come back for six seconds.
-import { feature, list, number, record, Stack, Text, text, Toaster } from "doomed";
-import { Action, Column, Ends, Labeled, Tool } from "../../components/parts";
+import { feature, list, number, record, Stack, Surface, Text, text, Toaster } from "doomed";
+import { Action, Column, Ends, Labeled, Row, Rows, Tool } from "../../components/parts";
 
 const MESSAGES = [
-  { id: "approve", icon: "git-pull-request", title: "Noor Haddad approved pr-312" },
-  { id: "invoice", icon: "receipt", title: "Invoice INV-2041 is due Friday" },
-  { id: "staging", icon: "rocket-launch", title: "Staging deploy finished in 52s" },
+  { id: "approve", icon: "git-pull-request-fill", title: "Noor Haddad approved pr-312" },
+  { id: "invoice", icon: "receipt-fill", title: "Invoice INV-2041 is due Friday" },
+  { id: "staging", icon: "rocket-launch-fill", title: "Staging deploy finished in 52s" },
 ] as const;
 const STAYS = 6000;
 
@@ -27,12 +27,12 @@ export const Inbox = feature("overlays-inbox", {
   view: (s, a) => {
     const left = MESSAGES.filter(({ id }) => !s.gone.includes(id));
     return (
-      <Column maxWidth={310} gap="xs">
-        <Ends start={<Labeled icon="bell" weight="medium">Inbox</Labeled>} end={<Text size="xs" color="muted">{String(left.length)}</Text>} />
+      <Column maxWidth={280}>
+        <Stack direction="row" gap="xs" align="center"><Labeled icon="bell-fill">Inbox</Labeled><Surface color="contrast" radius="full" padding="xs"><Text size="xs">{String(left.length)}</Text></Surface></Stack>
         {left.length ? (
-          <Stack divided gap="xs">
-            {left.map(({ id, icon, title }) => <Ends key={id} start={<Labeled icon={icon} size="xs">{title}</Labeled>} end={<Tool id={`archive-${id}`} icon="archive" label={`Archive: ${title}`} onPress={() => a.archive({ id })} />} />)}
-          </Stack>
+          <Rows>
+            {left.map(({ id, icon, title }) => <Row key={id} padding="xs"><Ends start={<Labeled icon={icon} size="xs">{title}</Labeled>} end={<Tool id={`archive-${id}`} icon="archive" label={`Archive: ${title}`} onPress={() => a.archive({ id })} />} /></Row>)}
+          </Rows>
         ) : (
           <Stack align="center" gap="xs">
             <Text size="md" serif>All caught up</Text>

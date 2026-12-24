@@ -16,11 +16,11 @@ export const optionsOf = ({ props }: Element): Option[] =>
   props.options.map((option: string | Option) => (typeof option === "string" ? { value: option, label: option } : option));
 
 /** What someone can use on the screen, in the order in which it is shown. */
-export function controls(elements: Element[], found: Element[] = []): Element[] {
+export function controls(elements: Element[], found: Element[] = [], withOverlays = true): Element[] {
   // One list for all, because `explore` asks after every step, and a long list has thousands of elements.
   for (const element of elements) {
     if (CONTROLS.includes(element.type)) found.push(element);
-    else if (element.props.children) controls(element.props.children, found);
+    else if (element.props.children && (withOverlays || element.type !== "Overlay")) controls(element.props.children, found, withOverlays);
   }
   return found;
 }
@@ -191,6 +191,7 @@ export interface TextRun {
   weight?: string;
   mono?: boolean;
   serif?: boolean;
+  italic?: boolean;
 }
 
 /** The parts of a `Text`, or nothing if all of it looks the same. */
@@ -202,11 +203,11 @@ export function runsOf(element: Element): TextRun[] | undefined {
       const text = textOf({ type, props });
       const last = runs.at(-1);
       if (!text) return;
-      if (last && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif) last.text += text;
+      if (last && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif && last.italic === from.italic) last.text += text;
       else runs.push({ ...from, text });
       return;
     }
-    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif };
+    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif, italic: props.italic ?? from.italic };
     for (const child of props.children) add(child, own);
   };
   add(element, { weight: element.props.role === "heading" ? "bold" : undefined });
@@ -260,6 +261,7 @@ export function toText(elements: Element[], depth = 0): string {
       const after = (props.disabled ? " (disabled)" : "") + styleText(element);
       switch (type) {
         case "Divider":
+        case "Sound":
           return "";
         case "Icon":
           return props.label ? indent + props.label : "";

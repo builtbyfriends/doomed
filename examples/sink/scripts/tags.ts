@@ -3,10 +3,10 @@ import { dirname, join, relative } from "node:path";
 
 const src = join(import.meta.dir, "../src");
 /** Nearly every card has these, so they don't say anything about it. */
-const EVERYWHERE = new Set("feature text number flag choice list record optional map Stack Text Surface Icon Press".split(" "));
+const EVERYWHERE = new Set("feature text number flag choice list record optional map Stack Text Surface Icon Divider Grid Column iconDrawing".split(" "));
 const seen = new Map<string, Promise<Set<string>>>();
 
-/** `glyph` and `Tool` are only drawings and buttons, so what these files import doesn't count. */
+/** What these files import doesn't count, except that their buttons are a `Press`. */
 const SHARED = /components\/parts$|\/icons$|\/dates$/;
 
 function usedBy(path: string): Promise<Set<string>> {
@@ -20,6 +20,8 @@ async function read(path: string): Promise<Set<string>> {
   for (const [, inside, from] of source.matchAll(/import \{([^}]+)\} from "([^"]+)"/g)) {
     if (from === "doomed") {
       for (const name of inside!.split(",").map((part) => part.trim().replace(/ as .*/, ""))) if (name && !name.startsWith("type ") && !EVERYWHERE.has(name)) names.add(name);
+    } else if (/components\/parts$/.test(from!)) {
+      if (/\b(Action|Tool)\b/.test(inside!)) names.add("Press");
     } else if (from!.startsWith(".") && !SHARED.test(from!)) {
       const next = join(dirname(path), from!);
       const file = (await Bun.file(`${next}.tsx`).exists()) ? `${next}.tsx` : `${next}.ts`;

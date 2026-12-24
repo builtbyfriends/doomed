@@ -147,6 +147,17 @@ export const signalNames: readonly Signal[] = ["accent", "info", "warning", "dan
 export const codeColorNames: readonly CodeColor[] = ["keyword", "string", "number", "comment", "function", "type"];
 export const surfaceToneNames: readonly SurfaceTone[] = ["surface", "surfaceLow", "surfaceHigh"];
 
+/** The files of one font, as .ttf or .otf, from the folder of `doomed.config.ts`. Text without a file for its look uses the nearest one, slanted if it's italic. */
+export interface FontFiles {
+  regular: string;
+  /** For `bold`, `medium` and headings. */
+  bold?: string;
+  italic?: string;
+  boldItalic?: string;
+}
+/** What each kind of text uses: `sans` for all text, `mono` and `serif` for text with that prop. */
+export type Fonts = Partial<Record<"sans" | "mono" | "serif", FontFiles>>;
+
 /** What an app can change. Everything that is left out keeps its value (or derives from sibling tokens). */
 export interface Design {
   /** `system` follows the computer. That is also what happens without this. */
@@ -154,8 +165,12 @@ export interface Design {
   /** Outer margin around the screen in pixels (defaults to `space.lg`; set `0` for full-bleed desktop shells). */
   page?: number;
   color?: Partial<Record<ColorName, Color>>;
+  /** The lowest contrast of text that `check` accepts, instead of 4.5. With less, more people can't read it. */
+  minContrast?: number;
   space?: Partial<typeof SPACE>;
   text?: Partial<typeof TEXT>;
+  /** The app's own fonts. They become a part of the app. Letters that they don't have come from the computer's fonts. */
+  fonts?: Fonts;
   radius?: Partial<typeof RADIUS>;
   layout?: Partial<typeof LAYOUT>;
   motion?: Partial<typeof MOTION> & { preset?: MotionPersonality };
@@ -177,17 +192,17 @@ function luminance(rgb: number): number {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
+/** Enough to read text of any size (WCAG AA). */
+export const READABLE = 4.5;
+
 /** How well one color shows on another, from 1 to 21. */
 export function contrast(a: number, b: number): number {
   const [light, dark] = [luminance(a), luminance(b)].sort((a, b) => b - a) as [number, number];
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** Text on a solid fill: white or almost black, whichever has higher contrast. */
-export const inkOn = (fill: number): number => (contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill) ? 0xffffff : 0x1d1d1b);
-
-/** Enough to read text of any size (WCAG AA). */
-const READABLE = 4.5;
+/** Text on a solid fill: white or almost black, whichever has higher contrast. White as soon as it's readable, in a design with its own `minContrast`. */
+export const inkOn = (fill: number, readable = READABLE): number => (readable < READABLE ? contrast(0xffffff, fill) >= readable : contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill)) ? 0xffffff : 0x1d1d1b;
 
 /**
  * Derives an M3 `on*Container` / readable signal ink: preserves the exact signal color when already
@@ -257,9 +272,9 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
     color: {
       ...color,
       /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
-      onAccent: inkOn(color.accent),
+      onAccent: inkOn(color.accent, design.minContrast),
       /** High-contrast foreground on solid `contrast` fills (M3 `inverseOnSurface`). */
-      onContrast: inkOn(color.contrast),
+      onContrast: inkOn(color.contrast, design.minContrast),
       /** Selected option pill inside a `Choice` control track. */
       raised: isDark ? mix(color.control, color.text, 0.16) : color.surface,
       /** Selected text highlight inside an `Input`. */
@@ -339,6 +354,7 @@ export function unreadable(design: Design = {}): string[] {
 }
 
 function unreadableColors(design: Design): string[] {
+  const needed = design.minContrast ?? READABLE;
   const themes = design.theme === "light" || design.theme === "dark" ? [design.theme] : (["light", "dark"] as const);
   return themes.flatMap((theme) => {
     const { color, tint } = lookOf(design, theme === "dark");
@@ -362,8 +378,8 @@ function unreadableColors(design: Design): string[] {
     }
     return pairs.flatMap(([ink, on, fg, bg]) => {
       const found = contrast(fg, bg);
-      if (found >= READABLE) return [];
-      return `color.${ink}.${theme} on ${on} has a contrast of ${found.toFixed(1)}, and people need ${READABLE}\n    Make it ${theme === "dark" ? "lighter" : "darker"}`;
+      if (found >= needed) return [];
+      return `color.${ink}.${theme} on ${on} has a contrast of ${found.toFixed(1)}, and people need ${needed}\n    Make it ${theme === "dark" ? "lighter" : "darker"}`;
     });
   });
 }

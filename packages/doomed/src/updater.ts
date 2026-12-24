@@ -21,7 +21,7 @@ export interface UpdateOptions {
 
 export type UpdateStep = "downloading" | "installing" | "done" | "failed";
 
-export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTrackPointer" | "onTitle" | "onCopy" | "onCursor" | "onOpenUrl" | "onSync"> {
+export interface UpdaterEvents extends Pick<AppProcessEvents, "onDraw" | "onAnimate" | "onTrackPointer" | "onTitle" | "onFonts" | "onCopy" | "onCursor" | "onOpenUrl" | "onSync"> {
   /** The size of the window now, or the one that it will open with. */
   size(): Size;
   /** The app's code ended by itself. */
@@ -229,6 +229,7 @@ export class Updater {
       onAnimate: this.events.onAnimate,
       onTrackPointer: this.events.onTrackPointer,
       onTitle: this.events.onTitle,
+      onFonts: this.events.onFonts,
       onCopy: this.events.onCopy,
       onCursor: this.events.onCursor,
       onOpenUrl: this.events.onOpenUrl,

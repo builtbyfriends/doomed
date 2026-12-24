@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -26,6 +26,7 @@ import { zoomOf } from "../window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
+import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
 import { codeColorNames, lookOf, scopedLook, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
@@ -83,6 +84,8 @@ interface DomElement extends DomNode {
   value?: string;
   type?: string;
   scrollTop?: number;
+  scrollLeft?: number;
+  scrollWidth?: number;
   scrollHeight?: number;
   clientWidth?: number;
   clientHeight?: number;
@@ -118,6 +121,8 @@ interface DomElement extends DomNode {
   /** What the app shows with this. */
   __dmElement?: Element;
   __dmIsPart?: boolean;
+  /** The size that `onSize` got last. */
+  __dmRoom?: { width: number; height: number };
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
   /** Paints a canvas again, with what it shows now. */
@@ -156,7 +161,12 @@ interface DomCanvas extends DomElement {
   height: number;
   getContext?(kind: "2d"): DomCtx2D | null;
 }
+interface DomGradient {
+  addColorStop(at: number, color: string): void;
+}
 interface DomCtx2D {
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): DomGradient;
+  createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): DomGradient;
   save(): void;
   restore(): void;
   scale(x: number, y: number): void;
@@ -172,7 +182,7 @@ interface DomCtx2D {
   fill(): void;
   stroke(): void;
   fillText(text: string, x: number, y: number): void;
-  fillStyle: string;
+  fillStyle: string | DomGradient;
   strokeStyle: string;
   lineWidth: number;
   lineCap: string;
@@ -189,6 +199,7 @@ interface DomDocument {
   title: string;
   activeElement: DomElement | null;
   body?: DomElement | null;
+  fonts?: { addEventListener(type: string, handler: () => void): void; removeEventListener(type: string, handler: () => void): void };
   createElement(tag: string): DomElement;
   createTextNode(text: string): DomNode;
   getElementById(id: string): DomElement | null;
@@ -208,8 +219,8 @@ interface DomWindow {
   scrollY?: number;
   matchMedia?(query: string): { matches: boolean; addEventListener?(type: string, fn: () => void): void; removeEventListener?(type: string, fn: () => void): void };
   localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
-  addEventListener?(type: string, fn: (e?: any) => void): void;
-  removeEventListener?(type: string, fn: (e?: any) => void): void;
+  addEventListener?(type: string, fn: (e?: any) => void, capture?: boolean): void;
+  removeEventListener?(type: string, fn: (e?: any) => void, capture?: boolean): void;
   requestAnimationFrame(fn: () => void): number;
   cancelAnimationFrame(id: number): void;
   __doomed?: {
@@ -317,6 +328,36 @@ function tokenVars(look: Look, colorsOnly = false): string {
 
 const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
 
+/** What the app's own fonts are called in CSS. A browser passes over the ones that the app doesn't have. */
+const FAMILIES = {
+  sans: '"doomed-sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  mono: '"doomed-mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace',
+  serif: '"doomed-serif",Georgia,"Iowan Old Style","New York",ui-serif,serif',
+};
+
+/** Without the fonts, which are in the stylesheet, so the page doesn't load them twice. */
+export function withoutFonts(design?: Design): Design | undefined {
+  if (!design?.fonts) return design;
+  const { fonts: _, ...rest } = design;
+  return rest;
+}
+
+function fontFaces({ fonts = {} }: Design = {}): string {
+  return Object.entries(fonts)
+    .flatMap(([family, { regular, bold, italic, boldItalic }]) => {
+      const face = (src: string | undefined, weight: string, style: string) =>
+        src ? [`@font-face { font-family: "doomed-${family}"; font-weight: ${weight}; font-style: ${style}; src: url("${src}"); }`] : [];
+      // Without a bold file, bold text keeps the regular one, as in the window.
+      return [
+        ...face(regular, bold ? "1 500" : "1 1000", "normal"),
+        ...face(bold, "501 1000", "normal"),
+        ...face(italic, boldItalic ? "1 500" : "1 1000", "italic"),
+        ...face(boldItalic, "501 1000", "italic"),
+      ];
+    })
+    .join("\n");
+}
+
 /** Generates the standalone token-only stylesheet for a Doomed web build. */
 export function designCss(design?: Design): string {
   const light = lookOf(design, false);
@@ -343,7 +384,7 @@ export function designCss(design?: Design): string {
   const lhLg = evenPx(light.textSize.lg * 1.3);
   const lhXl = evenPx(light.textSize.xl * 1.25);
   const fullBleed = design?.page === 0;
-  return `${vars}
+  return `${design?.fonts ? `${fontFaces(design)}\n` : ""}${vars}
 ${design?.palettes ? palettes : ""}
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -352,7 +393,7 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: ${FAMILIES.sans};
   font-size: var(--text-md);
   line-height: ${lhMd}px;
   font-optical-sizing: auto;
@@ -402,7 +443,15 @@ html, body {
 .dm-stack.dm-row.dm-flex-row.dm-align-end { align-items: flex-end; }
 .dm-stack:not(.dm-row).dm-align-center > .dm-w-fill { align-self: center; }
 .dm-stack:not(.dm-row).dm-align-end > .dm-w-fill { align-self: flex-end; }
-.dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
+/* As much space above a line as below it. */
+.dm-divided { --divide: 0px; }
+.dm-divided.dm-gap-xs { --divide: var(--space-xs); }
+.dm-divided.dm-gap-sm { --divide: var(--space-sm); }
+.dm-divided.dm-gap-md { --divide: var(--space-md); }
+.dm-divided.dm-gap-lg { --divide: var(--space-lg); }
+.dm-divided[class*="dm-gap-"] { gap: calc(2 * var(--divide) + 1px); }
+.dm-divided > * + * { position: relative; }
+.dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
 .dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
@@ -421,7 +470,10 @@ html, body {
 .dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
 .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
 .dm-surface.dm-pad-xs.dm-rad-full .dm-text { font-weight: 500; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-surface.dm-pad-xs.dm-rad-full { align-self: center; }
+.dm-stack:not(.dm-row).dm-align-end > .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-end; }
 .dm-surface.dm-pad-sm { padding: var(--space-sm); }
+.dm-surface.dm-pad-lg { padding: var(--space-lg); }
 .dm-surface.dm-rad-none { border-radius: 0; }
 .dm-surface.dm-rad-sm { border-radius: var(--radius-sm); }
 .dm-surface.dm-rad-lg { border-radius: var(--radius-lg); }
@@ -451,8 +503,9 @@ html, body {
 .dm-heading, .dm-bold { font-weight: 700; }
 .dm-medium { font-weight: 600; }
 .dm-regular { font-weight: 400; }
-.dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.dm-serif { font-family: Georgia, "Iowan Old Style", "New York", ui-serif, serif; }
+.dm-mono { font-family: ${FAMILIES.mono}; }
+.dm-serif { font-family: ${FAMILIES.serif}; }
+.dm-italic { font-style: italic; }
 .dm-line-under { text-decoration: underline; }
 .dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }
@@ -468,8 +521,12 @@ html, body {
 .dm-color-success { color: var(--tint-success-ink); }
 .dm-color-text { color: var(--text); }
 ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); }`).join("\n")}
-.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
+.dm-scroll:not([class*="dm-gap-"]) { gap: var(--space-sm); }
 .dm-scroll > * { flex-shrink: 0; }
+@property --dm-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes dm-fade { 0%, 95% { --dm-fade: 28px; } 100% { --dm-fade: 0px; } }
+.dm-scroll.dm-strip { flex-direction: row; align-items: center; min-width: 0; max-width: 100%; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - var(--dm-fade)), transparent); animation: dm-fade linear both; animation-timeline: scroll(self inline); }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
@@ -516,9 +573,10 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 .dm-btn-block { width: 100%; align-self: stretch; }
+.dm-strip > .dm-btn-block { width: auto; align-self: auto; }
 .dm-stack.dm-row > .dm-btn-block:not(.dm-w-fill) { width: auto; align-self: auto; }
 .dm-stack:not(.dm-row).dm-align-center > .dm-btn-block:not(.dm-w-fill), .dm-stack:not(.dm-row).dm-align-end > .dm-btn-block:not(.dm-w-fill) { width: auto; max-width: 100%; }
-.dm-btn-block > .dm-stack { width: 100%; }
+.dm-btn-block > .dm-stack, .dm-btn-block > .dm-surface { width: 100%; }
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
 .dm-btn:focus-visible, .dm-input:focus-visible, .dm-option:focus-visible {
@@ -538,6 +596,11 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-ghost.dm-color-success { color: var(--tint-success-ink); }
 .dm-btn.dm-ghost:hover:not(:disabled) { background: var(--control); filter: none; }
 .dm-btn.dm-ghost.dm-selected { background: var(--control); border-color: transparent; color: var(--text); }
+.dm-btn.dm-ghost.dm-selected.dm-color-accent { background: var(--tint-accent); color: var(--tint-accent-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-info { background: var(--tint-info); color: var(--tint-info-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-warning { background: var(--tint-warning); color: var(--tint-warning-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-danger { background: var(--tint-danger); color: var(--tint-danger-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-success { background: var(--tint-success); color: var(--tint-success-ink); }
 .dm-btn.dm-outline { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn.dm-outline.dm-color-accent { color: var(--tint-accent-ink); }
 .dm-btn.dm-outline.dm-color-danger { color: var(--tint-danger-ink); }
@@ -545,14 +608,23 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-solid.dm-color-accent { background: var(--accent); color: var(--on-accent); }
 .dm-btn.dm-solid.dm-color-danger { background: var(--danger); color: var(--on-accent); }
 .dm-btn.dm-solid.dm-color-success { background: var(--success); color: var(--on-accent); }
+.dm-btn.dm-line { background: none; border-color: color-mix(in srgb, currentColor 16%, transparent); color: var(--text); }
+.dm-btn.dm-line:hover:not(:disabled) { border-color: color-mix(in srgb, currentColor 40%, transparent); filter: none; }
+.dm-btn.dm-line.dm-selected { background: var(--contrast); border-color: var(--contrast); color: var(--on-contrast); }
 .dm-btn.dm-compact { padding: 4px 8px; }
 .dm-btn.dm-flush { padding: 0; border: 0; min-height: 0; }
+.dm-btn.dm-ghost.dm-flush:hover:not(:disabled) { background: none; }
+.dm-btn.dm-compact:has(> .dm-icon:only-child) { padding: 5px; }
+.dm-btn.dm-rad-full:has(> .dm-icon:only-child) { padding: 8px; }
+.dm-btn.dm-rad-full.dm-compact:has(> .dm-icon:only-child) { padding: 6px; }
 .dm-parts { position: relative; }
 .dm-parts > .dm-btn.dm-part { position: absolute; pointer-events: none; background: none; min-width: 0; }
+.dm-btn.dm-rad-none { border-radius: 0; }
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
 .dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
+.dm-btn.dm-solid.dm-selected.dm-color-accent { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
@@ -567,8 +639,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 }
 .dm-input.dm-w-fill { width: 100%; }
 .dm-stack:not(.dm-row) > .dm-input, .dm-surface > .dm-input { width: 100%; }
-.dm-textarea { width: 100%; resize: vertical; line-height: ${lhMd}px; }
-.dm-input.dm-plain { border: 0; background: transparent; }
+.dm-textarea { width: 100%; resize: none; line-height: ${lhMd}px; }
+.dm-input.dm-plain { border: 0; background: transparent; padding-inline: 2px; }
 .dm-input.dm-plain:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) {
   .dm-btn { transition: opacity var(--motion-fast) ease; }
@@ -597,6 +669,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
 .dm-canvas.dm-canvas-plain { border-radius: 0; pointer-events: none; }
 .dm-has-backdrop { position: relative; isolation: isolate; }
+/* A popover or toast can't come out above what follows, unless all of this does. */
+.dm-has-backdrop:has(.dm-overlay) { z-index: 1000; }
 .dm-has-backdrop > .dm-backdrop { position: absolute; top: 0; left: 0; z-index: -1; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; pointer-events: none; }
 .dm-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
 .dm-peer-cursor { position: absolute; top: 0; left: 0; will-change: transform; display: flex; align-items: flex-start; gap: 4px; }
@@ -671,6 +745,23 @@ function watchSize(canvas: DomElement): void {
   canvasSizes.observe(canvas);
 }
 
+let rooms: DomResizeObserver | undefined;
+/** Tells `onSize` how large an element is, now and after each change. */
+function watchRoom(node: DomElement): void {
+  if (node.__dmRoom || typeof ResizeObserver === "undefined") return;
+  node.__dmRoom = { width: -1, height: -1 };
+  rooms ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const box = target.getBoundingClientRect();
+      const [width, height] = [Math.floor(box.width), Math.floor(box.height)];
+      if (target.__dmRoom?.width === width && target.__dmRoom.height === height) continue;
+      target.__dmRoom = { width, height };
+      target.__dmElement?.props.onSize?.({ width, height });
+    }
+  });
+  rooms.observe(node);
+}
+
 function clearedContext(canvas: DomCanvas, width: number, height: number): DomCtx2D | null | undefined {
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
@@ -679,6 +770,19 @@ function clearedContext(canvas: DomCanvas, width: number, height: number): DomCt
   const ctx = canvas.getContext?.("2d");
   ctx?.clearRect(0, 0, width, height);
   return ctx;
+}
+
+/** The same line as in CSS: long enough for the corners to have the first and the last color. */
+function canvasGradient(ctx: DomCtx2D, { x, y, width, height }: { x: number; y: number; width: number; height: number }, first: string, last: string, { angle = 180, radial, toAlpha = 1 }: Gradient): DomGradient {
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const turn = (angle * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+  const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+  const made = radial ? ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(width, height) / 2) : ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+  made.addColorStop(0, first);
+  // Canvas mixes colors before it fades them, so a color that fades away has to stay the same color.
+  made.addColorStop(1, toAlpha <= 0 ? `${first}00` : `${last}${Math.round(toAlpha * 255).toString(16).padStart(2, "0")}`);
+  return made;
 }
 
 function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look): void {
@@ -739,7 +843,11 @@ function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look):
         }
       };
       trace(0);
-      ctx.fillStyle = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+      const first = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+      const { gradient } = drawing;
+      ctx.fillStyle = gradient
+        ? canvasGradient(ctx, isCircle ? { x: drawing.x - drawing.radius, y: drawing.y - drawing.radius, width: drawing.radius * 2, height: drawing.radius * 2 } : drawing, first, inkHex(look, gradient.to), gradient)
+        : first;
       ctx.fill();
       if (drawing.border !== undefined) {
         ctx.shadowColor = "transparent";
@@ -755,9 +863,9 @@ function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look):
       ctx.save();
       if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
       const size = look.textSize[drawing.size ?? "md"];
-      const family = drawing.mono ? "ui-monospace,Menlo,monospace" : drawing.serif ? 'Georgia,"Iowan Old Style",serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
+      const family = FAMILIES[drawing.mono ? "mono" : drawing.serif ? "serif" : "sans"];
       ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${drawing.bold ? "700 " : ""}${size}px ${family}`;
+      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? "700 " : ""}${size}px ${family}`;
       ctx.textBaseline = "top";
       ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
       ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
@@ -1205,6 +1313,8 @@ function tagFor(element: Element): string {
       return "div";
     case "Canvas":
       return "canvas";
+    case "Sound":
+      return "audio";
     case "Scroll":
     case "Grid":
     case "Overlay":
@@ -1297,6 +1407,13 @@ function syncElement(
       node.style.objectFit = props.fit ?? "cover";
       return;
     }
+    case "Sound": {
+      const audio = node as unknown as AudioNode;
+      if (typeof audio.play !== "function") return;
+      if (!audio.__dmSound) pauseWhenHidden(audio, doc as Parameters<typeof pauseWhenHidden>[1]);
+      followSound(audio, props as SoundProps);
+      return;
+    }
     case "Link": {
       node.className = endClass ? `dm-link ${endClass}` : "dm-link";
       if (isSafeUrl(String(props.href ?? ""))) {
@@ -1330,6 +1447,7 @@ function syncElement(
       else if (props.weight === "medium") classes.push("dm-medium");
       if (props.mono) classes.push("dm-mono");
       if (props.serif) classes.push("dm-serif");
+      if (props.italic) classes.push("dm-italic");
       if (props.line) classes.push(`dm-line-${props.line}`);
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
@@ -1370,6 +1488,7 @@ function syncElement(
       if (props.variant === "ghost") classes.push("dm-ghost");
       else if (props.variant === "solid") classes.push("dm-solid");
       else if (props.variant === "outline") classes.push("dm-outline");
+      else if (props.variant === "line") classes.push("dm-line");
       if (props.compact) classes.push("dm-compact");
       if (props.flush) classes.push("dm-flush");
       if (at) classes.push("dm-part");
@@ -1477,7 +1596,9 @@ function syncElement(
       if (props.gap) classes.push(`dm-gap-${props.gap}`);
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
-      if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
+      const isStrip = props.direction === "row";
+      if (isStrip) classes.push("dm-strip");
+      else if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
@@ -1492,9 +1613,10 @@ function syncElement(
       syncInteractiveAttrs(node, props, doc);
       if (props.onScroll) {
         setHandler(node, "scroll", () => {
-          const top = node.scrollTop ?? 0;
+          const top = (isStrip ? node.scrollLeft : node.scrollTop) ?? 0;
           if (node.__dmScroll) node.__dmScroll.told = [...node.__dmScroll.told.slice(-30), top];
-          props.onScroll(top);
+          const [all, shown] = isStrip ? [node.scrollWidth, node.clientWidth] : [node.scrollHeight, node.clientHeight];
+          props.onScroll(top, top >= (all ?? 0) - (shown ?? 0) - 4);
         });
       } else if (node.__dmHandlers) {
         node.__dmHandlers.scroll = undefined;
@@ -1507,9 +1629,10 @@ function syncElement(
         node.__dmScroll = { value: props.scrollTop, told };
         if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) {
           const top = props.scrollTop;
-          node.scrollTop = top;
+          const scroll = () => void (node[isStrip ? "scrollLeft" : "scrollTop"] = top);
+          scroll();
           // An element that isn't on the page yet can't scroll.
-          if (node.isConnected === false) queueMicrotask(() => void (node.scrollTop = top));
+          if (node.isConnected === false) queueMicrotask(scroll);
         }
       }
       if (props.stickToBottom && node.scrollHeight !== undefined) {
@@ -1729,6 +1852,7 @@ function syncElement(
         : props.endCount > 0
           ? props.children.length - props.endCount
           : -1;
+      if (props.onSize) watchRoom(node);
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
     }
@@ -1811,7 +1935,8 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
       const c = n.children[i]!;
       if (c.tagName === "BUTTON" || c.tagName === "INPUT" || c.tagName === "TEXTAREA" || c.tagName === "A") {
         focusables.push(c);
-      } else {
+      } else if (c.__dmElement?.type !== "Overlay") {
+        // A submenu is a group of its own.
         collect(c);
       }
     }
@@ -1865,10 +1990,10 @@ function placePopover(doc: DomDocument, node: DomElement, props: any): void {
 function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
   if (node.children.length === 0) node.textContent = "";
   while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
-  runs.forEach(({ text, color, weight, mono, serif }, index) => {
+  runs.forEach(({ text, color, weight, mono, serif, italic }, index) => {
     let part = node.children[index];
     if (!part) node.appendChild((part = doc.createElement("span")));
-    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif"].filter(Boolean).join(" ");
+    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif", italic && "dm-italic"].filter(Boolean).join(" ");
     if (part.className !== classes) part.className = classes;
     if (part.textContent !== text) part.textContent = text;
   });
@@ -2457,6 +2582,15 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     paintCursorOverlay();
   };
   media?.addEventListener?.("change", onTheme);
+  // A canvas doesn't change on its own when a font of the app arrives.
+  const onFonts = () => {
+    const repaint = (node: DomElement) => {
+      node.__dmPaint?.();
+      for (let i = 0; i < node.children.length; i++) repaint(node.children[i]!);
+    };
+    repaint(options.root);
+  };
+  doc.fonts?.addEventListener("loadingdone", onFonts);
 
   /** Tab stays in an open modal. */
   const trapTab = (e: DomEvent): void => {
@@ -2514,6 +2648,35 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (engine.handleShortcut(combo, act)) e.preventDefault?.();
   };
 
+  /** A press outside of the open popover closes it, and does nothing else, as in the window. */
+  let pressDismissed = false;
+  const onPressOutside = (e: DomEvent): void => {
+    pressDismissed = false;
+    if (!isInside(e.target, options.root)) return;
+    const open = blockingOverlays(elements);
+    const top = open.at(-1);
+    if (!top || top.props.kind !== "popover") return;
+    for (const overlay of open.toReversed()) {
+      const node = domOf(options.root, overlay);
+      if (!node || isInside(e.target, node)) return;
+      if (!overlay.props.attached) break;
+    }
+    pressDismissed = true;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    if (top.props.dismissOnOutsidePress !== false) top.props.onDismiss?.();
+  };
+  /** Without this, what is under the pointer gets the focus. */
+  const onMouseOutside = (e: DomEvent): void => {
+    if (!pressDismissed) return;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+  };
+  const onClickOutside = (e: DomEvent): void => {
+    onMouseOutside(e);
+    pressDismissed = false;
+  };
+
   const onOnline = () => {
     if (!engine.syncStore) return;
     apply({ type: "sync:status", online: true });
@@ -2543,6 +2706,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     scheduleRender();
   };
   win.addEventListener?.("keydown", onKeyDown);
+  win.addEventListener?.("pointerdown", onPressOutside, true);
+  win.addEventListener?.("mousedown", onMouseOutside, true);
+  win.addEventListener?.("click", onClickOutside, true);
   win.addEventListener?.("popstate", onPopState);
   win.addEventListener?.("online", onOnline);
   win.addEventListener?.("offline", onOffline);
@@ -2675,7 +2841,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     doc.__dmGlide?.forget(options.root);
     disposeWebMcp();
     media?.removeEventListener?.("change", onTheme);
+    doc.fonts?.removeEventListener("loadingdone", onFonts);
     win.removeEventListener?.("keydown", onKeyDown);
+    win.removeEventListener?.("pointerdown", onPressOutside, true);
+    win.removeEventListener?.("mousedown", onMouseOutside, true);
+    win.removeEventListener?.("click", onClickOutside, true);
     win.removeEventListener?.("popstate", onPopState);
     win.removeEventListener?.("online", onOnline);
     win.removeEventListener?.("offline", onOffline);

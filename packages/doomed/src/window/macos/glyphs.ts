@@ -2,7 +2,7 @@
 // into a linear MTLBuffer-backed R8Unorm texture so Metal draws all UI text in one instanced pass.
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { srgb } from "./draw";
-import { linesOf, textAscent, textLineHeight } from "./text";
+import { currentFonts, linesOf, textAscent, textLineHeight } from "./text";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import type { TextLine } from "..";
 
@@ -81,6 +81,7 @@ export class GlyphAtlas {
   private olderLayouts = new Map<string, LineLayout | null>();
   private scale = 0;
   private dark = true;
+  private fonts = 0;
   private cursorX = 1;
   private cursorY = 1;
   private rowHeight = 0;
@@ -115,11 +116,12 @@ export class GlyphAtlas {
     });
   }
 
-  /** Resets the atlas if display scale or light/dark theme polarity changed, or if a previous frame filled it up. */
+  /** Resets the atlas if display scale, light/dark theme polarity or the app's fonts changed, or if a previous frame filled it up. */
   prepare(scale: number, dark: boolean): void {
-    if (this.scale === scale && this.dark === dark && !this.needsClear) return;
+    if (this.scale === scale && this.dark === dark && this.fonts === currentFonts() && !this.needsClear) return;
     this.scale = scale;
     this.dark = dark;
+    this.fonts = currentFonts();
     this.clear();
   }
 
@@ -143,7 +145,8 @@ export class GlyphAtlas {
     this.prepare(scale, dark);
     const mono = Boolean(shape.mono);
     const serif = Boolean(shape.serif);
-    const key = `${shape.size} ${shape.bold ? 1 : 0} ${mono ? 1 : 0} ${serif ? 1 : 0} ${shape.text}`;
+    const italic = Boolean(shape.italic);
+    const key = `${shape.size} ${shape.bold ? 1 : 0} ${mono ? 1 : 0} ${serif ? 1 : 0} ${italic ? 1 : 0} ${shape.text}`;
     let found = this.layouts.get(key);
     if (found !== undefined) return found ? found.glyphs : null;
     found = this.olderLayouts.get(key);
@@ -156,16 +159,16 @@ export class GlyphAtlas {
       this.olderLayouts = this.layouts;
       this.layouts = new Map();
     }
-    const built = this.shapeText(shape.text, shape.size, shape.bold, mono, serif, scale);
+    const built = this.shapeText(shape.text, shape.size, shape.bold, mono, serif, italic, scale);
     this.layouts.set(key, built);
     return built ? built.glyphs : null;
   }
 
-  private shapeText(text: string, size: number, bold: boolean, mono: boolean, serif: boolean, scale: number): LineLayout | null {
+  private shapeText(text: string, size: number, bold: boolean, mono: boolean, serif: boolean, italic: boolean, scale: number): LineLayout | null {
     return withAutoreleasePool(() => {
-      const ctLines = linesOf(text, size, bold, mono, serif);
-      const ascent = textAscent(size, bold, mono, serif);
-      const height = textLineHeight(size, bold, mono, serif);
+      const ctLines = linesOf(text, size, bold, mono, serif, italic);
+      const ascent = textAscent(size, bold, mono, serif, italic);
+      const height = textLineHeight(size, bold, mono, serif, italic);
       const result: ShapedGlyph[] = [];
       const fontKey = nsString("NSFont");
 

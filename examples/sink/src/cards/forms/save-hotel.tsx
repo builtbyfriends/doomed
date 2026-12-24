@@ -10,10 +10,10 @@ export const SaveHotel = feature("forms-save-hotel", {
       <Stack gap="lg">
         <Stack
           direction="row"
-          start={<Stack gap="xs"><Text size="md" serif weight="bold">Casa Albergaria Dona Sofia</Text><Labeled icon="star-fill" size="xs" color="muted">Porto, Ribeira · 4.8</Labeled></Stack>}
-          end={<Tool id="hotel-save" icon={s.saved ? "heart-fill" : "heart"} label="Save hotel" color={s.saved ? "danger" : undefined} outline onPress={() => a.toggle()} />}
+          start={<Stack gap="xs"><Text size="lg" serif>Casa Albergaria Dona Sofia</Text><Labeled icon="star-fill" size="xs" color="muted">Porto, Ribeira · 4.8</Labeled></Stack>}
+          end={<Tool id="hotel-save" icon={s.saved ? "heart-fill" : "heart"} label="Save hotel" color={s.saved ? "danger" : undefined} outline round onPress={() => a.toggle()} />}
         />
-        <Ends start={<Text size="sm" weight="medium">€186 / night</Text>} end={<Text size="xs" color="muted" role="status">{s.saved ? "Saved to Summer in Portugal" : ""}</Text>} />
+        <Ends start={<Text size="sm" color="muted"><Text color="text" weight="bold">€186</Text> / night</Text>} end={<Text size="xs" color="muted" role="status">{s.saved ? "Saved to Summer in Portugal" : ""}</Text>} />
       </Stack>
     </Panel>
   ),

@@ -32,9 +32,9 @@ export const ChapterPrompt = feature("collections-chapter-prompt", {
     const open = typed(s.question) !== undefined && !s.closed;
     const found = find(s.question);
     return (
-      <Column maxWidth={300} gap="xs">
-        <Text size="sm" weight="bold">A Thousand Small Weathers</Text>
-        <Surface radius="lg" padding="sm" border="strong">
+      <Column maxWidth={272}>
+        <Text size="xs" weight="medium">A Thousand Small Weathers</Text>
+        <Surface padding="sm">
           <Stack gap="xs">
             <TextArea
               id="chapter-question"
@@ -48,9 +48,9 @@ export const ChapterPrompt = feature("collections-chapter-prompt", {
               onKey={(e) => suggestKey(e, { open, count: found.length, move: (by) => a.move({ by }), pick: () => a.add({ name: found[s.at]! }), close: () => a.close() })}
             />
             <Stack direction="row" gap="xs">
-              {inText(s.question).slice(0, 2).map((name) => <Press key={name} label={`Remove ${name}`} compact radius="full" onPress={() => a.remove({ name })}><Labeled icon="bookmark-simple" size="xs">{`${name} ×`}</Labeled></Press>)}
+              {inText(s.question).slice(0, 2).map((name) => <Press key={name} label={`Remove ${name}`} compact color="accent" selected onPress={() => a.remove({ name })}><Labeled icon="bookmark-simple-fill" size="xs">{`${name} ×`}</Labeled></Press>)}
             </Stack>
-            <Ends start={<Text size="xs" color="muted" role="status">{s.asked || "@ adds a chapter"}</Text>} end={<Tool id="chapter-ask" icon="paper-plane-right" label="Ask" outline onPress={() => a.ask()} />} />
+            <Ends start={<Text size="xs" color="muted" role="status">{s.asked || "@ adds a chapter"}</Text>} end={<Tool id="chapter-ask" icon="paper-plane-right-fill" label="Ask" main onPress={() => a.ask()} />} />
           </Stack>
         </Surface>
         <SuggestList id="chapters" label="Chapters" anchor="chapter-question" open={open} at={s.at} status={found.length ? undefined : "No chapter matches."} options={found.map((name) => ({ id: name, label: name }))} onPick={(name) => a.add({ name })} onDismiss={() => a.close()} />

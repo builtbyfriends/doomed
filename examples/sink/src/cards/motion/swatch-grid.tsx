@@ -34,7 +34,7 @@ export const SwatchGrid = feature("motion-palette", {
   },
   checks: { "no color is lost": (s) => new Set(s.order).size === Object.keys(COLORS).length },
   view: (s, a) => (
-    <Column maxWidth={264}>
+    <Column maxWidth={292}>
       <Ends start={<Text size="sm" weight="medium">Brand palette</Text>} end={<Text size="xs" color="muted" role="status">{s.selected.length ? `${s.selected.length} selected` : "Shift-click to pick more"}</Text>} />
       <Grid columns={4} gap="xs" roving="both" label="Brand palette" a11y={{ role: "listbox" }}>
         {s.order.map((id) => {
@@ -61,7 +61,7 @@ export const SwatchGrid = feature("motion-palette", {
                 return true;
               }}
             >
-              <Canvas plain label={id} width={44} height={44} shapes={[{ box: true, x: 2, y: 2, width: 40, height: 40, radius: 10, color: COLORS[id]! }, ...(on ? [{ box: true as const, x: 0, y: 0, width: 44, height: 44, radius: 12, color: COLORS[id]!, alpha: 0.35, border: "text" as const, borderWidth: 2 }] : [])]} />
+              <Canvas plain label={id} width={52} height={52} shapes={[...(on ? [{ box: true as const, x: 0, y: 0, width: 52, height: 52, radius: 14, color: "surfaceLow" as const, border: "text" as const, borderWidth: 2 }] : []), { box: true, x: 4, y: 4, width: 44, height: 44, radius: 11, color: COLORS[id]! }]} />
             </Press>
           );
         })}

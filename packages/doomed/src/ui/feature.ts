@@ -382,6 +382,17 @@ export type CanvasColor =
   | "onContrast"
   | number;
 
+/** From the `color` of a box or a circle to another one. */
+export interface Gradient {
+  to: CanvasColor;
+  /** How much of the second color shows, from 0 to 1. With 0, the first one fades away. */
+  toAlpha?: number;
+  /** Where it goes, in degrees: 0 is up, 90 is right. Down without this. */
+  angle?: number;
+  /** From the middle to the edges, without an angle. */
+  radial?: boolean;
+}
+
 /** What a `Canvas` shows. Positions are from its top left. */
 export type Drawing =
   /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
@@ -395,6 +406,7 @@ export type Drawing =
       height: number;
       radius?: number;
       color?: CanvasColor;
+      gradient?: Gradient;
       border?: CanvasColor;
       borderWidth?: number;
       alpha?: number;
@@ -407,12 +419,13 @@ export type Drawing =
       y: number;
       radius: number;
       color?: CanvasColor;
+      gradient?: Gradient;
       border?: CanvasColor;
       borderWidth?: number;
       alpha?: number;
       shadow?: ShadowSize;
     }
-  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; align?: Align; alpha?: number })
+  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
   | Rects
   | Circles
   | Lines;
@@ -422,7 +435,7 @@ const foundation = <Props>(name: string): ((props: Props) => Element) => Object.
 export type TextWeight = "regular" | "medium" | "bold";
 
 /**
- * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono` or `serif`:
+ * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono`, `serif` or `italic`:
  * `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
  */
 export const Text = foundation<
@@ -436,6 +449,8 @@ export const Text = foundation<
     mono?: boolean;
     /** Uses an editorial serif font (Georgia / New York) for display headings and literary copy. */
     serif?: boolean;
+    /** Slanted, for stress, titles of works and foreign words. */
+    italic?: boolean;
     /** A line under the text or through it. */
     line?: "under" | "through";
     /** Horizontal text alignment within the available width. */
@@ -625,6 +640,8 @@ export const Stack = foundation<
     end?: Node;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
+    /** Gets the size of the stack in pixels when it's first shown and each time it changes, such as for a `Canvas` as large as its room. */
+    onSize?: (size: { width: number; height: number }) => void;
     /** Names the group for agents and screen readers. */
     label?: string;
   } & (
@@ -661,7 +678,7 @@ export const Surface = foundation<
     /** How much of a `bento` grid it takes. */
     tile?: TileSize;
     /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
-    padding?: "none" | "xs" | "sm" | "md";
+    padding?: "none" | "xs" | "sm" | "md" | "lg";
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
@@ -687,10 +704,10 @@ export const Press = foundation<
     onContextMenu?: () => void;
     disabled?: boolean;
     selected?: boolean;
-    /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border. */
-    variant?: "default" | "ghost" | "solid" | "outline";
+    /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border, `line` = only a thin border, solid when selected. */
+    variant?: "default" | "ghost" | "solid" | "outline" | "line";
     /** Corner radius token (`full` for capsule buttons and circular icon buttons). */
-    radius?: RadiusName;
+    radius?: "none" | RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
     /** No inner padding, for a part of a dense row, such as the number of a line of code. */
@@ -755,6 +772,8 @@ export const Scroll = foundation<
   WithChildren &
     InteractiveProps & {
       label?: string;
+      /** `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more. */
+      direction?: "column" | "row";
       gap?: "none" | Space;
       width?: WidthRole;
       height?: HeightRole;
@@ -769,7 +788,8 @@ export const Scroll = foundation<
       /** Scrolls to this offset in px when the value changes. Give back what `onScroll` said to keep both in step. */
       scrollTop?: number;
       /** Fires when the scroll container's vertical offset changes. */
-      onScroll?: (scrollTop: number) => void;
+      /** Where it is in px, and if that is the end of it. */
+      onScroll?: (scrollTop: number, atEnd: boolean) => void;
     }
 >("Scroll");
 /**
@@ -802,6 +822,8 @@ export const Overlay = foundation<
       anchorPoint?: Point;
       /** Preferred popover placement relative to `anchor` (defaults to `"bottom-start"`). */
       placement?: Placement;
+      /** For a submenu: the popover that has the anchor stays usable, and a press there doesn't dismiss this one. */
+      attached?: boolean;
       /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
       offset?: number;
       /** Set `false` for AlertDialog so clicking outside the backdrop does not dismiss. */
@@ -823,6 +845,19 @@ export const Image = foundation<{
   fit?: "cover" | "contain";
   radius?: "none" | RadiusName;
 }>("Image");
+/** Plays a sound file in browsers. It has no size. */
+export const Sound = foundation<{
+  key?: string | number;
+  /** A URL, such as the one from `import url from "./hello.mp3"`. */
+  src: string;
+  playing: boolean;
+  /** Seconds from the start. The sound follows it, so keep it in state and add to it with a timer. Without it, the sound plays once. */
+  at?: number;
+  /** 2 is twice as fast. */
+  rate?: number;
+  /** From 0 to 1. */
+  volume?: number;
+}>("Sound");
 /** Interactive external link opening safe `https:` / `http:` / `mailto:` URLs. */
 export const Link = foundation<
   WithChildren & {

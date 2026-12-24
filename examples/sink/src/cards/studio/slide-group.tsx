@@ -1,5 +1,6 @@
 // Layers of a slide. The selected ones move together, with the pointer or the arrows.
 import { type Drawing, feature, flag, type KeyEvent, list, map, number, Pad, record, Stack, text, Text } from "doomed";
+import { Column } from "../../components/parts";
 import { glyph } from "../../icons";
 
 const SLIDE = { width: 246, height: 138 };
@@ -33,15 +34,15 @@ function draw(places: Places, selected: readonly string[]): Drawing[] {
   const box = around(places, selected);
   const corners = box ? [[box.x, box.y], [box.x + box.width, box.y], [box.x, box.y + box.height], [box.x + box.width, box.y + box.height]] : [];
   return [
-    { box: true, x: 0, y: 0, ...SLIDE, radius: 6, color: 0xf8fbff },
-    { x: title!.x + 4, y: title!.y + 1, text: "Q4 revenue", size: "md", bold: true, color: 0x153358 },
+    { box: true, x: 0, y: 0, ...SLIDE, radius: 6, color: 0xffffff },
+    { x: title!.x + 4, y: title!.y + 1, text: "Q4 revenue", size: "md", serif: true, color: 0x153358 },
     ...[38, 52, 46, 70, 88].map((tall, i): Drawing => ({ box: true, x: chart!.x + 4 + i * 18, y: chart!.y + 60 - tall * 0.56, width: 14, height: tall * 0.56, radius: 2, color: i === 4 ? 0x1f68bc : 0x9cc0e6 })),
-    { box: true, x: callout!.x, y: callout!.y, width: 78, height: 24, radius: 12, color: 0xcdeed8 },
+    { box: true, x: callout!.x, y: callout!.y, width: 78, height: 24, radius: 12, color: 0xbff0cf },
     { x: callout!.x + 39, y: callout!.y + 4, text: "+18% vs Q3", size: "xs", bold: true, align: "center", color: 0x156f41 },
-    { box: true, x: stripe!.x, y: stripe!.y, width: 44, height: 16, radius: 4, color: 0x153358 },
-    ...glyph("lock-simple", stripe!.x + 16, stripe!.y + 2, 12, 0xffffff),
-    ...(box ? [{ points: [box.x, box.y, box.x + box.width, box.y, box.x + box.width, box.y + box.height, box.x, box.y + box.height, box.x, box.y], stroke: 1.5, color: 0xe75623 } as Drawing] : []),
-    ...corners.map(([x, y]): Drawing => ({ box: true, x: x! - 3, y: y! - 3, width: 6, height: 6, radius: 1, color: 0xffffff, border: 0xe75623, borderWidth: 1.5 })),
+    { box: true, x: stripe!.x, y: stripe!.y, width: 44, height: 16, radius: 4, color: 0xf0703c },
+    ...glyph("lock-simple-fill", stripe!.x + 16, stripe!.y + 2, 12, 0xffffff),
+    ...(box ? [{ points: [box.x, box.y, box.x + box.width, box.y, box.x + box.width, box.y + box.height, box.x, box.y + box.height, box.x, box.y], stroke: 1.5, color: 0x1d9bb8 } as Drawing] : []),
+    ...corners.map(([x, y]): Drawing => ({ box: true, x: x! - 3, y: y! - 3, width: 6, height: 6, radius: 1, color: 0xffffff, border: 0x1d9bb8, borderWidth: 1.5 })),
   ];
 }
 
@@ -92,7 +93,7 @@ export const SlideGroup = feature("studio-slide", {
       return true;
     };
     return (
-      <Stack gap="xs">
+      <Column maxWidth={SLIDE.width}>
         <Pad
           id="slide"
           label="Slide layers"
@@ -108,10 +109,10 @@ export const SlideGroup = feature("studio-slide", {
         <Stack
           direction="row"
           align="center"
-          start={<Text size="xs" color="muted" role="status">{s.selected.length ? `${s.selected.length} selected` : "Shift-click to group"}</Text>}
+          start={<Text size="xs" mono color="muted" role="status">{s.selected.length ? `${s.selected.length} selected` : "Shift-click to group"}</Text>}
           end={<Text size="xs" mono color="muted">{box ? `x ${Math.round(box.x)}  y ${Math.round(box.y)}` : "x –  y –"}</Text>}
         />
-      </Stack>
+      </Column>
     );
   },
 });

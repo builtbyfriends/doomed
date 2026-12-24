@@ -40,7 +40,7 @@ const STORAGE_SHARED = 0;
 /** With more points, the CPU draws it. The GPU looks at each of them for each pixel. */
 const MAX_POINTS = 32;
 const LINE_WORDS = 16;
-const BOX_WORDS = 16;
+const BOX_WORDS = 20;
 const GLYPH_WORDS = 12;
 /** Required buffer offset alignment on all macOS GPUs. */
 const BUFFER_ALIGN = 256;
@@ -262,6 +262,10 @@ struct BoxData {
   float alpha;
   /** For a shadow, which has flag 4: how far it reaches. */
   float blur;
+  /** For a gradient, which has flag 8, or 24 from the middle: what it goes to, and which way, divided by its length. */
+  uint toColor;
+  float toAlpha;
+  float2 way;
 };
 
 struct BoxOut {
@@ -308,6 +312,15 @@ float shadowAlpha(float2 at, float4 rect, float radius, float sigma) {
   return sum / (2.50662827 * sigma);
 }
 
+/** The color of a box at a point, multiplied with its alpha. */
+float4 boxFill(constant BoxData &b, float2 at) {
+  float3 first = rgb(b.color);
+  if (!(b.flags & 8u)) return float4(first, 1.0);
+  float2 from = at - (b.rect.xy + b.rect.zw) * 0.5;
+  float t = (b.flags & 16u) ? length(from) / max(max(b.rect.z - b.rect.x, b.rect.w - b.rect.y) * 0.5, 1e-3) : dot(from, b.way) + 0.5;
+  return mix(float4(first, 1.0), float4(rgb(b.toColor), 1.0) * b.toAlpha, saturate(t));
+}
+
 fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buffer(0)]], constant Round &round [[buffer(3)]]) {
   constant BoxData &b = boxes[in.box];
   float2 at = in.position.xy;
@@ -322,23 +335,23 @@ fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buf
   float2 d = abs(at - center);
   if (d.x < halfSize.x - margin && d.y < halfSize.y - margin) {
     if ((b.flags & 2u) || (at.x >= b.clip.x + 0.5 && at.x <= b.clip.z - 0.5 && at.y >= b.clip.y + 0.5 && at.y <= b.clip.w - 0.5)) {
-      return half4(half3(rgb(b.color)), 1.0h) * half(seen);
+      return half4(boxFill(b, at)) * half(seen);
     }
   }
   float outer = boxAlpha(at, b.rect, b.radius);
-  float3 fillRgb = rgb(b.color);
-  float3 col = fillRgb;
+  float4 fillColor = boxFill(b, at);
+  float4 col = fillColor;
   if (b.flags & 1u) {
     float bw = b.borderWidth;
     float4 innerRect = float4(b.rect.xy + bw, b.rect.zw - bw);
     float inner = (innerRect.z > innerRect.x && innerRect.w > innerRect.y) ? boxAlpha(at, innerRect, max(0.0, b.radius - bw)) : 0.0;
-    col = mix(rgb(b.borderColor), fillRgb, inner);
+    col = mix(float4(rgb(b.borderColor), 1.0), fillColor, inner);
   }
   if (b.flags & 2u) {
-    return half4(half3(mix(rgb(b.outsideColor), col, outer)), 1.0h);
+    return half4(half3(mix(rgb(b.outsideColor), col.rgb, outer)), 1.0h);
   }
   float2 cut = saturate(min(at - b.clip.xy, b.clip.zw - at) + 0.5);
-  return half4(half3(col), 1.0h) * half(outer * cut.x * cut.y * seen);
+  return half4(col) * half(outer * cut.x * cut.y * seen);
 }
 
 // --- CoreText glyph atlas text ---
@@ -784,6 +797,7 @@ export class Gpu {
         flags: number,
         alpha = 1,
         blur = 0,
+        gradient?: Box["gradient"],
       ) => {
         if (!boxShared) return;
         const word = (boxStart + boxCount * BOX_WORDS * 4) >> 2;
@@ -803,10 +817,19 @@ export class Gpu {
         boxShared.integers[word + 13] = flags;
         boxShared.floats[word + 14] = alpha;
         boxShared.floats[word + 15] = blur;
+        if (gradient) {
+          const turn = ((gradient.angle ?? 180) * Math.PI) / 180;
+          const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+          const length = Math.max(Math.abs((x1 - x0) * dx) + Math.abs((y1 - y0) * dy), 1e-3);
+          boxShared.integers[word + 16] = gradient.to;
+          boxShared.floats[word + 17] = gradient.toAlpha ?? 1;
+          boxShared.floats[word + 18] = dx / length;
+          boxShared.floats[word + 19] = dy / length;
+        }
         boxCount++;
       };
       const pushBox = (box: Box, opaqueOutside?: number) => {
-        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip } = box;
+        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip, gradient } = box;
         if (alpha <= 0.001) return;
         const cx0 = clip ? Math.max(clipLeft, clip.x * scale) : clipLeft;
         const cy0 = clip ? Math.max(clipTop, clip.y * scale) : clipTop;
@@ -828,8 +851,8 @@ export class Gpu {
         }
         if (spec) writeBox(x0, y0 + down, x1, y1 + down, cx0, cy0, cx1, cy1, radius * scale, 0, 0, 0, 0, 4, alpha * spec.alpha, blur);
         const isOpaque = opaqueOutside !== undefined && alpha >= 0.999 && !clip;
-        const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0);
-        writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha);
+        const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0) | (gradient ? (gradient.radial ? 24 : 8) : 0);
+        writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha, 0, gradient);
       };
       const pushText = (text: TextLine) => {
         if (!glyphShared) return;
@@ -888,7 +911,7 @@ export class Gpu {
       };
 
       const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
-      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow ? rawFirst : undefined;
+      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       round = undefined;
       if (firstBox) pushBox(firstBox, background);

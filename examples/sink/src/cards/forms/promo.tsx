@@ -20,11 +20,11 @@ export const Promo = feature("forms-promo", {
   },
   checks: { "only one code works": (s) => s.phase !== "applied" || s.code === "WANDER15" },
   view: (s, a) => (
-    <Column maxWidth={300}>
+    <Column maxWidth={280}>
       <FieldTop label="Promo code" error={s.error} />
       <Stack direction="row" gap="xs" align="center">
         <Stack width="fill">
-          <Framed icon="ticket" end={s.code ? <Tool id="promo-clear" icon="x" label="Clear code" onPress={() => a.clear()} /> : undefined}>
+          <Framed icon="ticket-fill" end={s.code ? <Tool id="promo-clear" icon="x" label="Clear code" onPress={() => a.clear()} /> : undefined}>
             <Input label="Promo code" variant="plain" width="fill" placeholder="CODE" value={s.code} onChange={(to) => a.type({ to })} onSubmit={() => a.apply()} />
           </Framed>
         </Stack>

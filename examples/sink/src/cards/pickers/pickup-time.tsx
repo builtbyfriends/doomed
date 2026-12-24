@@ -1,5 +1,5 @@
 // A date and a time to type or step, and what they mean.
-import { DateInput, feature, Stack, Text, text, TimeInput } from "doomed";
+import { DateInput, Divider, feature, Stack, Text, text, TimeInput } from "doomed";
 import { Column, Labeled } from "../../components/parts";
 
 const OPENS = "06:00";
@@ -23,12 +23,19 @@ export const PickupTime = feature("forms-pickup-time", {
     setTime: { input: { to: text() }, run: (s, { to }) => { s.time = to; } },
   },
   view: (s, a) => (
-    <Column maxWidth={300} gap="md">
-      <Labeled icon="van" weight="medium">Lisbon Airport, Terminal 1</Labeled>
-      <Stack gap="xs">
-        <DateInput id="pickup-date" label="Date" value={s.date} onChange={(to) => a.setDate({ to })} />
-        <TimeInput id="pickup-time" label="Time" value={s.time} onChange={(to) => a.setTime({ to })} />
+    <Column maxWidth={302} gap="md">
+      <Labeled icon="van-fill" weight="medium">Lisbon Airport, Terminal 1</Labeled>
+      <Stack direction="row" gap="sm">
+        <Stack gap="xs">
+          <Text size="xs" color="muted">Date</Text>
+          <DateInput id="pickup-date" label="Date" order="mdy" value={s.date} onChange={(to) => a.setDate({ to })} />
+        </Stack>
+        <Stack gap="xs">
+          <Text size="xs" color="muted">Time</Text>
+          <TimeInput id="pickup-time" label="Time" hour12 value={s.time} onChange={(to) => a.setTime({ to })} />
+        </Stack>
       </Stack>
+      <Divider />
       <Text size="sm" color="muted" role="status">{summary(s.date, s.time)}</Text>
     </Column>
   ),

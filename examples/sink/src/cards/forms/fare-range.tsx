@@ -30,7 +30,7 @@ export const FareRange = feature("forms-fare-range", {
       <Column maxWidth={WIDTH}>
         <Ends start={<Text size="sm" weight="medium">Fare per person</Text>} end={<Text size="sm" mono>{`${dollars(s.from)} – ${dollars(s.to)}`}</Text>} />
         <Canvas plain label="Flights at each fare" width={WIDTH} height={60} shapes={FLIGHTS.map((count, i) => ({ box: true, x: i * bar + 1, y: 60 - (count / PEAK) * 60, width: bar - 2, height: (count / PEAK) * 60, radius: 2, color: inRange(i) ? "accent" : "borderStrong" }))} />
-        <RangeSlider bare id="fare" label="Fare" width={184} min={LOWEST} max={HIGHEST} step={STEP} value={[s.from, s.to]} onChange={([from, to]) => a.set({ from, to })} />
+        <RangeSlider bare id="fare" label="Fare" width={WIDTH} min={LOWEST} max={HIGHEST} step={STEP} value={[s.from, s.to]} onChange={([from, to]) => a.set({ from, to })} />
         <Text size="xs" color="muted" role="status">{`${FLIGHTS.reduce((sum, n, i) => sum + (inRange(i) ? n : 0), 0)} of ${FLIGHTS.reduce((sum, n) => sum + n, 0)} flights in range`}</Text>
       </Column>
     );

@@ -1,5 +1,5 @@
 // Checkboxes in a tree. A folder is mixed when only a part of it is checked.
-import { feature, Icon, list, Press, Stack, Text, text } from "doomed";
+import { feature, Icon, list, Press, Stack, Surface, Text, text } from "doomed";
 import { Column, Ends, Mark } from "../../components/parts";
 
 const LISTS = [
@@ -29,21 +29,25 @@ export const OfflineSync = feature("collections-offline-sync", {
       </Press>
     );
     return (
-      <Column maxWidth={300} gap="xs">
+      <Column maxWidth={270}>
         <Ends start={<Text size="sm" weight="bold">Keep offline</Text>} end={<Text size="xs" mono role="status">{`${SONGS.reduce((sum, { id, mb }) => sum + (s.checked.includes(id) ? mb : 0), 0).toFixed(1)} MB`}</Text>} />
-        {LISTS.map(({ id, label, songs }) => {
-          const count = songs.filter((song) => s.checked.includes(song.id)).length;
-          const open = s.open.includes(id);
-          return (
-            <Stack key={id} gap="none">
-              <Stack direction="row" gap="none" align="center">
-                <Press label={`${open ? "Collapse" : "Expand"} ${label}`} variant="ghost" compact a11y={{ expanded: open }} onPress={() => a.toggle({ id })}><Icon name={open ? "caret-down" : "caret-right"} size={12} color="muted" /></Press>
-                {line(id, label, `${songs.length} songs`, count === songs.length || (count > 0 && "mixed"))}
-              </Stack>
-              {open && <Stack indent="md" gap="none">{songs.map((song) => <Stack key={song.id}>{line(song.id, song.label, `${song.mb.toFixed(1)} MB`, s.checked.includes(song.id))}</Stack>)}</Stack>}
-            </Stack>
-          );
-        })}
+        <Surface padding="xs" border="none" shadow="md">
+          <Stack gap="none">
+            {LISTS.map(({ id, label, songs }) => {
+              const count = songs.filter((song) => s.checked.includes(song.id)).length;
+              const open = s.open.includes(id);
+              return (
+                <Stack key={id} gap="none">
+                  <Stack direction="row" gap="none" align="center">
+                    <Press label={`${open ? "Collapse" : "Expand"} ${label}`} variant="ghost" compact a11y={{ expanded: open }} onPress={() => a.toggle({ id })}><Icon name={open ? "caret-down" : "caret-right"} size={16} color="muted" /></Press>
+                    {line(id, label, `${songs.length} songs`, count === songs.length || (count > 0 && "mixed"))}
+                  </Stack>
+                  {open && <Stack indent="md" gap="none">{songs.map((song) => <Stack key={song.id}>{line(song.id, song.label, `${song.mb.toFixed(1)} MB`, s.checked.includes(song.id))}</Stack>)}</Stack>}
+                </Stack>
+              );
+            })}
+          </Stack>
+        </Surface>
       </Column>
     );
   },

@@ -1,5 +1,5 @@
 // A menu item that opens a dialog.
-import { Dialog, feature, flag, Input, Menu, Stack, Text, text } from "doomed";
+import { Dialog, Divider, feature, flag, Input, Menu, Stack, Text, text } from "doomed";
 import { Action, Ends, IconTile, Labeled, Panel, TwoLines } from "../../components/parts";
 
 export const BranchRename = feature("overlays-branch", {
@@ -21,10 +21,10 @@ export const BranchRename = feature("overlays-branch", {
     },
   },
   view: (s, a) => (
-    <Panel maxWidth={300} padding="md">
-      <Stack gap="md">
+    <Panel maxWidth={266} padding="md">
+      <Stack gap="sm">
         <Ends
-          start={<Stack direction="row" gap="sm" align="center"><IconTile name="git-branch" /><TwoLines title={s.branch} detail={s.note} /></Stack>}
+          start={<Stack direction="row" gap="sm" align="center"><IconTile name="git-branch" size={36} fill="accent" color="onAccent" /><TwoLines title={s.branch} detail={s.note} monoTitle /></Stack>}
           end={
             <Menu
               id="branch"
@@ -39,7 +39,8 @@ export const BranchRename = feature("overlays-branch", {
             />
           }
         />
-        <Labeled icon="git-pull-request" size="xs" color="muted">Draft pull request · 2 reviewers</Labeled>
+        <Divider />
+        <Labeled icon="git-pull-request-fill" size="xs" color="muted">Draft pull request · 2 reviewers</Labeled>
       </Stack>
       <Dialog
         id="branch-rename"

@@ -6,10 +6,11 @@ const tone = (h: number, s: number, v: number) => hsvToRgb({ h: ((h % 360) + 360
 /** The shapes of a cover, for a canvas that shows more than one. */
 export function coverShapes(hue: number, x: number, y: number, size: number, title?: string): Drawing[] {
   const words = title?.split(" ") ?? [];
+  const radius = Math.max(4, size * 0.1);
   return [
-    { box: true, x, y, width: size, height: size, radius: Math.max(3, size * 0.1), color: tone(hue, 0.55, 0.62) },
-    { circle: true, x: x + size * 0.68, y: y + size * 0.36, radius: size * 0.24, color: tone(hue + 40, 0.42, 0.88) },
-    ...words.map((word, i) => ({ x: x + size * 0.09, y: y + size - 8 - (words.length - i) * 16, text: word, size: "xs" as const, bold: true, color: 0xffffff })),
+    { box: true, x, y, width: size, height: size, radius, color: tone(hue - 25, 0.62, 0.86), gradient: { to: tone(hue + 35, 0.7, 0.55), angle: 160 } },
+    { box: true, x, y, width: size, height: size, radius, color: 0xffffff, alpha: 0.28, gradient: { to: 0xffffff, toAlpha: 0, angle: 125 } },
+    ...words.map((word, i) => ({ x: x + size * 0.09, y: y + size - 10 - (words.length - i) * 18, text: word, size: "md" as const, serif: true, color: 0xffffff })),
   ];
 }
 

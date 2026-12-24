@@ -15,11 +15,11 @@ export const Requests = feature("forms-requests", {
   view: (s, a) => (
     <Column maxWidth={310}>
       <Ends start={<Text size="sm" weight="medium">Special requests</Text>} end={<Text size="xs" mono color={s.note.length >= 180 ? "danger" : "muted"}>{`${s.note.length}/${LIMIT}`}</Text>} />
-      <TextArea label="Special requests" rows={3} placeholder="Anything that helps the hotel prepare" value={s.note} onChange={(to) => a.type({ to })} />
+      <TextArea label="Special requests" rows={2} placeholder="Anything that helps the hotel prepare" value={s.note} onChange={(to) => a.type({ to })} />
       <Stack direction="row" gap="xs">
         {QUICK.map((sentence) => {
           const added = s.note.includes(sentence);
-          return <Action key={sentence} compact variant="outline" icon={added ? "check" : "plus"} label={sentence} disabled={added} onPress={() => a.add({ sentence })} />;
+          return <Action key={sentence} compact variant="outline" pill icon={added ? "check" : "plus"} label={sentence} disabled={added} onPress={() => a.add({ sentence })} />;
         })}
       </Stack>
     </Column>

@@ -1,6 +1,6 @@
 // A popover with a search in it.
-import { feature, flag, Input, Overlay, Press, Stack, Surface, Text, text, number, type KeyEvent } from "doomed";
-import { Column, Ends, Initials } from "../../components/parts";
+import { feature, flag, Icon, Input, Overlay, Press, Stack, Surface, Text, text, number, type KeyEvent } from "doomed";
+import { Ends, Initials, Panel } from "../../components/parts";
 
 const PEOPLE = [
   { id: "none", name: "No assignee" },
@@ -29,28 +29,30 @@ export const Assignee = feature("overlays-assignee", {
       return Boolean(by);
     };
     return (
-      <Column maxWidth={270}>
-        <Text size="xs" color="danger">● ENG-482 · Urgent</Text>
-        <Text size="md" weight="bold">Webhook retries drop payloads</Text>
-        <Press id="assignee-open" label={`Assignee: ${person.name}`} variant="outline" width="fill" a11y={{ expanded: s.open }} onPress={() => a.setOpen({ open: !s.open })}>
-          <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text></Stack>} end={<Text size="xs" color="muted">▾</Text>} />
-        </Press>
-        <Overlay label="Assign" open={s.open} kind="popover" anchor="assignee-open" onDismiss={() => a.setOpen({ open: false })}>
-          <Surface radius="lg" padding="xs" shadow="lg" onKey={onKey}>
-            <Stack gap="xs">
-              <Input label="Assign to" placeholder="Assign to…" value={s.query} onChange={(to) => a.search({ to })} onSubmit={() => { if (found[s.at]) a.assign({ to: found[s.at]!.id }); }} />
-              {found.length === 0 && <Text size="sm" color="muted">No teammate by that name</Text>}
-              <Stack gap="none" label="Teammates">
-                {found.map(({ id, name }, i) => (
-                  <Press key={id} id={`assign-${id}`} label={name} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.assign({ to: id })}>
-                    <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={name} size={22} /><Text size="sm">{name}</Text></Stack>} end={id === s.who ? <Text size="xs">✓</Text> : undefined} />
-                  </Press>
-                ))}
+      <Panel maxWidth={270} padding="md">
+        <Stack gap="sm">
+          <Text size="xs" mono color="muted"><Text color="danger">●</Text>{"  ENG-482 · Urgent"}</Text>
+          <Text size="md" weight="bold">Webhook retries drop payloads</Text>
+          <Stack direction="row"><Press id="assignee-open" label={`Assignee: ${person.name}`} variant="default" compact radius="full" a11y={{ expanded: s.open }} onPress={() => a.setOpen({ open: !s.open })}>
+            <Stack direction="row" gap="xs" align="center"><Initials of={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text><Icon name="caret-down" size={12} color="muted" /></Stack>
+          </Press></Stack>
+          <Overlay label="Assign" open={s.open} kind="popover" anchor="assignee-open" onDismiss={() => a.setOpen({ open: false })}>
+            <Surface radius="lg" padding="xs" border="none" shadow="lg" onKey={onKey}>
+              <Stack gap="xs">
+                <Input label="Assign to" placeholder="Assign to…" value={s.query} onChange={(to) => a.search({ to })} onSubmit={() => { if (found[s.at]) a.assign({ to: found[s.at]!.id }); }} />
+                {found.length === 0 && <Text size="sm" color="muted">No teammate by that name</Text>}
+                <Stack gap="none" label="Teammates">
+                  {found.map(({ id, name }, i) => (
+                    <Press key={id} id={`assign-${id}`} label={name} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.assign({ to: id })}>
+                      <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={name} size={22} /><Text size="sm">{name}</Text></Stack>} end={id === s.who ? <Text size="xs">✓</Text> : undefined} />
+                    </Press>
+                  ))}
+                </Stack>
               </Stack>
-            </Stack>
-          </Surface>
-        </Overlay>
-      </Column>
+            </Surface>
+          </Overlay>
+        </Stack>
+      </Panel>
     );
   },
 });

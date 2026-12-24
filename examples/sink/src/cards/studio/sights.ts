@@ -1,7 +1,7 @@
 // The sights of the map card, and the picture of the city.
 import { type Drawing, fitView, type View } from "doomed";
 
-export const VIEW = { width: 640, height: 430 };
+export const VIEW = { width: 659, height: 470 };
 export const ZOOM = { min: 0.3, max: 2.5 };
 
 export const SIGHTS = [
@@ -15,7 +15,7 @@ export const SIGHTS = [
   { id: "inari", name: "Fushimi Inari", kind: "temple", x: 676, y: 618 },
 ] as const;
 
-const KINDS = { temple: 0xc2452d, market: 0xb7791f, nature: 0x2f7d4f, street: 0x7a4fb5 };
+const KINDS = { temple: 0xe04a3a, market: 0xd99a16, nature: 0x2f9e5b, street: 0x2f7fd0 };
 
 /** Where to look so that all these sights show. */
 export function fit(ids: readonly string[], padding: number, maxZoom: number): View {
@@ -49,20 +49,24 @@ export function drawMap(camera: View, selected: readonly string[]): Drawing[] {
   shapes.push({ box: true, x: 482 * zoom + x, y: 150 * zoom + y, width: 84 * zoom, height: 104 * zoom, radius: 6 * zoom, color: 0xbcd9ab });
   shapes.push({ points: put(KAMO), stroke: 16 * zoom, color: 0x9cc9e6 }, { points: put(KATSURA), stroke: 24 * zoom, color: 0x9cc9e6 });
   for (const [name, nameX, nameY] of [["Kamo River", 612, 530], ["Arashiyama", 60, 430], ["Higashiyama", 900, 330]] as const) {
-    shapes.push({ x: nameX * zoom + x, y: nameY * zoom + y, text: name, size: "xs", color: 0x5f7a68, align: "center" });
+    shapes.push({ x: nameX * zoom + x, y: nameY * zoom + y, text: name, size: "sm", serif: true, italic: true, color: 0x5f7a68, align: "center" });
   }
 
   for (const sight of SIGHTS) {
     const on = selected.includes(sight.id);
     const [left, top] = [sight.x * zoom + x, sight.y * zoom + y];
-    shapes.push({ circle: true, x: left, y: top, radius: on ? 9 : 7, color: KINDS[sight.kind], border: 0xffffff, borderWidth: 2 });
-    if (on) shapes.push({ circle: true, x: left, y: top, radius: 3, color: 0xffffff });
-    if (zoom < 0.45 && !on) continue;
-    // Room for the letters at 12 px.
-    const width = sight.name.length * 6.6 + 12;
+    if (zoom < 0.45 && !on) {
+      shapes.push({ circle: true, x: left, y: top, radius: 7, color: KINDS[sight.kind], border: 0xffffff, borderWidth: 2 });
+      continue;
+    }
+    // A label with a point at the sight. The room for the letters is for 12 px.
+    const width = sight.name.length * 6 + 32;
+    const back = on ? 0x201914 : 0xffffff;
     shapes.push(
-      { box: true, x: left - width / 2, y: top + 12, width, height: 20, radius: 6, color: on ? 0x201914 : 0xffffff, alpha: on ? 1 : 0.92 },
-      { x: left, y: top + 14, text: sight.name, size: "xs", color: on ? 0xffffff : 0x201914, align: "center" },
+      { box: true, x: left - width / 2, y: top - 31, width, height: 24, radius: 9, color: back, shadow: "sm" },
+      { points: [left - 5, top - 8, left, top - 2, left + 5, top - 8], stroke: 0, fill: back },
+      { circle: true, x: left - width / 2 + 13, y: top - 19, radius: 5, color: KINDS[sight.kind] },
+      { x: left - width / 2 + 23, y: top - 27, text: sight.name, size: "xs", bold: true, color: on ? 0xffffff : 0x201914 },
     );
   }
   return shapes;

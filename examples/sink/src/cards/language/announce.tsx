@@ -1,6 +1,6 @@
 // Each conversion is also said to a screen reader. The card shows what it hears.
-import { feature, flag, list, number, Press, record, Stack, Surface, Text, text } from "doomed";
-import { Action, Ends, Tool } from "../../components/parts";
+import { feature, flag, list, number, Press, record, Stack, Text, text } from "doomed";
+import { Action, Column, Ends, Tool } from "../../components/parts";
 import { money } from "../../numbers";
 
 const RATE = 10.38;
@@ -17,20 +17,20 @@ export const Announce = feature("language-announce", {
   view: (s, a) => {
     const [from, to] = s.pounds ? ["GBP", "HKD"] : ["HKD", "GBP"];
     return (
-      <Stack gap="sm">
-        <Stack direction="row" gap="sm" align="center"><Text size="xl" weight="bold">{show(convert(s.amount, s.pounds), to!)}</Text><Text size="xs" color="muted">{`from ${show(s.amount, from!)}`}</Text></Stack>
+      <Column maxWidth={264}>
+        <Stack gap="none"><Text size="xl" serif>{show(convert(s.amount, s.pounds), to!)}</Text><Text size="xs" color="muted">{`from ${show(s.amount, from!)}`}</Text></Stack>
         <Stack direction="row" gap="xs">
           {[50, 100, 250].map((amount) => <Press key={amount} label={show(amount, from!)} compact variant={amount === s.amount ? "solid" : "outline"} a11y={{ checked: amount === s.amount }} onPress={() => a.choose({ amount })} />)}
-          <Tool icon="arrows-left-right" outline label={`Convert from ${to} instead`} onPress={() => a.turn()} />
+          <Tool icon="arrows-left-right" main label={`Convert from ${to} instead`} onPress={() => a.turn()} />
         </Stack>
-        <Surface color="surface" border="none" radius="md" padding="xs">
+        <Stack>
           <Stack gap="xs">
             <Ends start={<Text size="xs" color="muted">Screen reader hears</Text>} end={s.said.length ? <Action compact variant="ghost" label="Clear" onPress={() => a.clear()} /> : undefined} />
             {s.said.map(({ id, text }, i) => <Stack key={id} motion="gentle"><Text size="xs" role={i === s.said.length - 1 ? "status" : undefined}>{text}</Text></Stack>)}
-            {!s.said.length && <Text size="xs">Press an amount to hear it</Text>}
+            {!s.said.length && <Text size="xs" color="muted">Press an amount to hear it</Text>}
           </Stack>
-        </Surface>
-      </Stack>
+        </Stack>
+      </Column>
     );
   },
 });

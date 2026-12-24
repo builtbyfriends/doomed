@@ -35,7 +35,7 @@ import type { IconName } from "./icons";
 import { Pad, type PadHover, type PadPoint, type PadWheel } from "./pointer-controls";
 import { type CropFrame, type CropPicture, FrameCropper, Strip } from "./picture-frames";
 import { flag, list, number, optional, record, text } from "../fields";
-import { Checkbox, isMenuAction, menuLine, type MenuAction, type MenuItem } from "./primitives";
+import { Checkbox, firstLine, menuCard, menuFields, menuTransitions, type MenuItem } from "./primitives";
 import type { Signal, SurfaceTone } from "../tokens";
 
 // Pure deterministic Gregorian calendar helpers (zero `new Date()` dependencies)
@@ -246,6 +246,8 @@ export interface OtpInputProps {
   key?: string | number;
   label: string;
   length?: number;
+  /** Puts a dash after each group of so many fields, such as 3 for `123-456`. */
+  groupSize?: number;
   value?: string;
   defaultValue?: string;
   masked?: boolean;
@@ -299,7 +301,8 @@ export const OtpInput = /* @__PURE__ */ (() =>
         // The focus goes to the first empty box, also after each digit.
         roving: "horizontal",
         active: `${props.id}-slot-${Math.min(current.length, len - 1)}`,
-        children: slots.map((digit, idx) =>
+        children: slots.flatMap((digit, idx) => [
+          props.groupSize && idx > 0 && idx % props.groupSize === 0 ? jsx(Text, { key: `dash-${idx}`, color: "muted", children: "–" }) : null,
           jsx(Stack, {
             key: `slot-${idx}`,
             width: "fill",
@@ -307,7 +310,7 @@ export const OtpInput = /* @__PURE__ */ (() =>
               id: `${props.id}-slot-${idx}`,
               label: `${props.label} digit ${idx + 1}`,
               value: digit,
-              placeholder: "•",
+              placeholder: "",
               secure: props.masked,
               width: "fill",
               disabled: props.disabled,
@@ -319,7 +322,7 @@ export const OtpInput = /* @__PURE__ */ (() =>
               },
             }),
           }),
-        ),
+        ]),
       });
     },
   }))();
@@ -336,9 +339,26 @@ export interface DateInputProps {
   label: string;
   value?: string;
   defaultValue?: string;
+  /** The order that people read: `ymd` 2026-11-20, `mdy` 11/20/2026 or `dmy` 20.11.2026. */
+  order?: "ymd" | "mdy" | "dmy";
   disabled?: boolean;
   onChange?: (isoDate: string) => void;
 }
+
+/** The parts of a date or a time in one field. */
+const partField = (id: string, label: string, parts: Node[], mark: string, end?: Node): Node =>
+  jsx(Surface, {
+    id,
+    label,
+    radius: "sm",
+    padding: "xs",
+    children: jsx(Stack, {
+      direction: "row",
+      gap: "none",
+      align: "center",
+      children: [...parts.flatMap((part, index) => (index === 0 ? [part] : [jsx(Text, { key: `mark-${index}`, size: "sm", color: "muted", mono: true, children: mark }), part])), end],
+    }),
+  });
 
 export const DateInput = /* @__PURE__ */ (() =>
   defineInteraction("date-input", {
@@ -378,10 +398,11 @@ export const DateInput = /* @__PURE__ */ (() =>
 
       const segButton = (seg: "year" | "month" | "day", display: string, minVal: number, maxVal: number, nowVal: number) =>
         jsx(Press, {
+          key: seg,
           id: `${props.id}-${seg}`,
           label: `${props.label} ${seg}`,
           compact: true,
-          variant: "outline",
+          variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: minVal, valueMax: maxVal, valueNow: nowVal },
           onPress: () => spinSegment(seg, 1),
@@ -410,20 +431,13 @@ export const DateInput = /* @__PURE__ */ (() =>
           children: jsx(Text, { size: "sm", mono: true, children: display }),
         });
 
-      return jsx(Stack, {
-        id: props.id,
-        label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        children: [
-          segButton("year", String(year).padStart(4, "0"), 1900, 2200, year),
-          jsx(Text, { color: "muted", mono: true, children: "-" }),
-          segButton("month", String(month).padStart(2, "0"), 1, 12, month),
-          jsx(Text, { color: "muted", mono: true, children: "-" }),
-          segButton("day", String(day).padStart(2, "0"), 1, maxDay, day),
-        ],
-      });
+      const parts = {
+        y: segButton("year", String(year).padStart(4, "0"), 1900, 2200, year),
+        m: segButton("month", String(month).padStart(2, "0"), 1, 12, month),
+        d: segButton("day", String(day).padStart(2, "0"), 1, maxDay, day),
+      };
+      const order = props.order ?? "ymd";
+      return partField(props.id, props.label, [...order].map((part) => parts[part as "y" | "m" | "d"]), { ymd: "-", mdy: "/", dmy: "." }[order]);
     },
   }))();
 
@@ -438,6 +452,8 @@ export interface TimeInputProps {
   value?: string;
   defaultValue?: string;
   stepMinutes?: number;
+  /** Shows 1 to 12 with AM or PM. The value stays in 24 hours. */
+  hour12?: boolean;
   disabled?: boolean;
   onChange?: (hhmm: string) => void;
 }
@@ -468,10 +484,11 @@ export const TimeInput = /* @__PURE__ */ (() =>
 
       const segBtn = (seg: "hour" | "minute", val: number, maxVal: number, deltaUnit: number) =>
         jsx(Press, {
+          key: seg,
           id: `${props.id}-${seg}`,
           label: `${props.label} ${seg}`,
           compact: true,
-          variant: "outline",
+          variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: 0, valueMax: maxVal, valueNow: val },
           onPress: () => (seg === "hour" ? commit(hour + deltaUnit, minute) : commit(hour, minute + deltaUnit)),
@@ -497,21 +514,27 @@ export const TimeInput = /* @__PURE__ */ (() =>
               return true;
             }
           },
-          children: jsx(Text, { size: "sm", mono: true, children: String(val).padStart(2, "0") }),
+          children: jsx(Text, { size: "sm", mono: true, children: String(seg === "hour" && props.hour12 ? val % 12 || 12 : val).padStart(2, "0") }),
         });
 
-      return jsx(Stack, {
-        id: props.id,
-        label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        children: [
-          segBtn("hour", hour, 23, 1),
-          jsx(Text, { color: "muted", mono: true, children: ":" }),
-          segBtn("minute", minute, 59, step),
-        ],
+      const half = props.hour12 && jsx(Press, {
+        key: "half",
+        id: `${props.id}-half`,
+        label: `${props.label} ${hour < 12 ? "AM" : "PM"}`,
+        compact: true,
+        variant: "ghost",
+        disabled: props.disabled,
+        onPress: () => commit(hour + 12, minute),
+        onKey: (e: KeyEvent) => {
+          const key = e.key.toLowerCase();
+          if (key === "arrowup" || key === "arrowdown" || (key === "a" && hour >= 12) || (key === "p" && hour < 12)) {
+            commit(hour + 12, minute);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "sm", mono: true, children: hour < 12 ? "AM" : "PM" }),
       });
+      return partField(props.id, props.label, [segBtn("hour", hour, 23, 1), segBtn("minute", minute, 59, step)], ":", half);
     },
   }))();
 
@@ -583,10 +606,11 @@ export const TagsInput = /* @__PURE__ */ (() =>
         props.onChange?.(next);
       };
 
-      return jsx(Stack, {
+      return jsx(Surface, {
         id: props.id,
         label: props.label,
-        gap: "xs",
+        radius: "sm",
+        padding: "xs",
         children: [
           current.length > 0
             ? jsx(Stack, {
@@ -612,7 +636,7 @@ export const TagsInput = /* @__PURE__ */ (() =>
                           variant: "ghost",
                           disabled: props.disabled,
                           onPress: () => removeTag(tag),
-                          children: jsx(Text, { size: "xs", color: "muted", children: "×" }),
+                          children: jsx(Icon, { name: "close", size: 12, color: "muted" }),
                         }),
                       ],
                     }),
@@ -623,6 +647,8 @@ export const TagsInput = /* @__PURE__ */ (() =>
           jsx(Input, {
             id: `${props.id}-input`,
             label: props.label,
+            variant: "plain",
+            width: "fill",
             value: s.draft,
             placeholder: props.placeholder ?? `Add ${props.label.toLowerCase()}…`,
             disabled: props.disabled,
@@ -921,6 +947,7 @@ export const Rating = /* @__PURE__ */ (() =>
       return jsx(Pad, {
         id: props.id,
         label: props.label,
+        align: "start",
         width: cell * max,
         // Small stars still get a target that's easy to hit.
         height: Math.max(24, size),
@@ -964,7 +991,8 @@ export interface ColorPickerProps {
 
 const DEFAULT_PRESETS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
-const RAINBOW = Array.from({ length: 60 }, (_, i) => hsvToRgb({ h: i * 6, s: 1, v: 1 }));
+/** Red to red, by way of every pure color. */
+const RAINBOW = Array.from({ length: 7 }, (_, i) => hsvToRgb({ h: i * 60, s: 1, v: 1 }));
 const HUE_HEIGHT = 24;
 
 export const ColorPicker = /* @__PURE__ */ (() =>
@@ -1038,7 +1066,7 @@ export const ColorPicker = /* @__PURE__ */ (() =>
             disabled,
             value: { min: 0, max: 360, now: Math.round(color.h) },
             shapes: [
-              ...RAINBOW.map((fill, i): Drawing => ({ box: true, x: (i * width) / RAINBOW.length, y: 6, width: width / RAINBOW.length + 0.5, height: HUE_HEIGHT - 12, color: fill })),
+              ...RAINBOW.slice(1).map((to, i): Drawing => ({ box: true, x: (i * width) / 6, y: 6, width: width / 6 + 0.5, height: HUE_HEIGHT - 12, color: RAINBOW[i], gradient: { to, angle: 90 } })),
               knob((color.h / 360) * width, HUE_HEIGHT / 2, hsvToRgb({ h: color.h, s: 1, v: 1 })),
             ],
             onStart: pickHue,
@@ -1077,17 +1105,28 @@ export const ColorPicker = /* @__PURE__ */ (() =>
               align: "center",
               roving: "horizontal",
               label: `${label} presets`,
+              a11y: { role: "radiogroup" },
               children: presets.map((hex) =>
                 jsx(Press, {
                   key: hex,
                   id: `${id}-swatch-${hex}`,
                   label: `${label} ${hex}`,
-                  compact: true,
+                  flush: true,
                   variant: "ghost",
-                  selected: current.toLowerCase() === hex.toLowerCase(),
+                  radius: "full",
+                  a11y: { role: "radio", checked: current.toLowerCase() === hex.toLowerCase() },
                   disabled,
                   onPress: () => pick(hex),
-                  children: jsx(Canvas, { plain: true, label: hex, width: 20, height: 20, shapes: [{ circle: true, x: 10, y: 10, radius: 10, color: parseHex(hex) ?? 0 }] }),
+                  children: jsx(Canvas, {
+                    plain: true,
+                    label: hex,
+                    width: 30,
+                    height: 30,
+                    shapes: [
+                      ...(current.toLowerCase() === hex.toLowerCase() ? [{ circle: true as const, x: 15, y: 15, radius: 14, color: "surface" as const, border: "text" as const, borderWidth: 2 }] : []),
+                      { circle: true, x: 15, y: 15, radius: current.toLowerCase() === hex.toLowerCase() ? 10.5 : 12, color: parseHex(hex) ?? 0 },
+                    ],
+                  }),
                 }),
               ),
             }),
@@ -1131,6 +1170,34 @@ function matchesAccept(file: FileEntry, accept?: readonly string[]): boolean {
   });
 }
 
+/** A dashed line around an area where something can be dropped. */
+export function dashedEdge({ width, height }: { width: number; height: number }): Drawing[] {
+  const [dash, step, corner] = [4, 7, 14];
+  const dashes: Drawing[] = [];
+  const line = (points: number[]) => dashes.push({ points, stroke: 1, color: "borderStrong" });
+  for (let x = corner; x < width - corner; x += step) {
+    const end = Math.min(x + dash, width - corner);
+    line([x, 0.5, end, 0.5]);
+    line([x, height - 0.5, end, height - 0.5]);
+  }
+  for (let y = corner; y < height - corner; y += step) {
+    const end = Math.min(y + dash, height - corner);
+    line([0.5, y, 0.5, end]);
+    line([width - 0.5, y, width - 0.5, end]);
+  }
+  for (const [x, y, from] of [[corner, corner, 180], [width - corner, corner, 270], [width - corner, height - corner, 0], [corner, height - corner, 90]] as const) {
+    for (let part = 0; part < 3; part++) {
+      const at = (turn: number) => ((from + turn) * Math.PI) / 180;
+      const [a, b] = [at(part * 30 + 4), at(part * 30 + 21)];
+      const radius = corner - 0.5;
+      line([x + radius * Math.cos(a), y + radius * Math.sin(a), x + radius * Math.cos(b), y + radius * Math.sin(b)]);
+    }
+  }
+  return dashes;
+}
+
+const fileSize = (bytes: number): string => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${Number((bytes / 1_000_000).toFixed(1))} MB`);
+
 export const FileInput = /* @__PURE__ */ (() =>
   defineInteraction("file-input", {
     description: "Accessible file input with deterministic accept-type and maxBytes validation.",
@@ -1151,7 +1218,7 @@ export const FileInput = /* @__PURE__ */ (() =>
             continue;
           }
           if (input.maxBytes !== undefined && f.size > input.maxBytes) {
-            rejected.push(`${f.name} (exceeds ${input.maxBytes} B)`);
+            rejected.push(`${f.name} (over ${fileSize(input.maxBytes)})`);
             continue;
           }
           valid.push({ name: f.name, size: f.size });
@@ -1168,7 +1235,7 @@ export const FileInput = /* @__PURE__ */ (() =>
       const shownFiles = s.accepted.length > 0 ? s.accepted : (props.files ?? []);
       const hint = [
         props.accept?.length ? `Accepts ${props.accept.join(", ")}` : null,
-        props.maxBytes !== undefined ? `Max ${props.maxBytes} B` : null,
+        props.maxBytes !== undefined ? `Up to ${fileSize(props.maxBytes)}` : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -1176,44 +1243,31 @@ export const FileInput = /* @__PURE__ */ (() =>
       return jsx(Surface, {
         id: props.id,
         label: props.label,
-        padding: "sm",
+        color: "surfaceHigh",
+        border: "none",
+        backdrop: dashedEdge,
         children: jsx(Stack, {
           gap: "xs",
+          align: "center",
           children: [
-            jsx(Stack, {
-              direction: "row",
-              gap: "sm",
-              align: "center",
-              start: jsx(Stack, {
-                gap: "xs",
-                children: [
-                  jsx(Text, { size: "sm", weight: "medium", children: props.label }),
-                  hint ? jsx(Text, { size: "xs", color: "muted", children: hint }) : null,
-                ],
-              }),
-              end: shownFiles.length > 0
-                ? jsx(Press, {
-                    id: `${props.id}-clear`,
-                    label: `Clear ${props.label}`,
-                    compact: true,
-                    variant: "ghost",
-                    disabled: props.disabled,
-                    onPress: () => {
-                      send.clear({});
-                      props.onFilesChange?.([]);
-                    },
-                    children: jsx(Text, { size: "xs", children: "Clear" }),
-                  })
-                : null,
-            }),
+            jsx(Icon, { name: "upload", size: 20, color: "accent" }),
+            jsx(Text, { size: "sm", weight: "medium", children: props.label }),
+            hint ? jsx(Text, { size: "xs", color: "muted", children: hint }) : null,
+            ...shownFiles.map((f) => jsx(Text, { key: f.name, size: "xs", mono: true, children: `${f.name} (${fileSize(f.size)})` })),
             shownFiles.length > 0
-              ? jsx(Stack, {
-                  gap: "xs",
-                  children: shownFiles.map((f) =>
-                    jsx(Text, { key: f.name, size: "xs", mono: true, children: `${f.name} (${f.size} B)` }),
-                  ),
+              ? jsx(Press, {
+                  id: `${props.id}-clear`,
+                  label: `Clear ${props.label}`,
+                  compact: true,
+                  variant: "outline",
+                  disabled: props.disabled,
+                  onPress: () => {
+                    send.clear({});
+                    props.onFilesChange?.([]);
+                  },
+                  children: jsx(Text, { size: "xs", children: "Clear" }),
                 })
-              : jsx(Text, { size: "xs", color: "muted", children: "No files selected" }),
+              : null,
             s.error ? jsx(Text, { size: "xs", color: "danger", role: "alert", children: s.error }) : null,
           ],
         }),
@@ -1245,7 +1299,7 @@ export const Menubar = /* @__PURE__ */ (() =>
     state: {
       openMenuId: optional(text()),
       activeMenuId: optional(text()),
-      activeItemId: optional(text()),
+      ...menuFields(),
     },
     transitions: {
       toggleMenu: (s, input: { menuId: string; firstItemId?: string }) => {
@@ -1254,19 +1308,19 @@ export const Menubar = /* @__PURE__ */ (() =>
         } else {
           s.openMenuId = input.menuId;
           s.activeMenuId = input.menuId;
-          s.activeItemId = input.firstItemId ?? null;
+          s.activeId = input.firstItemId ?? null;
+          s.path = [];
         }
       },
       switchMenu: (s, input: { menuId: string; open: boolean; firstItemId?: string }) => {
         s.activeMenuId = input.menuId;
         if (input.open) {
           s.openMenuId = input.menuId;
-          s.activeItemId = input.firstItemId ?? null;
+          s.activeId = input.firstItemId ?? null;
+          s.path = [];
         }
       },
-      moveItem: (s, input: { itemId: string | null }) => {
-        s.activeItemId = input.itemId;
-      },
+      ...menuTransitions,
       close: (s) => {
         s.openMenuId = null;
       },
@@ -1276,11 +1330,7 @@ export const Menubar = /* @__PURE__ */ (() =>
       const openMenu = props.menus.find((m) => m.id === s.openMenuId);
       const currentMenuId = s.openMenuId ?? s.activeMenuId ?? props.menus[0]?.id ?? null;
 
-      const firstItemOf = (menu: MenubarMenu | undefined) => {
-        if (!menu) return undefined;
-        const act = menu.items.find((it): it is MenuAction => isMenuAction(it) && !it.disabled);
-        return act?.id;
-      };
+      const firstItemOf = (menu: MenubarMenu | undefined) => menu && firstLine(menu.items);
 
       const switchHorizontal = (key: string): boolean => {
         if (key !== "ArrowRight" && key !== "ArrowLeft") return false;
@@ -1292,11 +1342,6 @@ export const Menubar = /* @__PURE__ */ (() =>
         }
         return false;
       };
-
-      const actionable = openMenu
-        ? openMenu.items.filter(isMenuAction)
-        : [];
-      const itemRoving = actionable.map((it) => ({ id: it.id, disabled: it.disabled }));
 
       return jsx(Stack, {
         id: props.id,
@@ -1340,39 +1385,15 @@ export const Menubar = /* @__PURE__ */ (() =>
                 anchor: `${props.id}-trigger-${openMenu.id}`,
                 placement: "bottom-start",
                 onDismiss: () => send.close({}),
-                children: jsx(Surface, {
-                  id: `${props.id}-menu-${openMenu.id}`,
+                children: menuCard({
+                  id: props.id,
+                  menuId: `${props.id}-menu-${openMenu.id}`,
                   label: openMenu.label,
-                  color: "surfaceHigh",
-                  border: "strong",
-                  radius: "md",
-                  padding: "xs",
-                  shadow: "lg",
-                  roving: "vertical",
-                  active: s.activeItemId && `${props.id}-item-${s.activeItemId}`,
-                  a11y: { role: "menu" },
-                  onKey: (e: KeyEvent) => {
-                    if (switchHorizontal(e.key)) return true;
-                    if ((e.key === "Enter" || e.key === " ") && s.activeItemId) {
-                      const chosen = actionable.find((it) => it.id === s.activeItemId);
-                      if (chosen && !chosen.disabled) {
-                        send.close({});
-                        chosen.onSelect();
-                        return true;
-                      }
-                    }
-                    const moved = rovingKey({ activeId: s.activeItemId }, e.key, itemRoving, { orientation: "vertical", loop: true });
-                    if (moved) {
-                      send.moveItem({ itemId: moved.activeId });
-                      return true;
-                    }
-                  },
-                  children: openMenu.items.map((item, idx) =>
-                    menuLine(item, idx, props.id, s.activeItemId, (chosen) => {
-                      send.close({});
-                      chosen.onSelect();
-                    }),
-                  ),
+                  items: openMenu.items,
+                  state: s,
+                  send,
+                  close: () => send.close({}),
+                  onSide: switchHorizontal,
                 }),
               })
             : null,
@@ -1760,10 +1781,10 @@ export function Pagination({
         id: `${id}-prev`,
         label: "Previous Page",
         compact: true,
-        variant: "outline",
+        variant: "ghost",
         disabled: cur <= 1,
         onPress: () => onPageChange(Math.max(1, cur - 1)),
-        children: jsx(Text, { children: "‹" }),
+        children: jsx(Icon, { name: "chevronLeft", size: 16 }),
       }),
       ...slots.map((slot, idx) =>
         slot === "ellipsis"
@@ -1784,10 +1805,10 @@ export function Pagination({
         id: `${id}-next`,
         label: "Next Page",
         compact: true,
-        variant: "outline",
+        variant: "ghost",
         disabled: cur >= total,
         onPress: () => onPageChange(Math.min(total, cur + 1)),
-        children: jsx(Text, { children: "›" }),
+        children: jsx(Icon, { name: "chevronRight", size: 16 }),
       }),
     ],
   });
@@ -2421,6 +2442,8 @@ export interface ImageCropperProps {
   round?: boolean;
   frame?: CropFrame | null;
   onFrameChange?: (frame: CropFrame) => void;
+  /** With `image`: only the picture, for a screen that has its own zoom and turn controls. */
+  bare?: boolean;
 }
 
 export const ImageCropper = /* @__PURE__ */ (() =>
@@ -2451,8 +2474,8 @@ export const ImageCropper = /* @__PURE__ */ (() =>
     },
     view: (s, send, props: ImageCropperProps) => {
       if (props.image) {
-        const { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange } = props;
-        return jsx(FrameCropper, { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange });
+        const { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange, bare } = props;
+        return jsx(FrameCropper, { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange, bare });
       }
       const w = props.width ?? 240;
       const h = props.height ?? 160;

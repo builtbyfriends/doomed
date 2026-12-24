@@ -1,15 +1,15 @@
 // Boxes and the lines between them, on a canvas that moves and zooms.
-import { type Drawing, feature, fitView, flag, inView, list, number, Pad, record, revealView, Stack, text, Text, toContent, type View, wheelView, zoomView } from "doomed";
+import { type Drawing, feature, fitView, flag, inView, list, number, Pad, record, revealView, Stack, Surface, text, Text, toContent, type View, wheelView, zoomView } from "doomed";
 import { Ends, Tool } from "../../components/parts";
 import { glyph, type SinkIcon } from "../../icons";
 
-const VIEW = { width: 640, height: 400 };
+const VIEW = { width: 640, height: 480 };
 const NODE = { width: 156, height: 52 };
 const NODES: Record<string, { title: string; kind: string; icon: SinkIcon; into: boolean; out: boolean }> = {
-  brief: { title: "Creative brief", kind: "Doc", icon: "file-text", into: false, out: true },
-  mood: { title: "Moodboard", kind: "Board", icon: "lightbulb", into: true, out: true },
-  wire: { title: "Wireframes", kind: "Frames", icon: "pen-nib", into: true, out: true },
-  handoff: { title: "Hand-off", kind: "Package", icon: "package", into: true, out: false },
+  brief: { title: "Creative brief", kind: "Doc", icon: "file-text-fill", into: false, out: true },
+  mood: { title: "Moodboard", kind: "Board", icon: "lightbulb-fill", into: true, out: true },
+  wire: { title: "Wireframes", kind: "Frames", icon: "pen-nib-fill", into: true, out: true },
+  handoff: { title: "Hand-off", kind: "Package", icon: "package-fill", into: true, out: false },
 };
 interface Point { x: number; y: number }
 interface Flow { places: { id: string; x: number; y: number }[]; view: View; active: string; edges: { from: string; to: string }[] }
@@ -26,7 +26,7 @@ export const FlowCanvas = feature("motion-canvas", {
     places: { ...list(record({ id: text(), x: number(), y: number() })), first: [{ id: "brief", x: 0, y: 136 }, { id: "mood", x: 216, y: 16 }, { id: "wire", x: 216, y: 256 }, { id: "handoff", x: 432, y: 136 }] },
     edges: { ...list(record({ from: text(), to: text() })), first: [{ from: "brief", to: "mood" }, { from: "brief", to: "wire" }, { from: "mood", to: "handoff" }] },
     active: text("brief"),
-    view: record({ x: number(26), y: number(38), zoom: number(1) }),
+    view: record({ x: number(26), y: number(78), zoom: number(1) }),
     /** What the pointer holds: "node", "line", "view" or nothing. With keys, "keys" while it connects. */
     held: text(""),
     atX: number(0),
@@ -73,11 +73,10 @@ export const FlowCanvas = feature("motion-canvas", {
   },
   checks: { "lines join two boxes": (s) => s.edges.every(({ from, to }) => from !== to), "the zoom has limits": (s) => s.view.zoom >= LIMITS.min && s.view.zoom <= LIMITS.max },
   view: (s, a) => (
-    <Stack gap="xs">
+    <Surface color="surfaceLow" radius="md" padding="none">
       <Pad
         id="flow"
         label="Design pipeline"
-        framed
         {...VIEW}
         shapes={draw(s)}
         parts={Object.entries(NODES).map(([id, { title }]) => {
@@ -103,18 +102,20 @@ export const FlowCanvas = feature("motion-canvas", {
           return true;
         }}
       />
-      <Ends
-        start={<Text size="xs" color="muted">Drag from a port to connect · C on a node</Text>}
-        end={
-          <Stack direction="row" gap="xs" align="center">
-            <Tool id="flow-out" icon="magnifying-glass-minus" label="Zoom out" onPress={() => a.zoom({ by: 0.8 })} />
-            <Text size="xs" mono role="status">{`${Math.round(s.view.zoom * 100)}%`}</Text>
-            <Tool id="flow-in" icon="magnifying-glass-plus" label="Zoom in" onPress={() => a.zoom({ by: 1.25 })} />
-            <Tool id="flow-fit" icon="corners-out" label="Fit to screen" onPress={() => a.fit()} />
-          </Stack>
-        }
-      />
-    </Stack>
+      <Surface border="none" color="surfaceLow" radius="md" padding="sm">
+        <Ends
+          start={<Text size="xs" mono color="muted">Drag from a port to connect · C on a node</Text>}
+          end={
+            <Stack direction="row" gap="xs" align="center">
+              <Tool id="flow-out" icon="magnifying-glass-minus" label="Zoom out" onPress={() => a.zoom({ by: 0.8 })} />
+              <Text size="xs" mono role="status">{`${Math.round(s.view.zoom * 100)}%`}</Text>
+              <Tool id="flow-in" icon="magnifying-glass-plus" label="Zoom in" onPress={() => a.zoom({ by: 1.25 })} />
+              <Tool id="flow-fit" icon="corners-out" label="Fit to screen" onPress={() => a.fit()} />
+            </Stack>
+          }
+        />
+      </Surface>
+    </Surface>
   ),
 });
 
@@ -136,16 +137,17 @@ function draw(s: Flow & { held: string; from: string; atX: number; atY: number }
   const line = s.held === "line" ? { x: s.atX, y: s.atY } : s.held === "keys" && s.active !== s.from ? at(s.active, 0) : undefined;
   return [
     ...Array.from({ length: dots.length / 2 }, (_, i): Drawing => ({ box: true, x: dots[i * 2]!, y: dots[i * 2 + 1]!, width: 1.5, height: 1.5, color: "borderStrong", alpha: 0.6 })),
-    ...s.edges.map(({ from, to }): Drawing => ({ points: curve(at(from, 1), at(to, 0)), stroke: 2, color: "borderStrong" })),
+    ...s.edges.map(({ from, to }): Drawing => ({ points: curve(at(from, 1), at(to, 0)), stroke: 2, color: "text", alpha: 0.75 })),
     ...(line ? [{ points: curve(at(s.from, 1), line), stroke: 2, color: "accent" as const }] : []),
     ...s.places.flatMap(({ id, x, y }): Drawing[] => {
       const { title, kind, icon, into, out } = NODES[id]!;
       const [left, top] = [panX + x * z, panY + y * z];
       return [
         { box: true, x: left, y: top, width: NODE.width * z, height: NODE.height * z, radius: 10 * z, color: "surface", border: id === s.active ? "accent" : "border", borderWidth: id === s.active ? 2 : 1, shadow: "sm" },
-        ...glyph(icon, left + 12 * z, top + 17 * z, 18 * z, "accent"),
-        ...(z > 0.65 ? [{ x: left + 40 * z, y: top + NODE.height * z / 2 - 17, text: title, size: "xs" as const, bold: true, color: "text" as const }, { x: left + 40 * z, y: top + NODE.height * z / 2, text: kind, size: "xs" as const, color: "muted" as const }] : []),
-        ...[into && 0, out && 1].flatMap((side): Drawing[] => (side === false ? [] : [{ circle: true, ...at(id, side), radius: 5 * z, color: "surfaceLow", border: "accent", borderWidth: 1.5 }])),
+        { box: true, x: left + 10 * z, y: top + 13 * z, width: 26 * z, height: 26 * z, radius: 7 * z, color: "accent" },
+        ...glyph(icon, left + 15 * z, top + 18 * z, 16 * z, "onAccent"),
+        ...(z > 0.65 ? [{ x: left + 46 * z, y: top + NODE.height * z / 2 - 17, text: title, size: "xs" as const, bold: true, color: "text" as const }, { x: left + 46 * z, y: top + NODE.height * z / 2, text: kind, size: "xs" as const, mono: true, color: "muted" as const }] : []),
+        ...[into && 0, out && 1].flatMap((side): Drawing[] => (side === false ? [] : [{ circle: true, ...at(id, side), radius: 5 * z, color: "surfaceLow", border: "text", borderWidth: 1.5 }])),
       ];
     }),
   ];

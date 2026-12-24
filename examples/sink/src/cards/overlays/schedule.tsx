@@ -1,6 +1,6 @@
 // A small form in a popover.
 import { feature, flag, Popover, Press, Stack, Text, text } from "doomed";
-import { Action, Ends, Labeled } from "../../components/parts";
+import { Action, Column, Ends, Labeled } from "../../components/parts";
 
 const SLOTS = [
   { id: "tonight", day: "Tonight", time: "22:00" },
@@ -18,12 +18,14 @@ export const Schedule = feature("overlays-schedule", {
   view: (s, a) => {
     const slot = SLOTS.find(({ id }) => id === s.scheduled);
     return (
-      <Stack align="center" gap="xs">
-        <Labeled icon="git-pull-request" color="muted">Release</Labeled>
-        <Text size="xl" serif>v2.14.0</Text>
-        <Text size="sm" color="muted" role="status">{slot ? `Ships ${slot.day.toLowerCase()} at ${slot.time}` : "12 commits since v2.13.2"}</Text>
-        <Action variant="outline" id="schedule-open" icon="calendar-blank" label={slot ? "Reschedule" : "Schedule"} onPress={() => a.setOpen({ open: !s.open })} />
-        <Popover id="schedule" label="Ship v2.14.0" open={s.open} anchor="schedule-open" placement="bottom" onDismiss={() => a.setOpen({ open: false })}>
+      <Column maxWidth={250}>
+        <Stack gap="xs">
+          <Labeled icon="git-pull-request-fill" color="muted" tint="accent">Release</Labeled>
+          <Text size="xl" serif>v2.14.0</Text>
+          <Text size="sm" color="muted" role="status">{slot ? `Ships ${slot.day.toLowerCase()} at ${slot.time}` : "12 commits since v2.13.2"}</Text>
+        </Stack>
+        <Stack direction="row"><Action variant="outline" id="schedule-open" icon="calendar-blank" label={slot ? "Reschedule" : "Schedule"} onPress={() => a.setOpen({ open: !s.open })} /></Stack>
+        <Popover id="schedule" label="Ship v2.14.0" open={s.open} anchor="schedule-open" placement="bottom-start" onDismiss={() => a.setOpen({ open: false })}>
           <Stack gap="none"><Text size="sm" weight="bold">Ship v2.14.0</Text><Text size="xs" color="muted">Rolls out to all regions.</Text></Stack>
           <Stack gap="xs" roving="vertical" label="Release time" a11y={{ role: "radiogroup" }}>
             {SLOTS.map(({ id, day, time }) => (
@@ -34,7 +36,7 @@ export const Schedule = feature("overlays-schedule", {
           </Stack>
           <Action wide label="Schedule release" onPress={() => a.schedule()} />
         </Popover>
-      </Stack>
+      </Column>
     );
   },
 });

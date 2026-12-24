@@ -1,5 +1,6 @@
 // A week to draw on: drag to add a plan, to move it, or to stretch it. The pointer shows where a new one would go.
-import { Canvas, choice, feature, type KeyEvent, list, number, optional, Pad, record, Scroll, Stack, text, Text } from "doomed";
+import { Canvas, choice, feature, type KeyEvent, list, number, optional, Pad, record, Scroll, Stack, Surface, text, Text } from "doomed";
+import { Display } from "../../components/parts";
 import { boxOf, clock, dayAt, DAYS, dayX, drawWeek, END, HEIGHT, HOURS, LENGTH, LONG, planAt, PLANS, START, STEP, timeAt, WIDTH } from "./week";
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -80,32 +81,34 @@ export const WeekSpans = feature("studio-week", {
         <Stack
           direction="row"
           align="center"
-          start={<Text size="sm" weight="medium">November 2 – 6</Text>}
-          end={<Text size="xs" color="muted" role="status">{plan ? `${plan.title}, ${LONG[plan.day]} ${clock(plan.start)}–${clock(plan.end)}` : "Drag on a day to add"}</Text>}
+          start={<Display>November 2 – 6</Display>}
+          end={<Text size="xs" mono color="muted" role="status">{plan ? `${plan.title}, ${LONG[plan.day]} ${clock(plan.start)}–${clock(plan.end)}` : "Drag on a day to add"}</Text>}
         />
-        <Stack align="center">
-          <Canvas plain label="Days" width={WIDTH} height={18} shapes={DAYS.map((day, i) => ({ x: dayX(i), y: 0, text: `${day} ${i + 2}`, size: "xs", color: "muted" }))} />
-        </Stack>
-        <Scroll label="Hours" maxHeight={176} scrollTop={24}>
-          <Pad
-            id="week"
-            label="Plans of the week"
-            width={WIDTH}
-            height={HEIGHT}
-            shapes={drawWeek(s.plans, s.picked, s.ghost)}
-            parts={[...s.plans].sort((one, other) => one.day - other.day || one.start - other.start).map((each) => ({ id: each.id, label: `${each.title}, ${LONG[each.day]} ${clock(each.start)} to ${clock(each.end)}`, ...boxOf(each, s.plans), radius: "md" }))}
-            partKeys="tab"
-            onPartFocus={(id) => { if (id !== s.picked) a.pick({ id }); }}
-            onHover={(point) => {
-              const at = point && !point.part && point.x > HOURS ? { day: dayAt(point.x), start: Math.min(timeAt(point.y), END - LENGTH.first) } : null;
-              if (at?.day !== s.ghost?.day || at?.start !== s.ghost?.start) a.hover({ at });
-            }}
-            onStart={({ x, y }) => a.grab({ x, y })}
-            onMove={({ x, y }) => a.drag({ x, y })}
-            onEnd={() => a.drop()}
-            onKey={onKey}
-          />
-        </Scroll>
+        <Surface border="none" shadow="sm" padding="none">
+          <Stack align="center">
+            <Canvas plain label="Days" width={WIDTH} height={24} shapes={DAYS.map((day, i) => ({ x: dayX(i), y: 4, text: `${day} ${i + 2}`, size: "xs", bold: true, color: "text" }))} />
+          </Stack>
+          <Scroll label="Hours" maxHeight={168} scrollTop={24}>
+            <Pad
+              id="week"
+              label="Plans of the week"
+              width={WIDTH}
+              height={HEIGHT}
+              shapes={drawWeek(s.plans, s.picked, s.ghost)}
+              parts={[...s.plans].sort((one, other) => one.day - other.day || one.start - other.start).map((each) => ({ id: each.id, label: `${each.title}, ${LONG[each.day]} ${clock(each.start)} to ${clock(each.end)}`, ...boxOf(each, s.plans), radius: "md" }))}
+              partKeys="tab"
+              onPartFocus={(id) => { if (id !== s.picked) a.pick({ id }); }}
+              onHover={(point) => {
+                const at = point && !point.part && point.x > HOURS ? { day: dayAt(point.x), start: Math.min(timeAt(point.y), END - LENGTH.first) } : null;
+                if (at?.day !== s.ghost?.day || at?.start !== s.ghost?.start) a.hover({ at });
+              }}
+              onStart={({ x, y }) => a.grab({ x, y })}
+              onMove={({ x, y }) => a.drag({ x, y })}
+              onEnd={() => a.drop()}
+              onKey={onKey}
+            />
+          </Scroll>
+        </Surface>
       </Stack>
     );
   },

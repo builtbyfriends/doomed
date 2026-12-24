@@ -1,6 +1,6 @@
 // An amount as each place types it. A character that doesn't belong isn't accepted.
-import { feature, Input, Kbd, SegmentedControl, Stack, text, Text } from "doomed";
-import { Column, Framed } from "../../components/parts";
+import { Divider, feature, Input, Kbd, SegmentedControl, Stack, Surface, text, Text } from "doomed";
+import { Column, Ends, Framed } from "../../components/parts";
 import { formatNumber, isPartial, money, parseNumber, separators } from "../../numbers";
 
 const CURRENCIES: Record<string, string> = { "en-US": "USD", "de-DE": "EUR", "fr-FR": "EUR", "hi-IN": "INR" };
@@ -21,13 +21,14 @@ export const Amount = feature("language-amount", {
     const { group, decimal } = separators(s.place);
     return (
       <Column maxWidth={270}>
-        <SegmentedControl id="amount-place" label="Locale of the amount" options={PLACES} value={s.place} onChange={(place) => a.choose({ place })} />
+        <Stack align="center"><SegmentedControl id="amount-place" label="Locale of the amount" options={PLACES} value={s.place} onChange={(place) => a.choose({ place })} /></Stack>
         <Stack gap="xs">
-          <Text size="sm" weight="medium">Transfer amount</Text>
-          <Framed end={<Text size="sm" color="muted">{currency}</Text>}><Input label="Transfer amount" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} /></Framed>
+          <Text size="xs" weight="medium">Transfer amount</Text>
+          <Framed end={<Surface border="none" padding="xs"><Text size="xs" mono color="muted">{currency}</Text></Surface>}><Input label="Transfer amount" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} /></Framed>
         </Stack>
         {s.refused ? <Text size="xs" color="danger" role="alert">{`“${s.refused}” has no place in a ${s.place} number`}</Text> : <Stack direction="row" gap="xs" align="center"><Text size="xs" color="muted">Groups</Text><Kbd>{nameOf(group)}</Kbd><Text size="xs" color="muted">Decimal</Text><Kbd>{nameOf(decimal)}</Kbd></Stack>}
-        <Stack direction="row" gap="sm" align="center"><Text size="sm" mono weight="bold">{value === undefined ? "—" : String(value)}</Text><Text size="xs" color="muted" role="status">{value === undefined ? "Keep typing" : money(value, s.place, currency)}</Text></Stack>
+        <Divider />
+        <Ends start={<Text size="sm" mono weight="medium">{value === undefined ? "—" : String(value)}</Text>} end={<Text size="xs" color="muted" role="status">{value === undefined ? "Keep typing" : money(value, s.place, currency)}</Text>} />
       </Column>
     );
   },

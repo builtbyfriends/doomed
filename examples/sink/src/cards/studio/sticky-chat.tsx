@@ -29,8 +29,6 @@ export const StickyChat = feature("studio-chat", {
     replies: number(0),
     unseen: number(0),
     following: flag(true),
-    /** The lowest place that the list was scrolled to. */
-    bottom: number(0),
     jumpTo: optional(number()),
   },
   actions: {
@@ -50,29 +48,28 @@ export const StickyChat = feature("studio-chat", {
       },
     },
     scrolled: {
-      input: { top: number() },
-      run: (s, { top }) => {
-        s.bottom = Math.max(s.bottom, top);
-        s.following = top >= s.bottom - 48;
+      input: { atEnd: flag() },
+      run: (s, { atEnd }) => {
+        s.following = atEnd;
         if (s.following) s.unseen = 0;
       },
     },
     jump: { run: (s) => { s.jumpTo = 100_000 + s.messages.length; s.unseen = 0; } },
   },
   view: (s, a) => (
-    <Surface radius="lg" padding="sm" shadow="sm">
+    <Surface radius="md" padding="sm" border="none" shadow="sm">
       <Stack gap="sm">
         <Stack direction="row" gap="sm" align="center">
-          <Initials of="Inês Duarte" />
+          <Initials of="Inês Duarte" fill={0xe5654f} color={0xffffff} />
           <TwoLines title="Inês Duarte" detail="Clay studio" />
         </Stack>
-        <Scroll id="chat-log" label="Messages with Inês" maxHeight={320} stickToBottom scrollTop={s.jumpTo ?? undefined} onScroll={(top) => a.scrolled({ top })} gap="xs">
+        <Scroll id="chat-log" label="Messages with Inês" maxHeight={360} stickToBottom scrollTop={s.jumpTo ?? undefined} onScroll={(_, atEnd) => a.scrolled({ atEnd })} gap="xs">
           {s.messages.map((message, i) => {
             const last = s.messages[i + 1]?.mine !== message.mine;
             return (
               <Stack key={message.id} align={message.mine ? "end" : "start"} gap="none" motion="spatial">
-                <Surface color={message.mine ? "accent" : "surfaceHigh"} border="none" radius="lg" padding="xs"><Text size="sm">{message.text}</Text></Surface>
-                {last && <Text size="xs" color="muted">{message.time}</Text>}
+                <Stack maxWidth={210}><Surface color={message.mine ? "surface" : "surfaceHigh"} palette={message.mine ? "mine" : undefined} border="none" radius="sm" padding="sm"><Text size="sm" color="text">{message.text}</Text></Surface></Stack>
+                {last && <Text size="xs" mono color="muted">{message.time}</Text>}
               </Stack>
             );
           })}
@@ -86,13 +83,13 @@ export const StickyChat = feature("studio-chat", {
         )}
         <Stack direction="row" gap="xs" align="center">
           <Input label="Message Inês" width="fill" value={s.draft} onChange={(to) => a.type({ to })} onSubmit={() => a.send()} />
-          <Tool id="chat-send" icon="paper-plane-right" label="Send to Inês" outline disabled={!s.draft.trim()} onPress={() => a.send()} />
+          <Tool id="chat-send" icon="paper-plane-right-fill" label="Send to Inês" round main disabled={!s.draft.trim()} onPress={() => a.send()} />
         </Stack>
         <Stack
           direction="row"
           align="center"
-          start={<Text size="xs" color={s.following ? "success" : "muted"} role="status">{s.following ? "● Following" : "○ Paused"}</Text>}
-          end={<Press label="Simulate reply" compact variant="ghost" onPress={() => a.reply()} />}
+          start={<Text size="xs" color="muted" role="status"><Text color={s.following ? "success" : "muted"}>{s.following ? "●" : "○"}</Text>{s.following ? "  Following" : "  Paused"}</Text>}
+          end={<Press label="Simulate reply" compact variant="ghost" onPress={() => a.reply()}><Text size="xs" weight="medium" color="accent">Simulate reply</Text></Press>}
         />
       </Stack>
     </Surface>

@@ -192,6 +192,7 @@ function markdownElements(elements: Element[], depth: number): string[] {
     const suffix = flags.length > 0 ? ` *(${flags.join(", ")})*` : "";
     switch (type) {
       case "Divider":
+      case "Sound":
         break;
       case "Icon":
         if (props.label) out.push(`${indent}- Icon **${props.label}**${suffix}`);

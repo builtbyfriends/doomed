@@ -5,7 +5,7 @@ import { Labeled, Tool } from "../../components/parts";
 const FRAME = 66;
 const DAYS = 365;
 const LATEST = 306;
-const VIEW = { width: 640, height: 124 };
+const VIEW = { width: 640, height: 138 };
 const END = DAYS * FRAME - VIEW.width;
 const clamp = (x: number) => Math.max(0, Math.min(END, x));
 const HOME = clamp((LATEST + 0.5) * FRAME - VIEW.width / 2);
@@ -24,18 +24,18 @@ function frame(day: number, x: number): Drawing[] {
   const width = FRAME - 8;
   const blank = day > LATEST;
   const label: Drawing[] = [
-    { x: x + 4, y: 14, text: String(day + 1), size: "xs", mono: true, color: "muted" },
-    { x: x + 4, y: 94, text: dates.format(Date.UTC(2026, 0, day + 1)), size: "xs", color: day === LATEST ? "accent" : "muted", bold: day === LATEST },
+    { x: x + 4, y: 14, text: String(day + 1), size: "xs", mono: true, color: blank ? 0x7a7067 : 0xf98942 },
+    { x: x + 4, y: 108, text: dates.format(Date.UTC(2026, 0, day + 1)), size: "xs", mono: true, color: blank ? 0x7a7067 : 0xf4f1ed, bold: day === LATEST },
   ];
-  if (blank) return [...label, { box: true, x: x + 4, y: 34, width, height: 56, radius: 4, color: "control" }];
-  const horizon = 24 + noise(day, 5) * 16;
+  if (blank) return [...label, { box: true, x: x + 4, y: 34, width, height: 70, radius: 4, color: 0x28231e, border: 0x3a332d }];
+  const horizon = 36 + noise(day, 5) * 16;
   const grounds = GROUNDS[Math.floor(((day + 20) % 365) / 91.25)]!;
   return [
     ...label,
-    { box: true, x: x + 4, y: 34, width, height: 56, radius: 4, color: SKIES[Math.floor(noise(day, 2) * SKIES.length)]! },
+    { box: true, x: x + 4, y: 34, width, height: 70, radius: 4, color: SKIES[Math.floor(noise(day, 2) * SKIES.length)]!, gradient: { to: 0xfff0d8 } },
     ...(noise(day, 6) > 0.4 ? [{ circle: true as const, x: x + 14 + noise(day, 7) * (width - 20), y: 34 + horizon - 9, radius: 4, color: 0xfff3cf }] : []),
-    { box: true, x: x + 4, y: 34 + horizon, width, height: 56 - horizon, radius: 4, color: grounds[Math.floor(noise(day, 1) * 2)]! },
-    ...(day === LATEST ? [{ points: [x + 4, 34, x + 4 + width, 34, x + 4 + width, 90, x + 4, 90, x + 4, 34], stroke: 2, color: "accent" as const }] : []),
+    { box: true, x: x + 4, y: 34 + horizon, width, height: 70 - horizon, radius: 4, color: grounds[Math.floor(noise(day, 1) * 2)]! },
+    ...(day === LATEST ? [{ points: [x + 4, 34, x + 4 + width, 34, x + 4 + width, 104, x + 4, 104, x + 4, 34], stroke: 2, color: "accent" as const }] : []),
   ];
 }
 
@@ -62,8 +62,8 @@ export const FilmStrip = feature("studio-film", {
     const first = Math.floor(s.at / FRAME);
     const days = Array.from({ length: Math.min(DAYS - first, Math.ceil(VIEW.width / FRAME) + 1) }, (_, i) => first + i);
     const holes: Drawing[] = Array.from({ length: Math.ceil(VIEW.width / 16) + 2 }, (_, i) => i * 16 - (s.at % 16)).flatMap((x) => [
-      { box: true, x, y: 5, width: 8, height: 5, radius: 2, color: "borderStrong" },
-      { box: true, x, y: 114, width: 8, height: 5, radius: 2, color: "borderStrong" },
+      { box: true, x, y: 5, width: 8, height: 5, radius: 1.5, color: 0xf4f1ed },
+      { box: true, x, y: 128, width: 8, height: 5, radius: 1.5, color: 0xf4f1ed },
     ]);
     const page = VIEW.width * 0.8;
     // A frame that was dragged out of sight can't have the focus.
@@ -79,7 +79,7 @@ export const FilmStrip = feature("studio-film", {
         <Stack
           direction="row"
           align="center"
-          start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip" weight="medium">One frame a day</Labeled><Text size="xs" color="muted">{`${days.length} of ${DAYS} rendered`}</Text></Stack>}
+          start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip-fill" weight="medium">One frame a day</Labeled><Text size="xs" mono color="muted"><Text color="accent">{String(days.length)}</Text>{` of ${DAYS} rendered`}</Text></Stack>}
           end={
             <Stack direction="row" gap="xs" align="center">
               <Tool id="film-back" icon="caret-left" label="Earlier frames" outline onPress={() => a.roll({ by: -page })} />
@@ -93,8 +93,8 @@ export const FilmStrip = feature("studio-film", {
           label={`Frames from ${dates.format(Date.UTC(2026, 0, Math.round(s.to / FRAME) + 1))}`}
           framed
           {...VIEW}
-          shapes={[{ box: true, x: 0, y: 0, ...VIEW, color: "surface" }, ...holes, ...days.flatMap((day) => frame(day, day * FRAME - s.at))]}
-          parts={days.map((each) => ({ id: String(each), label: `${dates.format(Date.UTC(2026, 0, each + 1))}${each > LATEST ? ", no photo yet" : ""}`, x: each * FRAME - s.at, y: 12, width: FRAME, height: 100, radius: "sm", a11y: { role: "option", selected: each === day } }))}
+          shapes={[{ box: true, x: 0, y: 0, ...VIEW, radius: 10, color: 0x1a1511 }, ...holes, ...days.flatMap((day) => frame(day, day * FRAME - s.at))]}
+          parts={days.map((each) => ({ id: String(each), label: `${dates.format(Date.UTC(2026, 0, each + 1))}${each > LATEST ? ", no photo yet" : ""}`, x: each * FRAME - s.at, y: 12, width: FRAME, height: 114, radius: "sm", a11y: { role: "option", selected: each === day } }))}
           partsRole="listbox"
           activePart={String(day)}
           onPartFocus={(part, from) => { if (from === "pointer") a.pickDay({ day: Number(part) }); }}

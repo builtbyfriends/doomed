@@ -1,5 +1,5 @@
 // Photos to select with a frame. The locked ones stay out.
-import { type Drawing, feature, flag, list, number, Pad, Stack, text, Text } from "doomed";
+import { type Drawing, feature, flag, list, number, Pad, Stack, Surface, text, Text } from "doomed";
 import { Action, Ends } from "../../components/parts";
 import { glyph } from "../../icons";
 
@@ -38,33 +38,40 @@ export const LassoDemo = feature("drag-lasso", {
         const locked = LOCKED.includes(name);
         return [
           ...(on ? [{ box: true as const, x: x - 3, y: y - 3, width: PHOTO.width + 6, height: PHOTO.height + 6, radius: 11, color: "accent" as const }] : []),
-          { box: true, x, y, ...PHOTO, radius: 8, color: sky },
-          { circle: true, x: x + 70, y: y + 17, radius: 6, color: 0xfff4d2, alpha: 0.9 },
+          { box: true, x, y, ...PHOTO, radius: 8, color: sky, gradient: { to: mix(sky, land) } },
+          { circle: true, x: x + 22, y: y + 16, radius: 6, color: 0xfff4d2, alpha: 0.9 },
           { points: [x, y + 44, x + 28, y + 26, x + 52, y + 42, x + 74, y + 30, x + 92, y + 42, x + 92, y + 56, x, y + 56, x, y + 44], stroke: 1, color: land, fill: land },
           { box: true, x, y: y + 50, width: PHOTO.width, height: 17, radius: 6, color: front },
           { x: x + 7, y: y + 50, text: name, size: "xs", bold: true, color: name === "Lagoon" ? 0x2a2a1c : 0xffffff },
-          ...(locked || on ? [{ circle: true as const, x: x + 13, y: y + 13, radius: 9, color: on ? ("accent" as const) : 0x1a1613 }, ...glyph(locked ? "lock-simple" : "check", x + 7.5, y + 7.5, 11, on ? "onAccent" : 0xffffff)] : []),
+          ...(locked || on ? [{ circle: true as const, x: x + 78, y: y + 14, radius: 9, color: on ? ("accent" as const) : 0x1a1613 }, ...glyph(locked ? "lock-simple-fill" : "check", x + 72.5, y + 8.5, 11, on ? "onAccent" : 0xffffff)] : []),
         ];
       }),
       ...(s.drawing ? [{ box: true as const, x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), width: Math.abs(s.x2 - s.x1), height: Math.abs(s.y2 - s.y1), radius: 3, color: "accent" as const, border: "accent" as const, borderWidth: 1.5, alpha: 0.25 }] : []),
     ];
     return (
-      <Stack gap="xs">
-        <Ends start={<Text size="sm" role="status">{count ? `${count} ${count === 1 ? "photo" : "photos"} selected` : "Drag across the photos"}</Text>} end={<Action compact variant="ghost" label="Clear" disabled={!count} onPress={() => a.clear()} />} />
-        <Pad
-          id="photos"
-          label="Photos"
-          {...VIEW}
-          shapes={shapes}
-          parts={boxes.map((box) => ({ id: box.name.toLowerCase(), label: LOCKED.includes(box.name) ? `${box.name}, locked` : box.name, x: box.x, y: box.y, ...PHOTO, radius: "md", a11y: { role: "option", selected: s.selected.includes(box.name) } }))}
-          partsRole="listbox"
-          onStart={({ x, y, shift, mod }) => a.start({ x, y, add: shift || mod })}
-          onMove={({ x, y, dx, dy }) => { if (s.drawing || Math.hypot(dx, dy) > 4) a.draw({ x, y }); }}
-          onEnd={({ part, shift, mod }) => { if (s.drawing) a.stop(); else a.pick({ name: nameOf(part), add: shift || mod }); }}
-          onPartPress={(part) => a.pick({ name: nameOf(part), add: true })}
-          onKey={(e) => { if (e.key !== "Escape" || !count) return; a.clear(); return true; }}
-        />
-      </Stack>
+      <Surface color="surfaceHigh" border="none" padding="sm">
+        <Stack gap="xs">
+          <Ends start={<Text size="sm" role="status">{count ? `${count} ${count === 1 ? "photo" : "photos"} selected` : "Drag across the photos"}</Text>} end={<Action compact variant="outline" label="Clear" disabled={!count} onPress={() => a.clear()} />} />
+          <Pad
+            id="photos"
+            label="Photos"
+            {...VIEW}
+            shapes={shapes}
+            parts={boxes.map((box) => ({ id: box.name.toLowerCase(), label: LOCKED.includes(box.name) ? `${box.name}, locked` : box.name, x: box.x, y: box.y, ...PHOTO, radius: "md", a11y: { role: "option", selected: s.selected.includes(box.name) } }))}
+            partsRole="listbox"
+            onStart={({ x, y, shift, mod }) => a.start({ x, y, add: shift || mod })}
+            onMove={({ x, y, dx, dy }) => { if (s.drawing || Math.hypot(dx, dy) > 4) a.draw({ x, y }); }}
+            onEnd={({ part, shift, mod }) => { if (s.drawing) a.stop(); else a.pick({ name: nameOf(part), add: shift || mod }); }}
+            onPartPress={(part) => a.pick({ name: nameOf(part), add: true })}
+            onKey={(e) => { if (e.key !== "Escape" || !count) return; a.clear(); return true; }}
+          />
+        </Stack>
+      </Surface>
     );
   },
 });
+
+/** The color between two others. */
+function mix(one: number, other: number): number {
+  return [16, 8, 0].reduce((sum, bits) => sum + (Math.round((((one >> bits) & 255) + ((other >> bits) & 255)) / 2) << bits), 0);
+}

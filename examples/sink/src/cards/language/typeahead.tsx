@@ -20,8 +20,8 @@ export const Typeahead = feature("language-typeahead", {
   },
   view: (s, a) => (
     <Column maxWidth={260}>
-      <Surface radius="lg" padding="xs" shadow="sm">
-        <Scroll id="currencies" label="Currencies" a11y={{ role: "listbox" }} maxHeight={126} gap="none" roving="vertical" active={`currency-${s.active}`}>
+      <Surface radius="md" padding="xs" border="none" shadow="md">
+        <Scroll id="currencies" label="Currencies" a11y={{ role: "listbox" }} maxHeight={140} gap="none" roving="vertical" active={`currency-${s.active}`}>
           {CURRENCIES.map(({ id, label }) => (
             <Press
               key={id}
@@ -35,12 +35,12 @@ export const Typeahead = feature("language-typeahead", {
               onPress={() => a.choose({ code: id })}
               onKey={(e) => { if (e.text.length !== 1 || e.mod || e.alt || e.text === " ") return; a.type({ char: e.text }); return true; }}
             >
-              <Ends start={<Text size="sm">{label}</Text>} end={<Text size="xs" mono color="muted">{id}</Text>} />
+              <Ends start={<Text size="sm" weight="medium">{label}</Text>} end={<Text size="xs" mono color="muted">{id}</Text>} />
             </Press>
           ))}
         </Scroll>
       </Surface>
-      <Stack direction="row" gap="xs" align="center"><Text size="xs" color="muted">Focus the list, type</Text><Kbd>S</Kbd><Kbd>W</Kbd><Kbd>I</Kbd></Stack>
+      <Stack align="center"><Stack direction="row" gap="xs" align="center"><Text size="xs" color="muted">Focus the list, type</Text><Kbd>S</Kbd><Kbd>W</Kbd><Kbd>I</Kbd></Stack></Stack>
     </Column>
   ),
 });

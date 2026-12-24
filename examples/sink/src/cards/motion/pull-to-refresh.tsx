@@ -1,5 +1,5 @@
 // A list to pull down. It resists more the further it goes.
-import { choice, type Drawing, feature, list, number, Pad, rubberBand, type SpringPoint, springFields, springPlace, springStep, springTo, text, Text } from "doomed";
+import { choice, type Drawing, feature, list, number, Pad, rubberBand, type SpringPoint, springFields, springPlace, springStep, springTo, Surface, text, Text } from "doomed";
 import { Column, Ends, Tool } from "../../components/parts";
 import { glyph } from "../../icons";
 
@@ -38,16 +38,18 @@ export const PullToRefresh = feature("motion-pull", {
       { box: true, x: 0, y: s.y, width: VIEW.width, height: VIEW.height + 20, radius: 12, color: "surface", border: "border" },
       { box: true, x: VIEW.width / 2 - 16, y: s.y + 8, width: 32, height: 4, radius: 2, color: "borderStrong" },
       ...s.rows.flatMap((name, i): Drawing[] => [
-        ...glyph("map-pin", 14, s.y + 28 + i * 40, 16, "accent"),
-        { x: 38, y: s.y + 27 + i * 40, text: name, size: "sm", color: "text" },
-        { x: VIEW.width - 14, y: s.y + 28 + i * 40, text: FAR[name]!, size: "xs", align: "end", color: "muted" },
+        ...glyph("map-pin-fill", 14, s.y + 28 + i * 40, 16, "accent"),
+        { x: 38, y: s.y + 27 + i * 40, text: name, size: "sm", bold: true, color: "text" },
+        { x: VIEW.width - 14, y: s.y + 28 + i * 40, text: FAR[name]!, size: "xs", mono: true, align: "end", color: "muted" },
         ...(i ? [{ points: [14, s.y + 18 + i * 40, VIEW.width - 14, s.y + 18 + i * 40], stroke: 1, color: "border" as const }] : []),
       ]),
     ];
     return (
-      <Column maxWidth={VIEW.width} gap="xs">
-        <Ends start={<Text size="sm" weight="bold">Nearby</Text>} end={<Tool id="nearby-refresh" icon="arrow-clockwise" label="Refresh" disabled={s.phase === "refreshing"} onPress={() => a.refresh()} />} />
-        <Pad id="nearby" label={`Nearby: ${s.rows.join(", ")}`} framed {...VIEW} shapes={shapes} onMove={({ dy }) => { if (s.phase !== "refreshing") a.pull({ by: dy }); }} onEnd={() => { if (s.phase !== "refreshing") a.release(); }} />
+      <Column maxWidth={VIEW.width}>
+        <Surface color="surfaceHigh" padding="none">
+          <Surface color="surfaceHigh" border="none" padding="sm"><Ends start={<Text size="sm" weight="bold">Nearby</Text>} end={<Tool id="nearby-refresh" icon="arrow-clockwise" label="Refresh" disabled={s.phase === "refreshing"} onPress={() => a.refresh()} />} /></Surface>
+          <Pad id="nearby" label={`Nearby: ${s.rows.join(", ")}`} {...VIEW} shapes={shapes} onMove={({ dy }) => { if (s.phase !== "refreshing") a.pull({ by: dy }); }} onEnd={() => { if (s.phase !== "refreshing") a.release(); }} />
+        </Surface>
       </Column>
     );
   },

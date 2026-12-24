@@ -6,7 +6,7 @@ import { isSameRound } from "../clip";
 import { drawLines } from "./text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import type { ShmHost } from "../shm";
-import type { Area, BatchShape, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "..";
+import type { Area, BatchShape, Box, BoxGradient, Clip, ImageShape, Line, Shape, Size, TextLine } from "..";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -38,6 +38,10 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextClip: { args: ["ptr"], returns: "void" },
   CGContextSetFillColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
   CGContextSetShadowWithColor: { args: ["ptr", "f64", "f64", "f64", "ptr"], returns: "void" },
+  CGGradientCreateWithColorComponents: { args: ["ptr", "ptr", "ptr", "u64"], returns: "ptr" },
+  CGGradientRelease: { args: ["ptr"], returns: "void" },
+  CGContextDrawLinearGradient: { args: ["ptr", "ptr", "f64", "f64", "f64", "f64", "u32"], returns: "void" },
+  CGContextDrawRadialGradient: { args: ["ptr", "ptr", "f64", "f64", "f64", "f64", "f64", "f64", "u32"], returns: "void" },
   CGContextSetAlpha: { args: ["ptr", "f64"], returns: "void" },
   CGContextBeginTransparencyLayer: { args: ["ptr", "ptr"], returns: "void" },
   CGContextEndTransparencyLayer: { args: ["ptr"], returns: "void" },
@@ -156,7 +160,31 @@ function fill(context: ObjectPointer, x: number, y: number, width: number, heigh
   graphics.CGContextFillPath(context);
 }
 
-function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip }: Box, scale: number): void {
+const BEFORE_AND_AFTER = 3; // kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation
+
+/** Fills a rounded box with the colors from `color` to the other one. The numbers are the same as in the shader of gpu.ts. */
+function fillGradient(context: ObjectPointer, x: number, y: number, width: number, height: number, radius: number, color: number, { to, toAlpha = 1, angle = 180, radial }: BoxGradient): void {
+  if (width <= 0 || height <= 0) return;
+  const channels = (rgb: number, alpha: number) => [((rgb >> 16) & 0xff) / 255, ((rgb >> 8) & 0xff) / 255, (rgb & 0xff) / 255, alpha];
+  // CoreGraphics mixes colors before it fades them, so a color that fades away has to stay the same color.
+  const components = new Float64Array([...channels(color, 1), ...channels(toAlpha <= 0 ? color : to, toAlpha)]);
+  const gradient = graphics.CGGradientCreateWithColorComponents(srgb(), components, null, 2n)!;
+  graphics.CGContextSaveGState(context);
+  addPath(context, x, y, width, height, radius);
+  graphics.CGContextClip(context);
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  if (radial) graphics.CGContextDrawRadialGradient(context, gradient, cx, cy, 0, cx, cy, Math.max(width, height) / 2, BEFORE_AND_AFTER);
+  else {
+    const turn = (angle * Math.PI) / 180;
+    const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+    const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+    graphics.CGContextDrawLinearGradient(context, gradient, cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half, BEFORE_AND_AFTER);
+  }
+  graphics.CGContextRestoreGState(context);
+  graphics.CGGradientRelease(gradient);
+}
+
+function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip, gradient }: Box, scale: number): void {
   if (alpha <= 0.001) return;
   const isTranslucent = alpha < 0.999;
   const needLayer = isTranslucent && border !== undefined;
@@ -169,7 +197,12 @@ function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 
     if (isTranslucent) graphics.CGContextSetAlpha(context, alpha);
     if (needLayer) graphics.CGContextBeginTransparencyLayer(context, null);
   }
-  if (shadow) {
+  if (gradient) {
+    const line = border === undefined ? 0 : borderWidth;
+    // The border goes under the whole box, so a gradient that fades away shows it. That's a box with both, which is rare.
+    drawBox(context, { x, y, width, height, color: border ?? color, radius, ...(shadow && { shadow }), ...(!shadow && border === undefined && { alpha: 0 }) }, scale);
+    fillGradient(context, x + line, y + line, width - 2 * line, height - 2 * line, radius - line, color, gradient);
+  } else if (shadow) {
     const spec = SHADOW_SPEC[shadow];
     graphics.CGContextSaveGState(context);
     graphics.CGContextSetShadowWithColor(context, 0, -spec.dy * scale, spec.blur * scale, shadowCgColor(spec.alpha));
@@ -223,7 +256,7 @@ function drawLine(context: ObjectPointer, line: Line): void {
   if (needState) graphics.CGContextRestoreGState(context);
 }
 
-function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, serif, color, alpha = 1, clip }: TextLine): void {
+function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, serif, italic, color, alpha = 1, clip }: TextLine): void {
   if (alpha <= 0.001) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
@@ -246,6 +279,7 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, serif,
     },
     Boolean(mono),
     Boolean(serif),
+    Boolean(italic),
   );
   graphics.CGContextRestoreGState(context);
 }

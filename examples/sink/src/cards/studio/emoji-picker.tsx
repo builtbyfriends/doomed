@@ -1,5 +1,5 @@
 // Search and a grid for the arrow keys.
-import { feature, Grid, Input, number, Press, Scroll, Stack, Surface, Text, text } from "doomed";
+import { Divider, feature, Grid, Icon, Input, number, Press, Scroll, Stack, Surface, Text, text } from "doomed";
 import { EMOJI, findEmoji, HIDDEN } from "./emoji";
 
 const COLUMNS = 7;
@@ -19,10 +19,11 @@ export const EmojiPicker = feature("studio-emoji", {
     return (
       <Stack align="center">
         <Stack maxWidth={280} width="fill">
-          <Surface radius="lg" padding="xs" shadow="sm">
+          <Surface radius="md" padding="xs" border="none" shadow="md">
             <Stack gap="xs">
-              <Input id="emoji-search" label="Search emoji" value={s.query} onChange={(to) => a.search({ to })} onSubmit={() => { if (found[0]) a.pick({ emoji: found[0][0] }); }} />
-              <Scroll label="Emoji" maxHeight={124}>
+              <Stack direction="row" gap="xs" align="center"><Icon name="magnifying-glass" color="muted" /><Input id="emoji-search" variant="plain" width="fill" label="Search emoji" value={s.query} onChange={(to) => a.search({ to })} onSubmit={() => { if (found[0]) a.pick({ emoji: found[0][0] }); }} /></Stack>
+              <Divider />
+              <Scroll label="Emoji" maxHeight={98}>
                 {found.length === 0 ? (
                   <Text size="sm" color="muted" align="center">{`No emoji for “${s.query}”`}</Text>
                 ) : (
@@ -35,9 +36,10 @@ export const EmojiPicker = feature("studio-emoji", {
                   </Grid>
                 )}
               </Scroll>
+              <Divider />
               <Stack direction="row" gap="xs" align="center">
                 <Text size="md">{shown ? shown[0] : s.picked}</Text>
-                <Text size="xs" color="muted" truncate role="status">{shown ? shown[1] : `Reacted with ${name}`}</Text>
+                <Text size="xs" color="muted" truncate role="status">{shown ? shown[1] : "Reacted with "}{!shown && <Text weight="medium" color="text">{name ?? ""}</Text>}</Text>
               </Stack>
             </Stack>
           </Surface>

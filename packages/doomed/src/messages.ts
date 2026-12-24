@@ -9,6 +9,7 @@ import type {
   SyncCookie,
   WireMutation,
 } from "./sync/protocol";
+import type { Fonts } from "./ui/tokens";
 import type { CursorKind, InputEvent, Page, Shape, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
@@ -67,6 +68,7 @@ export type FromProgram =
   | { type: "animate"; active: boolean }
   | { type: "trackPointer"; active: boolean }
   | { type: "title"; title: string }
+  | { type: "fonts"; fonts: Fonts }
   | { type: "copy"; text: string }
   | { type: "cursor"; cursor: CursorKind }
   | { type: "openUrl"; url: string }

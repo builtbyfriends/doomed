@@ -10,7 +10,24 @@ import type { Target } from "../layout";
 import { captureMotionTrace } from "../motion/inspect";
 import { isPart } from "../parts";
 import { Surface } from "../surface";
-import { contrast } from "../tokens";
+import { contrast, READABLE } from "../tokens";
+
+/** The color of a box at a place, for one with a gradient from edge to edge. */
+function colorAt(box: Box, x: number, y: number): number {
+  const { color, gradient } = box;
+  if (!gradient || gradient.toAlpha !== undefined) return color;
+  const [dx, dy] = [x - box.x - box.width / 2, y - box.y - box.height / 2];
+  const turn = ((gradient.angle ?? 180) * Math.PI) / 180;
+  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  const along = gradient.radial
+    ? Math.hypot(dx, dy) / (Math.max(box.width, box.height) / 2)
+    : 0.5 + (dx * sin - dy * cos) / (box.width * Math.abs(sin) + box.height * Math.abs(cos));
+  const part = Math.min(1, Math.max(0, along));
+  return [16, 8, 0].reduce((rgb, shift) => {
+    const [from, to] = [(color >> shift) & 255, (gradient.to >> shift) & 255];
+    return rgb | (Math.round(from + (to - from) * part) << shift);
+  }, 0);
+}
 
 export type AuditRule =
   | "non-finite-shape"
@@ -286,11 +303,14 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     if (checkContrast && !disabledRects.some((r) => pointInArea(cx, cy, r))) {
       let effectiveBg = bg;
       for (const box of boxes) {
-        if (pointInArea(cx, cy, box)) effectiveBg = box.color;
+        if (!pointInArea(cx, cy, box)) continue;
+        // Of a gradient, the color behind the text that the text shows least on.
+        const behind = [t.x, t.x + tw].flatMap((x) => [t.y, t.y + th].map((y) => colorAt(box, x, y)));
+        effectiveBg = behind.reduce((worst, end) => (contrast(t.color, end) < contrast(t.color, worst) ? end : worst));
       }
       const ratio = contrast(t.color, effectiveBg);
       const isLarge = t.size >= 20 || (t.bold && t.size >= 18);
-      const needed = isLarge ? 3.0 : 4.5;
+      const needed = Math.min(isLarge ? 3 : READABLE, surface.look.design.minContrast ?? READABLE);
       if (ratio < needed - 0.05) {
         push({
           rule: "low-contrast",

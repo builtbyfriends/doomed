@@ -32,6 +32,8 @@ function shapes(): Shape[] {
       clip,
     });
   }
+  all.push({ x: 110, y: 8, width: 50, height: 30, radius: 8, color: 0xe9622e, gradient: { to: 0x3b6bdc, angle: 120 } });
+  all.push({ x: 120, y: 60, width: 40, height: 40, radius: 20, color: 0xffe08a, gradient: { to: 0xc2410c, radial: true } });
   all.push({ x: 60, y: 40, width: 40, height: 20, radius: 6, color: 0x880022 });
   all.push({ x: 64, y: 42, text: "Above", size: 12, bold: false, color: 0xffffff });
   return all;

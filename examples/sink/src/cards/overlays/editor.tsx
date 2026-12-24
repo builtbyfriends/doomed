@@ -1,6 +1,6 @@
 // A menu bar with settings that change the editor below it.
-import { Canvas, choice, feature, flag, Menubar, Stack, Surface, Text, text } from "doomed";
-import { Ends } from "../../components/parts";
+import { Canvas, choice, feature, flag, Menubar, Stack, Text, text } from "doomed";
+import { Column, Ends, Row, Rows } from "../../components/parts";
 
 const CODE = [
   "export async function GET(req: Request, { params }: Ctx) {",
@@ -21,9 +21,9 @@ export const Editor = feature("overlays-menubar", {
     const setting = (what: "minimap" | "wrap" | "numbers", label: string) => ({ id: what, label, checked: s[what], onSelect: () => a.toggle({ what }) });
     const density = (to: "comfortable" | "compact", label: string) => ({ id: to, label, checked: s.density === to, onSelect: () => a.setDensity({ to }) });
     return (
-      <Surface radius="lg" padding="sm" shadow="sm">
-        <Stack gap="sm">
-          <Ends
+      <Column maxWidth={560}>
+        <Rows>
+          <Row padding="xs"><Ends
             start={
               <Stack direction="row" gap="sm" align="center">
                 <Text size="sm" weight="bold">relay</Text>
@@ -40,8 +40,8 @@ export const Editor = feature("overlays-menubar", {
               </Stack>
             }
             end={<Text size="xs" color="muted" role="status">{s.last}</Text>}
-          />
-          <Stack direction="row" gap="md">
+          /></Row>
+          <Row><Stack direction="row" gap="md">
             <Stack width="fill" gap={s.density === "compact" ? "none" : "xs"}>
               {CODE.map((line, i) => (
                 <Stack key={i} direction="row" gap="sm">
@@ -51,9 +51,9 @@ export const Editor = feature("overlays-menubar", {
               ))}
             </Stack>
             {s.minimap && <Canvas plain label="Minimap" width={60} height={56} shapes={[86, 100, 44, 78, 30, 62, 92, 50].map((part, i) => ({ box: true, x: 0, y: i * 7, width: part * 0.6, height: 3, radius: 1.5, color: "borderStrong" }))} />}
-          </Stack>
-        </Stack>
-      </Surface>
+          </Stack></Row>
+        </Rows>
+      </Column>
     );
   },
 });

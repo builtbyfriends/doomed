@@ -313,6 +313,23 @@ test("a long list scrolls to where the app says", () => {
   expect(stateOf(t).log).toEqual(["Track 5002"]);
 });
 
+test("a list says when it's at its end", () => {
+  const ends: boolean[] = [];
+  const lines = (name: string) => Array.from({ length: 20 }, (_, i) => <Text key={name + i}>{`${name} ${i}`}</Text>);
+  const t = show(() => (
+    <Scroll label="Log" maxHeight={100} onScroll={(_, atEnd) => ends.push(atEnd)}>
+      {lines("First")}
+      <Press label="Middle" onPress={() => {}} />
+      {lines("Second")}
+      <Press label="Last" onPress={() => {}} />
+    </Scroll>
+  ));
+  t.key("Tab");
+  t.key("Tab");
+  expect(t.focused).toContain("Last");
+  expect(ends).toEqual([false, true]);
+});
+
 describe("typing", () => {
   const Fields = feature("fields", {
     state: { card: text(), note: text(), top: number(0) },

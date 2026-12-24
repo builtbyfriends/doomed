@@ -1,6 +1,6 @@
 // A menu for each row.
 import { feature, Menu, Stack, Text, text, Tooltip } from "doomed";
-import { Ends, Labeled, TwoLines } from "../../components/parts";
+import { Ends, Labeled, Row, Rows, TwoLines } from "../../components/parts";
 
 const DEPLOYS = [
   { sha: "d8f3a1c", message: "Cap webhook backoff at 30s", branch: "main", status: "Ready", ink: "success", age: "2m", live: true },
@@ -14,14 +14,14 @@ export const Deploys = feature("overlays-deploys", {
   view: (s, a) => (
     <Stack gap="sm">
       <Ends start={<Text size="sm" weight="bold">Deployments</Text>} end={<Text size="xs" color="muted" role="status">{s.note}</Text>} />
-      <Stack divided gap="xs">
+      <Rows>
         {DEPLOYS.map(({ sha, message, branch, status, ink, age, live }) => {
           const say = (note: string, copies = "") => () => a.say({ note, copies });
           return (
-            <Stack key={sha} direction="row" gap="md" align="center">
-              <Stack width="fill"><Text size="sm" color={ink}>{`● ${status}`}</Text></Stack>
+            <Row key={sha}><Stack direction="row" gap="md" align="center">
+              <Stack width="fill"><Text size="sm" weight="medium"><Text color={ink}>●</Text>{`  ${status}`}</Text></Stack>
               <Stack width="fill"><TwoLines title={message} detail={sha} mono /></Stack>
-              <Stack width="fill"><Labeled icon="git-branch" size="xs" color="muted">{branch}</Labeled></Stack>
+              <Stack width="fill"><Labeled icon="git-branch" size="xs" mono color="muted">{branch}</Labeled></Stack>
               <Text size="xs" color="muted">{age}</Text>
               <Tooltip id={`tip-${sha}`} content="More actions" placement="top">
                 <Menu
@@ -33,20 +33,25 @@ export const Deploys = feature("overlays-deploys", {
                     { id: "visit", label: "Visit preview", icon: "arrow-square-out", onSelect: say(`Opened preview for ${sha}`) },
                     { id: "redeploy", label: "Redeploy", icon: "arrows-clockwise", onSelect: say(`Redeploying ${sha}`) },
                     { id: "promote", label: "Promote to production", icon: "rocket-launch", disabled: live, onSelect: say(`Promoted ${sha} to production`) },
-                    { divider: true },
-                    { heading: "Copy" },
-                    { id: "copy-url", label: "Preview URL", icon: "copy", onSelect: say(`Copied ${sha}.preview.relay.app`, `${sha}.preview.relay.app`) },
-                    { id: "copy-sha", label: "Commit SHA", icon: "copy", onSelect: say(`Copied ${sha}`, sha) },
-                    { id: "copy-branch", label: "Branch name", icon: "copy", onSelect: say("Copied branch name", branch) },
+                    {
+                      id: "copy",
+                      label: "Copy",
+                      icon: "copy",
+                      items: [
+                        { id: "url", label: "Preview URL", onSelect: say(`Copied ${sha}.preview.relay.app`, `${sha}.preview.relay.app`) },
+                        { id: "sha", label: "Commit SHA", onSelect: say(`Copied ${sha}`, sha) },
+                        { id: "branch", label: "Branch name", onSelect: say("Copied branch name", branch) },
+                      ],
+                    },
                     { divider: true },
                     { id: "logs", label: "Runtime logs", icon: "terminal-window", onSelect: say(`Opened logs for ${sha}`) },
                   ]}
                 />
               </Tooltip>
-            </Stack>
+            </Stack></Row>
           );
         })}
-      </Stack>
+      </Rows>
     </Stack>
   ),
 });

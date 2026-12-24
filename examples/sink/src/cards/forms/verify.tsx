@@ -13,9 +13,9 @@ export const Verify = feature("forms-verify", {
     send: { every: (s) => (s.sending === "yes" ? 900 : null), run: (s) => { s.sending = "no"; } },
   },
   view: (s, a) => (
-    <Column maxWidth={300} gap="md">
+    <Column maxWidth={262} gap="md">
       <Text size="sm" color="muted" align="center">Code sent to +1 415 ••• 0192</Text>
-      <OtpInput id="verify-code" label="Verification code" length={6} value={s.code} onChange={(code) => a.type({ code })} />
+      <OtpInput id="verify-code" label="Verification code" length={6} groupSize={3} value={s.code} onChange={(code) => a.type({ code })} />
       <Ends
         start={<Text size="sm" color={s.phase === "ok" ? "success" : "muted"} role="status">{{ idle: "Didn’t get it?", checking: "Checking…", ok: "✓ Verified" }[s.phase]}</Text>}
         end={<Action compact variant="ghost" id="verify-resend" label="Resend code" says={s.sending === "yes" ? "Sending…" : "Resend code"} onPress={() => a.resend()} />}

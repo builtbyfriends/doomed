@@ -1,11 +1,11 @@
 // Rows with buttons under them. A long swipe archives at once.
-import { type Drawing, feature, list, number, Pad, rubberBand, springFields, springStep, springTo, Stack, text, Text } from "doomed";
+import { type Drawing, feature, list, number, Pad, rubberBand, springFields, springStep, springTo, Stack, Surface, text, Text } from "doomed";
 import { Action } from "../../components/parts";
 import { glyph } from "../../icons";
 
 const MAIL: Record<string, { title: string; detail: string }> = { flight: { title: "Flight to Lisbon", detail: "Fri 7:40 · Gate 14" }, invoice: { title: "Invoice from Atlas Print", detail: "Due Monday" }, clusters: { title: "Review pin clusters", detail: "Map team · 3 comments" } };
-const WIDTH = 300;
-const ROW = 60;
+const WIDTH = 276;
+const ROW = 56;
 const OPEN = -136;
 
 export const SwipeRows = feature("motion-swipe", {
@@ -29,13 +29,13 @@ export const SwipeRows = feature("motion-swipe", {
       return [
         ...(x < 0
           ? ([
-              { box: true, x: WIDTH + OPEN, y, width: 68, height: ROW, color: 0x3879b5 },
-              { box: true, x: WIDTH - 68, y, width: 68, height: ROW, color: 0xc93b34 },
-              ...glyph("archive", WIDTH + OPEN + 26, y + 10, 16, 0xffffff),
-              ...glyph("trash", WIDTH - 42, y + 10, 16, 0xffffff),
-              { x: WIDTH + OPEN + 34, y: y + 32, text: "Archive", size: "xs", align: "center", color: 0xffffff },
-              { x: WIDTH - 34, y: y + 32, text: "Delete", size: "xs", align: "center", color: 0xffffff },
-            ] as Drawing[])
+            { box: true, x: WIDTH + OPEN, y, width: 68, height: ROW, color: 0x3879b5 },
+            { box: true, x: WIDTH - 68, y, width: 68, height: ROW, color: 0xc93b34 },
+            ...glyph("archive", WIDTH + OPEN + 26, y + 10, 16, 0xffffff),
+            ...glyph("trash", WIDTH - 42, y + 10, 16, 0xffffff),
+            { x: WIDTH + OPEN + 34, y: y + 32, text: "Archive", size: "xs", align: "center", color: 0xffffff },
+            { x: WIDTH - 34, y: y + 32, text: "Delete", size: "xs", align: "center", color: 0xffffff },
+          ] as Drawing[])
           : []),
         { box: true, x, y, width: WIDTH, height: ROW, color: id === s.active && x ? "surfaceHigh" : "surface" },
         { x: x + 14, y: y + 11, text: MAIL[id]!.title, size: "sm", bold: true, color: "text" },
@@ -46,7 +46,7 @@ export const SwipeRows = feature("motion-swipe", {
     });
     const rowAt = (y: number) => s.rows[Math.max(0, Math.min(s.rows.length - 1, Math.floor(y / ROW)))]!;
     return (
-      <Pad
+      <Stack align="center"><Surface padding="none" radius="md" border="none" shadow="md"><Pad
         id="mail"
         label="Mail"
         framed
@@ -72,7 +72,7 @@ export const SwipeRows = feature("motion-swipe", {
           else return;
           return true;
         }}
-      />
+      /></Surface></Stack>
     );
   },
 });

@@ -11,14 +11,12 @@ export const HiddenPassage = feature("collections-hidden-passage", {
     search: { input: { to: text() }, run: (s, { to }) => { s.query = to; if (to.trim().length > 2 && PASSAGE.toLowerCase().includes(to.trim().toLowerCase())) s.shown = s.found = true; } },
   },
   view: (s, a) => (
-    <Column maxWidth={300} gap="xs">
+    <Column maxWidth={272}>
       <Text size="xs" color="muted">Chapter 7 · The Lamplighter’s Ledger</Text>
-      <Text size="sm" serif>Every evening Maren climbed the ninety steps and lit the lamp by hand.</Text>
-      {s.shown && <Stack motion="spatial"><Text size="sm" serif color={s.found ? "accent" : "text"}>{PASSAGE}</Text></Stack>}
-      <Stack direction="row" gap="xs" align="center">
-        <Action compact variant="outline" id="passage-toggle" label={s.shown ? "Hide passage" : "Show passage"} onPress={() => a.toggle()} />
-        <Input label="Find in the chapter" placeholder="Find “brass key”" width="fill" value={s.query} onChange={(to) => a.search({ to })} />
-      </Stack>
+      <Text size="md" serif>Every evening Maren climbed the ninety steps and lit the lamp by hand.</Text>
+      {s.shown && <Stack motion="spatial"><Text size="md" serif color={s.found ? "accent" : "text"}>{PASSAGE}</Text></Stack>}
+      <Stack direction="row" gap="xs"><Action compact variant="outline" id="passage-toggle" label={s.shown ? "Hide passage" : "Show passage"} onPress={() => a.toggle()} /></Stack>
+      <Input label="Find in the chapter" placeholder="Or find “brass key”" width="fill" value={s.query} onChange={(to) => a.search({ to })} />
       {s.found && <Text size="xs" color="muted" role="status">Opened by the search.</Text>}
     </Column>
   ),
