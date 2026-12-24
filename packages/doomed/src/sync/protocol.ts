@@ -67,6 +67,40 @@ export interface PushResponse {
   pull?: PullResponse;
 }
 
+export interface RbsrItemHash {
+  key: string;
+  fp: string;
+}
+
+export interface RbsrClientRange {
+  lo: string;
+  hi: string | null;
+  count: number;
+  fp: string;
+  items?: RbsrItemHash[];
+}
+
+export interface RbsrClientMessage {
+  round: number;
+  baseVersion?: number;
+  ranges: RbsrClientRange[];
+}
+
+export interface RbsrRangeRequest {
+  lo: string;
+  hi: string | null;
+  mode: "fingerprint" | "items";
+}
+
+export interface RbsrServerMessage {
+  done: boolean;
+  round: number;
+  baseVersion?: number;
+  ranges?: RbsrRangeRequest[];
+  skippedItems: number;
+  totalItems: number;
+}
+
 export interface PullRequest {
   protocolVersion: number;
   schemaHash: string;
@@ -74,6 +108,8 @@ export interface PullRequest {
   clientId: string;
   cookie: SyncCookie;
   scopes: Record<string, unknown> | null;
+  /** Optional Range-Based Set Reconciliation payload for zero-clear recovery after CVR eviction or restart. */
+  reconcile?: RbsrClientMessage;
 }
 
 export interface PullResponse {
@@ -81,6 +117,8 @@ export interface PullResponse {
   /** Highest processed mutation id per clientId in this clientGroup (accepted or permanently rejected). */
   lastMutationIds: Record<string, number>;
   patch: PatchOp[];
+  /** Present when the server used Range-Based Set Reconciliation instead of `{ op: "clear" }`. */
+  reconcile?: RbsrServerMessage;
 }
 
 /** Semantic UI anchor for projecting a remote peer's cursor accurately across different window widths & scroll offsets. */

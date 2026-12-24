@@ -1,7 +1,7 @@
 // Deterministic, zero-sleep, FoundationDB-style multi-client chaos fuzzer for Doomed apps and sync schemas.
-// Exercises concurrent mutations, offline partitions, post-commit dropped push ACKs, dropped pull responses,
-// duplicate pushes, crash/relaunch with durable outbox recovery, selective undo/redo, out-of-order presence,
-// and dynamic ACL/scope flips — verifying invariants at every step and exact convergence after healing.
+// Features CanopyCheck-style `ddmin` trace shrinking, mixed-version ("ghost device") chaos, concurrent mutations,
+// offline partitions, post-commit dropped push ACKs, dropped pull responses, duplicate pushes, crash/relaunch with
+// durable outbox recovery, selective undo/redo, out-of-order presence, and dynamic ACL/scope flips.
 import { Engine, FRAME_MS, type Snapshot } from "../ui/engine";
 import type { App, Element } from "../ui/feature";
 import { deepEquals, firstValues, type Field, type Shape } from "../ui/fields";
@@ -12,21 +12,26 @@ import { PresenceStore } from "./presence";
 import { PROTOCOL_VERSION, type LiveServerFrame, type PullResponse } from "./protocol";
 import { richTextFrom } from "./richtext";
 import type { SyncSchema } from "./schema";
-import { createSyncServer, type SyncServer } from "./server";
+import { createSyncServer, memorySyncBackend, type SyncServer } from "./server/core";
 import { SyncStore } from "./store";
 
 export {
   CHAOS_PROFILES,
   createChaosProxy,
   createRng,
+  HdrLatencyHistogram,
+  runOpenLoopHerdBenchmark,
   simulateHttpTraffic,
   type ChaosConfig,
   type ChaosProfileName,
   type ChaosProxy,
   type ChaosProxyStats,
   type ChaosTrafficEvent,
+  type HdrHistogramSummary,
   type HttpTrafficOptions,
   type HttpTrafficReport,
+  type OpenLoopHerdOptions,
+  type OpenLoopHerdReport,
   type SeededRng,
 } from "./chaos-proxy";
 
@@ -48,8 +53,45 @@ export interface ChaosStepTrace {
     | "crash_relaunch"
     | "presence"
     | "acl_flip"
-    | "timer";
+    | "timer"
+    | "ghost_offline"
+    | "ghost_mutate"
+    | "ghost_reconnect";
   detail: string;
+}
+
+/** Explicit, self-contained replayable chaos step recorded during `runChaos` and minimized by `shrinkChaosScript`. */
+export interface ChaosOp {
+  step: number;
+  client: number;
+  clockDeltaMs: number;
+  kind:
+    | "action"
+    | "mutate"
+    | "undo"
+    | "redo"
+    | "push"
+    | "pull"
+    | "partition"
+    | "heal"
+    | "crash_relaunch"
+    | "presence"
+    | "acl_flip"
+    | "timer"
+    | "ghost_offline"
+    | "ghost_mutate"
+    | "ghost_reconnect";
+  actionName?: string;
+  actionInput?: any;
+  mutationName?: string;
+  mutationInput?: Record<string, any>;
+  dropAck?: boolean;
+  duplicatePush?: boolean;
+  dropPull?: boolean;
+  cursor?: { x: number; y: number };
+  sendStaleSeq?: boolean;
+  timerName?: string;
+  aclRollSeed?: number;
 }
 
 export interface ChaosCounts {
@@ -69,6 +111,23 @@ export interface ChaosCounts {
   aclFlips: number;
   timers: number;
   rejections: number;
+  ghostMutations: number;
+  ghostReconnects: number;
+}
+
+export interface GhostClientConfig {
+  /** Older client sync schema (different `schemaHash`, pre-`was` collection/field names, legacy mutators). */
+  schema: SyncSchema<any, any, any>;
+  /** Initial legacy records cached offline before the server upgraded. */
+  initialConfirmed?: Record<string, Record<string, any>[]>;
+  /** Step when this ghost device goes offline (default `0`). */
+  offlineAtStep?: number;
+  /** Step when this ghost device reconnects and flushes its stale outbox against the upgraded server. */
+  reconnectAtStep?: number;
+  /** Explicit legacy mutations to enqueue while offline (auto-synthesized from `schema` if omitted). */
+  mutations?: Array<{ name: string; input: Record<string, any> }>;
+  /** Whether the ghost client upgrades to the server's current schema after reconnecting (default `true`). */
+  upgradeAfterReconnect?: boolean;
 }
 
 export interface ChaosReport {
@@ -81,6 +140,16 @@ export interface ChaosReport {
   failingStep?: number;
   counts: ChaosCounts;
   trace: ChaosStepTrace[];
+  /** Replayable chaos operation script that produced this report. */
+  script?: ChaosOp[];
+  /** When `shrink` minimized a failing run, original op count before shrinking. */
+  originalSteps?: number;
+  /** When `shrink` minimized a failing run, minimal op count after `ddmin` shrinking. */
+  shrunkSteps?: number;
+  /** Minimal reproducing trace after CanopyCheck-style `ddmin` shrinking. */
+  shrunkTrace?: ChaosStepTrace[];
+  /** Minimal reproducing `ChaosOp[]` script that can be passed directly to `replayChaosScript`. */
+  shrunkScript?: ChaosOp[];
 }
 
 export interface RunChaosOptions<S extends SyncSchema<any, any, any> = SyncSchema<any, any, any>> {
@@ -90,6 +159,8 @@ export interface RunChaosOptions<S extends SyncSchema<any, any, any> = SyncSchem
   schema?: S;
   /** Existing sync server to fuzz against (if omitted, creates an in-memory server from `app.sync` or `schema`). */
   server?: SyncServer<S>;
+  /** Factory for fresh servers used during `shrinkChaosScript` / `replayChaosScript` (optional). */
+  createServer?: () => SyncServer<S>;
   /** Number of concurrent simulated clients (default `4`). */
   clients?: number;
   /** Number of chaos steps to execute before healing and checking convergence (default `150`). */
@@ -106,6 +177,12 @@ export interface RunChaosOptions<S extends SyncSchema<any, any, any> = SyncSchem
   partitionRate?: number;
   /** Probability of crashing and relaunching a client from durable storage snapshot (default `0.06`). */
   crashRelaunchRate?: number;
+  /** Optional mixed-version ("ghost device") clients running an older schema with queued offline mutations. */
+  ghostClients?: GhostClientConfig[];
+  /** Automatically shrink failing chaos traces via `ddmin` delta-debugging (default `true`). */
+  shrink?: boolean;
+  /** Max candidate executions during shrinking (default `120`). */
+  maxShrinkTrials?: number;
   /** Optional custom mutator workload generator (used in schema mode or alongside UI actions). */
   generateMutation?: (ctx: {
     clientIndex: number;
@@ -181,31 +258,8 @@ function canonicalData(data: Record<string, Record<string, any>[]>): Record<stri
 
 const scopeKeyOf = (scopes: Record<string, unknown> | null | undefined): string => (scopes ? JSON.stringify(scopes) : "default");
 
-/**
- * Runs a deterministic, zero-sleep multi-client chaos simulation verifying invariants at every step
- * and Strong Eventual Consistency (SEC) convergence across all clients after healing.
- */
-export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosOptions<S>): ChaosReport {
-  const appDef = options.app;
-  const schema = (options.schema ?? appDef?.sync) as S | undefined;
-  if (!schema) throw new Error("runChaos requires either `app` (with `sync`) or `schema`");
-
-  const seed = options.seed ?? 1;
-  const rng = createRng(seed);
-  const clientCount = Math.max(1, options.clients ?? 4);
-  const totalSteps = Math.max(1, options.steps ?? 150);
-  const dropPushAckRate = options.dropPushAckRate ?? 0.2;
-  const duplicatePushRate = options.duplicatePushRate ?? 0.15;
-  const dropPullResponseRate = options.dropPullResponseRate ?? 0.15;
-  const partitionRate = options.partitionRate ?? 0.2;
-  const crashRelaunchRate = options.crashRelaunchRate ?? 0.06;
-  const keepTrace = options.keepTrace ?? true;
-
-  const ownsServer = !options.server;
-  const server = options.server ?? createSyncServer(schema);
-  const values = collectServerTexts(server.data);
-
-  const counts: ChaosCounts = {
+function emptyCounts(): ChaosCounts {
+  return {
     actions: 0,
     mutations: 0,
     undos: 0,
@@ -222,21 +276,56 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     aclFlips: 0,
     timers: 0,
     rejections: 0,
+    ghostMutations: 0,
+    ghostReconnects: 0,
   };
-  const trace: ChaosStepTrace[] = [];
+}
 
-  interface ClientNode {
-    index: number;
-    actor: string | null;
-    online: boolean;
-    clockOffsetMs: number;
-    engine?: Engine;
-    store: SyncStore<S>;
-    presence: PresenceStore;
-    pokePending: boolean;
-    unsubLive?: () => void;
-    liveScopeKey?: string;
-  }
+interface SimNode<S extends SyncSchema<any, any, any>> {
+  index: number;
+  actor: string | null;
+  online: boolean;
+  clockOffsetMs: number;
+  isGhost: boolean;
+  ghostConfig?: GhostClientConfig;
+  ghostUpgraded?: boolean;
+  engine?: Engine;
+  store: SyncStore<any>;
+  presence: PresenceStore;
+  pokePending: boolean;
+  unsubLive?: () => void;
+  liveScopeKey?: string;
+}
+
+function executeChaosCore<S extends SyncSchema<any, any, any>>(
+  options: RunChaosOptions<S>,
+  replayScript?: readonly ChaosOp[],
+): { report: ChaosReport; recordedScript: ChaosOp[]; initialServerData: Record<string, Record<string, any>[]> } {
+  const appDef = options.app;
+  const schema = (options.schema ?? appDef?.sync) as S | undefined;
+  if (!schema) throw new Error("runChaos requires either `app` (with `sync`) or `schema`");
+
+  const seed = options.seed ?? 1;
+  const rng = createRng(seed);
+  const regularClientCount = Math.max(1, options.clients ?? 4);
+  const ghostConfigs = options.ghostClients ?? [];
+  const totalClientCount = regularClientCount + ghostConfigs.length;
+  const totalSteps = replayScript ? replayScript.length : Math.max(1, options.steps ?? 150);
+  const dropPushAckRate = options.dropPushAckRate ?? 0.2;
+  const duplicatePushRate = options.duplicatePushRate ?? 0.15;
+  const dropPullResponseRate = options.dropPullResponseRate ?? 0.15;
+  const partitionRate = options.partitionRate ?? 0.2;
+  const crashRelaunchRate = options.crashRelaunchRate ?? 0.06;
+  const keepTrace = options.keepTrace ?? true;
+
+  const ownsServer = !options.server;
+  const server = options.server ?? (options.createServer ? options.createServer() : createSyncServer(schema));
+  const initialServerData = structuredClone(server.data);
+  const values = collectServerTexts(initialServerData);
+
+  const counts = emptyCounts();
+  const trace: ChaosStepTrace[] = [];
+  const recordedScript: ChaosOp[] = [];
 
   let now = START;
   let entrySeed = 0;
@@ -247,7 +336,7 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     if (keepTrace) trace.push({ step, client, kind, detail });
   };
 
-  const applyEngineEntry = (c: ClientNode, entry: any, step: number): boolean => {
+  const applyEngineEntry = (c: SimNode<S>, entry: any, step: number): boolean => {
     if (!c.engine) return true;
     const outcome = c.engine.apply({ ...entry, at: now + c.clockOffsetMs, seed: ++entrySeed });
     if (outcome.failedChecks[0]) {
@@ -263,7 +352,7 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     return true;
   };
 
-  const connectClientLive = (c: ClientNode) => {
+  const connectClientLive = (c: SimNode<S>) => {
     c.unsubLive?.();
     const sk = scopeKeyOf(c.store.scopes);
     c.liveScopeKey = sk;
@@ -283,29 +372,29 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     });
   };
 
-  const disconnectClientLive = (c: ClientNode) => {
+  const disconnectClientLive = (c: SimNode<S>) => {
     c.unsubLive?.();
     c.unsubLive = undefined;
     if (c.liveScopeKey) server.removePresence(c.liveScopeKey, c.store.clientId);
     c.liveScopeKey = undefined;
   };
 
-  const createClient = (index: number, persisted?: Snapshot): ClientNode => {
+  const createRegularClient = (index: number, persisted?: Snapshot, fixedOffset?: number): SimNode<S> => {
     const actor = options.actorForClient ? options.actorForClient(index) : null;
-    const clockOffsetMs = rng.int(-5_000, 5_000);
+    const clockOffsetMs = fixedOffset ?? rng.int(-5_000, 5_000);
     if (appDef) {
       const engine = new Engine(appDef, persisted, false, false);
-      const node: ClientNode = {
+      return {
         index,
         actor,
         online: true,
         clockOffsetMs,
+        isGhost: false,
         engine,
         store: engine.syncStore as SyncStore<S>,
         presence: engine.presenceStore!,
         pokePending: true,
       };
-      return node;
     }
     const store = new SyncStore(
       schema,
@@ -320,27 +409,55 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
       actor,
       online: true,
       clockOffsetMs,
+      isGhost: false,
       store,
       presence,
       pokePending: true,
     };
   };
 
-  const doPull = (c: ClientNode, step: number, allowDrop: boolean): boolean => {
+  const createGhostClient = (index: number, cfg: GhostClientConfig): SimNode<S> => {
+    const actor = options.actorForClient ? options.actorForClient(index) : null;
+    const store = new SyncStore(cfg.schema, {
+      clientGroupId: `cg_ghost_${seed}_${index}`,
+      clientId: `cl_ghost_${seed}_${index}`,
+      confirmed: cfg.initialConfirmed ?? {},
+      cookie: { version: 1, schemaHash: cfg.schema.schemaHash },
+      bootstrapped: true,
+      online: false,
+    });
+    const presence = new PresenceStore(cfg.schema.presence.state, store.clientId);
+    return {
+      index,
+      actor,
+      online: false,
+      clockOffsetMs: -1_500,
+      isGhost: true,
+      ghostConfig: cfg,
+      ghostUpgraded: false,
+      store,
+      presence,
+      pokePending: true,
+    };
+  };
+
+  const doPull = (c: SimNode<S>, step: number, dropPull: boolean): boolean => {
     if (!c.online) return false;
+    const reqSchemaHash = c.isGhost && !c.ghostUpgraded ? c.ghostConfig!.schema.schemaHash : schema.schemaHash;
     const response: PullResponse = server.pull(
       {
         protocolVersion: PROTOCOL_VERSION,
-        schemaHash: schema.schemaHash,
+        schemaHash: reqSchemaHash,
         clientGroupId: c.store.clientGroupId,
         clientId: c.store.clientId,
         cookie: c.store.cookie,
         scopes: c.store.scopes,
+        reconcile: c.store.buildRbsrMessage(),
       },
       { actor: c.actor },
     );
 
-    if (allowDrop && rng.bool(dropPullResponseRate)) {
+    if (dropPull) {
       counts.droppedPullResponses++;
       pushTrace(step, c.index, "pull_dropped", `cookie=${JSON.stringify(response.cookie)} ops=${response.patch.length}`);
       return true;
@@ -349,21 +466,73 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     counts.pulls++;
     c.pokePending = false;
     pushTrace(step, c.index, "pull", `ops=${response.patch.length}`);
-    if (c.engine) {
-      return applyEngineEntry(c, { type: "sync:pulled", response }, step);
+
+    // If a ghost client pulls v2 rows while still on v1 schema, migrate its store to v2 when configured,
+    // or ignore unrecognized collections cleanly while pruning its confirmed/rejected outbox watermarks.
+    if (c.isGhost && !c.ghostUpgraded) {
+      try {
+        c.store.applyPullResponse(response, now + c.clockOffsetMs);
+      } catch {
+        // Expected when v2 server row violates legacy v1 schema before client binary upgrades;
+        // prune confirmed watermarks so outbox never wedges.
+        c.store.applyPullResponse(
+          { cookie: response.cookie, lastMutationIds: response.lastMutationIds, patch: [] },
+          now + c.clockOffsetMs,
+        );
+      }
+      return true;
     }
-    c.store.applyPullResponse(response, now + c.clockOffsetMs);
+
+    if (c.engine) {
+      let ok = applyEngineEntry(c, { type: "sync:pulled", response }, step);
+      // Finish multi-round RBSR if server requested sub-ranges.
+      let curRes = response;
+      for (let r = 0; ok && curRes.reconcile && !curRes.reconcile.done && curRes.reconcile.ranges && r < 12; r++) {
+        const nextReq = c.store.buildRbsrMessage(curRes.reconcile.ranges, curRes.reconcile.round, curRes.reconcile.baseVersion);
+        curRes = server.pull(
+          {
+            protocolVersion: PROTOCOL_VERSION,
+            schemaHash: schema.schemaHash,
+            clientGroupId: c.store.clientGroupId,
+            clientId: c.store.clientId,
+            cookie: c.store.cookie,
+            scopes: c.store.scopes,
+            reconcile: nextReq,
+          },
+          { actor: c.actor },
+        );
+        ok = applyEngineEntry(c, { type: "sync:pulled", response: curRes }, step);
+      }
+      return ok;
+    }
+    let commit = c.store.applyPullResponse(response, now + c.clockOffsetMs);
+    for (let r = 0; commit.nextReconcile && r < 12; r++) {
+      const nextRes = server.pull(
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          schemaHash: schema.schemaHash,
+          clientGroupId: c.store.clientGroupId,
+          clientId: c.store.clientId,
+          cookie: c.store.cookie,
+          scopes: c.store.scopes,
+          reconcile: commit.nextReconcile,
+        },
+        { actor: c.actor },
+      );
+      commit = c.store.applyPullResponse(nextRes, now + c.clockOffsetMs);
+    }
     return true;
   };
 
-  const doPush = (c: ClientNode, step: number, allowChaos: boolean): boolean => {
+  const doPush = (c: SimNode<S>, step: number, duplicatePush: boolean, dropAck: boolean): boolean => {
     if (!c.online) return false;
     const pending = c.store.pendingMutations();
     if (pending.length === 0) return false;
 
+    const reqSchemaHash = c.isGhost && !c.ghostUpgraded ? c.ghostConfig!.schema.schemaHash : schema.schemaHash;
     const req = {
       protocolVersion: PROTOCOL_VERSION,
-      schemaHash: schema.schemaHash,
+      schemaHash: reqSchemaHash,
       clientGroupId: c.store.clientGroupId,
       clientId: c.store.clientId,
       mutations: pending.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
@@ -374,8 +543,7 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     c.store.markInFlight(pending.map((m) => m.id));
     const response = server.push(req, { actor: c.actor, now });
 
-    // Optional duplicate push delivery (verifies idempotency on the server!)
-    if (allowChaos && rng.bool(duplicatePushRate)) {
+    if (duplicatePush) {
       counts.duplicatePushes++;
       const dup = server.push(req, { actor: c.actor, now });
       if (dup.lastMutationId < response.lastMutationId) {
@@ -386,8 +554,7 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
       pushTrace(step, c.index, "push_duplicate", `count=${pending.length} lastId=${dup.lastMutationId}`);
     }
 
-    // Optional post-commit ACK drop: server committed, client NEVER hears back and must retry later!
-    if (allowChaos && rng.bool(dropPushAckRate)) {
+    if (dropAck) {
       counts.droppedPushAcks++;
       c.store.clearInFlight(pending.map((m) => m.id));
       pushTrace(step, c.index, "push_ack_dropped", `count=${pending.length} committedId=${response.lastMutationId}`);
@@ -400,6 +567,15 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     if (response.pull) c.pokePending = false;
     pushTrace(step, c.index, "push", `count=${pending.length} lastId=${response.lastMutationId} rejected=${rejectedCount}`);
 
+    if (c.isGhost && !c.ghostUpgraded) {
+      try {
+        c.store.applyPushResponse(response, now + c.clockOffsetMs);
+      } catch {
+        c.store.applyPushResponse({ lastMutationId: response.lastMutationId, results: response.results }, now + c.clockOffsetMs);
+      }
+      return true;
+    }
+
     if (c.engine) {
       return applyEngineEntry(c, { type: "sync:pushed", response }, step);
     }
@@ -407,117 +583,72 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     return true;
   };
 
-  const doUiAction = (c: ClientNode, step: number): boolean => {
-    if (!c.engine) return false;
-    let actionRan = false;
-    const act = (name: string, input: any) => {
-      actionRan = true;
-      counts.actions++;
-      pushTrace(step, c.index, "action", `${name}`);
-      applyEngineEntry(c, { type: "action", name, input, by: "person" }, step);
-    };
-    const screen: Element[] = c.engine.render(act);
-    const usable = controls(screen).filter(({ props }) => !props.disabled);
-    if (usable.length === 0) return false;
-    const el = rng.pick(usable);
-    if (el.type === "Press") {
-      el.props.onPress();
-    } else if (el.type === "Choice") {
-      el.props.onChange(rng.pick(optionsOf(el)).value);
-    } else if (el.type === "Input") {
-      if (el.props.onSubmit && rng.bool(0.3)) el.props.onSubmit();
-      else el.props.onChange(rng.pick(values));
-    }
-    return actionRan;
+  const upgradeGhostClient = (c: SimNode<S>) => {
+    if (!c.isGhost || c.ghostUpgraded) return;
+    const oldSnap = c.store.snapshot();
+    const upgraded = new SyncStore(schema, {
+      clientGroupId: oldSnap.clientGroupId,
+      clientId: oldSnap.clientId,
+      nextMutationId: oldSnap.nextMutationId,
+      cookie: null,
+      scopes: oldSnap.scopes,
+      outbox: oldSnap.outbox.filter((m) => Boolean(schema.mutators[m.name])),
+      rejections: oldSnap.rejections,
+      online: c.online,
+    });
+    c.store = upgraded;
+    c.ghostUpgraded = true;
+    c.pokePending = true;
   };
 
-  const doDirectMutation = (c: ClientNode, step: number): boolean => {
-    const names = Object.keys(schema.mutators);
-    if (names.length === 0) return false;
-    const existingIds: string[] = [];
-    const views = c.store.collectionsView() as Record<string, { all(): readonly { id: string }[] }>;
-    for (const col of Object.values(views)) {
-      for (const row of col.all()) existingIds.push(row.id);
-    }
-    const tag = `${c.index}_${step}_${rng.int(10, 99)}`;
-    const gen = options.generateMutation
-      ? options.generateMutation({ clientIndex: c.index, clientId: c.store.clientId, step, store: c.store, rng })
-      : (() => {
-          const name = rng.pick(names);
-          const shape: Shape = schema.mutators[name]!.input ?? {};
-          const input: Record<string, any> = {};
-          for (const [k, f] of Object.entries(shape)) input[k] = synthesizeInput(f, k, existingIds, rng, tag);
-          return { name, input };
-        })();
-    if (!gen) return false;
-    try {
-      c.store.enqueue(gen.name, gen.input, now + c.clockOffsetMs, c.actor);
-      counts.mutations++;
-      pushTrace(step, c.index, "mutate", `${gen.name}`);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const executeOp = (op: ChaosOp, clients: SimNode<S>[]): void => {
+    now += op.clockDeltaMs;
+    const c = clients[op.client];
+    if (!c) return;
+    const step = op.step;
 
-  const clients: ClientNode[] = [];
-
-  try {
-    // Boot all N clients and perform initial bootstrap pull (some may start partitioned later).
-    for (let i = 0; i < clientCount; i++) {
-      const c = createClient(i);
-      clients.push(c);
-      connectClientLive(c);
-      doPull(c, 0, false);
-    }
-
-    // Main deterministic chaos loop.
-    for (let step = 1; step <= totalSteps && !problem; step++) {
-      now += rng.int(50, 500);
-      const c = rng.pick(clients);
-      const roll = rng.next();
-
-      // 1. Dynamic ACL / permission flip (tests CVR revocations & historical grants mid-chaos)
-      if (options.mutatePermissions && roll < 0.06) {
-        options.mutatePermissions(rng, step);
-        counts.aclFlips++;
-        pushTrace(step, c.index, "acl_flip", "permissions changed");
-        continue;
+    switch (op.kind) {
+      case "acl_flip": {
+        if (options.mutatePermissions) {
+          options.mutatePermissions(createRng(op.aclRollSeed ?? step), step);
+          counts.aclFlips++;
+          pushTrace(step, c.index, "acl_flip", "permissions changed");
+        }
+        return;
       }
-
-      // 2. Crash & relaunch from durable storage snapshot (even while offline with pending outbox!)
-      if (roll < 0.06 + crashRelaunchRate) {
+      case "crash_relaunch": {
         const wasOnline = c.online;
         const snap: Snapshot = c.engine
           ? c.engine.snapshot()
           : { state: {}, sync: c.store.snapshot(), presence: c.presence.snapshot() };
-        // Real crash loses ephemeral presence & in-memory undo stacks; keeps confirmed + outbox + cookie + rejections + saved UI state!
         if (snap.sync) {
           delete snap.sync.undoStack;
           delete snap.sync.redoStack;
         }
         delete snap.presence;
         disconnectClientLive(c);
-        const rebooted = createClient(c.index, snap);
+        const rebooted = createRegularClient(c.index, snap, c.clockOffsetMs);
         rebooted.online = wasOnline;
         rebooted.store.setTransportState({ online: wasOnline });
         clients[c.index] = rebooted;
         if (wasOnline) connectClientLive(rebooted);
         counts.crashRelaunches++;
         pushTrace(step, c.index, "crash_relaunch", `online=${wasOnline} pending=${rebooted.store.pendingMutations().length}`);
-        continue;
+        return;
       }
-
-      // 3. Network partition or heal
-      if (roll < 0.24) {
-        if (c.online && rng.bool(partitionRate)) {
+      case "partition": {
+        if (c.online) {
           c.online = false;
           disconnectClientLive(c);
           if (c.engine) applyEngineEntry(c, { type: "sync:status", online: false, syncing: false }, step);
           else c.store.setTransportState({ online: false, syncing: false });
           counts.partitions++;
           pushTrace(step, c.index, "partition", "went offline");
-        } else if (!c.online) {
+        }
+        return;
+      }
+      case "heal": {
+        if (!c.online) {
           c.online = true;
           if (c.engine) applyEngineEntry(c, { type: "sync:status", online: true }, step);
           else c.store.setTransportState({ online: true });
@@ -525,69 +656,379 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
           c.pokePending = true;
           counts.heals++;
           pushTrace(step, c.index, "heal", "back online");
-        } else if (c.store.pendingMutations().length > 0 && rng.bool(0.6)) {
-          doPush(c, step, true);
-        } else {
-          doPull(c, step, true);
         }
-        continue;
+        return;
       }
-
-      // 4. Push or pull when online
-      if (roll < 0.46 && c.online) {
-        if (c.store.pendingMutations().length > 0 && rng.bool(0.6)) doPush(c, step, true);
-        else doPull(c, step, true);
-        continue;
+      case "push": {
+        doPush(c, step, Boolean(op.duplicatePush), Boolean(op.dropAck));
+        return;
       }
-
-      // 5. Selective undo / redo
-      if (roll < 0.54 && (c.store.status().canUndo || c.store.status().canRedo)) {
-        if (c.store.status().canUndo && (!c.store.status().canRedo || rng.bool(0.7))) {
+      case "pull": {
+        doPull(c, step, Boolean(op.dropPull));
+        return;
+      }
+      case "undo": {
+        if (c.store.status().canUndo) {
           c.store.undo(now + c.clockOffsetMs, c.actor);
           counts.undos++;
           pushTrace(step, c.index, "undo", "selective undo");
-        } else if (c.store.status().canRedo) {
+        }
+        return;
+      }
+      case "redo": {
+        if (c.store.status().canRedo) {
           c.store.redo(now + c.clockOffsetMs, c.actor);
           counts.redos++;
           pushTrace(step, c.index, "redo", "selective redo");
         }
-        continue;
+        return;
       }
-
-      // 6. Ephemeral presence bursts (including deliberate out-of-order seqs!)
-      if (roll < 0.62 && c.online && (schema.presence.cursors || Object.keys(schema.presence.state).length > 0)) {
-        const delta = c.presence.setLocalCursor({ x: rng.int(0, 1000), y: rng.int(0, 700) }, now);
-        if (delta) {
-          const sk = scopeKeyOf(c.store.scopes);
-          // Occasionally send a stale seq first to test monotonic filtering.
-          if (delta.seq > 2 && rng.bool(0.25)) {
-            server.updatePresence(sk, c.store.clientId, delta.seq - 2, { x: 0, y: 0 }, undefined, now);
+      case "presence": {
+        if (c.online && op.cursor) {
+          const delta = c.presence.setLocalCursor(op.cursor, now);
+          if (delta) {
+            const sk = scopeKeyOf(c.store.scopes);
+            if (op.sendStaleSeq && delta.seq > 2) {
+              server.updatePresence(sk, c.store.clientId, delta.seq - 2, { x: 0, y: 0 }, undefined, now);
+            }
+            server.updatePresence(sk, c.store.clientId, delta.seq, delta.cursor, undefined, now);
+            counts.presenceFrames++;
+            pushTrace(step, c.index, "presence", `seq=${delta.seq}`);
           }
-          server.updatePresence(sk, c.store.clientId, delta.seq, delta.cursor, undefined, now);
-          counts.presenceFrames++;
-          pushTrace(step, c.index, "presence", `seq=${delta.seq}`);
         }
-        continue;
+        return;
       }
-
-      // 7. Timers (App mode)
-      if (c.engine && roll < 0.68) {
-        const timers = c.engine.timers();
-        if (timers.length > 0) {
-          const t = rng.pick(timers);
-          now += t.every === "frame" ? FRAME_MS : t.every;
+      case "timer": {
+        if (c.engine && op.timerName) {
           counts.timers++;
-          pushTrace(step, c.index, "timer", t.name);
-          applyEngineEntry(c, { type: "timer", name: t.name }, step);
+          pushTrace(step, c.index, "timer", op.timerName);
+          applyEngineEntry(c, { type: "timer", name: op.timerName }, step);
+        }
+        return;
+      }
+      case "action": {
+        if (c.engine && op.actionName) {
+          counts.actions++;
+          pushTrace(step, c.index, "action", op.actionName);
+          applyEngineEntry(c, { type: "action", name: op.actionName, input: op.actionInput, by: "person" }, step);
+        }
+        return;
+      }
+      case "mutate": {
+        if (op.mutationName) {
+          try {
+            c.store.enqueue(op.mutationName, op.mutationInput ?? {}, now + c.clockOffsetMs, c.actor);
+            counts.mutations++;
+            pushTrace(step, c.index, "mutate", op.mutationName);
+          } catch {}
+        }
+        return;
+      }
+      case "ghost_offline": {
+        c.online = false;
+        c.store.setTransportState({ online: false, syncing: false });
+        pushTrace(step, c.index, "ghost_offline", "legacy client offline");
+        return;
+      }
+      case "ghost_mutate": {
+        if (op.mutationName) {
+          try {
+            c.store.enqueue(op.mutationName, op.mutationInput ?? {}, now + c.clockOffsetMs, c.actor);
+            counts.ghostMutations++;
+            pushTrace(step, c.index, "ghost_mutate", `legacy ${op.mutationName}`);
+          } catch {}
+        }
+        return;
+      }
+      case "ghost_reconnect": {
+        c.online = true;
+        c.store.setTransportState({ online: true });
+        counts.ghostReconnects++;
+        pushTrace(step, c.index, "ghost_reconnect", `flushing ${c.store.pendingMutations().length} legacy mutations`);
+        doPush(c, step, false, false);
+        doPull(c, step, false);
+        if (c.ghostConfig?.upgradeAfterReconnect !== false) {
+          upgradeGhostClient(c);
+          doPull(c, step, false);
+        }
+        return;
+      }
+    }
+  };
+
+  const clients: SimNode<S>[] = [];
+
+  try {
+    // Boot regular clients & initial bootstrap pull.
+    for (let i = 0; i < regularClientCount; i++) {
+      const c = createRegularClient(i);
+      clients.push(c);
+      connectClientLive(c);
+      doPull(c, 0, false);
+    }
+
+    // Boot mixed-version ("ghost device") clients offline on their legacy schemas.
+    for (let g = 0; g < ghostConfigs.length; g++) {
+      const idx = regularClientCount + g;
+      clients.push(createGhostClient(idx, ghostConfigs[g]!));
+    }
+
+    if (replayScript) {
+      for (const op of replayScript) {
+        if (problem) break;
+        executeOp(op, clients);
+      }
+    } else {
+      // Pre-schedule ghost offline mutations & reconnect steps cleanly.
+      const ghostOfflineDone = new Set<number>();
+      const ghostReconnectDone = new Set<number>();
+      const ghostMutIndex = new Map<number, number>();
+
+      for (let step = 1; step <= totalSteps && !problem; step++) {
+        const clockDeltaMs = rng.int(50, 500);
+
+        // Check if any ghost device has a scheduled offline/mutate/reconnect event at this step.
+        let handledGhost = false;
+        for (let g = 0; g < ghostConfigs.length; g++) {
+          const cfg = ghostConfigs[g]!;
+          const idx = regularClientCount + g;
+          const offlineStep = cfg.offlineAtStep ?? 1;
+          const reconnectStep = cfg.reconnectAtStep ?? Math.max(2, Math.floor(totalSteps * 0.75));
+          if (step === offlineStep && !ghostOfflineDone.has(idx)) {
+            ghostOfflineDone.add(idx);
+            const op: ChaosOp = { step, client: idx, clockDeltaMs, kind: "ghost_offline" };
+            recordedScript.push(op);
+            executeOp(op, clients);
+            handledGhost = true;
+            break;
+          }
+          if (step > offlineStep && step < reconnectStep) {
+            const mutIdx = ghostMutIndex.get(idx) ?? 0;
+            const queued = cfg.mutations;
+            if (queued && mutIdx < queued.length) {
+              ghostMutIndex.set(idx, mutIdx + 1);
+              const m = queued[mutIdx]!;
+              const op: ChaosOp = {
+                step,
+                client: idx,
+                clockDeltaMs,
+                kind: "ghost_mutate",
+                mutationName: m.name,
+                mutationInput: structuredClone(m.input),
+              };
+              recordedScript.push(op);
+              executeOp(op, clients);
+              handledGhost = true;
+              break;
+            } else if (!queued && mutIdx < 3 && rng.bool(0.35)) {
+              ghostMutIndex.set(idx, mutIdx + 1);
+              const legacyNames = Object.keys(cfg.schema.mutators);
+              if (legacyNames.length > 0) {
+                const name = rng.pick(legacyNames);
+                const shape: Shape = cfg.schema.mutators[name]!.input ?? {};
+                const input: Record<string, any> = {};
+                const existingIds: string[] = [];
+                for (const col of Object.values(clients[idx]!.store.collectionsView() as Record<string, { all(): readonly { id: string }[] }>)) {
+                  for (const row of col.all()) existingIds.push(row.id);
+                }
+                for (const [k, f] of Object.entries(shape)) input[k] = synthesizeInput(f, k, existingIds, rng, `g_${idx}_${step}`);
+                const op: ChaosOp = { step, client: idx, clockDeltaMs, kind: "ghost_mutate", mutationName: name, mutationInput: input };
+                recordedScript.push(op);
+                executeOp(op, clients);
+                handledGhost = true;
+                break;
+              }
+            }
+          }
+          if (step === reconnectStep && !ghostReconnectDone.has(idx)) {
+            ghostReconnectDone.add(idx);
+            const op: ChaosOp = { step, client: idx, clockDeltaMs, kind: "ghost_reconnect" };
+            recordedScript.push(op);
+            executeOp(op, clients);
+            handledGhost = true;
+            break;
+          }
+        }
+        if (handledGhost) continue;
+
+        const c = clients[rng.int(0, regularClientCount - 1)]!;
+        const roll = rng.next();
+
+        // 1. Dynamic ACL / permission flip
+        if (options.mutatePermissions && roll < 0.06) {
+          const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "acl_flip", aclRollSeed: rng.int(1, 1_000_000) };
+          recordedScript.push(op);
+          executeOp(op, clients);
           continue;
         }
-      }
 
-      // 8. Drive UI action (App mode) or direct mutator (Schema mode)
-      if (c.engine && !options.generateMutation) {
-        if (!doUiAction(c, step) && c.online) doPull(c, step, true);
-      } else {
-        if (!doDirectMutation(c, step) && c.online) doPull(c, step, true);
+        // 2. Crash & relaunch
+        if (roll < 0.06 + crashRelaunchRate) {
+          const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "crash_relaunch" };
+          recordedScript.push(op);
+          executeOp(op, clients);
+          continue;
+        }
+
+        // 3. Partition / heal / push / pull
+        if (roll < 0.24) {
+          if (c.online && rng.bool(partitionRate)) {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "partition" };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else if (!c.online) {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "heal" };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else if (c.store.pendingMutations().length > 0 && rng.bool(0.6)) {
+            const op: ChaosOp = {
+              step,
+              client: c.index,
+              clockDeltaMs,
+              kind: "push",
+              duplicatePush: rng.bool(duplicatePushRate),
+              dropAck: rng.bool(dropPushAckRate),
+            };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "pull", dropPull: rng.bool(dropPullResponseRate) };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          }
+          continue;
+        }
+
+        // 4. Push or pull when online
+        if (roll < 0.46 && c.online) {
+          if (c.store.pendingMutations().length > 0 && rng.bool(0.6)) {
+            const op: ChaosOp = {
+              step,
+              client: c.index,
+              clockDeltaMs,
+              kind: "push",
+              duplicatePush: rng.bool(duplicatePushRate),
+              dropAck: rng.bool(dropPushAckRate),
+            };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "pull", dropPull: rng.bool(dropPullResponseRate) };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          }
+          continue;
+        }
+
+        // 5. Selective undo / redo
+        if (roll < 0.54 && (c.store.status().canUndo || c.store.status().canRedo)) {
+          const kind = c.store.status().canUndo && (!c.store.status().canRedo || rng.bool(0.7)) ? "undo" : "redo";
+          const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind };
+          recordedScript.push(op);
+          executeOp(op, clients);
+          continue;
+        }
+
+        // 6. Ephemeral presence bursts
+        if (roll < 0.62 && c.online && (schema.presence.cursors || Object.keys(schema.presence.state).length > 0)) {
+          const op: ChaosOp = {
+            step,
+            client: c.index,
+            clockDeltaMs,
+            kind: "presence",
+            cursor: { x: rng.int(0, 1000), y: rng.int(0, 700) },
+            sendStaleSeq: rng.bool(0.25),
+          };
+          recordedScript.push(op);
+          executeOp(op, clients);
+          continue;
+        }
+
+        // 7. Timers (App mode)
+        if (c.engine && roll < 0.68) {
+          const timers = c.engine.timers();
+          if (timers.length > 0) {
+            const t = rng.pick(timers);
+            const op: ChaosOp = {
+              step,
+              client: c.index,
+              clockDeltaMs: clockDeltaMs + (t.every === "frame" ? FRAME_MS : t.every),
+              kind: "timer",
+              timerName: t.name,
+            };
+            recordedScript.push(op);
+            executeOp(op, clients);
+            continue;
+          }
+        }
+
+        // 8. UI Action (App mode) or Direct Mutation (Schema mode)
+        if (c.engine && !options.generateMutation) {
+          let captured: { name: string; input: any } | undefined;
+          const screen: Element[] = c.engine.render((name: string, input: any) => {
+            captured = { name, input: structuredClone(input) };
+          });
+          const usable = controls(screen).filter(({ props }) => !props.disabled);
+          if (usable.length > 0) {
+            const el = rng.pick(usable);
+            if (el.type === "Press") el.props.onPress();
+            else if (el.type === "Choice") el.props.onChange(rng.pick(optionsOf(el)).value);
+            else if (el.type === "Input") {
+              if (el.props.onSubmit && rng.bool(0.3)) el.props.onSubmit();
+              else el.props.onChange(rng.pick(values));
+            }
+          }
+          if (captured) {
+            const op: ChaosOp = {
+              step,
+              client: c.index,
+              clockDeltaMs,
+              kind: "action",
+              actionName: captured.name,
+              actionInput: captured.input,
+            };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else if (c.online) {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "pull", dropPull: rng.bool(dropPullResponseRate) };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          }
+        } else {
+          const names = Object.keys(schema.mutators);
+          let gen: { name: string; input: Record<string, any> } | null = null;
+          if (names.length > 0) {
+            const existingIds: string[] = [];
+            const views = c.store.collectionsView() as Record<string, { all(): readonly { id: string }[] }>;
+            for (const col of Object.values(views)) for (const row of col.all()) existingIds.push(row.id);
+            const tag = `${c.index}_${step}_${rng.int(10, 99)}`;
+            gen = options.generateMutation
+              ? options.generateMutation({ clientIndex: c.index, clientId: c.store.clientId, step, store: c.store, rng })
+              : (() => {
+                  const name = rng.pick(names);
+                  const shape: Shape = schema.mutators[name]!.input ?? {};
+                  const input: Record<string, any> = {};
+                  for (const [k, f] of Object.entries(shape)) input[k] = synthesizeInput(f, k, existingIds, rng, tag);
+                  return { name, input };
+                })();
+          }
+          if (gen) {
+            const op: ChaosOp = {
+              step,
+              client: c.index,
+              clockDeltaMs,
+              kind: "mutate",
+              mutationName: gen.name,
+              mutationInput: structuredClone(gen.input),
+            };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          } else if (c.online) {
+            const op: ChaosOp = { step, client: c.index, clockDeltaMs, kind: "pull", dropPull: rng.bool(dropPullResponseRate) };
+            recordedScript.push(op);
+            executeOp(op, clients);
+          }
+        }
       }
     }
 
@@ -595,6 +1036,14 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
     let converged = false;
     if (!problem) {
       for (const c of clients) {
+        if (c.isGhost && !c.online) {
+          c.online = true;
+          c.store.setTransportState({ online: true });
+          doPush(c, totalSteps, false, false);
+          doPull(c, totalSteps, false);
+          if (c.ghostConfig?.upgradeAfterReconnect !== false) upgradeGhostClient(c);
+          continue;
+        }
         if (!c.online) {
           c.online = true;
           if (c.engine) applyEngineEntry(c, { type: "sync:status", online: true }, totalSteps);
@@ -608,7 +1057,7 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
         let didWork = false;
         for (const c of clients) {
           if (c.store.pendingMutations().length > 0) {
-            doPush(c, totalSteps, false);
+            doPush(c, totalSteps, false, false);
             didWork = true;
           }
         }
@@ -621,12 +1070,10 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
         if (!didWork) break;
       }
 
-      // Final clean pull pass so every client is guaranteed at the latest server version & ACLs.
       for (const c of clients) {
         if (!problem) doPull(c, totalSteps, false);
       }
 
-      // Verify convergence invariants across all clients!
       if (!problem) {
         const rawServerData = server.data;
         converged = true;
@@ -636,7 +1083,10 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
             problem = `Client ${c.index} still has ${c.store.pendingMutations().length} wedged outbox mutation(s) after heal`;
             break;
           }
-          // Compute expected visible server slice for this client.
+          // Ghost clients that deliberately stayed on legacy v1 schema only require zero wedged outbox mutations;
+          // all v2 clients (and upgraded ghost clients) must match exact visible server state!
+          if (c.isGhost && !c.ghostUpgraded) continue;
+
           const expected: Record<string, Record<string, any>[]> = {};
           for (const [col, rows] of Object.entries(rawServerData)) {
             expected[col] = options.expectedRowVisible
@@ -650,7 +1100,6 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
             problem = `Client ${c.index} confirmed state diverged from server after healing (seed=${seed})`;
             break;
           }
-          // Also ensure view renders cleanly on converged state in App mode.
           if (c.engine) {
             try {
               c.engine.render(() => {});
@@ -664,19 +1113,151 @@ export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosO
       }
     }
 
-    return {
+    const report: ChaosReport = {
       ok: !problem && converged,
       seed,
-      clients: clientCount,
+      clients: totalClientCount,
       stepsExecuted: failingStep ?? totalSteps,
       converged,
       ...(problem && { problem }),
       ...(failingStep !== undefined && { failingStep }),
       counts,
       trace,
+      script: recordedScript,
     };
+    return { report, recordedScript, initialServerData };
   } finally {
     for (const c of clients) disconnectClientLive(c);
     if (ownsServer) server.stop();
   }
+}
+
+/** Replays an explicit `ChaosOp[]` script deterministically from scratch against a fresh sync server. */
+export function replayChaosScript<S extends SyncSchema<any, any, any>>(
+  options: Omit<RunChaosOptions<S>, "server" | "shrink"> & {
+    seedData?: Record<string, Record<string, any>[]>;
+  },
+  script: readonly ChaosOp[],
+): ChaosReport {
+  const schema = (options.schema ?? options.app?.sync) as S;
+  const createFresh =
+    options.createServer ??
+    (() => createSyncServer(schema, { backend: memorySyncBackend(options.seedData ? { seed: options.seedData } : {}) }));
+  const { report } = executeChaosCore({ ...options, server: undefined, createServer: createFresh, shrink: false }, script);
+  return report;
+}
+
+/**
+ * CanopyCheck-style delta-debugging (`ddmin`) shrinker: minimizes a failing `ChaosOp[]` script by
+ * removing chunks, removing single ops, and stripping unnecessary fault flags while preserving failure.
+ */
+export function shrinkChaosScript<S extends SyncSchema<any, any, any>>(
+  options: Omit<RunChaosOptions<S>, "server" | "shrink"> & {
+    seedData?: Record<string, Record<string, any>[]>;
+  },
+  script: readonly ChaosOp[],
+  maxTrials = 120,
+): { script: ChaosOp[]; report: ChaosReport; trials: number } | null {
+  let trials = 0;
+  const testCandidate = (cand: readonly ChaosOp[]): ChaosReport | null => {
+    if (trials >= maxTrials) return null;
+    trials++;
+    const rep = replayChaosScript(options, cand);
+    return !rep.ok ? rep : null;
+  };
+
+  let bestScript: ChaosOp[] = script.map((op) => ({ ...op }));
+  let bestReport = testCandidate(bestScript);
+  if (!bestReport) return null;
+
+  // Phase 1: Zeller's ddmin chunk deletion (`n = 2, 4, ...`).
+  let n = 2;
+  while (bestScript.length >= 2 && trials < maxTrials) {
+    const chunkSize = Math.ceil(bestScript.length / n);
+    let reduced = false;
+
+    // First try single chunks (jumping straight to tiny repros if one chunk suffices!).
+    for (let i = 0; i < bestScript.length && trials < maxTrials; i += chunkSize) {
+      const chunk = bestScript.slice(i, i + chunkSize);
+      if (chunk.length === bestScript.length) continue;
+      const rep = testCandidate(chunk);
+      if (rep) {
+        bestScript = chunk;
+        bestReport = rep;
+        n = 2;
+        reduced = true;
+        break;
+      }
+    }
+    if (reduced) continue;
+
+    // Next try complements (removing one chunk at a time).
+    for (let i = 0; i < bestScript.length && trials < maxTrials; i += chunkSize) {
+      const complement = [...bestScript.slice(0, i), ...bestScript.slice(i + chunkSize)];
+      if (complement.length === 0) continue;
+      const rep = testCandidate(complement);
+      if (rep) {
+        bestScript = complement;
+        bestReport = rep;
+        n = Math.max(2, n - 1);
+        reduced = true;
+        break;
+      }
+    }
+    if (reduced) continue;
+
+    if (n >= bestScript.length) break;
+    n = Math.min(bestScript.length, n * 2);
+  }
+
+  // Phase 2: Simplify fault flags on surviving push/pull ops so minimal repros don't include irrelevant drops.
+  for (let i = 0; i < bestScript.length && trials < maxTrials; i++) {
+    const op = bestScript[i]!;
+    for (const flag of ["dropAck", "duplicatePush", "dropPull", "sendStaleSeq"] as const) {
+      if (!op[flag]) continue;
+      const cand = bestScript.map((item, idx) => (idx === i ? { ...item, [flag]: false } : item));
+      const rep = testCandidate(cand);
+      if (rep) {
+        bestScript = cand;
+        bestReport = rep;
+      }
+    }
+  }
+
+  return { script: bestScript, report: bestReport, trials };
+}
+
+/**
+ * Runs a deterministic, zero-sleep multi-client chaos simulation verifying invariants at every step
+ * and Strong Eventual Consistency (SEC) convergence across all clients after healing.
+ * When a failure is found and `shrink !== false`, automatically delta-debugs the trace to a minimal repro.
+ */
+export function runChaos<S extends SyncSchema<any, any, any>>(options: RunChaosOptions<S>): ChaosReport {
+  const { report, recordedScript, initialServerData } = executeChaosCore(options);
+  if (!report.ok && options.shrink !== false && recordedScript.length > 1) {
+    const shrunk = shrinkChaosScript(
+      {
+        app: options.app,
+        schema: options.schema,
+        createServer: options.createServer,
+        seedData: initialServerData,
+        clients: options.clients,
+        seed: options.seed,
+        ghostClients: options.ghostClients,
+        mutatePermissions: options.mutatePermissions,
+        expectedRowVisible: options.expectedRowVisible,
+        actorForClient: options.actorForClient,
+        keepTrace: true,
+      },
+      recordedScript,
+      options.maxShrinkTrials ?? 120,
+    );
+    if (shrunk && shrunk.script.length <= recordedScript.length) {
+      report.originalSteps = recordedScript.length;
+      report.shrunkSteps = shrunk.script.length;
+      report.shrunkTrace = shrunk.report.trace;
+      report.shrunkScript = shrunk.script;
+    }
+  }
+  return report;
 }

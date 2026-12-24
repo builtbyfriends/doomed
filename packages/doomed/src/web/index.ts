@@ -1971,6 +1971,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
     if (eff.pullCommit) {
       storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
+      if (eff.pullCommit.nextReconcile) {
+        transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: eff.pullCommit.nextReconcile });
+      }
     } else if (outcome.entry.type === "sync:pushed" && outcome.entry.response.results.some((r) => r.status === "rejected")) {
       const rejectedIds = outcome.entry.response.results.filter((r) => r.status === "rejected").map((r) => r.id);
       const recentRejections = store.rejections.filter((r) => rejectedIds.includes(r.mutationId));
@@ -1985,8 +1988,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       }
       transport?.handle({ type: "auth", credentials: eff.authChanged });
     }
-    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie });
-    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes });
+    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie, reconcile: store.buildRbsrMessage() });
+    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: store.buildRbsrMessage() });
     if (eff.retryRequested) transport?.handle({ type: "retry" });
     if (eff.presenceChanged) {
       transport?.handle({
@@ -2063,6 +2066,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
       authRefreshPath: options.sync?.auth?.refreshPath,
       hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
+      reconcile: engine.syncStore.buildRbsrMessage(),
     });
     pushPendingOutbox();
   }
