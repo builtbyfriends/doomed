@@ -624,6 +624,40 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a backdrop is only drawn again when it shows something else", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { x: number(0), title: text("Hello") },
+      actions: { move: { run: (s) => void s.x++ }, rename: { run: (s) => void (s.title = "Bye") } },
+      view: (s, a) => (
+        <Stack>
+          <Surface label="Card" backdrop={() => [{ circle: true, x: s.x, y: 5, radius: 5 }]}>
+            <Text>{s.title}</Text>
+          </Surface>
+          <Press label="Move" onPress={() => a.move()} />
+          <Press label="Rename" onPress={() => a.rename()} />
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      const [move, rename] = findAll(dom.root, (n) => n.tagName === "BUTTON");
+      dom.canvasOps.length = 0;
+      rename.dispatch("click");
+      await Promise.resolve();
+      expect(findAll(dom.root, (n) => n.textContent === "Bye").length).toBeGreaterThan(0);
+      expect(dom.canvasOps).toEqual([]);
+      move.dispatch("click");
+      await Promise.resolve();
+      expect(dom.canvasOps).toContain("arc");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a backdrop is a hidden canvas after the children, and moves without a change to them", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;
@@ -671,7 +705,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(239_000);
+      expect(built.totalBytes).toBeLessThan(240_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");

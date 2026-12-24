@@ -14,6 +14,7 @@ import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
 import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point, type SidePadding } from "../ui/feature";
+import { sameValue } from "../ui/reuse";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -144,6 +145,10 @@ interface DomElement extends DomNode {
   __dmRoom?: { width: number; height: number };
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
+  /** What had the focus when a group chose its Tab stop. */
+  __dmStop?: DomElement | null;
+  /** Set for a `stickToBottom` list once someone scrolled it. */
+  __dmUp?: boolean;
   /** Paints a canvas again, with what it shows now. */
   __dmPaint?: () => void;
   /** The CSS variables that a surface with its own theme, or with glass, has on itself. */
@@ -154,7 +159,7 @@ interface DomElement extends DomNode {
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
   /** What the page last showed here. */
-  __dmShown?: { element: Element; look: Look; dpr: number; endClass: string; pageWidth: number | undefined };
+  __dmShown?: { element: Element; look: Look; dpr: number; endClass: "" | "dm-end-first" | "dm-end-col"; pageWidth: number | undefined };
   __dmBento?: { observer?: DomResizeObserver; place(): void };
   __dmBackdrop?: DomBackdrop;
 }
@@ -165,6 +170,8 @@ interface DomBackdrop {
   /** The size it was drawn for. */
   width?: number;
   height?: number;
+  /** What it shows. */
+  drawn?: { drawings: readonly Drawing[]; look: Look; scale: number };
   /** Draws it with what the last render gave. */
   paint?(onlyResized?: boolean): void;
 }
@@ -945,7 +952,7 @@ function watchDock(node: DomElement): void {
     for (const { target } of entries) {
       const around = target.parentNode as DomElement | null;
       around?.style?.setProperty?.("--dock", `${target.getBoundingClientRect().height}px`);
-      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
+      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && !scroll.__dmUp && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
     }
   });
   docks.observe(dock);
@@ -1147,6 +1154,9 @@ function paintBackdrops(root: DomElement, look: Look, dpr: number, isStill: () =
   for (const paint of paints) paint();
 }
 
+/** A batch can be filled again in place, so that is always drawn. */
+const isSamePicture = (before: readonly Drawing[], now: readonly Drawing[]): boolean => !now.some(isPackedBatch) && sameValue(before, now);
+
 function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: number, isStill: boolean, onlyResized = false): (() => void) | undefined {
   if (!known.isVisible) return;
   const { props, type } = node.__dmElement!;
@@ -1168,15 +1178,19 @@ function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: 
   if (innerWidth <= 0 || innerHeight <= 0) return;
   if (onlyResized && known.width === width && known.height === height) return;
   return () => {
-    known.width = width;
-    known.height = height;
-    const scale = Math.min(dpr, MAX_CANVAS / innerWidth, MAX_CANVAS / innerHeight);
     canvas.style.height = isHigher ? `${innerHeight}px` : "";
     const corner = type === "Surface" ? (props.radius ?? (props.width === "sidebar" ? "none" : "md")) : "none";
     canvas.style.borderRadius = corner === "none" ? "" : `max(0px, var(--radius-${corner}) - ${border}px)`;
+    const scale = Math.min(dpr, MAX_CANVAS / innerWidth, MAX_CANVAS / innerHeight);
+    const drawings = (props.backdrop as Backdrop).drawings({ width, height }, isStill, (error) => console.error("Error in a backdrop:", error));
+    const { drawn } = known;
+    // Each canvas that is drawn again makes the browser put the page together again, even with the same picture.
+    if (drawn && known.width === width && known.height === height && drawn.look === look && drawn.scale === scale && isSamePicture(drawn.drawings, drawings)) return;
+    known.width = width;
+    known.height = height;
+    known.drawn = { drawings, look, scale };
     const ctx = clearedContext(canvas, Math.max(1, Math.round(innerWidth * scale)), Math.max(1, Math.round(innerHeight * scale)));
     if (!ctx) return;
-    const drawings = (props.backdrop as Backdrop).drawings({ width, height }, isStill, (error) => console.error("Error in a backdrop:", error));
     ctx.save();
     ctx.scale(scale, scale);
     ctx.translate(-border, -border);
@@ -1622,6 +1636,34 @@ function canSkip(element: Element): boolean {
   return answer;
 }
 
+/** Text that the app didn't take goes away again. */
+function syncValue(node: DomElement, { value }: any): void {
+  const text = String(value ?? "");
+  if (node.value !== text) node.value = text;
+}
+
+/** For an element that is the same as before: only brings back what the page changed in it. False if it must be made again. */
+function revisit(doc: DomDocument, node: DomElement, element: Element): boolean {
+  if (canSkip(element)) return true;
+  const { type, props } = element;
+  if (type === "Overlay") return false;
+  if (type === "Input" || type === "TextArea") {
+    syncValue(node, props);
+    return true;
+  }
+  for (const [i, inner] of (props.children as Element[]).entries()) {
+    if (canSkip(inner)) continue;
+    const child = node.children[i]!;
+    const shown = child?.__dmShown;
+    if (shown?.element !== inner) return false;
+    syncElement(doc, child, inner, shown.look, shown.dpr, shown.endClass);
+  }
+  if (props.roving && node.__dmStop !== focusedIn(node, doc)) syncRovingTabIndex(node, doc, props.active);
+  return true;
+}
+
+const focusedIn = (node: DomElement, doc: DomDocument): DomElement | null => (isInside(doc.activeElement, node) ? doc.activeElement : null);
+
 /** The glass that the element which is now made is in. */
 let glassBelow: { tone: string; opacity: number } | undefined;
 
@@ -1636,7 +1678,7 @@ function syncElement(
   const { type, props } = element;
   node.__dmElement = element;
   const shown = node.__dmShown;
-  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && canSkip(element)) return;
+  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && revisit(doc, node, element)) return;
   node.__dmShown = { element, look, dpr, endClass, pageWidth };
   switch (type) {
     case "text":
@@ -1855,8 +1897,7 @@ function syncElement(
       node.setAttribute("placeholder", String(props.placeholder ?? props.label ?? ""));
       node.setAttribute("aria-label", props.label);
       node.disabled = Boolean(props.disabled);
-      const nextVal = String(props.value ?? "");
-      if (node.value !== nextVal) node.value = nextVal;
+      syncValue(node, props);
       setHandler(node, "input", (e) => props.onChange(String(e.target?.value ?? "")));
       setHandler(node, "keydown", (e) => {
         if (props.onKey && e.key) {
@@ -1909,12 +1950,14 @@ function syncElement(
       if (isStop) node.setAttribute("tabindex", "0");
       else node.removeAttribute("tabindex");
       if (isStop && !props.a11y?.role) node.setAttribute("role", "group");
-      if (props.onScroll) {
+      if (props.onScroll || props.stickToBottom) {
         setHandler(node, "scroll", () => {
           const top = (isStrip ? node.scrollLeft : node.scrollTop) ?? 0;
           if (node.__dmScroll) node.__dmScroll.told = [...node.__dmScroll.told.slice(-30), top];
           const [all, shown] = isStrip ? [node.scrollWidth, node.clientWidth] : [node.scrollHeight, node.clientHeight];
-          props.onScroll(top, top >= (all ?? 0) - (shown ?? 0) - 4);
+          const isAtEnd = top >= (all ?? 0) - (shown ?? 0) - 4;
+          node.__dmUp = !isAtEnd;
+          props.onScroll?.(top, isAtEnd);
         });
       } else if (node.__dmHandlers) {
         node.__dmHandlers.scroll = undefined;
@@ -1933,8 +1976,11 @@ function syncElement(
           if (node.isConnected === false) queueMicrotask(scroll);
         }
       }
-      if (props.stickToBottom && node.scrollHeight !== undefined) {
-        node.scrollTop = node.scrollHeight;
+      if (props.stickToBottom && !node.__dmUp) {
+        measures.push(() => {
+          const end = node.scrollHeight;
+          return () => void (node.scrollTop = end);
+        });
       }
       return;
     }
@@ -2208,14 +2254,19 @@ function syncBento(node: DomElement, props: any, look: Look): void {
   const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
   const tiles = (props.children as Element[]).map(({ type, props: { tile } }) => (type === "Overlay" ? null : tile));
   const previous = node.__dmBento;
-  const bento: NonNullable<DomElement["__dmBento"]> = { observer: previous?.observer, place };
+  const bento: NonNullable<DomElement["__dmBento"]> = { observer: previous?.observer, place: () => measure()() };
   node.__dmBento = bento;
 
-  function place(): void {
+  function measure(): () => void {
     // A new page isn't in the document yet. The observer then runs before the browser shows it.
-    const columns = node.clientWidth
-      ? columnsThatFit(node.clientWidth, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most)
+    const width = node.clientWidth;
+    const columns = width
+      ? columnsThatFit(width, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most)
       : Math.max(1, Number.isFinite(most) ? Math.floor(most) : BENTO_COLUMNS);
+    return () => place(columns);
+  }
+
+  function place(columns: number): void {
     const { cells, evenRows } = packBento(
       tiles.filter((tile) => tile !== null),
       columns,
@@ -2236,7 +2287,7 @@ function syncBento(node: DomElement, props: any, look: Look): void {
     bento.observer = new ResizeObserver(() => node.__dmBento?.place());
     bento.observer.observe(node);
   }
-  place();
+  measures.push(measure);
 }
 
 function clearBento(node: DomElement): void {
@@ -2290,6 +2341,7 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
   const current = focusables.find((c) => !c.disabled && c === doc.activeElement);
   if (wanted && current && wanted !== current && container.__dmActive !== undefined && container.__dmActive !== activeId) nextFocus = wanted;
   container.__dmActive = activeId;
+  container.__dmStop = focusedIn(container, doc);
   const active =
     (nextFocus === wanted ? wanted : undefined) ??
     current ??
@@ -2466,11 +2518,20 @@ function patchChildren(
   }
 }
 
+const overlaysIn = new WeakMap<Element, Element[]>();
+
 /** The open modals and popovers. The last one is on top. */
-function blockingOverlays(elements: Element[], found: Element[] = []): Element[] {
+function blockingOverlays(elements: Element[]): Element[] {
+  const found: Element[] = [];
   for (const element of elements) {
-    if (element.type === "Overlay" && element.props.open !== false && (element.props.kind ?? "modal") !== "toast") found.push(element);
-    if (Array.isArray(element.props?.children)) blockingOverlays(element.props.children, found);
+    let inside = overlaysIn.get(element);
+    if (!inside) {
+      const { children, open, kind } = element.props;
+      inside = blockingOverlays(children ?? []);
+      if (element.type === "Overlay" && open !== false && kind !== "toast") inside.unshift(element);
+      overlaysIn.set(element, inside);
+    }
+    found.push(...inside);
   }
   return found;
 }
@@ -3009,6 +3070,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const onFonts = () => {
     const repaint = (node: DomElement) => {
       node.__dmPaint?.();
+      if (node.__dmBackdrop) {
+        node.__dmBackdrop.drawn = undefined;
+        node.__dmBackdrop.paint?.();
+      }
       for (let i = 0; i < node.children.length; i++) repaint(node.children[i]!);
     };
     repaint(options.root);

@@ -96,7 +96,7 @@ function same(a: Element, b: Element): boolean {
 }
 
 /** For the options of a `Choice` and the shapes of a `Canvas`. */
-function sameValue(one: any, other: any): boolean {
+export function sameValue(one: any, other: any): boolean {
   if (one === other) return true;
   if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) return false;
   // State changes in place, so the old object has the new values too. It only is another object after a change.

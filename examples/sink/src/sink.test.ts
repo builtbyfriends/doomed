@@ -136,3 +136,14 @@ test("Space picks a layer up and puts it down, and Escape puts it back", (t) => 
 });
 
 const stateOf = (t: AppTest, card: string) => (t.engine.state as Record<string, any>)[card]!;
+
+test("The sidebar leaves half of a phone to the note", (t) => {
+  t.do("drag-sidebar.fit", { room: 316 });
+  t.sees("158 px");
+  t.click("Hide sidebar");
+  t.sees("Hidden");
+  t.click("Show sidebar");
+  t.sees("158 px");
+  t.do("drag-sidebar.fit", { room: 700 });
+  t.sees("216 px");
+});
