@@ -645,6 +645,8 @@ export const Press = foundation<
     radius?: RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
+    /** No inner padding, for a part of a dense row, such as the number of a line of code. */
+    flush?: boolean;
     /** Semantic width role (`fill` stretches button to full container width). */
     width?: WidthRole;
     /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */

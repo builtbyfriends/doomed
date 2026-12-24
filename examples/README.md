@@ -7,6 +7,7 @@ Workspace member apps built with Doomed (`examples/*` in the root `package.json`
 | [`shop/`](shop/) | Full CRUD app with mock backend (`api-server.ts`), update server, and live publishing |
 | [`growing-shop/`](growing-shop/) | Ten sequential shop versions (`versions.ts`) demonstrating in-place v1 → v10 live updates |
 | [`board/`](board/) | Long virtualized list and interactive `Canvas` with backend API |
+| [`review/`](review/) | Code review with `Diff`, `FileTree` and comments between lines (`@doomed/code`) |
 | [`playground/`](playground/) | Interactive showcase of Doomed UI kit components, behaviors, and screens (`src/{components,features,screens,stories}`) |
 | [`workspace/`](workspace/) | Multi-screen routed workspace app (`src/{components,features,screens}`) |
 | [`vein/`](vein/) | Operator control plane for Vein (`builtbyfriends/vein`) with its own [`AGENTS.md`](vein/AGENTS.md) and [`README.md`](vein/README.md) |

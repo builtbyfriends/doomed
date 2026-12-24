@@ -11,6 +11,7 @@ Native desktop & web app framework written in TypeScript for Bun. **This file is
   - Sync engine, storage & Keychain: [`packages/doomed/src/sync/README.md`](packages/doomed/src/sync/README.md)
   - CLI, builds, dev HMR & agent tools: [`packages/doomed/cli/README.md`](packages/doomed/cli/README.md) · [`packages/doomed/cli/agent/README.md`](packages/doomed/cli/agent/README.md)
   - Test harness & suites: [`packages/doomed/test/README.md`](packages/doomed/test/README.md)
+- **Diffs, file tree & code colors:** [`packages/code/README.md`](packages/code/README.md)
 - **App-author docs & skills:** [`packages/doomed/AGENTS.md`](packages/doomed/AGENTS.md), [`packages/doomed/docs/guide/README.md`](packages/doomed/docs/guide/README.md), `packages/doomed/skills/`
 - **Architecture & examples:** [`docs/README.md`](docs/README.md), [`examples/README.md`](examples/README.md), [`bench/README.md`](bench/README.md)
 
