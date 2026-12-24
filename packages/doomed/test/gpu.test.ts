@@ -261,3 +261,44 @@ test.if(process.platform === "darwin")("the GPU draws serif text and shadows lik
   const sans = card("md").map((shape) => ("text" in shape ? { ...shape, serif: false } : shape));
   expect(far(await readPixels([card("md")], 1, 1), await readPixels([sans], 1, 1))).toBeGreaterThan(0.3);
 });
+
+/** An image with another color in each corner, so one that is upside down or in the wrong place shows. */
+function imageShapes(image: string, step: number): Shape[] {
+  const inside = { x: 130, y: 60, width: 50, height: 50 };
+  return [
+    { x: 0, y: 0, width: 200, height: 120, color: 0x20201e },
+    { x: 10, y: 10 + step, width: 40, height: 40, image, fit: "contain" },
+    { x: 60, y: 10, width: 60, height: 30, image, fit: "cover", radius: 10 },
+    { x: 130, y: 8, width: 32, height: 32, image, fit: "contain", alpha: 0.5 },
+    { x: 14, y: 20 + step, text: "Above", size: 12, bold: true, color: 0xffffff },
+    { x: 10, y: 66, width: 60, height: 40, image, fit: "cover", clip: { x: 20, y: 70, width: 30, height: 20 } },
+    { ...inside, image, fit: "cover", clip: { ...inside, round: { ...inside, radius: 20 } } },
+    { x: 80, y: 70, text: "Between", size: 12, bold: false, color: 0xffffff },
+    { x: 84, y: 90, width: 30, height: 20, image: "no-such-file.png", fit: "cover", radius: 6 },
+  ];
+}
+
+test.if(process.platform === "darwin")("the GPU draws images like the CPU", async () => {
+  const { shapesToImage } = await import("../src/window/macos/draw");
+  const corners = [0xff0000, 0x00ff00, 0x0000ff, 0xffff00].map((color, index) => ({ x: (index % 2) * 32, y: Math.floor(index / 2) * 24, width: 32, height: 24, color }));
+  const image = `data:image/png;base64,${Buffer.from(shapesToImage(corners, { width: 64, height: 48 }, 0)).toString("base64")}`;
+  const frames = [imageShapes(image, 0), imageShapes(image, 6)];
+  const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+});
+
+test.if(process.platform === "darwin")("the GPU keeps an image for each size, and leaves very large ones to the CPU", async () => {
+  const { prepareGpu } = await import("../src/window/macos/gpu");
+  const prepared = prepareGpu();
+  if (!prepared) return;
+  expect(prepared.imageState).toBeDefined();
+  const { ImageTextures } = await import("../src/window/macos/gpu/images");
+  const textures = new ImageTextures(prepared.device);
+  const small = { x: 0, y: 0, width: 16, height: 16, image: "no-such-file.png", fit: "cover" as const };
+  expect(textures.textureOf(small, 2)).toBe(textures.textureOf({ ...small, x: 8 }, 2)!);
+  expect(textures.textureOf(small, 2)).not.toBe(textures.textureOf({ ...small, width: 24 }, 2)!);
+  expect(textures.textureOf({ ...small, width: 9_000 }, 1)).toBeUndefined();
+  textures.release();
+});

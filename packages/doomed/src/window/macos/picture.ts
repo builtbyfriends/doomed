@@ -116,7 +116,7 @@ export class Pictures {
         locked = false;
       };
 
-      // Try unified single-pass Metal rendering first (boxes, glyph-atlas text, batches, polylines, plus scroll blit).
+      // Try unified single-pass Metal rendering first (boxes, glyph-atlas text, images, batches, polylines, plus scroll blit).
       let paintedOnGpu = false;
       if (this.gpu && this.gpuAllowed) {
         const shown = this.shown;
