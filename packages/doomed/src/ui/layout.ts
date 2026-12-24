@@ -5,7 +5,7 @@ import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects, type TokenPadding } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects, type SidePadding, type TokenPadding } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
@@ -1160,6 +1160,12 @@ export class Layout {
     return { x: this.gapPx(x), y: this.gapPx(y) };
   }
 
+  /** The room at each side of a `Stack`. */
+  private stackPadding(padding: Gap | SidePadding = "none"): Record<"top" | "right" | "bottom" | "left", number> {
+    const { x = "none", y = "none", top = y, right = x, bottom = y, left = x } = typeof padding === "object" ? padding : { x: padding, y: padding };
+    return { top: this.gapPx(top), right: this.gapPx(right), bottom: this.gapPx(bottom), left: this.gapPx(left) };
+  }
+
   private pressPadding({ props }: Element): { x: number; y: number } {
     if (props.padding !== undefined) return this.tokenPadding(props.padding);
     if (props.flush) return { x: 0, y: 0 };
@@ -1227,7 +1233,8 @@ export class Layout {
       case "Grid":
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
       default: {
-        const indent = this.indentPx(props.indent) + 2 * this.tokenPadding(props.padding).x;
+        const { left, right } = this.stackPadding(props.padding);
+        const indent = this.indentPx(props.indent) + left + right;
         const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
@@ -1353,13 +1360,16 @@ export class Layout {
         if (props.height === "fill" || props.indent || props.guide || props.maxWidth !== undefined) return { width: Infinity, height: 0 };
         const flow = (props.children as Element[]).filter(isInFlow);
         const gap = this.gapPx(props.gap);
-        const pad = this.tokenPadding(props.padding);
-        if (props.direction !== "row") return below(flow, gapOf(gap, props.divided), pad);
+        const { top, right, bottom, left } = this.stackPadding(props.padding);
+        if (props.direction !== "row") {
+          const { width, height } = below(flow, gapOf(gap, props.divided));
+          return { width: width + left + right, height: height + top + bottom };
+        }
         if (flow.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
           return { width: Infinity, height: 0 };
         }
         const sizes: Size[] = flow.map((child: Element) => this.estimate(child));
-        return { width: sizes.reduce((sum, { width }) => sum + width + gap, 2 * pad.x), height: this.sideBySide(flow, sizes).height + 2 * pad.y };
+        return { width: sizes.reduce((sum, { width }) => sum + width + gap, left + right), height: this.sideBySide(flow, sizes).height + top + bottom };
       }
     }
   }
@@ -1650,12 +1660,12 @@ export class Layout {
   /** A `Stack` with room around what it has. */
   private padded({ type, props }: Element, width: number, ink: number, minHeight: number, fullBleedPane: boolean): Content {
     const { padding, ...others } = props;
-    const { x, y } = this.tokenPadding(padding);
-    const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - 2 * y) };
-    const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - 2 * x), ink, Math.max(0, minHeight - 2 * y), fullBleedPane);
+    const { top: y, right, bottom, left: x } = this.stackPadding(padding);
+    const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - y - bottom) };
+    const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - x - right), ink, Math.max(0, minHeight - y - bottom), fullBleedPane);
     return {
       ...content,
-      height: content.height + 2 * y,
+      height: y + content.height + bottom,
       inside: content.inside?.map((placed) => ({ ...moved(placed, x, y), line: placed.line === undefined ? undefined : placed.line + y })),
       ...(content.shapes && { shapes: content.shapes.map((shape) => movedShape(shape, x, y)) }),
     };

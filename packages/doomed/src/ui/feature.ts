@@ -311,6 +311,8 @@ export type Gap = "none" | Space | number;
 export type Padding = "none" | "xs" | "sm" | "md" | "lg" | number | { x: Gap; y: Gap };
 /** The same as `Padding`, but only with tokens. */
 export type TokenPadding = "none" | Space | { x: "none" | Space; y: "none" | Space };
+/** The room at each side. `x` is for the left and right, and `y` for the top and bottom, unless one of them has its own. */
+export type SidePadding = { x?: Gap; y?: Gap; top?: Gap; right?: Gap; bottom?: Gap; left?: Gap };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -771,8 +773,8 @@ export const Stack = foundation<
     InteractiveProps &
     BackdropProps & {
     gap?: Gap;
-    /** Space inside: one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
-    padding?: TokenPadding;
+    /** Space inside: one token or number of pixels all around, or for some sides, such as `{ x: "md", bottom: 6 }`. */
+    padding?: Gap | SidePadding;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
