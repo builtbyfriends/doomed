@@ -37,7 +37,7 @@ import {
   saveFeatureCache,
 } from "./feature-cache";
 import { loadApp, loadEntry, type LoadedApp } from "./load";
-import { linesOf } from "./path";
+import { linesOf } from "../../src/ui/kit/path";
 import { formatRuleViolations, inspectRules } from "./rules";
 import { formatOf, renderMotionGallery, renderMotionXRay, saveClip, saveScreenshot } from "./screenshot";
 import { Session } from "./session";

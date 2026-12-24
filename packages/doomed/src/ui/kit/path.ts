@@ -9,14 +9,14 @@ const NUMBERS: Record<string, number> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q:
 
 type Point = [x: number, y: number];
 
-/** One line for each part of the path, with an x and a y for each point. */
-export function linesOf(path: string): number[][] {
+/** One line for each part of the path, with an x and a y for each point. With a `detail` of 10, curves have 10 times the points, and points 10 times the precision. */
+export function linesOf(path: string, detail = 1): number[][] {
   const lines: number[][] = [];
   let line: number[] = [];
   let [at, start, control]: [Point, Point, Point | undefined] = [[0, 0], [0, 0], undefined];
-  const add = ([x, y]: Point) => line.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+  const add = ([x, y]: Point) => line.push(Math.round(x * 10 * detail) / (10 * detail), Math.round(y * 10 * detail) / (10 * detail));
   const curve = (to: Point, length: number, point: (t: number) => Point) => {
-    const steps = Math.max(MIN_POINTS, Math.ceil(length * DENSITY));
+    const steps = Math.max(MIN_POINTS, Math.ceil(length * detail * DENSITY));
     for (let step = 1; step < steps; step++) add(point(step / steps));
     add(to);
   };

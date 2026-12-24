@@ -1,6 +1,6 @@
 // The contrast of two colors, and a button that fixes it.
-import { Canvas, choice, feature, Icon, Input, lerpColor, parseHex, Stack, Surface, text, Text, toHex } from "doomed";
-import { contrast, inkOn } from "../../color";
+import { Canvas, choice, contrast, feature, Icon, Input, lerpColor, parseHex, Stack, Surface, text, Text, toHex } from "doomed";
+import { inkOn } from "../../color";
 import { Action, Ends } from "../../components/parts";
 
 const LEVELS = [

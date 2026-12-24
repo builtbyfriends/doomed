@@ -403,7 +403,7 @@ export function scopedLook(look: Look, { palette: name = look.palette, theme }: 
 /** What the window shows before the app draws. */
 export const backgroundOf = (design: Design = {}): Color => ({ light: lookOf(design, false).color.background, dark: lookOf(design, true).color.background });
 
-/** Each pair of colors that people couldn't read, with the correction. */
+/** Each pair of colors in a design that people couldn't read, with the correction. `doomed check` fails for these. */
 export function unreadable(design: Design = {}): string[] {
   const { palettes = {}, ...base } = design;
   return [

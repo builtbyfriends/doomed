@@ -1,7 +1,7 @@
 // An agent in the running app: what it does, what the person sees of it, and that both can use the app at once.
 import { expect, test } from "bun:test";
 import { app, Canvas, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
-import { linesOf } from "../cli/agent/path";
+import { linesOf } from "../src/ui/kit/path";
 import { parseLine } from "../cli/agent/drive";
 import { estimatedMetrics } from "../src/text";
 import { Drive } from "../src/ui/inspect/drive";

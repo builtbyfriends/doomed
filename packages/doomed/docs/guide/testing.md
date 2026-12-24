@@ -24,6 +24,7 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 - **Sync & faults**: `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`
 - **Multiplayer & restarts**: `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)`, `open()`, `relaunch()` (preserves SQLite/outbox & feature state across restarts)
 - **Assertions & inspection**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `scopedState(id)`, `derivedOf(key)`, `widgetState(id)`, `audit()`, `checkPattern(pattern)`, `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`
+- **Design**: `unreadable(design)` from `"doomed"` lists the color pairs that `doomed check` rejects, and `contrast(a, b)` is the ratio of two colors
 
 ## Model Checking, Swarm Fuzzing, Live-Upgrade & Replay
 - `doomed explore [--exhaustive] [--max-states N] [--max-depth N] [--runs 300] [--json]`: Runs bounded visited-state FIFO BFS (proving finite flows with `exhaustivelyVerified: true`) + frontier-launched swarm DST + universal un-gameable oracles (strict view errors, GGPO forced-rebase purity, dead-end screen & silent-drop control audits, cross-tenant `scopeFilter` isolation), emitting minimized steps and a `dm1_...` replay token.

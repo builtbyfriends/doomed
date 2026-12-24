@@ -318,7 +318,7 @@ export { springFields, springPlace, springStep, springTo } from "./ui/motion/spr
 export type { SpringPoint } from "./ui/motion/spring-point";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
 export type { PlannedPointerPath } from "./ui/motion/pointer";
-export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";
+export { contrast, MOTION_PERSONALITIES, oklch, oklchOver, unreadable } from "./ui/tokens";
 export { collection, defineSync, deterministicUid } from "./sync/schema";
 export {
   compactRichText,
@@ -374,6 +374,7 @@ export type {
   SceneMotionSummary,
 } from "./ui/motion/inspect";
 export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/inspect/perf";
+export type { IconPath } from "./ui/kit/icon-path";
 export type { IconName, IconPart } from "./ui/kit/icons";
 export type { Infer } from "./ui/fields";
 /** Accessible form field wrapper (value) & serializable state field schema (type). */
