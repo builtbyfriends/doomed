@@ -726,7 +726,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(227_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(228_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");

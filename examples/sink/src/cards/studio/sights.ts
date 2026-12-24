@@ -5,15 +5,16 @@ import { colors } from "../../colors";
 export const VIEW = { width: 659, height: 470 };
 export const ZOOM = { min: 0.3, max: 2.5 };
 
+/** A drawing can't measure text, so `nameWidth` says how wide the name is in bold at 12 px. */
 export const SIGHTS = [
-  { id: "bamboo", name: "Bamboo Grove", kind: "nature", x: 92, y: 318 },
-  { id: "kinkaku", name: "Kinkaku-ji", kind: "temple", x: 352, y: 96 },
-  { id: "nijo", name: "Nijō Castle", kind: "temple", x: 452, y: 282 },
-  { id: "nishiki", name: "Nishiki Market", kind: "market", x: 554, y: 346 },
-  { id: "gion", name: "Gion", kind: "street", x: 716, y: 384 },
-  { id: "kiyomizu", name: "Kiyomizu-dera", kind: "temple", x: 742, y: 460 },
-  { id: "path", name: "Philosopher’s Path", kind: "nature", x: 792, y: 196 },
-  { id: "inari", name: "Fushimi Inari", kind: "temple", x: 676, y: 618 },
+  { id: "bamboo", name: "Bamboo Grove", nameWidth: 84, kind: "nature", x: 92, y: 318 },
+  { id: "kinkaku", name: "Kinkaku-ji", nameWidth: 59, kind: "temple", x: 352, y: 96 },
+  { id: "nijo", name: "Nijō Castle", nameWidth: 64, kind: "temple", x: 452, y: 282 },
+  { id: "nishiki", name: "Nishiki Market", nameWidth: 83, kind: "market", x: 554, y: 346 },
+  { id: "gion", name: "Gion", nameWidth: 27, kind: "street", x: 716, y: 384 },
+  { id: "kiyomizu", name: "Kiyomizu-dera", nameWidth: 84, kind: "temple", x: 742, y: 460 },
+  { id: "path", name: "Philosopher’s Path", nameWidth: 107, kind: "nature", x: 792, y: 196 },
+  { id: "inari", name: "Fushimi Inari", nameWidth: 74, kind: "temple", x: 676, y: 618 },
 ] as const;
 
 const KINDS = { temple: 0xe04a3a, market: 0xd99a16, nature: 0x2f9e5b, street: 0x2f7fd0 };
@@ -60,8 +61,8 @@ export function drawMap(camera: View, selected: readonly string[]): Drawing[] {
       shapes.push({ circle: true, x: left, y: top, radius: 7, color: KINDS[sight.kind], border: 0xffffff, borderWidth: 2 });
       continue;
     }
-    // A label with a point at the sight. The room for the letters is for 12 px.
-    const width = sight.name.length * 6 + 32;
+    // A label with a point at the sight.
+    const width = sight.nameWidth + 33;
     const back = on ? colors.ink : 0xffffff;
     shapes.push(
       { box: true, x: left - width / 2, y: top - 31, width, height: 24, radius: 9, color: back, shadow: "sm" },

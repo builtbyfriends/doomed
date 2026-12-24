@@ -79,10 +79,15 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
             ]}
           />
           <Line width={width} />
-          <Stack direction="row" gap="none">
-            <Canvas plain label="Chapters" width={width - title - 1} height={BAR} shapes={[small(22, 17, "C H A P T E R S")]} />
-            <Line height={BAR} />
-            <Button label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 17, isStarted ? "CONTINUE" : "GET STARTED", colors.bright), ...icon("right", title - 24, 24)]} />
+          <Stack
+            direction="row"
+            gap="none"
+            end={[
+              <Line key="line" height={BAR} />,
+              <Button key="next" label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 17, isStarted ? "CONTINUE" : "GET STARTED", colors.bright), ...icon("right", title - 24, 24)]} />,
+            ]}
+          >
+            <Canvas plain label="Chapters" width={150} height={BAR} shapes={[small(22, 17, "C H A P T E R S")]} />
           </Stack>
           <Line width={width} />
           {CHAPTERS.map((chapter, index) => {

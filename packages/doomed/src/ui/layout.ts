@@ -1238,9 +1238,15 @@ export class Layout {
         const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
-        return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap)) + indent;
+        return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.widthInMeasuredRow(child) + gap, -gap)) + indent;
       }
     }
+  }
+
+  /** What takes the room of a row gets its `maxWidth`, however little is in it. */
+  private widthInMeasuredRow(child: Element): number {
+    const { width, maxWidth } = child.props ?? {};
+    return width === "fill" && maxWidth !== undefined ? maxWidth : this.naturalWidth(child);
   }
 
   private widest(elements: Element[]): number {

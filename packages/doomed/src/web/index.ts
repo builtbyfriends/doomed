@@ -549,6 +549,7 @@ html, body {
 .dm-stack.dm-row.dm-least.dm-align-end { align-content: flex-end; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
+.dm-row > .dm-w-fill[style*="--most"] { width: var(--most); }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
 .dm-stack.dm-row > .dm-h-fill { align-self: stretch; height: auto; }
 .dm-surface.dm-h-fill > .dm-stack:only-child, .dm-surface.dm-h-fill > .dm-stack:first-child:has(+ .dm-backdrop) { flex: 1 1 0%; min-height: 0; }
@@ -2164,6 +2165,8 @@ function syncElement(
       if (glass) classes.push("dm-glass", `dm-glass-${colorName}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      // A row that is as wide as what is in it has room for all of that width, not only for the text.
+      node.style.setProperty?.("--most", node.style.maxWidth);
       node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
       node.style.padding = typeof props.padding === "string" ? "" : paddingCss(props.padding);
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
@@ -2232,6 +2235,8 @@ function syncElement(
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      // A row that is as wide as what is in it has room for all of that width, not only for the text.
+      node.style.setProperty?.("--most", node.style.maxWidth);
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
