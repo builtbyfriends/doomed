@@ -499,3 +499,20 @@ test("MCP server exposes expanded tool catalog (audit, sync, explore, chaos, out
     rmSync(join(SHOP_DIR, "dist"), { recursive: true, force: true });
   }
 });
+
+test("the markdown map leaves out drawings that only make room", () => {
+  const Roomy = feature("roomy", {
+    state: {},
+    actions: {},
+    view: () => (
+      <Stack>
+        <Canvas plain label="" width={8} height={8} shapes={[]} />
+        <Canvas label="Chart" width={8} height={8} shapes={[{ points: [0, 0, 8, 8] }]} />
+        <Canvas label="Empty board" width={8} height={8} shapes={[]} />
+      </Stack>
+    ),
+  });
+  const engine = new Engine(app({ title: "Roomy", features: [Roomy], view: () => <Roomy /> }));
+  const drawings = toMarkdown(engine).split("\n").filter((line) => line.includes("Canvas"));
+  expect(drawings).toEqual(["- Canvas **Chart** *(8×8, 1 shapes)*", "- Canvas **Empty board** *(8×8, 0 shapes)*"]);
+});

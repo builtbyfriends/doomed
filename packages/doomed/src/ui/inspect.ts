@@ -214,6 +214,8 @@ function markdownElements(elements: Element[], depth: number): string[] {
         break;
       }
       case "Canvas":
+        // Without a label and shapes, it only makes room.
+        if (!props.label && shapeCountMd(props.shapes) === 0) break;
         out.push(`${indent}- Canvas **${props.label}** *(${props.width}×${props.height}, ${shapeCountMd(props.shapes)} shapes)*${suffix}`);
         break;
       default: {
