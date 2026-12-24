@@ -1,6 +1,6 @@
 // A player that keeps going while a dialog is open.
-import { Canvas, Dialog, feature, flag, Input, number, Stack, Surface, Text } from "doomed";
-import { Action, Column, Ends, Framed, Tool, TwoLines } from "../../components/parts";
+import { Canvas, Dialog, feature, flag, IconButton, Input, number, Stack, Surface, Text } from "doomed";
+import { Action, Column, Ends, Framed, TwoLines } from "../../components/parts";
 
 const LENGTH = 47 * 60 + 12;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -34,9 +34,9 @@ export const Player = feature("overlays-player", {
           </Stack>
           <Stack align="center">
             <Stack direction="row" gap="sm" align="center">
-              <Tool icon="arrow-counter-clockwise" label="Back 15 seconds" onPress={() => a.skip({ by: -15 })} />
-              <Tool id={s.sharing ? "player-toggle-dialog" : "player-toggle"} icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the episode" : "Play the episode"} main round onPress={() => a.toggle()} />
-              <Tool icon="arrow-clockwise" label="Forward 30 seconds" onPress={() => a.skip({ by: 30 })} />
+              <IconButton icon="arrow-counter-clockwise" label="Back 15 seconds" onPress={() => a.skip({ by: -15 })} />
+              <IconButton id={s.sharing ? "player-toggle-dialog" : "player-toggle"} icon={s.playing ? "pause-fill" : "play-fill"} label={s.playing ? "Pause the episode" : "Play the episode"} variant="solid" color="accent" round onPress={() => a.toggle()} />
+              <IconButton icon="arrow-clockwise" label="Forward 30 seconds" onPress={() => a.skip({ by: 30 })} />
             </Stack>
           </Stack>
         </Stack>

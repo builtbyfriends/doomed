@@ -1,6 +1,6 @@
 // A chat that stays at the newest message, until you scroll up.
-import { feature, flag, Input, list, number, optional, Press, record, Scroll, Stack, Surface, Text, text } from "doomed";
-import { Initials, Labeled, Tool, TwoLines } from "../../components/parts";
+import { Avatar, feature, flag, IconButton, Input, list, number, optional, Press, record, Scroll, Stack, Surface, Text, text } from "doomed";
+import { Labeled, TwoLines } from "../../components/parts";
 
 const said = (id: number, mine: boolean, words: string, time: string) => ({ id, mine, text: words, time });
 const CHAT = [
@@ -60,7 +60,7 @@ export const StickyChat = feature("studio-chat", {
     <Surface radius="md" padding="sm" border="none" shadow="sm">
       <Stack gap="sm">
         <Stack direction="row" gap="sm" align="center">
-          <Initials of="Inês Duarte" fill={0xe5654f} color={0xffffff} />
+          <Avatar size={32} name="Inês Duarte" color={0xe5654f} />
           <TwoLines title="Inês Duarte" detail="Clay studio" />
         </Stack>
         <Scroll id="chat-log" label="Messages with Inês" maxHeight={360} stickToBottom scrollTop={s.jumpTo ?? undefined} onScroll={(_, atEnd) => a.scrolled({ atEnd })} gap="xs">
@@ -83,7 +83,7 @@ export const StickyChat = feature("studio-chat", {
         )}
         <Stack direction="row" gap="xs" align="center">
           <Input label="Message Inês" width="fill" value={s.draft} onChange={(to) => a.type({ to })} onSubmit={() => a.send()} />
-          <Tool id="chat-send" icon="paper-plane-right-fill" label="Send to Inês" round main disabled={!s.draft.trim()} onPress={() => a.send()} />
+          <IconButton id="chat-send" icon="paper-plane-right-fill" label="Send to Inês" round variant="solid" color="accent" disabled={!s.draft.trim()} onPress={() => a.send()} />
         </Stack>
         <Stack
           direction="row"

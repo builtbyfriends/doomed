@@ -37,7 +37,7 @@ import { Pad, type PadHover, type PadPoint, type PadWheel } from "./pointer-cont
 import { type CropFrame, type CropPicture, FrameCropper, Strip } from "./picture-frames";
 import { flag, list, number, optional, record, text } from "../fields";
 import { Checkbox, firstLine, menuCard, menuFields, menuTransitions, type MenuItem } from "./primitives";
-import type { Signal, SurfaceTone } from "../tokens";
+import { inkOn, type Signal, type SurfaceTone } from "../tokens";
 
 // Pure deterministic Gregorian calendar helpers (zero `new Date()` dependencies)
 function isLeapYear(y: number): boolean {
@@ -2169,7 +2169,10 @@ export interface AvatarProps {
   name: string;
   src?: string;
   size?: number;
-  color?: SurfaceTone | Signal | "control";
+  /** The circle. The letters get the color that is readable on it. */
+  color?: SurfaceTone | Signal | "control" | number;
+  /** A dot at the edge of the initials, such as for someone who is online. */
+  dot?: Signal | "muted";
 }
 
 function computeInitials(name: string): string {
@@ -2179,7 +2182,8 @@ function computeInitials(name: string): string {
   return `${parts[0]![0]!}${parts[parts.length - 1]![0]!}`.toUpperCase();
 }
 
-export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarProps) {
+/** A picture of someone, or their initials on a circle. Under 24 pixels, that is one letter. */
+export function Avatar({ id, name, src, size = 36, color = "accent", dot }: AvatarProps) {
   if (src) {
     return jsx(Image, {
       id,
@@ -2191,7 +2195,7 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
       fit: "cover",
     });
   }
-  const initials = computeInitials(name);
+  const initials = size < 24 ? computeInitials(name).slice(0, 1) : computeInitials(name);
   const isNeutral = color === "surface" || color === "surfaceLow" || color === "surfaceHigh" || color === "control";
   const textSize = size <= 30 ? "xs" : "sm";
   const fontPx = size <= 30 ? 12 : 13;
@@ -2208,7 +2212,7 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
         y: size / 2,
         radius: size / 2,
         color,
-        ...(isNeutral && { border: "border", borderWidth: 1 }),
+        ...(isNeutral && color !== "control" && { border: "border", borderWidth: 1 }),
       },
       {
         x: size / 2,
@@ -2217,8 +2221,9 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
         size: textSize,
         bold: true,
         align: "center",
-        color: isNeutral ? "text" : "onAccent",
+        color: isNeutral ? "text" : typeof color === "number" ? inkOn(color, 3) : "onAccent",
       },
+      ...(dot ? [{ circle: true as const, x: size * 0.86, y: size * 0.86, radius: Math.max(4, size / 7), color: dot, border: "surface" as const, borderWidth: 2 }] : []),
     ],
   });
   return id ? jsx(Stack, { id, label: name, children: canvas }) : canvas;

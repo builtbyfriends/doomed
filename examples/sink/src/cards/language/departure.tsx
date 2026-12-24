@@ -1,6 +1,6 @@
 // A date to type as people in Switzerland do, or to pick from a calendar.
-import { Calendar, feature, flag, Input, Popover, Stack, Text, text } from "doomed";
-import { Column, Framed, Tool } from "../../components/parts";
+import { Calendar, feature, flag, IconButton, Input, Popover, Stack, Text, text } from "doomed";
+import { Column, Framed } from "../../components/parts";
 import { formatDate, parseDate } from "../../dates";
 
 const show = (iso: string) => formatDate(iso, "de-CH", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -17,7 +17,7 @@ export const Departure = feature("language-departure", {
     <Column maxWidth={256}>
       <Text size="xs" weight="medium">Train from Zürich</Text>
       <Stack id="departure">
-        <Framed end={<Tool icon="calendar-blank-fill" label="Open calendar" onPress={() => a.open({ open: !s.open })} />}>
+        <Framed end={<IconButton icon="calendar-blank-fill" label="Open calendar" onPress={() => a.open({ open: !s.open })} />}>
           <Input label="Train from Zürich" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} />
         </Framed>
       </Stack>

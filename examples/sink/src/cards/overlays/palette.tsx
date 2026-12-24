@@ -1,6 +1,6 @@
 // A command palette with pages, always open.
-import { type CommandItem, CommandPalette, feature, Stack, Text, text } from "doomed";
-import { Ends, Initials, Keycap } from "../../components/parts";
+import { Avatar, CommandPalette, feature, Stack, Text, text, type CommandItem } from "doomed";
+import { Ends, Keycap } from "../../components/parts";
 
 const PROJECTS = [["atlas-api", "Go · iad1"], ["web-dashboard", "Next.js · edge"], ["billing-worker", "Rust · queue"], ["docs-site", "Astro · static"]] as const;
 const PEOPLE = [["Priya Raman", "Backend"], ["Tomás Ortega", "Payments"], ["Mei Lin", "Design systems"]] as const;
@@ -29,7 +29,7 @@ export const Palette = feature("overlays-palette", {
   view: (s, a) => {
     const command = (id: string, label: string, icon: string, shortcut?: string): CommandItem => ({ id, label, icon, shortcut, onSelect: () => a.run({ id }) });
     const projects = PROJECTS.map(([name, detail]) => ({ id: name, label: name, icon: "folder", detail, onSelect: () => a.run({ id: `Switched to ${name}` }) }));
-    const people = PEOPLE.map(([name, detail]) => ({ id: name, label: name, detail, picture: <Initials of={name} size={22} />, onSelect: () => a.run({ id: `ENG-506 assigned to ${name}` }) }));
+    const people = PEOPLE.map(([name, detail]) => ({ id: name, label: name, detail, picture: <Avatar color="control" name={name} size={22} />, onSelect: () => a.run({ id: `ENG-506 assigned to ${name}` }) }));
     return (
       <Stack align="center">
         <Stack maxWidth={520} width="fill">

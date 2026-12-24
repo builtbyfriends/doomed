@@ -1,6 +1,6 @@
 // Each conversion is also said to a screen reader. The card shows what it hears.
-import { feature, flag, list, number, Press, record, Stack, Text, text } from "doomed";
-import { Action, Column, Ends, Tool } from "../../components/parts";
+import { feature, flag, IconButton, list, number, Press, record, Stack, Text, text } from "doomed";
+import { Action, Column, Ends } from "../../components/parts";
 import { money } from "../../numbers";
 
 const RATE = 10.38;
@@ -21,7 +21,7 @@ export const Announce = feature("language-announce", {
         <Stack gap="none"><Text size="xl" serif>{show(convert(s.amount, s.pounds), to!)}</Text><Text size="xs" color="muted">{`from ${show(s.amount, from!)}`}</Text></Stack>
         <Stack direction="row" gap="xs">
           {[50, 100, 250].map((amount) => <Press key={amount} label={show(amount, from!)} compact variant={amount === s.amount ? "solid" : "outline"} a11y={{ checked: amount === s.amount }} onPress={() => a.choose({ amount })} />)}
-          <Tool icon="arrows-left-right" main label={`Convert from ${to} instead`} onPress={() => a.turn()} />
+          <IconButton icon="arrows-left-right" variant="solid" color="accent" label={`Convert from ${to} instead`} onPress={() => a.turn()} />
         </Stack>
         <Stack>
           <Stack gap="xs">

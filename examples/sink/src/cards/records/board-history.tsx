@@ -1,6 +1,6 @@
 // Every change of a card is in a list, and a click goes back to it.
-import { choice, feature, flag, Kbd, type KeyEvent, list, number, optional, Press, record, Scroll, SegmentedControl, Stack, Surface, Switch, text, Text } from "doomed";
-import { Action, Ends, Labeled, Panel, Tool } from "../../components/parts";
+import { choice, feature, flag, IconButton, Kbd, list, number, optional, Press, record, Scroll, SegmentedControl, Stack, Surface, Switch, text, Text, type KeyEvent } from "doomed";
+import { Action, Ends, Labeled, Panel } from "../../components/parts";
 
 const COLUMNS = ["To do", "Doing", "Done"] as const;
 const PRIORITIES = ["Low", "Medium", "High"] as const;
@@ -68,7 +68,7 @@ export const BoardHistory = feature("collections-board-history", {
           <Stack gap="sm">
             <Ends
               start={<Stack direction="row" gap="xs" align="center"><Text size="sm" weight="medium">History</Text><Kbd>⌘Z</Kbd></Stack>}
-              end={<Stack direction="row" gap="xs"><Tool id="card-undo" icon="arrow-counter-clockwise" label="Undo the card" disabled={s.at === 0} onPress={() => a.seek({ to: s.at - 1 })} /><Tool id="card-redo" icon="arrow-clockwise" label="Redo the card" disabled={s.at === s.steps.length - 1} onPress={() => a.seek({ to: s.at + 1 })} /></Stack>}
+              end={<Stack direction="row" gap="xs"><IconButton id="card-undo" icon="arrow-counter-clockwise" label="Undo the card" disabled={s.at === 0} onPress={() => a.seek({ to: s.at - 1 })} /><IconButton id="card-redo" icon="arrow-clockwise" label="Redo the card" disabled={s.at === s.steps.length - 1} onPress={() => a.seek({ to: s.at + 1 })} /></Stack>}
             />
             <Scroll label="Changes" maxHeight={170} gap="none" stickToBottom roving="vertical">
               {s.steps.map(({ says, agent }, i) => (

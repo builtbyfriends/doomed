@@ -1,7 +1,7 @@
 // Names that turn into text fields.
-import { feature, Input, map, Press, Stack, Surface, Text, text } from "doomed";
+import { feature, IconButton, Input, map, Press, Stack, Surface, Text, text } from "doomed";
 import { Cover } from "../../components/Cover";
-import { Column, Ends, Tool } from "../../components/parts";
+import { Column, Ends } from "../../components/parts";
 
 const LISTS = [["morning", 24, 50], ["commute", 61, 190], ["rainy", 18, 230], ["kitchen", 33, 10]] as const;
 const NAMES: Record<string, string> = { morning: "Morning pages", commute: "Commute (long)", rainy: "Rainy Sunday", kitchen: "Kitchen dancing" };
@@ -28,7 +28,7 @@ export const RenamePlaylists = feature("collections-rename", {
                   <Ends start={<Text size="sm" weight="medium">{s.names[id]!}</Text>} end={<Text size="xs" color="muted">{String(count)}</Text>} />
                 </Press>
               )}
-              <Tool icon="pencil-simple" label={`Rename ${s.names[id]}`} onPress={() => a.start({ id })} />
+              <IconButton icon="pencil-simple" label={`Rename ${s.names[id]}`} onPress={() => a.start({ id })} />
             </Stack>
           ))}
         </Stack>

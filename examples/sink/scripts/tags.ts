@@ -21,7 +21,7 @@ async function read(path: string): Promise<Set<string>> {
     if (from === "doomed") {
       for (const name of inside!.split(",").map((part) => part.trim().replace(/ as .*/, ""))) if (name && !name.startsWith("type ") && !EVERYWHERE.has(name)) names.add(name);
     } else if (/components\/parts$/.test(from!)) {
-      if (/\b(Action|Tool)\b/.test(inside!)) names.add("Press");
+      if (/\bAction\b/.test(inside!)) names.add("Button");
     } else if (from!.startsWith(".") && !SHARED.test(from!)) {
       const next = join(dirname(path), from!);
       const file = (await Bun.file(`${next}.tsx`).exists()) ? `${next}.tsx` : `${next}.ts`;

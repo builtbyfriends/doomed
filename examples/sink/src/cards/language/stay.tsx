@@ -1,7 +1,6 @@
 // Two months to choose a stay in: first the check-in, then the check-out.
-import { feature, number, Pad, Stack, text, Text } from "doomed";
+import { feature, IconButton, number, Pad, Stack, text, Text } from "doomed";
 import { dayParts, monthShapes, type MonthPlace } from "../../components/month";
-import { Tool } from "../../components/parts";
 import { addDays, daysBetween, formatDate, formatRange, monthsLater } from "../../dates";
 
 const VIEW = { width: 440, height: 176 };
@@ -38,7 +37,7 @@ export const Stay = feature("language-stay", {
     return (
       <Stack direction="row" gap="md" align="start">
         <Stack gap="xs">
-          <Stack direction="row" gap="xs" align="center" start={<Tool icon="caret-left" label="Previous month" onPress={() => a.turn({ by: -1 })} />} end={<Tool icon="caret-right" label="Next month" onPress={() => a.turn({ by: 1 })} />}>
+          <Stack direction="row" gap="xs" align="center" start={<IconButton icon="caret-left" label="Previous month" onPress={() => a.turn({ by: -1 })} />} end={<IconButton icon="caret-right" label="Next month" onPress={() => a.turn({ by: 1 })} />}>
             <Stack width="fill"><Text size="sm" weight="bold" align="center">{`${name(0)} – ${name(1)}`}</Text></Stack>
           </Stack>
           <Pad

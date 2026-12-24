@@ -1,6 +1,6 @@
 // Type @ in the note to mention a reader.
-import { feature, flag, number, suggestKey, SuggestList, text, Text, TextArea } from "doomed";
-import { Column, Ends, Initials } from "../../components/parts";
+import { Avatar, feature, flag, number, suggestKey, SuggestList, text, Text, TextArea } from "doomed";
+import { Column, Ends } from "../../components/parts";
 import { wrap } from "../../components/wrap";
 
 const READERS = ["Priya Raman", "Oskar Lind", "Hana Mori", "Leo Brandt", "Ama Owusu"];
@@ -32,7 +32,7 @@ export const ClubNote = feature("collections-club-note", {
           onKey={(e) => suggestKey(e, { open, count: found.length, move: (by) => a.move({ by }), pick: () => a.mention({ name: found[s.at]! }), close: () => a.close() })}
         />
         <Text size="xs" color="muted">Type @ to mention · 5 readers</Text>
-        <SuggestList id="club-readers" label="Readers" anchor="club-note" open={open} at={s.at} status={found.length ? undefined : "No reader by that name."} options={found.map((name) => ({ id: name, label: name, picture: <Initials of={name} size={22} /> }))} onPick={(name) => a.mention({ name })} onDismiss={() => a.close()} />
+        <SuggestList id="club-readers" label="Readers" anchor="club-note" open={open} at={s.at} status={found.length ? undefined : "No reader by that name."} options={found.map((name) => ({ id: name, label: name, picture: <Avatar color="control" name={name} size={22} /> }))} onPick={(name) => a.mention({ name })} onDismiss={() => a.close()} />
       </Column>
     );
   },

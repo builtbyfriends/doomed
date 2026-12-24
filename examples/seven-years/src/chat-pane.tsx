@@ -1,5 +1,5 @@
 // Faithful Seven Years center Project Chat pane (`01-ProjectChat` Launch Pad).
-import { Icon, Input, Press, Stack, Surface, Text } from "doomed";
+import { Icon, IconButton, Input, Press, Stack, Surface, Text } from "doomed";
 import { EMPTY_STATE_OPTIONS } from "./project-data";
 
 export interface ChatPaneProps {
@@ -41,9 +41,7 @@ export function ChatPane({
         end={
           <Surface color="surface" border="strong" radius="full" padding="xs" label="Composer">
             <Stack direction="row" gap="xs" align="center">
-              <Press label="Add attachment" variant="outline" radius="full" compact onPress={onNewTab}>
-                <Icon name="plus" size={16} color="muted" />
-              </Press>
+              <IconButton icon="plus" label="Add attachment" variant="outline" round onPress={onNewTab} ink="muted" />
               <Input
                 variant="plain"
                 width="fill"
@@ -52,9 +50,7 @@ export function ChatPane({
                 onChange={onDraftChange}
                 onSubmit={onSend}
               />
-              <Press label="Send message" variant="solid" radius="full" compact disabled={!canSend} onPress={onSend}>
-                <Icon name="up" size={16} />
-              </Press>
+              <IconButton icon="up" label="Send message" variant="solid" round disabled={!canSend} onPress={onSend} />
             </Stack>
           </Surface>
         }
@@ -73,9 +69,7 @@ export function ChatPane({
                   </Text>
                 </Stack>
               </Press>
-              <Press label="New chat tab" variant="ghost" compact onPress={onNewTab}>
-                <Icon name="plus" size={16} color="muted" />
-              </Press>
+              <IconButton icon="plus" label="New chat tab" onPress={onNewTab} ink="muted" />
             </Stack>
           }
           end={
@@ -85,9 +79,7 @@ export function ChatPane({
                   Invite
                 </Text>
               </Press>
-              <Press label="Chat options" variant="ghost" compact onPress={onInvite}>
-                <Icon name="more" size={16} color="muted" />
-              </Press>
+              <IconButton icon="more" label="Chat options" onPress={onInvite} ink="muted" />
             </Stack>
           }
         />

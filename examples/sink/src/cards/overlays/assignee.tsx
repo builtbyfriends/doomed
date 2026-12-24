@@ -1,6 +1,6 @@
 // A popover with a search in it.
-import { feature, flag, Icon, Input, Overlay, Press, Stack, Surface, Text, text, number, type KeyEvent } from "doomed";
-import { Ends, Initials, Panel } from "../../components/parts";
+import { Avatar, feature, flag, Icon, Input, number, Overlay, Press, Stack, Surface, Text, text, type KeyEvent } from "doomed";
+import { Ends, Panel } from "../../components/parts";
 
 const PEOPLE = [
   { id: "none", name: "No assignee" },
@@ -34,7 +34,7 @@ export const Assignee = feature("overlays-assignee", {
           <Text size="xs" mono color="muted"><Text color="danger">●</Text>{"  ENG-482 · Urgent"}</Text>
           <Text size="md" weight="bold">Webhook retries drop payloads</Text>
           <Stack direction="row"><Press id="assignee-open" label={`Assignee: ${person.name}`} variant="default" compact radius="full" a11y={{ expanded: s.open }} onPress={() => a.setOpen({ open: !s.open })}>
-            <Stack direction="row" gap="xs" align="center"><Initials of={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text><Icon name="caret-down" size={12} color="muted" /></Stack>
+            <Stack direction="row" gap="xs" align="center"><Avatar color="control" name={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text><Icon name="caret-down" size={12} color="muted" /></Stack>
           </Press></Stack>
           <Overlay label="Assign" open={s.open} kind="popover" anchor="assignee-open" onDismiss={() => a.setOpen({ open: false })}>
             <Surface radius="lg" padding="xs" border="none" shadow="lg" onKey={onKey}>
@@ -44,7 +44,7 @@ export const Assignee = feature("overlays-assignee", {
                 <Stack gap="none" label="Teammates">
                   {found.map(({ id, name }, i) => (
                     <Press key={id} id={`assign-${id}`} label={name} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.assign({ to: id })}>
-                      <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={name} size={22} /><Text size="sm">{name}</Text></Stack>} end={id === s.who ? <Text size="xs">✓</Text> : undefined} />
+                      <Ends start={<Stack direction="row" gap="xs" align="center"><Avatar color="control" name={name} size={22} /><Text size="sm">{name}</Text></Stack>} end={id === s.who ? <Text size="xs">✓</Text> : undefined} />
                     </Press>
                   ))}
                 </Stack>

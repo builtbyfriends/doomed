@@ -1,6 +1,6 @@
 // A year of film frames. Only the ones in sight are drawn.
-import { type Drawing, feature, type KeyEvent, number, Pad, Press, projectDistance, Stack, Text } from "doomed";
-import { Labeled, Tool } from "../../components/parts";
+import { feature, IconButton, number, Pad, Press, projectDistance, Stack, Text, type Drawing, type KeyEvent } from "doomed";
+import { Labeled } from "../../components/parts";
 
 const FRAME = 66;
 const DAYS = 365;
@@ -82,9 +82,9 @@ export const FilmStrip = feature("studio-film", {
           start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip-fill" weight="medium">One frame a day</Labeled><Text size="xs" mono color="muted"><Text color="accent">{String(days.length)}</Text>{` of ${DAYS} rendered`}</Text></Stack>}
           end={
             <Stack direction="row" gap="xs" align="center">
-              <Tool id="film-back" icon="caret-left" label="Earlier frames" outline onPress={() => a.roll({ by: -page })} />
+              <IconButton id="film-back" icon="caret-left" label="Earlier frames" variant="outline" onPress={() => a.roll({ by: -page })} />
               <Press label="Latest" compact variant="outline" onPress={() => a.latest()} />
-              <Tool id="film-next" icon="caret-right" label="Later frames" outline onPress={() => a.roll({ by: page })} />
+              <IconButton id="film-next" icon="caret-right" label="Later frames" variant="outline" onPress={() => a.roll({ by: page })} />
             </Stack>
           }
         />

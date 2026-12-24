@@ -525,6 +525,8 @@ export function Toast({
 }
 
 export { Divider };
+export { Button, IconButton, ListRow } from "./kit/buttons";
+export type { ButtonProps, IconButtonProps, ListRowProps } from "./kit/buttons";
 export {
   Accordion,
   Calendar,

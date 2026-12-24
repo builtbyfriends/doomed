@@ -1,6 +1,6 @@
 // Three layers on each other. Escape closes only the top one.
-import { AlertDialog, feature, flag, Kbd, list, Menu, Popover, record, Stack as Row, Surface, Text, text } from "doomed";
-import { Action, Ends, IconTile, Initials, TwoLines } from "../../components/parts";
+import { AlertDialog, Avatar, feature, flag, Kbd, list, Menu, Popover, record, Stack as Row, Surface, Text, text } from "doomed";
+import { Action, Ends, IconTile, TwoLines } from "../../components/parts";
 
 const PEOPLE = [
   { name: "Amara Diallo", role: "Can edit" },
@@ -47,7 +47,7 @@ export const Stack = feature("overlays-stack", {
           {s.people.map(({ name, role }) => (
             <Row key={name} onKey={(e) => { if (e.key !== "Backspace" || !e.mod) return; a.ask({ name }); return true; }}>
               <Ends
-                start={<Row direction="row" gap="xs" align="center"><Initials of={name} size={26} /><Text size="sm">{name}</Text></Row>}
+                start={<Row direction="row" gap="xs" align="center"><Avatar color="control" name={name} size={26} /><Text size="sm">{name}</Text></Row>}
                 end={
                   <Menu
                     id={`role-${first(name).toLowerCase()}`}

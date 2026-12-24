@@ -1,6 +1,6 @@
 // A dialog that stays open until the invite is sent.
-import { choice, Dialog, feature, Input, list, Stack, Text, text } from "doomed";
-import { Action, Initials } from "../../components/parts";
+import { Avatar, choice, Dialog, feature, Input, list, Stack, Text, text } from "doomed";
+import { Action } from "../../components/parts";
 
 export const Invite = feature("overlays-invite", {
   state: { phase: choice(["closed", "open", "sending"]), email: text(""), error: text(""), sent: list(text()) },
@@ -14,8 +14,8 @@ export const Invite = feature("overlays-invite", {
   view: (s, a) => (
     <Stack align="center" gap="sm">
       <Stack direction="row" gap="xs">
-        {["Jo Brandt", "Ana Okoro", "Sam Reyes"].map((name) => <Initials key={name} of={name} size={40} fill="surface" />)}
-        <Initials key="more" of={`+ ${4 + s.sent.length}`} size={40} />
+        {["Jo Brandt", "Ana Okoro", "Sam Reyes"].map((name) => <Avatar key={name} name={name} size={40} color="surface" />)}
+        <Avatar key="more" color="control" name={`+ ${4 + s.sent.length}`} size={40} />
       </Stack>
       <Stack gap="xs" align="center">
         <Text size="lg" serif>Helix team</Text>

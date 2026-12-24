@@ -1,6 +1,6 @@
 // Two airports that can swap, a kind of trip, and a search.
-import { choice, Combobox, feature, flag, Icon, SegmentedControl, Stack, Surface, Text, text } from "doomed";
-import { Action, Tool } from "../../components/parts";
+import { choice, Combobox, feature, flag, Icon, IconButton, SegmentedControl, Stack, Surface, Text, text } from "doomed";
+import { Action } from "../../components/parts";
 
 const AIRPORTS = [
   ["SFO", "San Francisco"],
@@ -58,7 +58,7 @@ export const FlightSearch = feature("forms-flight-search", {
             <Text size="xs" color="muted">From</Text>
             <Combobox variant="plain" id="flight-from" label="From" placeholder="City or airport" value={s.from} options={AIRPORTS} onChange={(airport) => a.choose({ end: "from", airport })} />
           </Stack>
-          <Tool id="flight-swap" icon="arrows-left-right" outline round label="Swap origin and destination" onPress={() => a.swap()} />
+          <IconButton id="flight-swap" icon="arrows-left-right" variant="outline" round label="Swap origin and destination" onPress={() => a.swap()} />
           <Icon name="airplane-landing-fill" size={20} color="muted" />
           <Stack width="fill" gap="none">
             <Text size="xs" color="muted">To</Text>

@@ -156,6 +156,7 @@ export {
   Bento,
   BentoCard,
   Breadcrumb,
+  Button,
   Calendar,
   Card,
   Carousel,
@@ -176,8 +177,10 @@ export {
   FieldRow,
   FileInput,
   HoverCard,
+  IconButton,
   ImageCropper,
   Kbd,
+  ListRow,
   Listbox,
   Menu,
   Menubar,
@@ -214,6 +217,9 @@ export {
   VirtualList,
 } from "./ui/kit";
 export type {
+  ButtonProps,
+  IconButtonProps,
+  ListRowProps,
   AccordionItem,
   AccordionProps,
   AlertDialogProps,

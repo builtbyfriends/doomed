@@ -131,7 +131,7 @@
 | `Sound` | Sound files in browsers |
 | `backdrop` | Moving shapes behind content |
 
-Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Button`, `Card`, `IconButton`, `ListRow`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).
 
 - Fixed colors, spacing, sizes, and motion tokens

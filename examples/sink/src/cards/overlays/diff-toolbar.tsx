@@ -1,6 +1,6 @@
 // A toolbar whose buttons say their shortcut. J, K and V work while the focus is on the card.
-import { Canvas, feature, list, number, Stack, Surface, Text, Toolbar, Tooltip, type KeyEvent } from "doomed";
-import { Column, Ends, Tool } from "../../components/parts";
+import { Canvas, feature, IconButton, list, number, Stack, Surface, Text, Toolbar, Tooltip, type KeyEvent } from "doomed";
+import { Column, Ends } from "../../components/parts";
 
 const FILES = [
   { path: "src/api/handlers.ts", added: 24, removed: 9 },
@@ -32,9 +32,9 @@ export const DiffToolbar = feature("overlays-review", {
           <Ends
             start={
               <Toolbar label="Review">
-                <Tooltip id="tip-previous" content="Previous file  K"><Tool id="review-previous" icon="caret-up" label="Previous file" onPress={() => a.step({ by: -1 })} /></Tooltip>
-                <Tooltip id="tip-next" content="Next file  J"><Tool id="review-next" icon="caret-down" label="Next file" onPress={() => a.step({ by: 1 })} /></Tooltip>
-                <Tooltip id="tip-viewed" content="Mark viewed  V"><Tool id="review-viewed" icon="eye" label="Mark viewed" on={s.viewed.includes(s.at)} onPress={() => a.toggle()} /></Tooltip>
+                <Tooltip id="tip-previous" content="Previous file  K"><IconButton id="review-previous" icon="caret-up" label="Previous file" onPress={() => a.step({ by: -1 })} /></Tooltip>
+                <Tooltip id="tip-next" content="Next file  J"><IconButton id="review-next" icon="caret-down" label="Next file" onPress={() => a.step({ by: 1 })} /></Tooltip>
+                <Tooltip id="tip-viewed" content="Mark viewed  V"><IconButton id="review-viewed" icon="eye" label="Mark viewed" selected={s.viewed.includes(s.at)} onPress={() => a.toggle()} /></Tooltip>
               </Toolbar>
             }
             end={<Text size="xs" mono color="muted">{`${s.at + 1} / ${FILES.length}`}</Text>}

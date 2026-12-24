@@ -1,6 +1,6 @@
 // A phrase in five languages. In those that go from right to left, the arrows do too.
-import { feature, number, Press, Stack, Text } from "doomed";
-import { Column, Tool } from "../../components/parts";
+import { feature, IconButton, number, Press, Stack, Text } from "doomed";
+import { Column } from "../../components/parts";
 import { money } from "../../numbers";
 
 const PHRASES = [
@@ -27,7 +27,7 @@ export const Phrasebook = feature("language-phrasebook", {
             <Text size="sm" color="muted" align={align}>{money(fare, locale, currency)}</Text>
           </Stack>
         </Press>
-        <Stack direction="row" align="center" gap="xs" start={<Tool icon="caret-left" round outline label="Previous phrase" onPress={() => a.go({ by: -1 })} />} end={<Tool icon="caret-right" round outline label="Next phrase" onPress={() => a.go({ by: 1 })} />}>
+        <Stack direction="row" align="center" gap="xs" start={<IconButton icon="caret-left" round variant="outline" label="Previous phrase" onPress={() => a.go({ by: -1 })} />} end={<IconButton icon="caret-right" round variant="outline" label="Next phrase" onPress={() => a.go({ by: 1 })} />}>
           <Stack width="fill"><Text size="xs" mono align="center">{`${tag} → ${locale} · ${rtl ? "RTL" : "LTR"}`}</Text></Stack>
         </Stack>
       </Column>

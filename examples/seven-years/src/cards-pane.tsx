@@ -1,5 +1,5 @@
 // Faithful Seven Years right Project Cards / Pull Requests / Library pane (`01-ProjectChat` Launch Pad).
-import { Icon, Press, Stack, Surface, Text } from "doomed";
+import { Icon, IconButton, Press, Stack, Surface, Text } from "doomed";
 import { BotPill, CardRow, DiffPill, GroupHeader, MetaPill } from "./card-row";
 import { DONE_CARDS, INITIAL_CARDS, LIBRARY_DOCS, PULL_REQUESTS, type CardStatus, type ProjectCard } from "./project-data";
 
@@ -78,15 +78,11 @@ export function CardsPane({
                   </Text>
                 </Stack>
               </Press>
-              <Press label="Add view" variant="ghost" compact onPress={() => onSelectTab("cards")}>
-                <Icon name="plus" size={16} color="muted" />
-              </Press>
+              <IconButton icon="plus" label="Add view" onPress={() => onSelectTab("cards")} ink="muted" />
             </Stack>
           }
           end={
-            <Press label="Toggle board pane" variant="ghost" compact onPress={onTogglePane}>
-              <Icon name="sidebar" size={16} color="muted" />
-            </Press>
+            <IconButton icon="sidebar" label="Toggle board pane" onPress={onTogglePane} ink="muted" />
           }
         />
 
@@ -104,12 +100,8 @@ export function CardsPane({
           }
           end={
             <Stack direction="row" gap="xs" align="center">
-              <Press label="Search cards" variant="ghost" compact onPress={() => {}}>
-                <Icon name="search" size={16} color="muted" />
-              </Press>
-              <Press label="Filter cards" variant="ghost" compact onPress={() => {}}>
-                <Icon name="filter" size={16} color="muted" />
-              </Press>
+              <IconButton icon="search" label="Search cards" onPress={() => {}} ink="muted" />
+              <IconButton icon="filter" label="Filter cards" onPress={() => {}} ink="muted" />
               <Surface color="control" border="none" radius="sm" padding="none">
                 <Stack direction="row" gap="none" align="center">
                   <Press
