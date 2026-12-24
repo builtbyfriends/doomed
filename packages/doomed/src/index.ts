@@ -380,6 +380,7 @@ export type {
   Gap,
   Padding,
   TokenPadding,
+  SidePadding,
   Placement,
   Point,
   PressEvent,

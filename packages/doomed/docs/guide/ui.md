@@ -42,7 +42,7 @@ Use `Bento` for an overview with cards of different sizes:
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can find them with `--in`.
-- `gap` and the `padding` of a `Surface` also take pixels that no token has: `gap={6}`. So does `minHeight`, which centers the children of a row.
+- `gap` and the `padding` of a `Surface` or `Stack` take pixels: `gap={6}`, `<Stack padding={{ top: 6 }}>`. `minHeight` centers a row's parts.
 - Board: `<Scroll direction="row" height="fill">` with a `<Surface width="fill" maxWidth={280} height="fill">` for each column.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` to put controls at both ends.
 - A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. Give the sidebar a `label` and the page a heading.
