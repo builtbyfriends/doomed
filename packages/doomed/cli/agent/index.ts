@@ -60,7 +60,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   push / pull                    Manually trigger a sync push or pull
   reject mutator "code" "msg"    Inject a permanent server rejection on the next push of a mutator
   open [file]                    Load the recording of the app's last run on this computer, or another recording
-  shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
+  shot file.png|jpg [--theme dark] Picture of the screen. Also takes --at N
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
   motion [file.png] [--at N] [--theme dark] [--json]  Motion X-Ray chronophotograph + choreography report
   motion-gallery [file.png] [--at N] [--theme dark] [--json]  Compare crisp, balanced, expressive, reduced presets

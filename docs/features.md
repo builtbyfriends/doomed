@@ -243,7 +243,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
-| `audit` | Audits rendered layout, a11y, contrast, hover/focus shift, and `--motion` stability |
+| `audit` | Audits rendered layout, table columns, a11y, contrast, hover/focus shift, and `--motion` stability |
 | `log` | Shows steps and their changes |
 | `do` | Runs an action by name |
 | `press` | Presses a button by label |
@@ -264,7 +264,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `fail` | Makes server replies fail |
 | `succeed` | Ends holds and failures |
 | `open` | Replays the app's last run |
-| `shot` | Saves a PNG or JPEG snapshot at any tick (macOS) |
+| `shot` | Saves a PNG or JPEG snapshot at any tick |
 | `clip` | Saves an animated GIF across recorded ticks (macOS) |
 | `mcp` | Runs a zero-dependency MCP stdio server for agents |
 | `explore` | Uses the app at random |
@@ -296,7 +296,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `drive goto` | Jumps to any item instantly |
 | `drive flash` | Points out one element |
 | `drive style` | Changes how one element looks |
-| `drive shot` | Pictures the open window as PNG or JPEG (macOS) |
+| `drive shot` | Pictures the open window as PNG or JPEG |
 
 ### Tests and checks
 

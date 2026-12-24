@@ -11,6 +11,7 @@ import { captureMotionTrace } from "../motion/inspect";
 import { isPart } from "../parts";
 import { Surface } from "../surface";
 import { contrast, READABLE } from "../tokens";
+import { raggedColumns } from "./columns";
 
 /** The color of a box at a place, for one with a gradient from edge to edge. */
 function colorAt(box: Box, x: number, y: number): number {
@@ -38,6 +39,7 @@ export type AuditRule =
   | "missing-label"
   | "ambiguous-label"
   | "low-contrast"
+  | "ragged-columns"
   | "hover-layout-shift"
   | "focus-layout-shift"
   | "motion-pixel-jitter"
@@ -323,7 +325,18 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
   }
 
-  // 5. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
+  // 5. Rows of texts that don't line up
+  for (const { text, column, spread, rows, isGrid, area } of raggedColumns(surface.elements, (element) => surface.placeOf(element))) {
+    push({
+      rule: "ragged-columns",
+      severity: isGrid ? "error" : "warning",
+      label: text,
+      detail: `Column ${column} ("${text}") starts at places ${spread} px apart in ${rows} rows. Use DataTable, or give each cell a Stack with width="fill"`,
+      rect: area,
+    });
+  }
+
+  // 6. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
   const idCounts = new Map<string, number>();
   const collectIds = (list: Element[]) => {
     for (const el of list) {
@@ -418,7 +431,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
   walkAria(surface.elements, new Set());
 
-  // 6. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
+  // 7. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
   if ((options.checkLayoutShift ?? true) && targets.length > 0) {
     const tol = options.shiftTolerancePx ?? 0.5;
     const limit = options.maxShiftProbes ?? 16;
@@ -593,7 +606,7 @@ export function auditMotion(
     }
   }
 
-  // 6. Mid-flight interruption C¹ continuity
+  // 7. Mid-flight interruption C¹ continuity
   if (interruption?.hasKink) {
     findings.push({
       rule: "motion-interruption-kink",

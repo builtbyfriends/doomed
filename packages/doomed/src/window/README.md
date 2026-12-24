@@ -10,6 +10,7 @@ Native desktop window contract, GPU/bitmap rendering hosts, shared-memory canvas
 | `objc.ts`, `appearance.ts` | Objective-C FFI bindings and macOS dark-mode / reduced-motion queries |
 | `windows.ts` | Win32 + Direct2D/DirectWrite host (GDI fallback) |
 | `linux.ts` | X11 + Cairo host (Xlib fallback) |
+| `cairo.ts`, `cairo-picture.ts` | Draws shapes with Cairo, in the Linux window and for `doomed shot` without a window |
 
 ## Shared window kernel
 

@@ -10,9 +10,8 @@ import {
 } from "../../src/ui/motion/inspect";
 import { Surface } from "../../src/ui/surface";
 import type { Shape } from "../../src/window";
+import { canMakePictures, openPictures, type ImageFormat } from "./picture";
 import type { Session } from "./session";
-
-export type ImageFormat = "png" | "jpeg";
 
 export function formatOf(file: string): ImageFormat {
   return /\.jpe?g$/i.test(file) ? "jpeg" : "png";
@@ -25,11 +24,10 @@ export async function renderScreenshotBytes(
   isDark: boolean,
   format: ImageFormat = "png",
 ): Promise<Uint8Array> {
-  if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen or map instead");
-  const { shapesToImage } = await import("../../src/window/macos/draw");
+  const { metrics, shapesToImage } = await openPictures(design);
   let shapes: Shape[] = [];
   const surface = new Surface({
-    metrics: await loadTextMetrics(design?.fonts),
+    metrics,
     width,
     height: Infinity,
     minHeight: windowHeight,
@@ -40,7 +38,7 @@ export async function renderScreenshotBytes(
     copy() {},
   });
   surface.draw();
-  return shapesToImage(shapes, { width, height: Math.max(1, surface.contentHeight) }, surface.look.color.background, format);
+  return shapesToImage(shapes, { width, height: Math.max(windowHeight, surface.contentHeight) }, surface.look.color.background, format);
 }
 
 /** Draws the whole screen, also what someone would have to scroll to, saving PNG or JPEG based on extension. */
@@ -99,14 +97,14 @@ export async function renderMotionXRay(
   const prevStep = Math.max(0, targetStep - 1);
   const prevEngine = session.replay(prevStep);
   const nextEngine = session.replay(targetStep);
-  const includeImage = options.includeImage !== false && process.platform === "darwin";
-  const metrics = includeImage ? await loadTextMetrics(config.design?.fonts) : undefined;
+  const includeImage = options.includeImage !== false && canMakePictures;
+  const pictures = includeImage ? await openPictures(config.design) : undefined;
+  const metrics = pictures?.metrics;
   const capture = inspectTransition(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
-  if (includeImage) {
-    const { shapesToImage } = await import("../../src/window/macos/draw");
+  if (pictures) {
     const composed = composeMotionXRayShapes(capture);
-    image = shapesToImage(composed.shapes, composed.size, composed.background, options.format ?? "png");
+    image = await pictures.shapesToImage(composed.shapes, composed.size, composed.background, options.format ?? "png");
   }
   return { report: capture.report, image };
 }
@@ -121,13 +119,13 @@ export async function renderMotionGallery(
   const prevStep = Math.max(0, targetStep - 1);
   const prevEngine = session.replay(prevStep);
   const nextEngine = session.replay(targetStep);
-  const includeImage = options.includeImage !== false && process.platform === "darwin";
-  const metrics = includeImage ? await loadTextMetrics(config.design?.fonts) : undefined;
+  const includeImage = options.includeImage !== false && canMakePictures;
+  const pictures = includeImage ? await openPictures(config.design) : undefined;
+  const metrics = pictures?.metrics;
   const gallery = buildMotionGallery(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
-  if (includeImage) {
-    const { shapesToImage } = await import("../../src/window/macos/draw");
-    image = shapesToImage(gallery.shapes, gallery.size, gallery.background, options.format ?? "png");
+  if (pictures) {
+    image = await pictures.shapesToImage(gallery.shapes, gallery.size, gallery.background, options.format ?? "png");
   }
   return { variants: gallery.variants, image };
 }
