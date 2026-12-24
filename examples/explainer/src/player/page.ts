@@ -29,7 +29,8 @@ export function frameOf(room: Room): Frame {
     const stage = Math.round(room.height * 0.42);
     return { width: room.width, height: room.height - stage - BAR * 3 - 4, stage: { width: room.width, height: stage }, top: 0 };
   }
-  const width = Math.min(640, Math.floor(room.width / 2));
+  // Both sides get the same width, next to a line of 1.
+  const width = Math.min(640, Math.floor((room.width - 1) / 2));
   return { width, height: room.height - BAR * 2 - 2, stage: { width: room.width - width - 1, height: room.height - BAR * 2 - 2 }, top: 162 };
 }
 
