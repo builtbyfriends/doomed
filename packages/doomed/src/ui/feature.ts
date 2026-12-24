@@ -283,6 +283,11 @@ export interface App<S extends SyncSchema<any, any, any> | undefined = SyncSchem
    * Returning `null` pauses sync (for example, while signed out).
    */
   scope?: (features: Record<string, { state: any }>) => Record<string, unknown> | null;
+  /**
+   * The theme and the palettes that the state asks for, such as an accent that a person picked. They show from the first
+   * picture on, also after a restart, which what an action did with `ui.setTheme` doesn't.
+   */
+  look?: (features: Record<string, { state: any }>) => { theme?: "system" | "light" | "dark"; palettes?: Record<string, Colors> };
   features: Feature[];
   /** Saved state of earlier versions that nobody needs, such as "shop.query". `doomed publish` stops for anything else that is lost. */
   dropped?: string[];

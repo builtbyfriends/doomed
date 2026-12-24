@@ -371,6 +371,7 @@ function run(
     setPalette: (name, colors) => surface.setPalette(name, colors),
     focus: (label) => surface.askFocus(label),
   });
+  engine.showLook();
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 
   // First draw validates the state before subscribing to events or network.
