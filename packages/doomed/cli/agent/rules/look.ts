@@ -159,12 +159,14 @@ export function findCopiedSpace(tokens: Token[], design?: Design): CopiedSpace[]
       const name = nameOf(value[0]);
       return name ? say(value[0]!.value, `"${name}"`) : [];
     }
-    const [open, x, , sides, , y, , ends, close] = value;
-    if (value.length !== 9 || open?.value !== "{" || x?.value !== "x" || y?.value !== "y" || close?.value !== "}") return [];
-    if (!nameOf(sides) && !nameOf(ends)) return [];
+    // Such as `{ x: 16, bottom: 6 }`: a name, a colon, a value and a comma for each side.
+    if (value[0]?.value !== "{" || value.at(-1)?.value !== "}" || (value.length - 1) % 4 !== 0) return [];
+    const parts = Array.from({ length: (value.length - 1) / 4 }, (_, index) => value.slice(1 + index * 4, 4 + index * 4) as [Token, Token, Token]);
+    if (parts.some(([side, colon]) => side.kind !== "ident" || colon.value !== ":") || !parts.some(([, , size]) => nameOf(size))) return [];
     const now = (part: Token) => (part.kind === "string" ? `"${part.value}"` : part.value);
     const better = (part: Token) => (nameOf(part) ? `"${nameOf(part)}"` : now(part));
-    return say(`{ x: ${now(sides!)}, y: ${now(ends!)} }`, `{{ x: ${better(sides!)}, y: ${better(ends!)} }}`);
+    const write = (show: (part: Token) => string) => `{ ${parts.map(([side, , size]) => `${side.value}: ${show(size)}`).join(", ")} }`;
+    return say(write(now), `{${write(better)}}`);
   });
 }
 

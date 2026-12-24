@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point, type SidePadding } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -625,7 +625,7 @@ html, body {
 ${ownColorNames(design).map((name) => `.dm-own-${name} { --own: var(--own-${name}); --own-on: var(--own-${name}-on); --own-tint: var(--own-${name}-tint); --own-tint-border: var(--own-${name}-tint-border); --own-ink: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
-.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto var(--dock-x) var(--dock-y); }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: var(--dock-at); }
 .dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
 .dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
@@ -834,12 +834,17 @@ function focusGlow({ controls: { focusRing } }: Look): string {
 
 const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);
 
-/** `left` is what is at the left besides the padding. */
-function paddingCss(padding: Padding | undefined, left = 0): string {
+function paddingSides(padding: Gap | SidePadding = "none"): Record<"top" | "right" | "bottom" | "left", string> {
+  const { x = "none", y = "none", top = y, right = x, bottom = y, left = x } = typeof padding === "object" ? padding : { x: padding, y: padding };
+  return { top: spaceVar(top), right: spaceVar(right), bottom: spaceVar(bottom), left: spaceVar(left) };
+}
+
+/** `indent` is what is at the left besides the padding. */
+function paddingCss(padding: Gap | SidePadding | undefined, indent = 0): string {
   if (padding === undefined) return "";
-  const { x, y } = typeof padding === "object" ? padding : { x: padding, y: padding };
-  const all = `${spaceVar(y)} ${spaceVar(x)}`;
-  return left > 0 ? `${all} ${spaceVar(y)} calc(${left}px + ${spaceVar(x)})` : all;
+  const { top, right, bottom, left } = paddingSides(padding);
+  if (indent > 0) return `${top} ${right} ${bottom} calc(${indent}px + ${left})`;
+  return top === bottom && left === right ? `${top} ${right}` : `${top} ${right} ${bottom} ${left}`;
 }
 
 /** A gap in pixels isn't in the stylesheet, so the element brings it. */
@@ -2169,9 +2174,8 @@ function syncElement(
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       node.style.padding = paddingCss(props.padding, props.indent ? (props.guide ? 12 : props.indent === "sm" ? 16 : 28) : 0);
       if (props.isDocked) {
-        const { x, y } = typeof props.padding === "object" ? props.padding : { x: props.padding ?? "none", y: props.padding ?? "none" };
-        node.style.setProperty?.("--dock-x", spaceVar(x));
-        node.style.setProperty?.("--dock-y", spaceVar(y));
+        const { right, bottom, left } = paddingSides(props.padding);
+        node.style.setProperty?.("--dock-at", `auto ${right} ${bottom} ${left}`);
       }
       if (isRow && props.minHeight !== undefined) classes.push("dm-least");
       if (!isRow && props.divided) classes.push("dm-divided");

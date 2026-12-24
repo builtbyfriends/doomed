@@ -91,6 +91,7 @@ test("pixels that are the same as a token have to be the token", () => {
   expect(corrections(`<Stack gap={8}><A /></Stack>`)).toEqual([["use-space-token", `Write gap="sm" instead of gap={8}`]]);
   expect(corrections(`<Stack gap={0}><A /></Stack>`)).toEqual([["use-space-token", `Write gap="none" instead of gap={0}`]]);
   expect(corrections(`<Surface padding={{ x: 16, y: 6 }}><A /></Surface>`)).toEqual([["use-space-token", `Write padding={{ x: "md", y: 6 }} instead of padding={{ x: 16, y: 6 }}`]]);
+  expect(corrections(`<Stack padding={{ x: 6, bottom: 16, top: 0 }}><A /></Stack>`)).toEqual([["use-space-token", `Write padding={{ x: 6, bottom: "md", top: "none" }} instead of padding={{ x: 6, bottom: 16, top: 0 }}`]]);
   // The app's own values count, not the defaults.
   expect(corrections(`<Stack gap={16}><A /></Stack>`, { md: 14 })).toEqual([]);
   expect(corrections(`<Stack gap={14}><A /></Stack>`, { md: 14 })).toEqual([["use-space-token", `Write gap="md" instead of gap={14}`]]);
