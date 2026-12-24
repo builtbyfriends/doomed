@@ -59,3 +59,24 @@ export const experimentalExportFlagUsage: (now?: string) => PersistedFlagUsage =
   "experimentalExportFlagUsage",
   (now) => exportFlagUsage(now),
 );
+
+export { auditDesign, CORE_DESIGN_RULES, formatDesignAudit } from "./ui/inspect/design";
+export type { DesignAuditOptions, DesignFamily, DesignFinding, DesignRule } from "./ui/inspect/design";
+export {
+  analyzeAlignment,
+  analyzeConcentricRadii,
+  analyzeGestaltProximity,
+  analyzeTargetSpacing,
+  largestEmptyRect,
+} from "./ui/inspect/geometry";
+export type {
+  AlignmentReport,
+  ConcentricRadiusIssue,
+  EmptyVoid,
+  GestaltProximityIssue,
+  NearMissAlignment,
+  TargetSpacingIssue,
+} from "./ui/inspect/geometry";
+export { APCA_HALATION_LC, calcAPCA, isDarkHalation, minApcaLc } from "./ui/tokens/apca";
+export { findCvdCollisions, oklabDeltaE, simulateCvd } from "./ui/tokens/cvd";
+export type { CvdCollision, CvdKind } from "./ui/tokens/cvd";

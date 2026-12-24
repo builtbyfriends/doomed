@@ -27,8 +27,8 @@ const COLORS = {
   borderStrong: { light: 0xcbcac2, dark: 0x464640 },
   /** Primary foreground ink (M3 `onSurface`). */
   text: { light: 0x181816, dark: 0xf2f2ee },
-  /** Secondary/supporting ink (M3 `onSurfaceVariant`). */
-  muted: { light: 0x64635c, dark: 0x9f9e96 },
+  /** Secondary/supporting ink (M3 `onSurfaceVariant`, APCA-calibrated for dark legibility). */
+  muted: { light: 0x64635c, dark: 0xb4b3ab },
   /** Primary brand / action / AI role (M3 `primary`). */
   accent: { light: 0x2558d4, dark: 0x7ca5ff },
   /** Informational / links / in-progress role (M3 `secondary`). */
@@ -47,7 +47,7 @@ const COLORS = {
   keyword: { light: 0xa8265e, dark: 0xff8fa8 },
   string: { light: 0x19753c, dark: 0x8fd6a1 },
   number: { light: 0x9c6200, dark: 0xf0b44c },
-  comment: { light: 0x64635c, dark: 0x9f9e96 },
+  comment: { light: 0x64635c, dark: 0xb4b3ab },
   function: { light: 0x6a3fc4, dark: 0xbfa6ff },
   type: { light: 0x0f6a78, dark: 0x6fd0dd },
 } satisfies Record<string, Color>;
@@ -537,7 +537,9 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
   const makeTintValue = (raw: number): SignalContainer => {
     const fill = mix(color.surface, raw, fillMix);
     const border = mix(color.surface, raw, TINT.border);
-    const ink = readableInk(raw, [fill, color.surface, color.background], isDark, color.text, design.minContrast);
+    // Dark-mode tinted containers need slightly higher luminance lift (~6.0:1 WCAG -> |Lc| >= 60 APCA) to stay crisp.
+    const targetContrast = isDark ? Math.max(design.minContrast ?? READABLE, 6.0) : design.minContrast;
+    const ink = readableInk(raw, [fill, color.surface, color.background], isDark, color.text, targetContrast);
     return { fill, border, ink };
   };
   const makeTint = (name: Signal): SignalContainer => makeTintValue(color[name]);

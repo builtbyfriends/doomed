@@ -2,3 +2,4 @@ dist/
 keys/
 node_modules/
 releases/
+tools/eval-ui/runs/

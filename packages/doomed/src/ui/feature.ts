@@ -611,6 +611,8 @@ export const Text = foundation<
     truncate?: boolean;
     /** How high each line is, in pixels, such as more room for text to read. Without it, the size decides. */
     lineHeight?: number;
+    /** Caps line measure to a comfortable reading width (~65 characters) inside wide containers. */
+    prose?: boolean;
   }
 >("Text");
 export type Align = "start" | "center" | "end";

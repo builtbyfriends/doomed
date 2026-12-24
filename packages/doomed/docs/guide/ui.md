@@ -1,7 +1,7 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `lineHeight` in pixels; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, font, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `lineHeight` px; `mono`, `serif`, `italic`, `prose`). Nested `Text` styles spans (`color`, `weight`, font, `mark`, `bar`): `<Text mono><Text color="keyword">const</Text> r = <Text color="number">0.2</Text></Text>`
 - `Stack` (`direction`, `gap`, `padding`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
@@ -31,9 +31,9 @@ Use `Bento` for an overview with cards of different sizes:
 - Rows have the same height. Put long content in a `tall` card or in a `Scroll` with `maxHeight`. A card as wide as the grid is only as high as its content.
 
 ## Look at it
-`doomed shot screen.png [--at N] [--theme dark]` makes a picture on macOS and Linux, without a window. After each change to a view, check:
+`doomed shot screen.png [--at N] [--theme dark]` renders headlessly; `doomed audit`/`check` warn on core design rules (`--design` runs full APCA/CVD/Gestalt). Check:
 - **One main thing.** One `color="accent"` button, and one large title. Nothing says the same thing twice.
-- **Few boxes.** No `Surface` directly in another `Surface`. Use a gap, a `Divider` or `divided` for parts of one thing.
+- **Few boxes.** No `Surface` inside another `Surface` (omitted nested radii clamp concentrically). Use `gap`, `Divider`, or `divided`.
 - **Straight lines.** Columns line up: `DataTable` for rows with three or more values, and `ListRow` for lists and sidebars.
 - **Color means something.** Gray text for details. A `Badge` only for a state that someone has to act on.
 - **Plain words.** Labels say what someone gets, not the technology.

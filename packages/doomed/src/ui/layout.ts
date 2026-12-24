@@ -180,6 +180,8 @@ export interface Block {
   look: Look;
   /** Minimum height constraint when `height="fill"` is active. */
   minHeight?: number;
+  /** Concentric corner-radius cap inherited from a tight rounded ancestor `Surface`. */
+  maxRadius?: number;
   /** The room at the end of a `Scroll` for what is docked over it. */
   dockRoom?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
@@ -340,6 +342,8 @@ export class Layout {
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
   private readonly baselines = new Map<number, number>();
+  /** Concentric corner-radius cap propagated from the nearest tight rounded ancestor `Surface`. */
+  private maxChildRadius = Infinity;
 
   constructor(
     private readonly metrics: TextMetrics,
@@ -1079,7 +1083,10 @@ export class Layout {
 
   private cornerOf({ props }: Element, height: number): number {
     if (props.radius === "none") return 0;
-    const raw = props.radius !== undefined ? this.look.radius[props.radius as RadiusName] : this.look.controls.button.radius;
+    const raw =
+      props.radius !== undefined
+        ? this.look.radius[props.radius as RadiusName]
+        : Math.min(this.look.controls.button.radius, this.maxChildRadius);
     return Math.min(raw, height / 2);
   }
 
@@ -1283,17 +1290,35 @@ export class Layout {
     const mh = fillsHeight ? minHeight : 0;
     const dockRoom = element.type === "Scroll" && this.underDock?.children.includes(element) ? this.underDock.room : 0;
     const known = this.blocks.get(element);
-    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
+    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && (known.maxRadius ?? Infinity) === this.maxChildRadius && !fullBleedPane) return known;
     const estimate = this.estimate(element);
     // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
     const content = mh === 0 && dockRoom === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane, dockRoom);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), ...(dockRoom > 0 && { dockRoom }), content };
+    const block: Block = {
+      element,
+      width,
+      height: content?.height ?? estimate.height,
+      ink,
+      look: this.look,
+      ...(mh > 0 && { minHeight: mh }),
+      ...(this.maxChildRadius < Infinity && { maxRadius: this.maxChildRadius }),
+      ...(dockRoom > 0 && { dockRoom }),
+      content,
+    };
     if (!fullBleedPane) this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom)));
+    return (block.content ??= this.within(block.look, () => {
+      const prev = this.maxChildRadius;
+      this.maxChildRadius = block.maxRadius ?? Infinity;
+      try {
+        return this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom);
+      } finally {
+        this.maxChildRadius = prev;
+      }
+    }));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -1517,14 +1542,16 @@ export class Layout {
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
+        const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
+        const textWidth = props.prose ? Math.min(width, Math.round(size * 38)) : width;
         const runs = runsOf(element);
-        if (runs) return this.styled(runs, props, width, ink);
+        if (runs) return this.styled(runs, props, textWidth, ink);
         const own = this.textInk(props.color, ink);
         const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
         return this.text(
           textOf(element),
-          width,
-          this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
+          textWidth,
+          size,
           boldOf(props),
           own,
           Boolean(props.mono),
@@ -1600,11 +1627,22 @@ export class Layout {
         const borderProp = props.border ?? (isEdgePane ? "none" : undefined);
         const border =
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
-        const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
-        const { inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH);
-        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radiusProp = props.radius ?? (isEdgePane ? "none" : "md");
-        const corner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
+        const rawCorner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
+        const corner = props.radius === undefined && rawCorner < 999 ? Math.min(rawCorner, this.maxChildRadius) : rawCorner;
+        const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
+        const minPad = Math.min(pad.x, pad.y);
+        const borderW = border !== undefined ? 1 : 0;
+        const prevMaxRadius = this.maxChildRadius;
+        this.maxChildRadius = corner > 0 && corner < 999 && minPad < corner ? Math.max(2, corner - minPad - borderW) : Infinity;
+        let inside: Placed[];
+        let inner: number;
+        try {
+          ({ inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH));
+        } finally {
+          this.maxChildRadius = prevMaxRadius;
+        }
+        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radius = corner > 0 ? Math.min(corner, Math.floor(height / 2)) : 0;
         return {
           height,
@@ -2111,8 +2149,16 @@ export class Layout {
         x += widths[at]!;
         const { bold, mono, serif, italic, mark, bar } = part;
         if (mark) {
-          const fill = isColorToken(mark) ? ownColorOf(this.look, mark).tint.fill : this.look.tint[mark].fill;
-          behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: fill });
+          const resolved =
+            typeof mark === "boolean"
+              ? (part.color && typeof part.color === "string" && part.color in this.look.tint ? part.color : "warning")
+              : mark;
+          const tintEntry = isColorToken(resolved)
+            ? ownColorOf(this.look, resolved).tint
+            : this.look.tint[resolved as keyof typeof this.look.tint];
+          if (tintEntry) {
+            behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: tintEntry.fill });
+          }
         }
         // A part that breaks into lines has its bar only where it starts.
         if (bar && part.start >= start) {
@@ -2402,7 +2448,7 @@ export class Layout {
       ? focused
         ? [{ x: 0, y: height - 2, width, height: 2, color: color.focusRing }]
         : []
-      : [...(focused ? this.glow({ x: 0, y: 0, width, height }, controls.input.radius) : []), { x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.border, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
+      : [...(focused ? this.glow({ x: 0, y: 0, width, height }, controls.input.radius) : []), { x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.borderStrong, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
     const typing = this.attention.typing === element;
     const caret = this.caretIn(element);
     const comp = focused && !typing && this.attention.composition ? this.attention.composition : "";

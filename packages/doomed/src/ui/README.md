@@ -6,10 +6,10 @@ Headless, deterministic UI engine composed in five layers (Tokens → Foundation
 
 | Facade | Folder | Contents |
 | :--- | :--- | :--- |
-| `tokens.ts` | `tokens/` | Typed semantic core, `defineColor`/`definePalette` handles, `design.controls` metrics, `color-math.ts` (OKLCH/P3 gamut mapping), `palette.ts` (`fromPalette`), and `dtcg.ts` (W3C DTCG 2025.10 `fromDTCG`) |
+| `tokens.ts` | `tokens/` | Typed semantic core, `defineColor`/`definePalette`, `design.controls`, `color-math.ts` (OKLCH/P3), `palette.ts` (`fromPalette`), `dtcg.ts` (`fromDTCG`), `apca.ts` (APCA contrast & halation), and `cvd.ts` (Machado CVD) |
 | `kit.ts` | `kit/` | Layer 2 `behaviors.ts`, anchored `positioning.ts`, `icons.ts`, `icon-path.ts` (SVG paths to parts), `path.ts`, `spans.ts`, `boxes.ts`, `match.ts`, `color.ts`, and Layer 3 `primitives.ts` / `primitives-extra.ts` / `pointer-controls.ts` (held, dragged and flicked) |
 | `motion.ts` | `motion/` | Post-layout `animator.ts`, multiplayer `cursors.ts`, drag velocity `gesture.ts`, `spring-point.ts`, biomechanical `pointer.ts`, and motion telemetry `inspect.ts` |
-| `inspect.ts` | `inspect/` | `audit.ts`, WAI-ARIA `conformance.ts`, `agent-bridge.ts`, `drive.ts`, `marks.ts`, `perf.ts`, `recorder.ts`, `recording.ts`, `simulation.ts`, `use.ts` |
+| `inspect.ts` | `inspect/` | `audit.ts`, `design.ts` (`auditDesign`), `geometry.ts`, WAI-ARIA `conformance.ts`, `agent-bridge.ts`, `drive.ts`, `marks.ts`, `perf.ts`, `recorder.ts`, `recording.ts`, `simulation.ts`, `use.ts` |
 
 ## Core root modules
 

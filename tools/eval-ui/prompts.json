@@ -1,0 +1,122 @@
+[
+  {
+    "id": "inbox-triage",
+    "category": "split-pane-inbox",
+    "title": "Team Support Inbox",
+    "prompt": "Build a desktop support inbox app with a left sidebar of folders (Inbox, Assigned to Me, Snoozed, Resolved) with unread counts, a middle searchable message list with sender, subject, timestamp, and priority tag, and a right detail pane showing the conversation thread, quick-reply composer, and primary action to Resolve Thread."
+  },
+  {
+    "id": "email-digest",
+    "category": "split-pane-inbox",
+    "title": "Newsletter Reader",
+    "prompt": "Build a clean newsletter reader with a narrow subscriptions sidebar, an article feed with read/unread toggle and search filter, and a reading pane with author metadata, estimated read time, bookmark action, and formatted multi-paragraph article body."
+  },
+  {
+    "id": "chat-channels",
+    "category": "split-pane-inbox",
+    "title": "Engineering Channels",
+    "prompt": "Build a calm team messaging app with channel list sidebar (#general, #design, #releases, #incidents), message timeline with grouped timestamps and inline code snippets, pinned status banner, and a docked bottom composer with Send action."
+  },
+  {
+    "id": "saas-analytics",
+    "category": "analytics-dashboard",
+    "title": "Revenue Overview Dashboard",
+    "prompt": "Build a SaaS revenue dashboard with a date-range selector (7d, 30d, 90d, 12m), four KPI summary cards (MRR, Net Retention, Active Seats, Churn), a clean Canvas revenue bar chart across 8 weeks, a recent invoices table with aligned columns, and an Export CSV action."
+  },
+  {
+    "id": "infra-telemetry",
+    "category": "analytics-dashboard",
+    "title": "Cluster Health Monitor",
+    "prompt": "Build an infrastructure health dashboard showing service status rows (API Gateway, Sync Engine, Worker Queue, Postgres Primary) with latency, error rate, and region columns, an incident alert banner when a service is degraded, a throughput Canvas sparkline, and a primary Acknowledge Incident action."
+  },
+  {
+    "id": "habit-tracker",
+    "category": "analytics-dashboard",
+    "title": "Personal Focus & Habits",
+    "prompt": "Build a calm daily focus dashboard with today's streak summary, a checklist of 6 daily habits with completion progress meter, a weekly consistency grid drawn cleanly, and a primary Start Focus Session action."
+  },
+  {
+    "id": "kanban-sprint",
+    "category": "dense-pro-tool",
+    "title": "Sprint Issue Board",
+    "prompt": "Build a horizontal 4-column sprint board (Backlog, In Progress, In Review, Done) with filter tabs by assignee, compact issue cards showing ID, title, and subtle priority indicator, a quick New Issue dialog/panel, and clear visual hierarchy without cluttered borders."
+  },
+  {
+    "id": "inspector-studio",
+    "category": "dense-pro-tool",
+    "title": "Design Token Inspector",
+    "prompt": "Build a 3-pane visual inspector app: left layer tree, center interactive preview canvas with zoom controls, and right properties inspector showing dimensions, corner radius, fill swatch, and typography controls with clean label alignment."
+  },
+  {
+    "id": "sql-workbench",
+    "category": "dense-pro-tool",
+    "title": "Local SQLite Explorer",
+    "prompt": "Build a local database explorer with a left table list (users, orders, products, events), a top SQL query editor with primary Run Query button and row-count status, and a clean tabular result view with aligned numeric and text columns."
+  },
+  {
+    "id": "workspace-settings",
+    "category": "settings-form",
+    "title": "Workspace Settings",
+    "prompt": "Build a multi-section workspace settings screen with left section navigation (General, Appearance, Notifications, Security, Danger Zone), clearly grouped form fields (workspace name, slug, default timezone, weekly digest toggle, theme choice), helper descriptions, primary Save Changes button, and a separated destructive Delete Workspace action."
+  },
+  {
+    "id": "api-keys-form",
+    "category": "settings-form",
+    "title": "API Key Manager",
+    "prompt": "Build a developer API key management screen with a concise security explanation, an aligned table of active keys (name, prefix, last used, scope, Revoke button), and a Create Key form with name input, permission choice, expiration selector, and primary Generate Key button."
+  },
+  {
+    "id": "profile-preferences",
+    "category": "settings-form",
+    "title": "Account & Accessibility Preferences",
+    "prompt": "Build an account preferences form organized into Profile, Reading & Typography, and Notifications sections with clean field spacing, avatar header, toggles, segmented controls, and unsaved-changes footer bar."
+  },
+  {
+    "id": "editorial-essay",
+    "category": "editorial-reader",
+    "title": "Long-Form Technical Essay",
+    "prompt": "Build an editorial reading view for a technical essay on local-first software with a restrained header, author byline and reading time, serif display heading, comfortable multi-paragraph prose with highlighted callout note, inline code example, and subtle chapter navigation."
+  },
+  {
+    "id": "release-notes",
+    "category": "editorial-reader",
+    "title": "Changelog & Release Notes",
+    "prompt": "Build a product changelog page showing 3 version releases (v2.4, v2.3, v2.2) with release dates, concise category tags (New, Improved, Fixed), readable multi-sentence descriptions, filter selector by category, and a Subscribe to Updates action."
+  },
+  {
+    "id": "docs-reference",
+    "category": "editorial-reader",
+    "title": "API Guide & Reference",
+    "prompt": "Build a documentation reader with a left table-of-contents sidebar, a central readable guide with headings, prose explanation, syntax-colored code block, parameter table with aligned columns, and Previous/Next page navigation."
+  },
+  {
+    "id": "pricing-tiers",
+    "category": "commerce-checkout",
+    "title": "Subscription Plan Picker",
+    "prompt": "Build a calm 3-tier pricing screen (Starter, Pro, Team) with a Monthly/Annual billing toggle, clear feature comparison rows, a single highlighted recommended Pro plan with primary Choose Pro CTA, and a short FAQ accordion below."
+  },
+  {
+    "id": "checkout-summary",
+    "category": "commerce-checkout",
+    "title": "Order Checkout",
+    "prompt": "Build a two-column checkout screen with shipping address and delivery speed selection on the left, an order summary card on the right listing 3 line items with aligned prices, promo code input, total breakdown, and a single primary Complete Order button."
+  },
+  {
+    "id": "empty-onboarding",
+    "category": "empty-onboarding",
+    "title": "First-Run Project Onboarding",
+    "prompt": "Build an inviting first-run empty state for a new notes & tasks app with a clear headline, 2-sentence explanation of what the user gets, 3 selectable starter templates (Personal Tasks, Research Notes, Team Roadmap), and a single primary Create Workspace action."
+  },
+  {
+    "id": "offline-recovery",
+    "category": "empty-onboarding",
+    "title": "Sync Conflict & Recovery Screen",
+    "prompt": "Build a calm sync-conflict resolution view showing an offline status indicator, a side-by-side comparison of Local Version vs Server Version with highlighted differing fields, clear plain-language explanation, and primary Keep Local Changes alongside secondary Use Server Version."
+  },
+  {
+    "id": "command-launcher",
+    "category": "dense-pro-tool",
+    "title": "Quick Launcher & File Finder",
+    "prompt": "Build a keyboard-first quick launcher screen with a prominent search input, categorized recent files and commands with keyboard shortcut keycaps, a preview pane showing the selected file's metadata and excerpt, and clean visual focus."
+  }
+]

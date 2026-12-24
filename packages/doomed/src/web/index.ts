@@ -596,7 +596,7 @@ html, body {
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-md);
-  border-radius: var(--radius-md);
+  border-radius: min(var(--radius-md), var(--dm-inner-r, 999px));
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
@@ -640,6 +640,7 @@ ${glass}
 .dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dm-prose { max-width: 65ch; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
 .dm-size-sm { font-size: var(--text-sm); line-height: ${lhSm}px; }
 .dm-size-md { font-size: var(--text-md); line-height: ${lhMd}px; }
@@ -786,7 +787,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   max-width: 100%;
   padding: var(--input-pad-y, 7px) var(--input-pad-x, 13px);
   border-radius: var(--input-radius, var(--radius-sm));
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -1776,6 +1777,7 @@ function syncElement(
       if (props.line) classes.push(`dm-line-${props.line}`);
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
+      if (props.prose) classes.push("dm-prose");
       if (props.maxLines) {
         classes.push("dm-clamp");
         node.style.webkitLineClamp = String(props.maxLines);
@@ -2177,6 +2179,26 @@ function syncElement(
       const isStandalonePalette = isPaletteToken(props.palette) && !(palName! in (look.design.palettes ?? {}));
       const own = props.theme === undefined && !(palName !== undefined && (hasOwnTheme || ownPalettes.has(palName) || isStandalonePalette)) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
+      // Propagate concentric corner-radius cap to nested surfaces when padding enters the outer arc.
+      const padPx =
+        typeof props.padding === "number"
+          ? props.padding
+          : typeof props.padding === "object"
+            ? Math.min(
+                typeof props.padding.x === "number" ? props.padding.x : props.padding.x === "none" ? 0 : scoped.space[props.padding.x as keyof Look["space"]],
+                typeof props.padding.y === "number" ? props.padding.y : props.padding.y === "none" ? 0 : scoped.space[props.padding.y as keyof Look["space"]],
+              )
+            : props.padding === "none"
+              ? 0
+              : props.padding === "xs"
+                ? 2
+                : props.padding === "sm"
+                  ? 8
+                  : scoped.space[(props.padding ?? "md") as keyof Look["space"]];
+      const outerR = radius === "none" ? 0 : scoped.radius[radius as keyof Look["radius"]];
+      if (outerR > 0 && outerR < 999 && padPx < outerR) {
+        vars.set("--dm-inner-r", `${Math.max(2, outerR - padPx - (border === "none" ? 0 : 1))}px`);
+      }
       if (isColorToken(color) && !(color.name in scoped.color)) {
         const c = ownColorOf(scoped, color);
         vars.set("--own", hex(c.fill));

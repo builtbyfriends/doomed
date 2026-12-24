@@ -705,7 +705,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(240_000);
+      expect(built.totalBytes).toBeLessThan(241_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -717,6 +717,8 @@ describe("web bundle target", () => {
       expect(js).not.toContain("bun:ffi");
       expect(js).not.toContain("node:fs");
       expect(js).not.toContain("Buffer.compare");
+      expect(js).not.toContain("auditDesign");
+      expect(js).not.toContain("calcAPCA");
       expect(js).not.toContain("each product has at most one cart line");
       // WebMCP is opt-out (enabled by default in doomed web bundles).
       expect(js).toContain("doomed_snapshot");
@@ -726,7 +728,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(228_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(229_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");
