@@ -188,6 +188,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Wheel and pinch zoom drawings
 - Command palettes with pages
 - Menus open submenus
+- Menus can have their own palette
 - Strips that scroll sideways
 - Lists know when they end
 - Round crops that turn

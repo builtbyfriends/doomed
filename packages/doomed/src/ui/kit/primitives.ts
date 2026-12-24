@@ -58,7 +58,7 @@ import {
   type PressEvent,
 } from "../feature";
 import { flag, list, number, optional, text } from "../fields";
-import type { RadiusName } from "../tokens";
+import type { PaletteToken, RadiusName } from "../tokens";
 import { projectDistance } from "../motion/gesture";
 import type { Signal, SurfaceTone } from "../tokens";
 import { type IconName, iconDrawing } from "./icons";
@@ -657,6 +657,7 @@ interface MenuCardOptions {
     key(input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }): void;
   };
   close: () => void;
+  palette?: MenuProps["palette"];
   /** Gets ArrowLeft and ArrowRight when they don't open or close a submenu. */
   onSide?: (key: string) => boolean;
 }
@@ -678,6 +679,7 @@ export function menuCard(options: MenuCardOptions, level = 0): Node {
   return jsx(Surface, {
     id: menuId,
     label,
+    palette: options.palette,
     color: "surfaceHigh",
     border: "strong",
     radius: "md",
@@ -781,6 +783,8 @@ export interface MenuProps {
   /** How the button looks. With `trigger` or `triggerIcon` it is a compact `ghost`, unless this says something else. */
   triggerLook?: { variant?: "default" | "ghost" | "solid" | "outline" | "line"; radius?: "none" | RadiusName; flush?: boolean; selected?: boolean };
   items: readonly MenuItem[];
+  /** The colors of the menu, from `design.palettes`. Without it, the menu has those of the surface that its button is in. */
+  palette?: string | PaletteToken;
   placement?: Placement;
   onOpenChange?: (open: boolean) => void;
 }
@@ -847,7 +851,7 @@ export const Menu = /* @__PURE__ */ (() =>
           anchor: `${props.id}-trigger`,
           placement: props.placement ?? "bottom-start",
           onDismiss: close,
-          children: menuCard({ id: props.id, menuId: `${props.id}-menu`, label: props.label, items: props.items, state: s, send, close }),
+          children: menuCard({ id: props.id, menuId: `${props.id}-menu`, label: props.label, items: props.items, palette: props.palette, state: s, send, close }),
         }),
       ],
     });
