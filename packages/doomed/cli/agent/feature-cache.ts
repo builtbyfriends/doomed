@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import {
   receiptSigningPayload,
   type DoomedCheckReceipt,
@@ -69,6 +69,40 @@ export function computeDoomedTestSuiteSha(project: Project, loaded: LoadedApp): 
     parts.push(`checks:${f.feature}:${sha256(checks.join("\n"))}`);
   }
   return `sha256:${sha256(parts.join("\n"))}`;
+}
+
+const SCRIPTS = { ".ts": "ts", ".tsx": "tsx", ".mts": "ts", ".js": "js", ".jsx": "jsx", ".mjs": "js" } as const;
+
+/**
+ * Hashes the code that the app and its tests import, except for the files with features, which have their own hashes.
+ * So it changes with a component, the app's own file, a package of the workspace, or Doomed itself.
+ */
+export function computeSharedCodeSha(project: Project, loaded: LoadedApp, analysis: AppAnalysis, testFiles: string[]): string {
+  const featureFiles = new Set(analysis.features.flatMap(({ file }) => (file ? [resolve(project.directory, file)] : [])));
+  const entry = resolve(project.directory, project.config.entry);
+  const waiting = [entry, resolve(dirname(entry), "api.ts"), ...testFiles.map((file) => resolve(loaded.directory, file))].filter((file) => existsSync(file));
+  const seen = new Set(waiting);
+  const parts: string[] = [];
+  for (let file = waiting.pop(); file; file = waiting.pop()) {
+    const content = readFileSync(file);
+    if (!featureFiles.has(file)) parts.push(`${file}:${createHash("sha256").update(content).digest("hex")}`);
+    const loader = SCRIPTS[extname(file) as keyof typeof SCRIPTS];
+    if (!loader) continue;
+    for (const { path } of new Bun.Transpiler({ loader }).scanImports(content)) {
+      let found: string;
+      try {
+        found = Bun.resolveSync(path, dirname(file));
+      } catch {
+        // It isn't on this computer, such as code for another platform.
+        continue;
+      }
+      // Modules of Bun and Node have no file.
+      if (seen.has(found) || !existsSync(found)) continue;
+      seen.add(found);
+      waiting.push(found);
+    }
+  }
+  return sha256(parts.sort().join("\n"));
 }
 
 /**

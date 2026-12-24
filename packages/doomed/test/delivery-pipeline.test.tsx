@@ -150,6 +150,38 @@ test("cart increments", (t) => {
   return dir;
 }
 
+test("check runs the tests again when code that isn't a feature changes", () => {
+  const dir = createMiniFeatureProject();
+  try {
+    const check = () => {
+      const { exitCode, stdout } = Bun.spawnSync([process.execPath, CLI, "check", "--runs", "5", "--json"], { cwd: dir });
+      const { tests, explore } = JSON.parse(stdout.toString());
+      return { exitCode, passed: tests.passed, cached: tests.cached, isExploreCached: explore.cached };
+    };
+    // A component in the app, and one in a package that the app has.
+    mkdirSync(join(dir, "node_modules/parts"));
+    writeFileSync(join(dir, "node_modules/parts/package.json"), '{ "name": "parts", "exports": "./index.ts" }');
+    writeFileSync(join(dir, "node_modules/parts/index.ts"), 'export const add = "Add to Cart";');
+    writeFileSync(join(dir, "src/names.ts"), 'export { add } from "parts";\nexport const items = "Items";\n');
+    const edit = (file: string, from: string, to: string) => {
+      const code = readFileSync(join(dir, file), "utf8");
+      expect(code).toContain(from);
+      writeFileSync(join(dir, file), code.replace(from, to));
+    };
+    edit("src/cart.tsx", 'label="Add to Cart"', "label={add}");
+    writeFileSync(join(dir, "src/cart.tsx"), `import { add } from "./names";\n${readFileSync(join(dir, "src/cart.tsx"), "utf8")}`);
+
+    expect(check()).toEqual({ exitCode: 0, passed: 2, cached: 0, isExploreCached: false });
+    expect(check()).toEqual({ exitCode: 0, passed: 2, cached: 2, isExploreCached: true });
+    edit("src/names.ts", '"Items"', '"Things"');
+    expect(check()).toEqual({ exitCode: 0, passed: 2, cached: 0, isExploreCached: false });
+    edit("node_modules/parts/index.ts", "Add to Cart", "Buy");
+    expect(check()).toMatchObject({ exitCode: 1, passed: 1, cached: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 describe("Feature-hash graph, incremental check cache, and signed Ed25519 + SSHSIG receipts", () => {
   test("transitive hashes isolate sibling features, cache reuses untouched cones, and test tampering invalidates cache", async () => {
     const dir = createMiniFeatureProject();
