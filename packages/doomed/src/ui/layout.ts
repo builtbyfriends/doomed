@@ -1837,6 +1837,7 @@ export class Layout {
         line.map(({ block }) => block.element!),
         line.map(({ block }) => block),
         align ?? "start",
+        leastHeight > minHeight ? leastHeight : 0,
       );
       const height = Math.max(naturalH, minHeight, leastHeight);
       const moved = down(height - Math.max(naturalH, minHeight), align ?? "start");
@@ -1888,7 +1889,7 @@ export class Layout {
     }
     let y = 0;
     const inside = lines.flatMap((line) => {
-      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block), align);
+      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block), align, lines.length === 1 ? leastHeight : 0);
       const top = y;
       y += height + gap;
       return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
@@ -1899,9 +1900,10 @@ export class Layout {
   }
 
   /** Where things on one line go. Single lines of text stand on the same line, whatever their size, unless `align` overrides it. */
-  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[], align?: "start" | "center" | "end"): { height: number; tops: number[] } {
+  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[], align?: "start" | "center" | "end", least = 0): { height: number; tops: number[] } {
     if (align) {
-      let height = 0;
+      // Each one is centered in the whole height, because centering the row after them would round twice.
+      let height = least;
       for (const s of sizes) if (s.height > height) height = s.height;
       return {
         height,
