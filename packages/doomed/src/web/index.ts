@@ -116,6 +116,8 @@ interface DomElement extends DomNode {
   removeChild(child: DomNode): DomNode;
   replaceChild(next: DomNode, prev: DomNode): DomNode;
   matches?(selector: string): boolean;
+  showPopover?(): void;
+  hidePopover?(): void;
   addEventListener(type: string, listener: (event: DomEvent) => void): void;
   removeEventListener?(type: string, listener: (event: DomEvent) => void): void;
   getBoundingClientRect(): { left: number; top: number; width: number; height: number };
@@ -224,6 +226,7 @@ interface DomDocument {
   createTextNode(text: string): DomNode;
   getElementById(id: string): DomElement | null;
   elementsFromPoint?(x: number, y: number): DomElement[];
+  querySelectorAll?(selector: string): Iterable<DomElement>;
   /** All apps in a page share it. */
   __dmGlide?: Glide;
   __dmDragged?: DomElement;
@@ -651,6 +654,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-image.dm-rad-full { border-radius: var(--radius-full); }
 .dm-link { color: var(--accent); text-decoration: underline; cursor: pointer; align-self: flex-start; }
 .dm-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
+.dm-overlay { all: unset; }
 .dm-overlay.dm-modal {
   position: fixed;
   inset: 0;
@@ -1875,6 +1879,8 @@ function syncElement(
       const kind: "modal" | "popover" | "toast" = props.kind ?? "modal";
       const side = kind === "modal" && props.side ? ` dm-side-${props.side}` : "";
       node.className = `dm-overlay dm-${kind}${side}`;
+      node.setAttribute("popover", "manual");
+      measures.push(() => () => raise(doc, node, kind));
       // It's over the page, not in the glass that it's written in.
       const around = glassBelow;
       glassBelow = undefined;
@@ -2205,6 +2211,20 @@ function reconcileKeyOf(element: Element): string | undefined {
     return `c:${type}:${String(props.label)}`;
   }
   return undefined;
+}
+
+/**
+ * Shows an overlay above everything that is open already, except toasts. It's in the top layer, because glass holds and
+ * cuts off what is fixed in it. `.dm-overlay` undoes the look that browsers give a popover.
+ */
+function raise(doc: DomDocument, node: DomElement, kind: "modal" | "popover" | "toast"): void {
+  if (!node.showPopover || node.matches?.(":popover-open")) return;
+  node.showPopover();
+  if (kind === "toast") return;
+  for (const toast of doc.querySelectorAll?.(".dm-toast") ?? []) {
+    toast.hidePopover?.();
+    toast.showPopover?.();
+  }
 }
 
 /** Only once all of a render is in the document, because before that a popover has no size. */
