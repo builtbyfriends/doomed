@@ -322,13 +322,14 @@ describe("web bundle target", () => {
       actions: { light: { run: (_s, _, { ui }) => ui.setTheme("light") } },
       view: (_s, a) => <Press label="Light" onPress={() => a.light()} />,
     });
-    const design = { theme: "dark" as const, color: { background: { light: 0xfafafa, dark: 0x111111 } } };
+    const design = { theme: "dark" as const, color: { background: { light: 0xfafafa, dark: 0x111111 } }, glass: { surfaceLow: { opacity: { light: 0.6, dark: 0.5 }, blur: 9 } } };
     const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design });
     try {
       findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
       await Promise.resolve();
       expect(colors.get("--bg")).toBe("#fafafa");
       expect(colors.get("color-scheme")).toBe("light");
+      expect(colors.get("--glass-surfaceLow")).toBe("60%");
     } finally {
       unmount();
       (globalThis as any).document = before;
@@ -346,6 +347,7 @@ describe("web bundle target", () => {
         <Stack>
           <Press label="Pick" onPress={() => a.pick()} />
           <Surface label="Mine" palette="mine"><Text>Mine</Text></Surface>
+          <Surface label="Tint" palette="mine" color="accent"><Text>Tint</Text></Surface>
           <Surface label="Sea" palette="sea"><Text>Sea</Text></Surface>
         </Stack>
       ),
@@ -358,6 +360,9 @@ describe("web bundle target", () => {
       findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
       await Promise.resolve();
       expect(accentOf("Mine")).toBe("#005588");
+      // Text on a tint keeps the color of the tint.
+      const named = (label: string) => findAll(dom.root, (n) => n.getAttribute("aria-label") === label)[0];
+      expect([named("Mine").style.color, named("Tint").style.color]).toEqual(["var(--text)", ""]);
       expect(accentOf("Sea")).not.toBe("#005588");
     } finally {
       unmount();
