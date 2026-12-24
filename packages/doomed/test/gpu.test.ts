@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { circles, INKS, lines, rects } from "../src/ui/feature";
-import type { Shape } from "../src/window";
+import { registerIcon } from "../src/index";
+import { iconShapes } from "../src/ui/kit/icons";
+import { lookOf } from "../src/ui/tokens";
+import type { Line, Shape } from "../src/window";
 
 const SIZE = { width: 200, height: 120 };
 const SCALE = 2;
@@ -37,6 +40,16 @@ function shapes(): Shape[] {
   all.push({ x: 60, y: 40, width: 40, height: 20, radius: 6, color: 0x880022 });
   all.push({ x: 64, y: 42, text: "Above", size: 12, bold: false, color: 0xffffff });
   return all;
+}
+
+/** Filled icons with many points and with holes, which are one line that goes to each hole and back. */
+function iconsOf(size: number): Shape[] {
+  registerIcon("test-gear", { viewBox: 24, path: `M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22z M12 7a5 5 0 1 1 0 10a5 5 0 1 1 0-10z` });
+  registerIcon("test-frame", { viewBox: 16, path: "M0 0H16V16H0z M3 3V13H7V3z M9 3V13H13V3z" });
+  registerIcon("test-dots", { viewBox: 16, path: "M8 0a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M4 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z M8 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z M12 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z" });
+  return ["test-gear", "test-frame", "test-dots"].flatMap((name, i) =>
+    iconShapes(name, size, undefined, 0xffffff, lookOf()).map((shape) => ({ ...shape, x: shape.x + 4.3 + i * 64, y: shape.y + 8.6 }) as Shape),
+  );
 }
 
 /** Packed rectangles, circles, and line segments inside a bordered rounded box, clipped at the edges. */
@@ -97,6 +110,23 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(2);
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
   expect(differences.some((value) => value > 0)).toBe(true);
+});
+
+test.if(process.platform === "darwin")("the GPU can draw a filled icon with holes", async () => {
+  const { Gpu } = await import("../src/window/macos/gpu");
+  const icons = iconsOf(48) as Line[];
+  expect(icons.some(({ points }) => points.length > 64)).toBe(true);
+  expect(icons.every(Gpu.canDraw)).toBe(true);
+  expect(Gpu.canDraw({ ...icons[0]!, width: 2_000, height: 2_000 })).toBe(false);
+});
+
+test.if(process.platform === "darwin")("the GPU fills icons with holes like the CPU", async () => {
+  for (const size of [16, 48]) {
+    const [cpu, gpu] = [await readPixels([iconsOf(size)], Infinity), await readPixels([iconsOf(size)], 1)];
+    // Nothing is in the wrong place, and the way to a hole doesn't show.
+    expect(cpu.reduce((most, value, index) => Math.max(most, Math.abs(value - gpu[index]!)), 0)).toBeLessThan(80);
+    expect(gpu.some((value) => value === 255)).toBe(true);
+  }
 });
 
 test.if(process.platform === "darwin")("the GPU draws packed rectangles, circles, lines, and rounded boxes like the CPU", async () => {
