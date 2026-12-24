@@ -144,6 +144,17 @@ describe("A dock", () => {
     }
   });
 
+  test("doesn't cover the scroll bar of the list", () => {
+    const { surface, boxes } = list();
+    surface.reveal(surface.named("Row 29")!, "nearest");
+    surface.draw();
+    const dock = surface.placeOf(surface.named("Dock")!);
+    const bar = boxes().find(({ width, height, x }) => width < 8 && height >= 20 && x > 380)!;
+    expect(bar.y).toBeGreaterThan(20);
+    expect(bar.y + bar.height).toBeLessThanOrEqual(dock.y);
+    expect(bar.y + bar.height).toBeGreaterThan(dock.y - 5);
+  });
+
   test("hides the list below its round corners", () => {
     const { shapes } = open(() => (
       <Stack height="fill" gap="none" dock={<Card label="Dock" radius="lg"><Text>Dock</Text></Card>}>

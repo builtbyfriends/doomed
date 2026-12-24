@@ -571,8 +571,11 @@ export class Layout {
         this.draw(inner, x + left, shiftedY + down, innerTop, innerBottom, shapes, segments, nextGroup, ids, scrollRegions, scrollClip);
       }
       if (maxScroll > 0 && block.height > 12) {
-        const thumbH = Math.max(20, Math.round((block.height / contentHeight) * block.height));
-        const trackRange = Math.max(1, block.height - thumbH - 4);
+        // It ends above what is docked over the list, because it couldn't be seen behind that.
+        const dockRoom = block.dockRoom ?? 0;
+        const track = block.height - dockRoom;
+        const thumbH = Math.max(20, Math.round((track / (contentHeight - dockRoom)) * track));
+        const trackRange = Math.max(1, track - thumbH - 4);
         const thumbY = y + 2 + Math.round((scrollTop / maxScroll) * trackRange);
         shapes.push({
           x: x + block.width - 5,
