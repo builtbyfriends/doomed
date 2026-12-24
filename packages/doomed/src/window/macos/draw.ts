@@ -46,6 +46,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetAlpha: { args: ["ptr", "f64"], returns: "void" },
   CGContextBeginTransparencyLayer: { args: ["ptr", "ptr"], returns: "void" },
   CGContextEndTransparencyLayer: { args: ["ptr"], returns: "void" },
+  CGContextSetInterpolationQuality: { args: ["ptr", "i32"], returns: "void" },
   CGContextDrawImage: { args: ["ptr", "f64", "f64", "f64", "f64", "ptr"], returns: "void" },
   CGImageGetWidth: { args: ["ptr"], returns: "u64" },
   CGImageGetHeight: { args: ["ptr"], returns: "u64" },
@@ -89,6 +90,7 @@ const BYTE_ORDER_32_LITTLE = 2 << 12;
 const ROUND = 1;
 const BLEND_DESTINATION_OUT = 23;
 const FILL_AND_STROKE = 3;
+const INTERPOLATION_HIGH = 3;
 const FILE_TYPE_JPEG = 3n;
 const FILE_TYPE_PNG = 4n;
 const SCREENSHOT_SCALE = 2;
@@ -335,7 +337,7 @@ function loadCGImage(src: string): Pointer | null {
   return cgImage;
 }
 
-function drawImage(context: ObjectPointer, shape: ImageShape): void {
+export function drawImage(context: ObjectPointer, shape: ImageShape): void {
   const { x, y, width, height, image, fit = "cover", radius = 0, alpha = 1, clip } = shape;
   if (alpha <= 0.001 || width <= 0 || height <= 0) return;
   graphics.CGContextSaveGState(context);
@@ -378,6 +380,7 @@ function drawImage(context: ObjectPointer, shape: ImageShape): void {
   }
   graphics.CGContextTranslateCTM(context, 0, dy * 2 + dh);
   graphics.CGContextScaleCTM(context, 1, -1);
+  graphics.CGContextSetInterpolationQuality(context, INTERPOLATION_HIGH);
   graphics.CGContextDrawImage(context, dx, dy, dw, dh, cgImg);
   graphics.CGContextRestoreGState(context);
 }
