@@ -186,6 +186,44 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a menu opens in the top layer, below a toast that already shows", async () => {
+    const dom = createMockDom();
+    const { createElement } = dom.document as any;
+    const top: any[] = [];
+    (dom.document as any).createElement = (tag: string) => {
+      const node = createElement(tag);
+      node.showPopover = () => void top.push(node);
+      node.hidePopover = () => void top.splice(top.indexOf(node), 1);
+      node.matches = (selector: string) => selector === ":popover-open" && top.includes(node);
+      return node;
+    };
+    (dom.document as any).querySelectorAll = () => top.filter((node) => node.className.includes("dm-toast"));
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { open: flag(false) },
+      actions: { open: { run: (s) => { s.open = true; } } },
+      view: (s, a) => (
+        <Surface glass color="surfaceLow">
+          <Press label="Open" onPress={() => a.open()} />
+          <Overlay kind="toast" open label="Saved"><Text>Saved</Text></Overlay>
+          {s.open && <Overlay key="menu" kind="popover" open label="Menu"><Text>Hi</Text></Overlay>}
+        </Surface>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const names = () => top.map((node) => node.getAttribute("aria-label"));
+    try {
+      expect(names()).toEqual(["Saved"]);
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(names()).toEqual(["Menu", "Saved"]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a popover is as wide as `maxWidth` lets it be", () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;
