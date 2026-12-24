@@ -135,6 +135,10 @@ describe("web bundle target", () => {
     expect(darkOnly).toContain("color-scheme: dark;");
     expect(darkOnly).not.toContain("@media (prefers-color-scheme: dark)");
 
+    // Text keeps its line breaks and indentation, as in the desktop window. A truncated one still has one line.
+    expect(system).toContain(".dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }");
+    expect(system.indexOf(".dm-truncate {")).toBeGreaterThan(system.indexOf(".dm-text {"));
+
     const lightOnly = designCss({ theme: "light" });
     expect(lightOnly).toContain("color-scheme: light;");
     expect(lightOnly).not.toContain("@media (prefers-color-scheme: dark)");

@@ -46,6 +46,7 @@ import { lintAgentDocs } from "../cli/agent/doc-lint";
 import { getGuideTopic } from "../cli/agent/guide";
 import { checkSourceRules } from "../cli/agent/rules";
 import { handleMcpRequest } from "../cli/mcp";
+import type { SyncStorage } from "../src/sync/storage";
 import { loadProject } from "../cli/project";
 
 const PKG_ROOT = resolve(import.meta.dir, "..");
@@ -382,6 +383,27 @@ describe("Item 1: Browser URL & History sync for createRouter in mountWebApp", (
     } finally {
       unmountOptOut();
       envOptOut.restore();
+    }
+  });
+
+  test("the address wins over the page that was saved on the last visit", async () => {
+    const page = (path: string) => screen(path, { path, view: () => <Text>{`Page ${path}`}</Text> });
+    const Router = createRouter({ screens: [page("/"), page("/items")] });
+    const def = app({ title: "RoutedApp", features: [Router], view: () => <Router /> });
+    const saved = new Engine(def);
+    saved.apply({ type: "action", name: "router.push", input: { path: "/items" }, by: "person", at: 0, seed: 1 });
+    const storage = { loadFeatureState: () => saved.savedState(), saveFeatureState: () => {}, close: () => {} } as unknown as SyncStorage;
+
+    const env = createBrowserEnv("/");
+    const unmount = mountWebApp(def, { root: env.root, storageKey: "routed", storage });
+    try {
+      await Bun.sleep(5);
+      expect(env.root.textContent).toContain("Page /");
+      expect(env.root.textContent).not.toContain("Page /items");
+      expect(env.pushed).toEqual([]);
+    } finally {
+      unmount();
+      env.restore();
     }
   });
 });

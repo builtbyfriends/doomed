@@ -356,7 +356,7 @@ html, body {
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
-.dm-text { margin: 0; overflow-wrap: anywhere; }
+.dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
 .dm-size-sm { font-size: var(--text-sm); line-height: ${lhSm}px; }
 .dm-size-md { font-size: var(--text-md); line-height: ${lhMd}px; }
@@ -1506,16 +1506,15 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const syncUrlEnabled = options.syncUrl !== false;
   const webMcpEnabled = options.webMcp !== false;
 
-  if (syncUrlEnabled && win.location?.pathname) {
+  /** Opens the page that the address names. It wins over the page that was saved on the last visit. */
+  function openLocation(): void {
     const rf = routerFeat();
-    if (rf) {
-      const initialUrl = locationPath();
-      lastSyncedUrl = initialUrl;
-      if (engine.state[rf.router.name]?.path !== initialUrl) {
-        engine.apply({ type: "action", name: `${rf.router.name}.replace`, input: { path: initialUrl }, by: "person", at: Date.now(), seed: 1 });
-      }
-    }
+    if (!syncUrlEnabled || !win.location?.pathname || !rf) return;
+    lastSyncedUrl = locationPath();
+    if (engine.state[rf.router.name]?.path === lastSyncedUrl) return;
+    engine.apply({ type: "action", name: `${rf.router.name}.replace`, input: { path: lastSyncedUrl }, by: "person", at: Date.now(), seed: 1 });
   }
+  openLocation();
 
   function isRootFullBleed(els: readonly Element[]): boolean {
     if (look.hasExplicitPage) return look.page === 0;
@@ -2009,6 +2008,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
           const from: Snapshot | undefined = savedState ? { state: savedState } : undefined;
           engine = new Engine(currentDefinition, from, false, false, persistedSync);
           engine.setUi(uiControls);
+          openLocation();
           // Replay any user interactions performed before async IndexedDB hydration resolved.
           for (const entry of earlyEntries) {
             const outcome = engine.apply(entry);

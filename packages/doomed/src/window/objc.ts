@@ -7,7 +7,12 @@ export type ObjectPointer = Pointer | bigint;
 
 const LIBOBJC = "/usr/lib/libobjc.A.dylib";
 
-const { symbols: runtime } = dlopen(LIBOBJC, {
+/** Importing this module must work on Linux and Windows too, because code that every app loads reaches it. Only a call fails there. */
+const unavailable = (): never => {
+  throw new Error("The Objective-C runtime is only available on macOS");
+};
+
+const RUNTIME = {
   objc_getClass: { args: ["ptr"], returns: "ptr" },
   sel_registerName: { args: ["ptr"], returns: "ptr" },
   objc_allocateClassPair: { args: ["ptr", "ptr", "u64"], returns: "ptr" },
@@ -15,7 +20,10 @@ const { symbols: runtime } = dlopen(LIBOBJC, {
   class_addMethod: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "bool" },
   objc_autoreleasePoolPush: { args: [], returns: "ptr" },
   objc_autoreleasePoolPop: { args: ["ptr"], returns: "void" },
-});
+} as const;
+
+const runtime: ReturnType<typeof dlopen<typeof RUNTIME>>["symbols"] =
+  process.platform === "darwin" ? dlopen(LIBOBJC, RUNTIME).symbols : new Proxy({} as any, { get: () => unavailable });
 
 export const cstring = (text: string) => Buffer.from(`${text}\0`);
 
@@ -62,7 +70,7 @@ export function message<const F extends FFIFunction>(signature: F) {
   const key = `${(signature.args ?? []).join(",")}->${signature.returns ?? "void"}`;
   let fn = msgCache.get(key);
   if (!fn) {
-    fn = dlopen(LIBOBJC, { objc_msgSend: signature }).symbols.objc_msgSend;
+    fn = process.platform === "darwin" ? dlopen(LIBOBJC, { objc_msgSend: signature }).symbols.objc_msgSend : unavailable;
     msgCache.set(key, fn);
   }
   return fn as ReturnType<typeof dlopen<{ objc_msgSend: F }>>["symbols"]["objc_msgSend"];
