@@ -341,7 +341,8 @@ describe("Item 1: Browser URL & History sync for createRouter in mountWebApp", (
     const def = app({ title: "RoutedApp", features: [Router], view: () => <Router /> });
 
     const env = createBrowserEnv("/items/42?tab=spec");
-    const unmount = mountWebApp(def, { root: env.root, syncUrl: true });
+    // syncUrl is enabled by default in mountWebApp (opt-out with syncUrl: false)
+    const unmount = mountWebApp(def, { root: env.root });
     try {
       // 1. Deep-link hydration on initial mount
       expect(env.root.textContent).toContain("Viewing Item 42 [spec]");
@@ -367,6 +368,20 @@ describe("Item 1: Browser URL & History sync for createRouter in mountWebApp", (
     } finally {
       unmount();
       env.restore();
+    }
+
+    // Opting out via syncUrl: false ignores window.location and never calls history.pushState
+    const envOptOut = createBrowserEnv("/items/42?tab=spec");
+    const unmountOptOut = mountWebApp(def, { root: envOptOut.root, syncUrl: false });
+    try {
+      expect(envOptOut.root.textContent).toContain("Welcome Home");
+      findAll(envOptOut.root, (n) => n.getAttribute("id") === "go-item")[0].dispatch("click");
+      await Promise.resolve();
+      expect(envOptOut.root.textContent).toContain("Viewing Item 77 [logs]");
+      expect(envOptOut.pushed).toEqual([]);
+    } finally {
+      unmountOptOut();
+      envOptOut.restore();
     }
   });
 });

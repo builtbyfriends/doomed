@@ -227,8 +227,11 @@ function createMockDom() {
     createTextNode: (t: string) => ({ nodeType: 3, textContent: t, parentNode: null }),
     getElementById: (id: string) => findById(root, id),
     modelContext: {
-      registerTool(def: any) {
-        registeredTools.set(def.name, def);
+      registerTool(def: any, opts?: { signal?: AbortSignal }) {
+        registeredTools.set(def.name, { ...def, _signal: opts?.signal });
+        opts?.signal?.addEventListener("abort", () => {
+          registeredTools.delete(def.name);
+        });
       },
       unregisterTool(name: string) {
         registeredTools.delete(name);
@@ -905,7 +908,7 @@ describe("UI-SDK Agent Parity: createAgent (snapshot, query, act, allow) + WebMC
     expect(md).toContain("Volume");
     expect(md).toContain("Interactions");
 
-    // 5. WebMCP registerWebMcpTools + mountWebApp({ webMcp: true })
+    // 5. WebMCP is opt-out (enabled by default in mountWebApp), supports AbortSignal cleanup, readOnlyHint, and rich schemas
     const dom = createMockDom();
     const prevDoc = (globalThis as any).document;
     const prevRaf = (globalThis as any).requestAnimationFrame;
@@ -913,33 +916,70 @@ describe("UI-SDK Agent Parity: createAgent (snapshot, query, act, allow) + WebMC
     (globalThis as any).document = dom.document;
     (globalThis as any).requestAnimationFrame = () => 1;
     (globalThis as any).cancelAnimationFrame = () => {};
-    const unmount = mountWebApp(def, { root: dom.root, webMcp: true });
+    const unmount = mountWebApp(def, { root: dom.root });
     try {
       expect(dom.registeredTools.has("doomed_snapshot")).toBe(true);
       expect(dom.registeredTools.has("doomed_query")).toBe(true);
       expect(dom.registeredTools.has("doomed_act")).toBe(true);
 
-      const webSnap = await dom.registeredTools.get("doomed_snapshot").execute({});
+      // Read-only annotations + AbortSignal lifetime + complete doomed_act step schema
+      const snapTool = dom.registeredTools.get("doomed_snapshot");
+      const queryTool = dom.registeredTools.get("doomed_query");
+      const actTool = dom.registeredTools.get("doomed_act");
+      expect(snapTool.annotations?.readOnlyHint).toBe(true);
+      expect(queryTool.annotations?.readOnlyHint).toBe(true);
+      expect(snapTool._signal).toBeInstanceOf(AbortSignal);
+      expect(actTool.inputSchema.properties.steps.items.properties.type.enum).toEqual([
+        "press",
+        "type",
+        "choose",
+        "interact",
+        "action",
+        "navigate",
+        "key",
+      ]);
+      expect(actTool.inputSchema.properties.steps.items.required).toEqual(["type"]);
+
+      const webSnap = await snapTool.execute({});
       expect(webSnap.title).toBe("AgentDemo");
-      const actRes = await dom.registeredTools.get("doomed_act").execute({
+      expect(webSnap.markdown).toContain("# AgentDemo");
+      expect(webSnap.markdown).toContain("Volume");
+      const actRes = await actTool.execute({
         steps: [{ type: "action", name: "workspace.setPlan", input: { plan: "enterprise" } }],
       });
       expect(actRes.results[0].ok).toBe(true);
-      expect((dom.registeredTools.get("doomed_snapshot").execute({}) as any).controls.some((c: any) => c.label === "Plan")).toBe(true);
+      expect((snapTool.execute({}) as any).controls.some((c: any) => c.label === "Plan")).toBe(true);
     } finally {
       unmount();
       // Unmount must cleanly unregister WebMCP tools
       expect(dom.registeredTools.size).toBe(0);
+    }
+
+    // Opt-out via webMcp: false registers zero WebMCP tools
+    const unmountOptOut = mountWebApp(def, { root: dom.root, webMcp: false });
+    try {
+      expect(dom.registeredTools.size).toBe(0);
+    } finally {
+      unmountOptOut();
       (globalThis as any).document = prevDoc;
       (globalThis as any).requestAnimationFrame = prevRaf;
       (globalThis as any).cancelAnimationFrame = prevCancel;
     }
 
-    // Direct registerWebMcpTools helper also cleans up on dispose
-    const directDispose = registerWebMcpTools(agent, dom.document.modelContext);
-    expect(dom.registeredTools.has("doomed_snapshot")).toBe(true);
+    // Modern Chrome AbortSignal-only modelContext (no legacy unregisterTool method) cleans up cleanly on dispose
+    const signalOnlyTools = new Map<string, any>();
+    const signalOnlyCtx = {
+      registerTool(tool: any, opts?: { signal?: AbortSignal }) {
+        signalOnlyTools.set(tool.name, tool);
+        opts?.signal?.addEventListener("abort", () => signalOnlyTools.delete(tool.name));
+      },
+    };
+    const directDispose = registerWebMcpTools(agent, signalOnlyCtx);
+    expect(signalOnlyTools.has("doomed_snapshot")).toBe(true);
+    expect(signalOnlyTools.has("doomed_query")).toBe(true);
+    expect(signalOnlyTools.has("doomed_act")).toBe(true);
     directDispose();
-    expect(dom.registeredTools.size).toBe(0);
+    expect(signalOnlyTools.size).toBe(0);
   });
 });
 

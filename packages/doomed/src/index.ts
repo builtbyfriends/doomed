@@ -211,6 +211,8 @@ export type {
   AgentStepResult,
   DoomedAgent,
   WebMcpModelContext,
+  WebMcpToolAnnotations,
+  WebMcpToolRegistration,
 } from "./ui/agent-bridge";
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/pointer";
@@ -391,7 +393,11 @@ export interface DoomedConfig {
   };
   /** The app's own values for colors, spacing and sizes. */
   design?: Design;
-  /** Enables WebMCP browser agent tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) in `doomed web` bundles. */
+  /**
+   * Exposes WebMCP browser agent tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) in web bundles
+   * (`doomed web` and `doomed dev --web`). Enabled by default (`true`); set `false` to opt out and omit
+   * the browser agent bridge from production web bundles.
+   */
   webMcp?: boolean;
   /** Leave this out for an app that never updates itself. */
   updates?: {

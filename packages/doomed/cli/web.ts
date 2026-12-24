@@ -59,6 +59,8 @@ export async function buildWeb(project: Project, options: WebBuildOptions = {}):
 
   mkdirSync(outDir, { recursive: true });
 
+  const webMcpEnabled = config.webMcp !== false;
+
   const entryFile = outputPath(project, "web-entry.ts");
   mkdirSync(resolve(entryFile, ".."), { recursive: true });
   await Bun.write(
@@ -79,14 +81,14 @@ mountWebApp(appModule, {
   sync: ${JSON.stringify(config.sync)},
   storageKey: ${JSON.stringify(config.id)},
   syncUrl: true,
-  ${config.webMcp ? "webMcp: true," : ""}
+  webMcp: ${webMcpEnabled},
 });
 `,
   );
 
   const tsconfig = join(directory, "tsconfig.json");
   const plugins: Bun.BunPlugin[] = [webShmStubPlugin];
-  if (!config.webMcp) {
+  if (!webMcpEnabled) {
     plugins.push({
       name: "doomed-web-no-mcp-stub",
       setup(build) {

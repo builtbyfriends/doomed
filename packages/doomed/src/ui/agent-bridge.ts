@@ -2,9 +2,10 @@
 // Gives AI agents a structured, policy-gated `snapshot() / query() / act()` API directly over Doomed's
 // deterministic Engine & Element tree — with zero DOM scraping or screenshot round-trips.
 import type { InteractionInfo } from "./behaviors";
-import type { Engine } from "./engine";
+import type { Engine, Outcome } from "./engine";
 import type { Element } from "./feature";
 import { describeShape } from "./fields";
+import { toMarkdown } from "./inspect";
 import type { RouterFeature } from "./router";
 import { optionsOf, textOf } from "./screen";
 
@@ -43,6 +44,8 @@ export interface AgentSnapshot {
   controls: AgentControl[];
   interactions: InteractionInfo[];
   actions: AgentActionInfo[];
+  /** Redacted semantic Markdown view of visible text, controls, state, sync status, and actions. */
+  markdown: string;
 }
 
 export interface AgentQuery {
@@ -81,6 +84,8 @@ export interface AgentStepResult {
 export interface AgentOptions {
   /** Optional safety policy hook evaluated before every `act()` step (matching UI-SDK `allow`). */
   allow?: (step: AgentStep) => boolean;
+  /** Optional callback invoked after each `engine.apply()` outcome (e.g. to persist/push sync mutations). */
+  onOutcome?: (outcome: Outcome) => void;
   /** Optional callback invoked after state-changing steps (e.g. to refresh a live Web DOM mount). */
   onChange?: () => void;
   /** Optional deterministic clock override for action/widget timestamps. */
@@ -95,13 +100,20 @@ export interface DoomedAgent {
   act(steps: AgentStep | readonly AgentStep[]): AgentStepResult[];
 }
 
+export interface WebMcpToolAnnotations {
+  readOnlyHint?: boolean;
+}
+
+export interface WebMcpToolRegistration {
+  name: string;
+  description: string;
+  inputSchema: Record<string, any>;
+  annotations?: WebMcpToolAnnotations;
+  execute: (args: any, context?: { signal?: AbortSignal }) => any | Promise<any>;
+}
+
 export interface WebMcpModelContext {
-  registerTool(tool: {
-    name: string;
-    description: string;
-    inputSchema: Record<string, any>;
-    execute: (args: any) => any | Promise<any>;
-  }): void;
+  registerTool(tool: WebMcpToolRegistration, options?: { signal?: AbortSignal }): void | Promise<void>;
   unregisterTool?(name: string): void;
 }
 
@@ -184,10 +196,12 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
   const seed = options.seed ?? (() => 1);
 
   const actFn = (name: string, input: any) => {
-    getEngine().apply({ type: "action", name, input, by: "agent", at: now(), seed: seed() });
+    const out = getEngine().apply({ type: "action", name, input, by: "agent", at: now(), seed: seed() });
+    options.onOutcome?.(out);
   };
   const widgetFn = (id: string, transition: string, input: any) => {
-    getEngine().apply({ type: "widget", id, transition, input, at: now(), seed: seed() });
+    const out = getEngine().apply({ type: "widget", id, transition, input, at: now(), seed: seed() });
+    options.onOutcome?.(out);
   };
 
   const renderTree = (): Element[] => getEngine().render(actFn, widgetFn);
@@ -222,6 +236,7 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
       controls: extractControls(elements),
       interactions: engine.interactions(),
       actions,
+      markdown: toMarkdown(engine, elements),
     };
   };
 
@@ -280,6 +295,7 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
           step.type === "action"
             ? engine.apply({ type: "action", name: step.name, input: step.input ?? {}, by: "agent", at: now(), seed: seed() })
             : engine.apply({ type: "widget", id: step.id, transition: step.transition, input: step.input ?? {}, at: now(), seed: seed() });
+        options.onOutcome?.(out);
         return out.error ? fail(out.error) : done();
       }
       if (step.type === "navigate") {
@@ -293,6 +309,7 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
           at: now(),
           seed: seed(),
         });
+        options.onOutcome?.(out);
         return out.error ? fail(out.error) : done();
       }
       const elements = renderTree();
@@ -345,8 +362,9 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
 
 /**
  * Registers coarse WebMCP tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) onto a browser's
- * `document.modelContext` or `navigator.modelContext`, matching UI-SDK's `registerTools` bridge.
- * Returns a cleanup function that unregisters all registered tools.
+ * `document.modelContext` or `navigator.modelContext`, matching current Chrome WebMCP (`AbortSignal`
+ * lifetime cleanup + `readOnlyHint` annotations) with fallback to legacy `unregisterTool()`.
+ * Returns an idempotent cleanup function that unregisters all registered tools.
  */
 export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelContext | null): () => void {
   const ctx: WebMcpModelContext | undefined =
@@ -355,34 +373,96 @@ export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelCont
     (globalThis as any).navigator?.modelContext;
   if (!ctx || typeof ctx.registerTool !== "function") return () => {};
 
-  const names = ["doomed_snapshot", "doomed_query", "doomed_act"] as const;
-  ctx.registerTool({
-    name: "doomed_snapshot",
-    description: "Semantic snapshot of live Doomed app controls, ARIA state, interactions, and actions.",
-    inputSchema: { type: "object", properties: {} },
-    execute: () => agent.snapshot(),
-  });
-  ctx.registerTool({
-    name: "doomed_query",
-    description: "Find visible controls, interactions, or options by text, role, id, or name.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" }, role: { type: "string" }, text: { type: "string" }, name: { type: "string" } },
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  const registerOptions = controller ? { signal: controller.signal } : undefined;
+  const tools: WebMcpToolRegistration[] = [
+    {
+      name: "doomed_snapshot",
+      description:
+        "Read-only semantic snapshot of the live Doomed app: visible screen Markdown, state, route, controls with ARIA state, interactions, and actions.",
+      inputSchema: { type: "object", properties: {} },
+      annotations: { readOnlyHint: true },
+      execute: () => agent.snapshot(),
     },
-    execute: (args: AgentQuery = {}) => ({ matches: agent.query(args) }),
-  });
-  ctx.registerTool({
-    name: "doomed_act",
-    description: "Run structured UI steps (press, type, choose, interact, action, navigate, key).",
-    inputSchema: {
-      type: "object",
-      properties: { steps: { type: "array", items: { type: "object" } } },
-      required: ["steps"],
+    {
+      name: "doomed_query",
+      description: "Read-only search for visible controls, interactions, or options by text, ARIA role, id, or name.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Exact element or interaction ID." },
+          role: { type: "string", description: "ARIA role (e.g. button, textbox, radiogroup, tab, link)." },
+          text: { type: "string", description: "Case-insensitive substring match against label, value, id, or option text." },
+          name: { type: "string", description: "Exact control label or interaction name." },
+        },
+      },
+      annotations: { readOnlyHint: true },
+      execute: (args: AgentQuery = {}) => ({ matches: agent.query(args ?? {}) }),
     },
-    execute: (args: { steps: AgentStep[] }) => ({ results: agent.act(args?.steps ?? []), snapshot: agent.snapshot() }),
-  });
+    {
+      name: "doomed_act",
+      description:
+        "Execute one or more structured UI steps (press, type, choose, interact, action, navigate, key) against the live Doomed app and return step results plus the updated snapshot.",
+      inputSchema: {
+        type: "object",
+        required: ["steps"],
+        properties: {
+          steps: {
+            type: "array",
+            description: "Ordered list of UI steps to execute.",
+            items: {
+              type: "object",
+              required: ["type"],
+              properties: {
+                type: {
+                  type: "string",
+                  enum: ["press", "type", "choose", "interact", "action", "navigate", "key"],
+                  description: "Kind of step to execute.",
+                },
+                label: { type: "string", description: "Semantic label of target control (for press, type, choose, key)." },
+                id: { type: "string", description: "Element or interaction ID (for press, type, choose, key; required for interact)." },
+                text: { type: "string", description: "Text to enter (required for type; optional character text for key)." },
+                submit: { type: "boolean", description: "Submit/press Enter after typing (for type)." },
+                value: { type: "string", description: "Option value or label to select (required for choose)." },
+                transition: { type: "string", description: "Widget transition name (required for interact)." },
+                name: { type: "string", description: "Feature action name like 'feature.action' (required for action)." },
+                input: { type: "object", description: "Optional JSON payload for action or interact." },
+                path: { type: "string", description: "Route path like '/items/42?tab=logs' (required for navigate)." },
+                replace: { type: "boolean", description: "Replace current history entry instead of pushing (for navigate)." },
+                key: { type: "string", description: "Key name like 'Enter', 'Escape', 'ArrowDown' (required for key)." },
+                shift: { type: "boolean", description: "Hold Shift modifier (for press, key)." },
+                mod: { type: "boolean", description: "Hold Cmd/Ctrl modifier (for press, key)." },
+                alt: { type: "boolean", description: "Hold Alt/Option modifier (for press, key)." },
+              },
+            },
+          },
+        },
+      },
+      execute: (args: { steps?: AgentStep | AgentStep[] } = {}) => ({
+        results: agent.act(args?.steps ?? []),
+        snapshot: agent.snapshot(),
+      }),
+    },
+  ];
 
+  for (const tool of tools) {
+    try {
+      const result = registerOptions ? ctx.registerTool(tool, registerOptions) : ctx.registerTool(tool);
+      if (result && typeof (result as Promise<void>).catch === "function") {
+        void (result as Promise<void>).catch(() => {});
+      }
+    } catch {}
+  }
+
+  let disposed = false;
   return () => {
-    for (const name of names) ctx.unregisterTool?.(name);
+    if (disposed) return;
+    disposed = true;
+    controller?.abort();
+    for (const tool of tools) {
+      try {
+        ctx.unregisterTool?.(tool.name);
+      } catch {}
+    }
   };
 }

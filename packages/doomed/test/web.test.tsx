@@ -239,7 +239,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(150_000);
+      expect(built.totalBytes).toBeLessThan(165_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -252,6 +252,18 @@ describe("web bundle target", () => {
       expect(js).not.toContain("node:fs");
       expect(js).not.toContain("Buffer.compare");
       expect(js).not.toContain("each product has at most one cart line");
+      // WebMCP is opt-out (enabled by default in doomed web bundles).
+      expect(js).toContain("doomed_snapshot");
+      expect(js).toContain("doomed_act");
+
+      // Opting out via config.webMcp: false strips the WebMCP agent bridge from the bundle.
+      const optOutDir = join(temp, "no-mcp");
+      const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
+      const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
+      expect(optOutBuilt.totalBytes).toBeLessThan(150_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
+      expect(optOutJs).not.toContain("doomed_snapshot");
+      expect(optOutJs).not.toContain("doomed_act");
 
       const server = serveWeb(temp, 0);
       try {
@@ -642,6 +654,14 @@ describe("web bundle target", () => {
       leaderDeny.dispatch("click");
       await Bun.sleep(120);
       expect(recordedRejections.length).toBeGreaterThan(0);
+
+      // WebMCP / runtime agent.act() also forwards sync mutations through storage + server push!
+      const webAgent = (globalThis as any).__doomed.agent;
+      expect(webAgent).toBeDefined();
+      const agentRes = webAgent.act({ type: "action", name: "demo.addItem", input: { id: "i_agent", name: "FromWebMcp" } });
+      expect(agentRes[0].ok).toBe(true);
+      await Bun.sleep(120);
+      expect(server.data.items?.some((r: any) => r.id === "i_agent" && r.name === "FromWebMcp")).toBe(true);
 
       // Demoting the leader (a peer with lexicographically smaller tabId claims leadership) must close its transport!
       let pushesAfterDemote = 0;

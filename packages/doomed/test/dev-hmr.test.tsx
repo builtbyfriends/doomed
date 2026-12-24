@@ -450,6 +450,9 @@ export default app({ title: "${label}", features: [Page], view: () => <Page /> }
       expect(html).toContain('<script type="importmap">');
       expect(html).toContain('"doomed": "./doomed-runtime.js"');
       expect(html).toContain("/__doomed_hmr");
+      // WebMCP and URL sync are enabled by default in doomed dev --web boot config.
+      expect(html).toContain('"webMcp":true');
+      expect(html).toContain('"syncUrl":true');
 
       const runtimeRes = await fetch(`${srv.url}doomed-runtime.js`);
       expect(runtimeRes.status).toBe(200);
@@ -480,12 +483,16 @@ export default app({ title: "${label}", features: [Page], view: () => <Page /> }
       await waitFor(() => sseEvents.filter((e) => e.event === "update").length > prevUpdates);
       expect(await (await fetch(`${srv.url}app.js?v=${srv.version}`)).text()).toContain("WebDev v3");
 
-      // Edit doomed.config.ts accent color -> rebuilds styles.css and marks cssChanged: true.
-      const cfg = (await Bun.file(join(tmp.dir, "doomed.config.ts")).text()).replace(/0x2f5fd0/g, "0xff5500");
+      // Edit doomed.config.ts accent color + webMcp opt-out -> rebuilds styles.css, updates index.html, and marks cssChanged: true.
+      const cfg = (await Bun.file(join(tmp.dir, "doomed.config.ts")).text())
+        .replace(/0x2f5fd0/g, "0xff5500")
+        .replace(/entry: "src\/app\.tsx",/, 'entry: "src/app.tsx",\n  webMcp: false,');
       writeFileSync(join(tmp.dir, "doomed.config.ts"), cfg);
       await waitFor(() => sseEvents.some((e) => e.event === "update" && e.data.cssChanged === true));
       const css = await (await fetch(`${srv.url}styles.css`)).text();
       expect(css).toContain("#ff5500");
+      const htmlOptOut = await (await fetch(srv.url)).text();
+      expect(htmlOptOut).toContain('"webMcp":false');
     } finally {
       sseAbort.abort();
       await sseTask;

@@ -167,11 +167,17 @@ export interface WebMountOptions {
   storageKey?: string;
   /** Optional custom `SyncStorage` (e.g., `new OpfsSqliteSyncStorage(executor)` for >50k-row web apps); defaults to IndexedDB. */
   storage?: SyncStorage;
-  /** When true, registers coarse WebMCP tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) on `document.modelContext` / `navigator.modelContext`. */
+  /**
+   * Registers coarse WebMCP tools (`doomed_snapshot`, `doomed_query`, `doomed_act`) on `document.modelContext` /
+   * `navigator.modelContext` when available. Enabled by default (`true`); pass `false` to opt out.
+   */
   webMcp?: boolean;
   /** Optional safety policy gate for WebMCP / runtime `agent.act()` calls. */
   agentAllow?: (step: AgentStep) => boolean;
-  /** Syncs a mounted `createRouter()` feature with `window.location` and `history.pushState`/`popstate`. */
+  /**
+   * Syncs a mounted `createRouter()` feature with `window.location` and `history.pushState`/`popstate`.
+   * Enabled by default (`true`); pass `false` to opt out.
+   */
   syncUrl?: boolean;
 }
 
@@ -1384,7 +1390,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let lastSyncedUrl = "";
   let syncingFromPopstate = false;
 
-  if (options.syncUrl && win.location?.pathname) {
+  const syncUrlEnabled = options.syncUrl !== false;
+  const webMcpEnabled = options.webMcp !== false;
+
+  if (syncUrlEnabled && win.location?.pathname) {
     const rf = routerFeat();
     if (rf) {
       const initialUrl = locationPath();
@@ -1413,7 +1422,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       const curPath = String(engine.state[rf.router.name]?.path ?? rf.router.initial);
       const resolved = rf.router.resolve(curPath, engine.state);
       doc.title = resolved.title ?? currentDefinition.title;
-      if (options.syncUrl && !syncingFromPopstate && curPath !== lastSyncedUrl) {
+      if (syncUrlEnabled && !syncingFromPopstate && curPath !== lastSyncedUrl) {
         lastSyncedUrl = curPath;
         win.history?.pushState?.({ path: curPath }, "", curPath);
       }
@@ -1753,7 +1762,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   };
   const onPopState = () => {
     const rf = routerFeat();
-    if (!options.syncUrl || !rf || !win.location) return;
+    if (!syncUrlEnabled || !rf || !win.location) return;
     const nextPath = locationPath();
     if (nextPath === engine.state[rf.router.name]?.path) return;
     lastSyncedUrl = nextPath;
@@ -1826,6 +1835,14 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const agent = createAgent(() => engine, {
     allow: options.agentAllow,
+    onOutcome: (outcome) => {
+      if (!hydrated && (outcome.entry.type === "action" || outcome.entry.type === "widget" || outcome.entry.type === "set")) {
+        earlyEntries.push(outcome.entry);
+      }
+      for (const check of outcome.failedChecks) console.error(`Check failed after ${outcome.label}: ${check}`);
+      if (outcome.error) console.error(`${outcome.label}: ${outcome.error}`);
+      handleSyncEffects(outcome);
+    },
     onChange: () => {
       updateTimers();
       renderNow();
@@ -1833,7 +1850,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     },
   });
   const disposeWebMcp =
-    options.webMcp && agent
+    webMcpEnabled && agent
       ? registerWebMcpTools(agent, (doc as any).modelContext ?? (win as any).navigator?.modelContext)
       : () => {};
 

@@ -5,6 +5,5 @@ export default defineConfig({
   name: "Doomed Playground",
   version: "0.1.0",
   entry: "src/app.tsx",
-  webMcp: true,
   window: { width: 1080, height: 820 },
 });

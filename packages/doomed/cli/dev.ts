@@ -557,6 +557,8 @@ function renderDevHtml(config: DoomedConfig, initialVersion: number): string {
     server: config.server,
     sync: config.sync,
     storageKey: config.id,
+    syncUrl: true,
+    webMcp: config.webMcp !== false,
   });
   return `<!doctype html>
 <html lang="en">
