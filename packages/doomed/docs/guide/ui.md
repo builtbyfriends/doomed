@@ -40,12 +40,12 @@ Use `Bento` for an overview with cards of different sizes:
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
-- Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can target controls deterministically with `--in`.
+- Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can find them with `--in`.
 - `gap` and `padding` also take pixels: `gap={6}`, `padding={{ x: 12, y: 6 }}`. So does `minHeight`, which centers the children of a row.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` to put controls at both ends.
 - A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. So give the sidebar a `label` and the page a heading.
-- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens, `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name), `glass` (`{ surfaceLow: { opacity, blur } }`; not on Windows or Linux), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
-- Every `label` and `role` maps automatically to macOS VoiceOver (`NSAccessibility`) and web ARIA (`doomed web`).
+- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens (add your own, such as `brand`, for a `Surface`, `Text` or `Canvas`), `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name), `glass` (`{ surfaceLow: { opacity, blur } }`; not on Windows or Linux), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
+- VoiceOver and web ARIA get every `label` and `role`.
 - Pure views under `src/components/` MUST NOT call `feature()` or `defineSync()`.
 
 ## Deterministic Motion & Canvas Batches

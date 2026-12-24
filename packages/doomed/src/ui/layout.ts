@@ -11,7 +11,7 @@ import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { isInFlow, isPart, placeOf } from "./parts";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone, colorOf, type OwnColor, ownColorOf } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -1928,7 +1928,8 @@ export class Layout {
   private textInk(name: string | undefined, ink: number): number {
     if (name === undefined) return ink;
     if (name === "text" || name === "muted") return this.look.color[name];
-    return name in this.look.code ? this.look.code[name as CodeColor] : this.look.tint[name as Signal].ink;
+    if (name in this.look.code) return this.look.code[name as CodeColor];
+    return this.look.tint[name as Signal]?.ink ?? ownColorOf(this.look, name).ink;
   }
 
   /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
@@ -2091,14 +2092,16 @@ export class Layout {
     return { x: this.look.space[size], y: this.look.space[size] };
   }
 
-  private boxColors(name: SurfaceTone | Signal | "control" | "contrast" = "surface"): [fill: number, border: number | undefined, ink: number] {
+  private boxColors(name: SurfaceTone | Signal | "control" | "contrast" | OwnColor = "surface"): [fill: number, border: number | undefined, ink: number] {
     const { color, tint } = this.look;
     if (name === "surface") return [color.surface, color.border, color.text];
     if (name === "surfaceLow") return [color.surfaceLow, color.border, color.text];
     if (name === "surfaceHigh") return [color.surfaceHigh, color.borderStrong, color.text];
     if (name === "control") return [color.control, undefined, color.text];
     if (name === "contrast") return [color.contrast, undefined, color.onContrast];
-    return [tint[name].fill, tint[name].border, tint[name].ink];
+    if (name in tint) return [tint[name as Signal].fill, tint[name as Signal].border, tint[name as Signal].ink];
+    const { fill, on } = ownColorOf(this.look, name);
+    return [fill, undefined, on];
   }
 
   private button(element: Element, width: number, height: number): { box: Box | undefined; ink: number } {
@@ -2471,7 +2474,7 @@ export class Layout {
   }
 
   private resolveCanvasColor(c: CanvasColor): number {
-    return typeof c === "number" ? c : this.look.color[c];
+    return typeof c === "number" ? c : colorOf(this.look, c);
   }
 
   private drawing(drawing: Exclude<Drawing, Rects | Circles | Lines>): Shape {

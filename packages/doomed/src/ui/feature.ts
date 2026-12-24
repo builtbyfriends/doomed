@@ -16,7 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { CodeColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, OwnColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -507,6 +507,7 @@ export type CanvasColor =
   | "contrast"
   | "onAccent"
   | "onContrast"
+  | OwnColor
   | number;
 
 /** From the `color` of a box or a circle to another one. */
@@ -568,7 +569,7 @@ export type TextWeight = "regular" | "medium" | "bold";
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
-    color?: "text" | "muted" | Signal | CodeColor;
+    color?: "text" | "muted" | Signal | CodeColor | OwnColor;
     role?: "heading" | "status" | "alert";
     /** Explicit font weight without misusing `role="heading"`. */
     weight?: TextWeight;
@@ -803,7 +804,7 @@ export const Surface = foundation<
   WithChildren &
     InteractiveProps &
     BackdropProps & {
-    color?: SurfaceTone | Signal | "control" | "contrast";
+    color?: SurfaceTone | Signal | "control" | "contrast" | OwnColor;
     /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
     palette?: string;
     /** Light or dark for this surface and everything in it, whatever the app has. `system` follows the computer. */

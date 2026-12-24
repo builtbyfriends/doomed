@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix } from "../ui/tokens";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -320,6 +320,12 @@ function tokenVars(look: Look, colorsOnly = false): string {
     ...codeColorNames.map((name) => `  --code-${name}: ${hex(look.code[name])};`),
     `  --contrast: ${hex(look.color.contrast)};`,
     `  --on-contrast: ${hex(look.color.onContrast)};`,
+    ...ownColorNames(look.design).flatMap((name) => {
+      // Without a value outside a palette that has it, it's only known in there.
+      if (!(name in look.color)) return [];
+      const { fill, on, ink } = ownColorOf(look, name);
+      return [`  --own-${name}: ${hex(fill)};`, `  --own-${name}-on: ${hex(on)};`, `  --own-${name}-ink: ${hex(ink)};`];
+    }),
   ];
   if (colorsOnly) return colors.join("\n");
   return [
@@ -587,6 +593,7 @@ html, body {
 .dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
+${ownColorNames(design).map((name) => `.dm-surface.dm-own-${name} { background: var(--own-${name}); border-color: transparent; color: var(--own-${name}-on); }\n.dm-text.dm-color-${name}, .dm-text .dm-color-${name} { color: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
 .dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
@@ -794,7 +801,7 @@ function syncGap(node: DomElement, gap: Gap | undefined): string[] {
 
 function inkHex(look: Look, ink: CanvasColor | undefined): string {
   if (typeof ink === "number") return hex(ink);
-  return hex(look.color[ink ?? "text"]);
+  return hex(colorOf(look, ink ?? "text"));
 }
 
 function addRoundRectPath(ctx: DomCtx2D, x: number, y: number, w: number, h: number, radius: number): void {
@@ -1976,7 +1983,7 @@ function syncElement(
       const radius = props.radius ?? (isSidebar ? "none" : "md");
       const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
-      if (color && color !== "surface") classes.push(`dm-${color}`);
+      if (color && color !== "surface") classes.push(isOwnColor(color) ? `dm-own-${color}` : `dm-${color}`);
       if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
       if (typeof props.padding === "string" && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
