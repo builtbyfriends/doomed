@@ -227,6 +227,7 @@ function run(
       scheduleFeatureStateSave();
     }
     updateAnimation();
+    if (entry.type === "timer") engine.timerRan(entry.name);
     return outcome;
   }
 
@@ -360,7 +361,7 @@ function run(
     get theme() {
       return surface.theme;
     },
-    focus: (label) => surface.focusByLabel(label),
+    focus: (label) => surface.askFocus(label),
   });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 

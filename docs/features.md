@@ -137,6 +137,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
+- Named palettes for one surface
 - Unreadable colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
@@ -157,6 +158,18 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Lists and tabs reorder live
 - Dialogs keep and return focus
 - Press twice to confirm (`ConfirmPress`)
+- Hold to confirm (`HoldPress`)
+- Buttons repeat while held (`RepeatPress`)
+- Drawings take pointer and keys (`Pad`)
+- Cards move between columns (`Board`)
+- Wheels to pick values (`WheelPicker`)
+- Suggestions under a field (`SuggestList`)
+- Half stars in ratings
+- Any color from an area
+- Slides change with a flick
+- Drawers and toasts drag away
+- Time blocks move and resize
+- Tree rows change their level
 - Select, copy, cut and paste
 - Double click selects a word
 - Word and line cursor shortcuts

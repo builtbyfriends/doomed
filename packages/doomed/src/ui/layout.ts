@@ -10,7 +10,7 @@ import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, inkOn, mix, paletteLook, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -144,6 +144,8 @@ export interface Block {
   height: number;
   /** The color of text that doesn't have its own. */
   ink: number;
+  /** The tokens where it is. A `Surface` with a `palette` has other colors inside. */
+  look: Look;
   /** Minimum height constraint when `height="fill"` is active. */
   minHeight?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
@@ -258,6 +260,14 @@ function buttonText({ props }: Element): string | undefined {
   return props.children.every((child: Element) => child.type === "text") ? props.children.map(textOf).join("") : undefined;
 }
 
+const inksOfLooks = new WeakMap<Look, readonly number[]>();
+/** The colors that batches name, as one list for as long as the look is the same. */
+function inksOf(look: Look): readonly number[] {
+  let inks = inksOfLooks.get(look);
+  if (!inks) inksOfLooks.set(look, (inks = INKS.map((name) => look.color[name])));
+  return inks;
+}
+
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
@@ -270,15 +280,24 @@ export class Layout {
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
   private readonly baselines = new Map<number, number>();
-  private readonly palette: readonly number[];
 
   constructor(
     private readonly metrics: TextMetrics,
     private readonly attention: Attention,
-    private readonly look: Look,
+    private look: Look,
     private readonly behind: { isStill: boolean; onBackdropError?(error: unknown): void } = { isStill: false },
-  ) {
-    this.palette = INKS.map((name) => look.color[name]);
+  ) {}
+
+  /** Runs something with the tokens of a block. */
+  private within<T>(look: Look, run: () => T): T {
+    if (look === this.look) return run();
+    const before = this.look;
+    this.look = look;
+    try {
+      return run();
+    } finally {
+      this.look = before;
+    }
   }
 
   /** Lays out a whole screen below each other. */
@@ -293,13 +312,13 @@ export class Layout {
       // Faster than looking it up, because most rows of a long list are at the same place as last time.
       const block = this.placed[index]?.block;
       blocks[index] =
-        block?.element === element && block.width === width && block.ink === ink && (block.minHeight ?? 0) === mh
+        block?.element === element && block.width === width && block.ink === ink && block.look === this.look && (block.minHeight ?? 0) === mh
           ? block
           : this.place(element, width, ink, mh);
     }
     const content = column(blocks, this.look.space.sm, 0, 0, false, this.placed);
     this.placed = content.inside;
-    return { width, height: content.height, ink, content };
+    return { width, height: content.height, ink, look: this.look, content };
   }
 
   /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
@@ -317,6 +336,9 @@ export class Layout {
     outerClip?: Area,
   ): Shape[] {
     if (y >= bottom || y + block.height <= top) return shapes;
+    if (block.look !== this.look) {
+      return this.within(block.look, () => this.draw(block, x, y, top, bottom, shapes, segments, group, seenIds, scrollRegions, outerClip));
+    }
     const el = block.element;
     if (el?.type === "Overlay") return shapes;
     const ids = segments ? (seenIds ?? new Map<string, number>()) : undefined;
@@ -527,7 +549,13 @@ export class Layout {
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
-  layoutOverlay(
+  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], palette?: string]): OverlayLayer {
+    const { page } = this.look;
+    const [width, height, scroll, regions, root, padding = page, segments, palette] = rest;
+    return this.within(paletteLook(this.look, palette), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments));
+  }
+
+  private overlayLayer(
     overlay: Element,
     viewportWidth: number,
     viewportHeight: number,
@@ -1054,17 +1082,17 @@ export class Layout {
       (element.type === "Stack" && minHeight > 0);
     const mh = fillsHeight ? minHeight : 0;
     const known = this.blocks.get(element);
-    if (known && known.width === width && known.ink === ink && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
+    if (known && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
     const estimate = this.estimate(element);
     // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
     const content = mh === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, ...(mh > 0 && { minHeight: mh }), content };
+    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), content };
     if (!fullBleedPane) this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0));
+    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0)));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -1095,7 +1123,7 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || runsOf(element)) return { width: Infinity, height: 0 };
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.line || runsOf(element)) return { width: Infinity, height: 0 };
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
       case "Press": {
         const padding = this.pressPadding(element);
@@ -1160,6 +1188,10 @@ export class Layout {
 
   private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false): Content {
     const { type, props } = element;
+    if (type === "Surface" && props.palette !== undefined) {
+      const scoped = paletteLook(this.look, props.palette);
+      if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane));
+    }
     const below = (
       rawChildren: Element[],
       inner: number,
@@ -1176,6 +1208,8 @@ export class Layout {
       const children = rawChildren.filter((c) => c.type !== "Overlay");
       const between = gapOf(gap, isDivided);
       const customAlign = align === "center" || align === "end";
+      // An aligned child is as wide as its content. With `width="fill"` it takes the room, up to its `maxWidth`.
+      const widthOf = (child: Element) => (customAlign && child.props?.width !== "fill" ? Math.min(inner, this.naturalWidth(child)) : inner);
       const fillIndices: number[] = [];
       if (targetMinHeight > 0) {
         const isFillChild = (c: Element): boolean =>
@@ -1193,7 +1227,7 @@ export class Layout {
         for (let i = 0; i < children.length; i++) {
           const child = children[i]!;
           if (fillSet.has(i)) continue;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           const b = this.place(child, childWidth, inherited, 0);
           blocks[i] = b;
           fixedHeight += b.height;
@@ -1204,7 +1238,7 @@ export class Layout {
         let extra = remaining - eachFill * fillIndices.length;
         for (const i of fillIndices) {
           const child = children[i]!;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           const fh = eachFill + (extra > 0 ? 1 : 0);
           if (extra > 0) extra--;
           blocks[i] = this.place(child, childWidth, inherited, fh);
@@ -1212,7 +1246,7 @@ export class Layout {
       } else {
         for (let i = 0; i < children.length; i++) {
           const child = children[i]!;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           blocks[i] = this.place(child, childWidth, inherited, 0);
         }
       }
@@ -1287,6 +1321,7 @@ export class Layout {
           props.align ?? "start",
           maxLines,
           Boolean(props.serif),
+          props.line,
         );
       }
       case "Press": {
@@ -1607,6 +1642,7 @@ export class Layout {
     align: Align = "start",
     maxLines?: number,
     serif = false,
+    drawn?: "under" | "through",
   ): { shapes: Shape[]; height: number } {
     const height = lineHeight(size);
     const own = this.metrics.height(size, bold, mono, serif);
@@ -1620,26 +1656,30 @@ export class Layout {
       }
       lines[maxLines - 1] = last.trimEnd() + ell;
     }
-    return {
-      height: lines.length * height,
-      shapes: lines.map((line, index): TextLine => {
-        const w = this.metrics.width(line, size, bold, mono, serif);
-        const x = align === "center" ? Math.max(0, Math.round((width - w) / 2)) : align === "end" ? Math.max(0, Math.round(width - w)) : 0;
-        return {
-          x,
-          // On a whole pixel, like the line that the letters stand on.
-          y: index * height + Math.round((height - own) / 2),
-          width: w,
-          height: own,
-          text: line,
-          size,
-          bold,
-          ...(mono && { mono: true }),
-          ...(serif && { serif: true }),
-          color: fill,
-        };
-      }),
-    };
+    const written = lines.map((line, index): TextLine => {
+      const w = this.metrics.width(line, size, bold, mono, serif);
+      const x = align === "center" ? Math.max(0, Math.round((width - w) / 2)) : align === "end" ? Math.max(0, Math.round(width - w)) : 0;
+      return {
+        x,
+        // On a whole pixel, like the line that the letters stand on.
+        y: index * height + Math.round((height - own) / 2),
+        width: w,
+        height: own,
+        text: line,
+        size,
+        bold,
+        ...(mono && { mono: true }),
+        ...(serif && { serif: true }),
+        color: fill,
+      };
+    });
+    if (!drawn) return { height: lines.length * height, shapes: written };
+    const thick = Math.max(1, Math.round(size / 14));
+    // Small letters are about half as high as the ascent, so this is their middle.
+    const ascent = this.metrics.ascent(size, bold, mono, serif);
+    const down = drawn === "under" ? ascent + thick + 1 : Math.round(ascent * 0.68);
+    const rules = written.map(({ x, y, width: length }): Shape => ({ x, y: y + down, width: length ?? 0, height: thick, color: fill }));
+    return { height: lines.length * height, shapes: [...written, ...rules] };
   }
 
   private textInk(name: string | undefined, ink: number): number {
@@ -2116,7 +2156,7 @@ export class Layout {
   }
 
   /** Someone who draws adds to one shape at a time, so the others are kept. */
-  private readonly drawings = new WeakMap<Drawing, Shape>();
+  private readonly drawings = new WeakMap<Look, WeakMap<Drawing, Shape>>();
 
   /** With less room than its width, all of a drawing gets smaller, as on a web page. */
   private canvas({ props }: Element, width: number): Content {
@@ -2149,15 +2189,17 @@ export class Layout {
             batch: drawing.kind,
             ...(shm ? { shm } : { data: scale === 1 ? drawing.bytes() : drawing.scaledBytes(scale) }),
             count: drawing.count,
-            palette: this.palette,
+            palette: inksOf(this.look),
             ...(clip && { clip }),
           });
         }
         continue;
       }
       if ("points" in drawing && drawing.points.length < 2) continue;
-      let shape = this.drawings.get(drawing);
-      if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+      let known = this.drawings.get(this.look);
+      if (!known) this.drawings.set(this.look, (known = new WeakMap()));
+      let shape = known.get(drawing);
+      if (!shape) known.set(drawing, (shape = this.drawing(drawing)));
       if (scale !== 1) shape = scaled(shape, scale);
       shapes.push(clip ? { ...shape, clip } : shape);
     }

@@ -69,6 +69,7 @@ export {
   flattenTree,
   isExpanded,
   isSelected,
+  moveTreeRow,
   openPopup,
   popupFields,
   rangeFields,
@@ -98,6 +99,7 @@ export {
   transferItem,
   treeFields,
   treeKey,
+  treeRowBlock,
   typeaheadFields,
   typeaheadKey,
   clampRange,
@@ -123,13 +125,24 @@ export type {
   SpatialItem,
   TransitionFn,
   TreeNode,
+  TreeRow,
   TreeState,
   TypeaheadItem,
   TypeaheadResult,
   TypeaheadState,
   VirtualWindow,
 } from "./ui/kit/behaviors";
+export { boxPartAt, resizeBox } from "./ui/kit/boxes";
+export type { ResizableBox, ResizeLimits } from "./ui/kit/boxes";
+export { colorArea, hsvToRgb, parseHex, rgbToHsv, toHex } from "./ui/kit/color";
+export type { Hsv } from "./ui/kit/color";
+export { matchLetters, matchPieces, matchScore } from "./ui/kit/match";
+export type { MatchMode } from "./ui/kit/match";
+export { Board, HoldPress, Pad, RepeatPress, SegmentedControl, SuggestList, suggestKey, WheelPicker } from "./ui/kit/pointer-controls";
+export type { BoardItem, BoardProps, HoldPressProps, PadPoint, PadProps, RepeatPressProps, SegmentedControlProps, Suggestion, SuggestListProps, WheelPickerProps } from "./ui/kit/pointer-controls";
 export { computeAnchoredPosition } from "./ui/kit/positioning";
+export { dragSpan, grabSpan, isSpanFree, nextSpan, nudgeSpan, removeActiveSpan, spanFields, spanLanes } from "./ui/kit/spans";
+export type { Span, SpanRules, SpanState } from "./ui/kit/spans";
 export {
   Accordion,
   AlertDialog,
@@ -290,6 +303,8 @@ export type {
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
 export { createVelocityTracker, projectDistance, rubberBand } from "./ui/motion/gesture";
 export type { DragAxis, VelocityTracker } from "./ui/motion/gesture";
+export { springFields, springPlace, springStep, springTo } from "./ui/motion/spring-point";
+export type { SpringPoint } from "./ui/motion/spring-point";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
 export type { PlannedPointerPath } from "./ui/motion/pointer";
 export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";

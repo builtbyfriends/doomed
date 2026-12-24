@@ -42,12 +42,15 @@ export class AppTest {
   private simulation: Simulation;
   private readonly siblings: AppTest[] = [];
   private surface: Surface | undefined;
+  /** The design of the app, for the screens that tests lay out. */
+  private readonly design: Design | undefined;
 
   constructor(
     private readonly app: App<any>,
     createServerOrShared?: (() => SyncServer | undefined) | SyncServer,
-    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any>; design?: Design } = {},
   ) {
+    this.design = options.design;
     this.sharedServer = typeof createServerOrShared === "function" ? createServerOrShared() : createServerOrShared;
     this.simulation = this.start(undefined, options);
     this.simulation.settle();
@@ -87,6 +90,7 @@ export class AppTest {
       },
       focus: (label) => {
         self.focusedLabel = label;
+        self.surface?.askFocus(label);
       },
     });
     return simulation;
@@ -125,7 +129,7 @@ export class AppTest {
   /** Spawns another simulated client connected to the exact same sync server (for concurrency & live cursor tests!). */
   client(initialPresence?: Record<string, any>): AppTest {
     const srv = this.simulation.server;
-    const peer = new AppTest(this.app, srv, { initialPresence });
+    const peer = new AppTest(this.app, srv, { initialPresence, design: this.design });
     this.siblings.push(peer);
     return peer;
   }
@@ -248,6 +252,7 @@ export class AppTest {
   private window(): Surface {
     this.surface ??= new Surface({
       metrics: estimatedMetrics,
+      design: this.design,
       width: 1200,
       height: 900,
       now: () => this.simulation.now,
@@ -367,7 +372,7 @@ export class AppTest {
       metrics: estimatedMetrics,
       width: options.width ?? 800,
       height: options.height ?? 600,
-      design: options.design,
+      design: options.design ?? this.design,
       isDark: options.isDark ?? false,
       render: () => this.simulation.screen(),
       draw() {},
@@ -392,7 +397,7 @@ export class AppTest {
       metrics: estimatedMetrics,
       width: options.width ?? 800,
       height: options.height ?? 600,
-      design: options.design,
+      design: options.design ?? this.design,
       isDark: options.isDark ?? false,
       render: () => this.simulation.screen(),
       draw() {},
@@ -417,7 +422,7 @@ export class AppTest {
       metrics: estimatedMetrics,
       width: options.width ?? 800,
       height: options.height ?? 600,
-      design: options.design,
+      design: options.design ?? this.design,
       isDark: options.isDark ?? false,
       animate: true,
       render: () => this.simulation.screen(),

@@ -81,6 +81,8 @@ interface WidgetExpandHost {
     definition: InteractionDefinition<any, any, any>,
     label?: string,
   ): { state: any; send: Record<string, (input?: any) => void>; version: number };
+  /** The props that its view got. Their functions always call the newest ones. */
+  got(id: string, props: any): void;
 }
 
 /** What the view of a feature returned, and what it was made from. */
@@ -186,6 +188,7 @@ export class Engine {
   };
   /** Serializable keyed session state for `defineInteraction` widgets (zero hooks, instant replay). */
   private readonly widgets: Record<string, Record<string, any>> = {};
+  private readonly widgetProps = new Map<string, any>();
   private readonly widgetDefs = new Map<string, InteractionDefinition<any, any, any>>();
   private readonly widgetMeta = new Map<string, { id: string; name: string; label?: string; description?: string }>();
   private readonly widgetChanges = new Map<string, number>();
@@ -716,6 +719,22 @@ export class Engine {
     return failed;
   }
 
+  /**
+   * Call it after a timer ran live. It lets the timer of an interaction call the functions in its props.
+   * What they do gets entries of its own, so a replay must not call it.
+   */
+  timerRan(name: string): void {
+    if (!name.startsWith(WIDGET_TIMER)) return;
+    const [id, part] = splitWidgetTimer(name);
+    const tell = this.widgetDefs.get(id)?.timers?.[part]?.tell;
+    if (!tell) return;
+    // Another timer can have run since the last render, and its functions would then have an old state.
+    this.render(this.lastCall ?? this.noopCall, this.lastWidgetCall);
+    const state = this.widgets[id];
+    const props = this.widgetProps.get(id);
+    if (state && props) tell(readOnly(state, "WidgetState", this.readable) as any, props);
+  }
+
   /** The timers that run now. */
   timers(): { name: string; every: number | "frame"; key: string }[] {
     const inWidgets = [...this.widgetDefs].flatMap(([id, definition]) =>
@@ -723,7 +742,7 @@ export class Engine {
         const state = this.widgets[id];
         const every = state && due(readOnly(state, "WidgetState", this.readable) as any);
         const name = `${WIDGET_TIMER}${id}#${timer}`;
-        return typeof every === "number" ? [{ name, every, key: name }] : [];
+        return typeof every === "number" || every === "frame" ? [{ name, every, key: name }] : [];
       }),
     );
     const inFeatures = [...this.features.values()].flatMap((feature) =>
@@ -764,6 +783,7 @@ export class Engine {
         );
         return { state, send, version: this.widgetChanges.get(id) ?? 0 };
       },
+      got: (id, props) => void this.widgetProps.set(id, props),
     };
   }
 
@@ -907,9 +927,10 @@ function expand(node: Node, components: Components, by: object = components, ele
     const { state, send, version } = host.prepare(instanceId, name, definition, props.label);
     components.recordWidget(instanceId, version);
     const cacheProps = { ...props, __dmWidgetVersion: version };
-    const shown = components.elements(type, cacheProps, (p, before, b) =>
-      reuse(before, expand(definition.view(state, send, p), components, b, [], host)),
-    );
+    const shown = components.elements(type, cacheProps, (p, before, b) => {
+      host.got(instanceId, p);
+      return reuse(before, expand(definition.view(state, send, p), components, b, [], host));
+    });
     for (const element of shown) elements.push(element);
   } else if (typeof type === "function") {
     const shown = components.elements(type, props, (p, before, b) => reuse(before, expand(type(p), components, b, [], host)));

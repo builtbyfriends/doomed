@@ -20,11 +20,11 @@ import { toMarkdown } from "../ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "../ui/kit/positioning";
 import type { RouterFeature } from "../ui/router";
 import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
-import { moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
+import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
-import { codeColorNames, lookOf, type Design, type Look } from "../ui/tokens";
+import { codeColorNames, lookOf, paletteLook, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -116,6 +116,8 @@ interface DomElement extends DomNode {
   __dmScroll?: { value?: number; told: number[] };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
+  /** What the page last showed here. */
+  __dmShown?: { element: Element; look: Look; dpr: number; endClass: string; pageWidth: number | undefined };
   __dmBento?: { observer?: DomResizeObserver; place(): void };
   __dmBackdrop?: DomBackdrop;
 }
@@ -314,6 +316,13 @@ export function designCss(design?: Design): string {
         ? `:root {\n  color-scheme: light;\n${tokenVars(light)}\n}`
         : `:root {\n  color-scheme: light dark;\n${tokenVars(light)}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${tokenVars(dark, true)}\n  }\n}`;
 
+  const paletteCss = (look: Look) =>
+    Object.keys(design?.palettes ?? {})
+      .map((name) => `.dm-palette-${name} {\n${tokenVars(paletteLook(look, name), true)}\n  color: var(--text);\n}`)
+      .join("\n");
+  const palettes =
+    mode === "system" ? `${paletteCss(light)}\n@media (prefers-color-scheme: dark) {\n${paletteCss(dark)}\n}` : paletteCss(mode === "dark" ? dark : light);
+
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
   const lhSm = evenPx(light.textSize.sm * 1.4);
@@ -322,6 +331,7 @@ export function designCss(design?: Design): string {
   const lhXl = evenPx(light.textSize.xl * 1.25);
   const fullBleed = design?.page === 0;
   return `${vars}
+${design?.palettes ? palettes : ""}
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
@@ -374,6 +384,10 @@ html, body {
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
+.dm-stack.dm-row.dm-flex-row.dm-align-center { align-items: center; }
+.dm-stack.dm-row.dm-flex-row.dm-align-end { align-items: flex-end; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-w-fill { align-self: center; }
+.dm-stack:not(.dm-row).dm-align-end > .dm-w-fill { align-self: flex-end; }
 .dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
 .dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
@@ -425,6 +439,8 @@ html, body {
 .dm-regular { font-weight: 400; }
 .dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .dm-serif { font-family: Georgia, "Iowan Old Style", "New York", ui-serif, serif; }
+.dm-line-under { text-decoration: underline; }
+.dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }
 .dm-text-align-center { text-align: center; }
 .dm-text-align-end { text-align: end; }
@@ -487,6 +503,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 }
 .dm-btn-block { width: 100%; align-self: stretch; }
 .dm-stack.dm-row > .dm-btn-block:not(.dm-w-fill) { width: auto; align-self: auto; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-btn-block:not(.dm-w-fill), .dm-stack:not(.dm-row).dm-align-end > .dm-btn-block:not(.dm-w-fill) { width: auto; max-width: 100%; }
 .dm-btn-block > .dm-stack { width: 100%; }
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
@@ -755,8 +772,8 @@ function syncBackdrop(doc: DomDocument, node: DomElement): void {
     if (known) dropBackdrop(node, known);
     return;
   }
-  // `className` is new at each render.
-  node.className += " dm-has-backdrop";
+  // `className` is new at each render, but not when the element is the same as before.
+  if (!node.className.includes("dm-has-backdrop")) node.className += " dm-has-backdrop";
   if (known) return;
   const canvas = doc.createElement("canvas") as DomCanvas;
   canvas.className = "dm-backdrop";
@@ -805,6 +822,8 @@ function paintBackdrops(root: DomElement, look: Look, dpr: number, isStill: () =
 function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: number, isStill: boolean, onlyResized = false): (() => void) | undefined {
   if (!known.isVisible) return;
   const { props, type } = node.__dmElement!;
+  // In a `palette`, the colors are others than those of the page.
+  if (node.__dmShown) look = node.__dmShown.look;
   const box = node.getBoundingClientRect();
   const border = type === "Surface" ? (node.clientLeft ?? 0) : 0;
   const width = box.width;
@@ -1138,6 +1157,24 @@ function tagFor(element: Element): string {
   }
 }
 
+/** What each element would do if the page skipped it. The same element object always gives the same answer. */
+let pageWidth: number | undefined;
+const skippable = new WeakMap<Element, boolean>();
+
+/**
+ * Whether the page can leave this element alone when the app shows the same one again.
+ * Not if the page can change it without the app (typed text), or if it depends on where the focus or something else is.
+ */
+function canSkip(element: Element): boolean {
+  const known = skippable.get(element);
+  if (known !== undefined) return known;
+  const { type, props } = element;
+  const depends = type === "Input" || type === "TextArea" || type === "Overlay" || props.roving || props.stickToBottom;
+  const answer = !depends && (!Array.isArray(props.children) || props.children.every(canSkip));
+  skippable.set(element, answer);
+  return answer;
+}
+
 function syncElement(
   doc: DomDocument,
   node: DomElement,
@@ -1148,6 +1185,9 @@ function syncElement(
 ): void {
   const { type, props } = element;
   node.__dmElement = element;
+  const shown = node.__dmShown;
+  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && canSkip(element)) return;
+  node.__dmShown = { element, look, dpr, endClass, pageWidth };
   switch (type) {
     case "text":
       node.className = endClass;
@@ -1177,7 +1217,7 @@ function syncElement(
         }
         const pts: string[] = [];
         for (let i = 0; i < (p.points?.length ?? 0); i += 2) pts.push(`${p.points![i]},${p.points![i + 1]}`);
-        return `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="${p.stroke ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        return `<polyline points="${pts.join(" ")}" fill="${p.fill ? col : "none"}" stroke="${col}" stroke-width="${p.stroke ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
       });
       (node as any).innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none">${svgParts.join("")}</svg>`;
       return;
@@ -1229,6 +1269,7 @@ function syncElement(
       else if (props.weight === "medium") classes.push("dm-medium");
       if (props.mono) classes.push("dm-mono");
       if (props.serif) classes.push("dm-serif");
+      if (props.line) classes.push(`dm-line-${props.line}`);
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
       if (props.maxLines) {
@@ -1339,7 +1380,8 @@ function syncElement(
           }
         }
         if (e.key === "Enter" && (!multiline || (!e.shiftKey && props.onSubmit))) {
-          if (multiline) e.preventDefault?.();
+          // Without this, a button that gets the focus here would be pressed by the same Enter.
+          e.preventDefault?.();
           props.onSubmit?.();
         }
       });
@@ -1380,7 +1422,12 @@ function syncElement(
       if (node.__dmScroll ? node.__dmScroll.value !== props.scrollTop : props.scrollTop !== undefined) {
         const told = node.__dmScroll?.told ?? [];
         node.__dmScroll = { value: props.scrollTop, told };
-        if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) node.scrollTop = props.scrollTop;
+        if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) {
+          const top = props.scrollTop;
+          node.scrollTop = top;
+          // An element that isn't on the page yet can't scroll.
+          if (node.isConnected === false) queueMicrotask(() => void (node.scrollTop = top));
+        }
       }
       if (props.stickToBottom && node.scrollHeight !== undefined) {
         node.scrollTop = node.scrollHeight;
@@ -1535,6 +1582,7 @@ function syncElement(
       const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
       if (color && color !== "surface") classes.push(`dm-${color}`);
+      if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
       if (props.padding && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
       if (border === "none") classes.push("dm-border-none");
@@ -1549,7 +1597,7 @@ function syncElement(
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      patchChildren(doc, node, props.children, look, dpr, -1, false);
+      patchChildren(doc, node, props.children, paletteLook(look, props.palette), dpr, -1, false);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
@@ -1844,6 +1892,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     return undefined;
   };
 
+  let askedFocus: string | undefined;
   const uiControls = {
     copy: (text: string) => {
       try {
@@ -1865,7 +1914,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       return themeOverride;
     },
     focus: (label: string) => {
-      findDomByLabel(options.root, label)?.focus?.();
+      // What it names is often only there once the page shows what the action changed.
+      askedFocus = label;
+      scheduleRender();
     },
   };
   engine.setUi(uiControls);
@@ -1982,9 +2033,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (fullBleed) rootClasses.push("dm-full-bleed");
     options.root.className = rootClasses.join(" ");
     const focusedBefore = doc.activeElement;
+    const focusedId = focusedBefore?.getAttribute?.("id");
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     nextFocus = undefined;
     const patch = () => {
+      // In another width, canvases can get another size.
+      pageWidth = win.innerWidth;
       patchChildren(doc, options.root, elements, look, dpr, -1, false);
       for (const finish of measures.splice(0).map((measure) => measure())) finish();
       paintBackdrops(options.root, look, dpr, isStill);
@@ -1994,8 +2048,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     doc.__dmDragged?.__dmFollow?.();
     // An element that changed place loses the focus.
     if (hasNoFocus() && focusedBefore && focusedBefore !== doc.body && isInside(focusedBefore, options.root)) focusedBefore.focus?.({ preventScroll: true });
+    // One that went into another part of the page is a new element there, with the same id.
+    if (hasNoFocus() && focusedBefore?.isConnected === false && focusedId) doc.getElementById(focusedId)?.focus?.({ preventScroll: true });
     (nextFocus as DomElement | undefined)?.focus?.();
     nextFocus = undefined;
+    if (askedFocus !== undefined) findDomByLabel(options.root, askedFocus)?.focus?.();
+    askedFocus = undefined;
     followOverlays(focusedBefore);
     const rf = routerFeat();
     if (rf) {
@@ -2186,6 +2244,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       scheduleRender();
       scheduleSave();
     }
+    if (entry.type === "timer") engine.timerRan(entry.name);
     return outcome;
   }
 
@@ -2335,6 +2394,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (member) {
       e.preventDefault?.();
       domOf(options.root, member)?.focus?.();
+      if (choosesOnArrow(member, e.key)) member.props.onPress({ shift: false, mod: false, alt: false });
       return;
     }
     const parts: string[] = [];

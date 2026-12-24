@@ -145,6 +145,7 @@ export class Simulation {
       );
     }
     if (eff.pullRequested) this.pokePending = true;
+    if (happening.type === "timer") this.engine.timerRan(happening.name);
     return outcome;
   }
 

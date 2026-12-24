@@ -37,6 +37,8 @@ export interface IconPart {
   kind: "line" | "box";
   points?: number[];
   stroke?: number;
+  /** Fills the area that the line goes around. */
+  fill?: boolean;
   x?: number;
   y?: number;
   w?: number;
@@ -240,6 +242,7 @@ export function iconShapes(name: IconName | string, size: number, colorName: Ink
         points: rel,
         stroke,
         color: col,
+        ...(part.fill && { fill: col }),
       });
     }
   }

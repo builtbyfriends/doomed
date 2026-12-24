@@ -137,6 +137,7 @@ export function BentoCard({
   detail,
   tags = [],
   color = "surface",
+  palette,
   motion,
   label,
   children,
@@ -150,6 +151,8 @@ export function BentoCard({
   detail?: string;
   tags?: readonly string[];
   color?: SurfaceTone | Signal | "control" | "contrast";
+  /** Other colors for the card and everything in it: a name from `design.palettes`. */
+  palette?: string;
   motion?: MotionPreset;
   /** Names the card for agents and screen readers (default `title`). */
   label?: string;
@@ -161,6 +164,7 @@ export function BentoCard({
     id,
     tile: size,
     color,
+    palette,
     radius: "lg",
     shadow: color === "surface" ? "sm" : undefined,
     motion,

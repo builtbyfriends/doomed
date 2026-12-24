@@ -22,15 +22,19 @@ import {
   Stack,
   Surface,
   Text,
+  type DragEvent,
   type Drawing,
   type KeyEvent,
   type Node,
   type Placement,
   type Point,
 } from "../feature";
+import { colorArea, type Hsv, hsvToRgb, parseHex, rgbToHsv, toHex } from "./color";
+import { projectDistance } from "../motion/gesture";
 import type { IconName } from "./icons";
+import { Pad, type PadPoint } from "./pointer-controls";
 import { flag, list, number, optional, record, text } from "../fields";
-import { Checkbox, type MenuItem } from "./primitives";
+import { Checkbox, isMenuAction, menuLine, type MenuAction, type MenuItem } from "./primitives";
 import type { Signal, SurfaceTone } from "../tokens";
 
 // Pure deterministic Gregorian calendar helpers (zero `new Date()` dependencies)
@@ -291,16 +295,28 @@ export const OtpInput = /* @__PURE__ */ (() =>
         direction: "row",
         gap: "xs",
         align: "center",
+        // The focus goes to the first empty box, also after each digit.
+        roving: "horizontal",
+        active: `${props.id}-slot-${Math.min(current.length, len - 1)}`,
         children: slots.map((digit, idx) =>
-          jsx(Input, {
+          jsx(Stack, {
             key: `slot-${idx}`,
-            id: `${props.id}-slot-${idx}`,
-            label: `${props.label} digit ${idx + 1}`,
-            value: digit,
-            placeholder: "•",
-            mask: props.masked,
-            disabled: props.disabled,
-            onChange: (raw: string) => handleSlotChange(idx, raw),
+            width: "fill",
+            children: jsx(Input, {
+              id: `${props.id}-slot-${idx}`,
+              label: `${props.label} digit ${idx + 1}`,
+              value: digit,
+              placeholder: "•",
+              secure: props.masked,
+              width: "fill",
+              disabled: props.disabled,
+              onChange: (raw: string) => handleSlotChange(idx, raw),
+              onKey: (e: KeyEvent) => {
+                if (e.key !== "Backspace" || digit || idx === 0) return;
+                handleSlotChange(idx - 1, "");
+                return true;
+              },
+            }),
           }),
         ),
       });
@@ -512,6 +528,10 @@ export interface TagsInputProps {
   maxTags?: number;
   disabled?: boolean;
   onChange?: (tags: string[]) => void;
+  /** The tag for a typed text, or undefined for what isn't one. That stays in the field. */
+  accept?: (typed: string) => string | undefined;
+  /** What a tag shows, if not itself. */
+  labelOf?: (tag: string) => string;
 }
 
 export const TagsInput = /* @__PURE__ */ (() =>
@@ -537,16 +557,22 @@ export const TagsInput = /* @__PURE__ */ (() =>
 
       const appendTokens = (tokens: string[], remainingDraft: string) => {
         const next = [...current];
+        const rest: string[] = [];
         let changed = false;
         for (const rawTok of tokens) {
-          const tok = rawTok.trim();
-          if (!tok) continue;
+          const typed = rawTok.trim();
+          if (!typed) continue;
+          const tok = props.accept ? props.accept(typed) : typed;
+          if (tok === undefined) {
+            rest.push(typed);
+            continue;
+          }
           if (next.includes(tok)) continue;
           if (props.maxTags !== undefined && next.length >= props.maxTags) break;
           next.push(tok);
           changed = true;
         }
-        send.commit({ items: next, draft: remainingDraft });
+        send.commit({ items: next, draft: [...rest, remainingDraft].filter(Boolean).join(" ") });
         if (changed) props.onChange?.(next);
       };
 
@@ -577,10 +603,10 @@ export const TagsInput = /* @__PURE__ */ (() =>
                       gap: "xs",
                       align: "center",
                       children: [
-                        jsx(Text, { size: "xs", children: tag }),
+                        jsx(Text, { size: "xs", children: props.labelOf?.(tag) ?? tag }),
                         jsx(Press, {
                           id: `${props.id}-rm-${tag}`,
-                          label: `Remove ${tag}`,
+                          label: `Remove ${props.labelOf?.(tag) ?? tag}`,
                           compact: true,
                           variant: "ghost",
                           disabled: props.disabled,
@@ -600,9 +626,11 @@ export const TagsInput = /* @__PURE__ */ (() =>
             placeholder: props.placeholder ?? `Add ${props.label.toLowerCase()}…`,
             disabled: props.disabled,
             onChange: (raw: string) => {
-              if (raw.includes(",")) {
-                const parts = raw.split(",");
-                const trailing = parts.pop() ?? "";
+              // A comma ends a tag. A paste can also have one tag for each line.
+              if (/[,;\n\t]/.test(raw)) {
+                const parts = raw.split(/[,;\n\t]+/);
+                const isPaste = raw.length > s.draft.length + 1;
+                const trailing = isPaste ? "" : (parts.pop() ?? "");
                 appendTokens(parts, trailing);
               } else {
                 send.setDraft({ draft: raw });
@@ -834,6 +862,10 @@ export interface RatingProps {
   value?: number;
   defaultValue?: number;
   max?: number;
+  /** 0.5 also gives half stars. */
+  step?: 0.5 | 1;
+  /** The height of a star. */
+  size?: number;
   disabled?: boolean;
   onChange?: (value: number) => void;
 }
@@ -843,9 +875,16 @@ const STAR_POINTS: readonly number[] = [
   9, 13.0, 4.4, 15.6, 5.4, 10.4, 1.6, 6.8, 6.8, 6.2, 9, 1.5,
 ];
 
+/** A star that is empty, half full or full. The points from the lowest one on are its left half. */
+function star(x: number, y: number, size: number, filled: number): Drawing[] {
+  const at = (points: readonly number[]) => points.map((point, i) => (point / 18) * size + (i % 2 ? y : x));
+  const outline: Drawing = { points: at(STAR_POINTS), stroke: (1.3 * size) / 18, color: filled > 0 ? "accent" : "borderStrong", fill: filled >= 1 ? "accent" : "surface" };
+  return filled > 0 && filled < 1 ? [outline, { points: at(STAR_POINTS.slice(10)), stroke: 0, color: "accent", fill: "accent" }] : [outline];
+}
+
 export const Rating = /* @__PURE__ */ (() =>
   defineInteraction("rating", {
-    description: "Accessible vector star rating control with keyboard arrow stepping.",
+    description: "Stars to rate with, by a click, a drag or the arrow keys.",
     state: {
       rating: number(0),
       touched: flag(false),
@@ -858,75 +897,40 @@ export const Rating = /* @__PURE__ */ (() =>
     },
     view: (s, send, props: RatingProps) => {
       const max = Math.max(1, Math.min(10, props.max ?? 5));
-      const raw = props.value !== undefined ? props.value : (s.touched ? s.rating : (props.defaultValue ?? 0));
-      const current = clampRange(raw, { min: 0, max, step: 1 });
-
+      const { step = 1, size = 18 } = props;
+      const limits = { min: 0, max, step };
+      const current = clampRange(props.value ?? (s.touched ? s.rating : (props.defaultValue ?? 0)), limits);
+      const cell = size + Math.round(size / 5);
       const commit = (next: number) => {
-        const c = clampRange(next, { min: 0, max, step: 1 });
-        send.set({ value: c });
-        props.onChange?.(c);
+        const to = clampRange(next, limits);
+        if (to === current) return;
+        send.set({ value: to });
+        props.onChange?.(to);
       };
-
-      return jsx(Stack, {
+      const pick = ({ x }: PadPoint) => commit(Math.max(step, Math.ceil(x / cell / step) * step));
+      return jsx(Pad, {
         id: props.id,
         label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        roving: "horizontal",
-        active: `${props.id}-star-${Math.max(1, current)}`,
-        children: Array.from({ length: max }, (_, idx) => {
-          const n = idx + 1;
-          const filled = n <= current;
-          return jsx(Press, {
-            key: `star-${n}`,
-            id: `${props.id}-star-${n}`,
-            label: `${props.label} ${n} of ${max}`,
-            compact: true,
-            variant: "ghost",
-            disabled: props.disabled,
-            a11y: { role: "slider", valueMin: 0, valueMax: max, valueNow: current },
-            onPress: () => commit(n),
-            onKey: (e: KeyEvent) => {
-              if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-                commit(current + 1);
-                return true;
-              }
-              if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-                commit(current - 1);
-                return true;
-              }
-              if (e.key === "Home") {
-                commit(0);
-                return true;
-              }
-              if (e.key === "End") {
-                commit(max);
-                return true;
-              }
-            },
-            children: jsx(Canvas, {
-              plain: true,
-              label: `${props.label} star ${n}`,
-              width: 18,
-              height: 18,
-              shapes: [
-                {
-                  points: STAR_POINTS,
-                  stroke: 1.3,
-                  color: filled ? "accent" : "borderStrong",
-                  fill: filled ? "accent" : "surface",
-                },
-              ],
-            }),
-          });
-        }),
+        width: cell * max,
+        // Small stars still get a target that's easy to hit.
+        height: Math.max(24, size),
+        disabled: props.disabled,
+        value: { min: 0, max, now: current },
+        shapes: Array.from({ length: max }, (_, i) => star(i * cell, Math.max(0, 24 - size) / 2, size, current - i)).flat(),
+        onStart: pick,
+        onMove: pick,
+        onKey: (e: KeyEvent) => {
+          const to = { ArrowRight: current + step, ArrowUp: current + step, ArrowLeft: current - step, ArrowDown: current - step, Home: 0, End: max }[e.key];
+          if (to === undefined) return false;
+          commit(to);
+          return true;
+        },
       });
     },
   }))();
 
 // ============================================================================
-// 10. ColorPicker (preset hex swatches + editable hex input)
+// 10. ColorPicker (color area + hue + preset swatches + editable hex input)
 // ============================================================================
 
 export interface ColorPickerProps {
@@ -936,69 +940,141 @@ export interface ColorPickerProps {
   value?: string;
   defaultValue?: string;
   presets?: readonly string[];
+  /** How wide the color area is. */
+  width?: number;
   disabled?: boolean;
   onChange?: (hex: string) => void;
 }
 
 const DEFAULT_PRESETS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
+const RAINBOW = Array.from({ length: 60 }, (_, i) => hsvToRgb({ h: i * 6, s: 1, v: 1 }));
+const HUE_HEIGHT = 24;
+
 export const ColorPicker = /* @__PURE__ */ (() =>
   defineInteraction("color-picker", {
-    description: "Color picker combining preset hex swatches with validated hex input.",
+    description: "Color area, hue slider, preset swatches and hex input.",
     state: {
       hex: optional(text()),
+      // The hue of a gray, and the saturation of black, can't be read from the hex.
+      h: number(0),
+      s: number(0),
+      v: number(0),
     },
     transitions: {
       set: (s, input: { hex: string }) => {
         s.hex = input.hex;
       },
+      mix: (s, input: { hex: string } & Hsv) => {
+        Object.assign(s, input);
+      },
     },
     view: (s, send, props: ColorPickerProps) => {
+      const { id, label, disabled, width = 240 } = props;
       const presets = props.presets ?? DEFAULT_PRESETS;
       const current = props.value ?? s.hex ?? props.defaultValue ?? presets[0] ?? "#3b82f6";
+      const rgb = parseHex(current) ?? 0;
+      const color: Hsv = hsvToRgb(s) === rgb ? { h: s.h, s: s.s, v: s.v } : rgbToHsv(rgb);
+      const height = Math.round(width * 0.6);
 
       const pick = (hex: string) => {
         send.set({ hex });
         props.onChange?.(hex);
       };
+      const mix = (to: Partial<Hsv>) => {
+        const within = (value: number) => Math.max(0, Math.min(1, value));
+        const next = { h: Math.max(0, Math.min(359.9, to.h ?? color.h)), s: within(to.s ?? color.s), v: within(to.v ?? color.v) };
+        const hex = toHex(hsvToRgb(next));
+        send.mix({ hex, ...next });
+        if (hex !== toHex(rgb)) props.onChange?.(hex);
+      };
+      const pickInArea = ({ x, y }: PadPoint) => mix({ s: x / width, v: 1 - y / height });
+      const pickHue = ({ x }: PadPoint) => mix({ h: (x / width) * 360 });
+      const knob = (x: number, y: number, fill: number): Drawing => ({ circle: true, x: Math.max(9, Math.min(width - 9, x)), y, radius: 8, color: fill, border: 0xffffff, borderWidth: 2.5, shadow: "sm" });
 
       return jsx(Stack, {
-        id: props.id,
-        label: props.label,
+        id,
+        label,
         gap: "xs",
         children: [
+          jsx(Pad, {
+            id: `${id}-area`,
+            label: `${label} saturation and brightness`,
+            framed: true,
+            width,
+            height,
+            disabled,
+            shapes: [...colorArea(color.h, width, height), knob(color.s * width, Math.max(9, Math.min(height - 9, (1 - color.v) * height)), rgb)],
+            onStart: pickInArea,
+            onMove: pickInArea,
+            onKey: (e: KeyEvent) => {
+              const by = e.shift ? 0.1 : 0.01;
+              const to = { ArrowLeft: { s: color.s - by }, ArrowRight: { s: color.s + by }, ArrowUp: { v: color.v + by }, ArrowDown: { v: color.v - by } }[e.key];
+              if (to) mix(to);
+              return Boolean(to);
+            },
+          }),
+          jsx(Pad, {
+            id: `${id}-hue`,
+            label: `${label} hue`,
+            width,
+            height: HUE_HEIGHT,
+            disabled,
+            value: { min: 0, max: 360, now: Math.round(color.h) },
+            shapes: [
+              ...RAINBOW.map((fill, i): Drawing => ({ box: true, x: (i * width) / RAINBOW.length, y: 6, width: width / RAINBOW.length + 0.5, height: HUE_HEIGHT - 12, color: fill })),
+              knob((color.h / 360) * width, HUE_HEIGHT / 2, hsvToRgb({ h: color.h, s: 1, v: 1 })),
+            ],
+            onStart: pickHue,
+            onMove: pickHue,
+            onKey: (e: KeyEvent) => {
+              const by = (e.shift ? 10 : 2) * ({ ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key] ?? 0);
+              if (by) mix({ h: color.h + by });
+              return Boolean(by);
+            },
+          }),
           jsx(Stack, {
             direction: "row",
             gap: "xs",
             align: "center",
-            children: presets.map((hex) => {
-              const active = current.toLowerCase() === hex.toLowerCase();
-              return jsx(Press, {
-                key: hex,
-                id: `${props.id}-swatch-${hex}`,
-                label: `${props.label} ${hex}`,
-                compact: true,
-                variant: active ? "solid" : "outline",
-                color: active ? "accent" : undefined,
-                disabled: props.disabled,
-                onPress: () => pick(hex),
-                children: jsx(Text, { size: "xs", mono: true, children: hex }),
-              });
+            children: [
+              jsx(Canvas, { plain: true, label: current, width: 38, height: 38, shapes: [{ box: true, x: 0, y: 0, width: 38, height: 38, radius: 8, color: rgb }] }),
+              jsx(Input, {
+                id: `${id}-hex`,
+                label,
+                width: "fill",
+                value: s.hex !== null && parseHex(s.hex) === undefined ? s.hex : current,
+                placeholder: "#3b82f6",
+                disabled,
+                onChange: (raw: string) => {
+                  send.set({ hex: raw });
+                  const typed = parseHex(raw);
+                  if (typed !== undefined) props.onChange?.(raw.trim().startsWith("#") ? raw.trim() : toHex(typed));
+                },
+              }),
+            ],
+          }),
+          presets.length > 0 &&
+            jsx(Stack, {
+              direction: "row",
+              gap: "none",
+              align: "center",
+              roving: "horizontal",
+              label: `${label} presets`,
+              children: presets.map((hex) =>
+                jsx(Press, {
+                  key: hex,
+                  id: `${id}-swatch-${hex}`,
+                  label: `${label} ${hex}`,
+                  compact: true,
+                  variant: "ghost",
+                  selected: current.toLowerCase() === hex.toLowerCase(),
+                  disabled,
+                  onPress: () => pick(hex),
+                  children: jsx(Canvas, { plain: true, label: hex, width: 20, height: 20, shapes: [{ circle: true, x: 10, y: 10, radius: 10, color: parseHex(hex) ?? 0 }] }),
+                }),
+              ),
             }),
-          }),
-          jsx(Input, {
-            id: `${props.id}-hex`,
-            label: props.label,
-            value: current,
-            placeholder: "#3b82f6",
-            disabled: props.disabled,
-            onChange: (raw: string) => {
-              send.set({ hex: raw });
-              if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim())) {
-                props.onChange?.(raw.trim());
-              }
-            },
-          }),
         ],
       });
     },
@@ -1186,7 +1262,7 @@ export const Menubar = /* @__PURE__ */ (() =>
 
       const firstItemOf = (menu: MenubarMenu | undefined) => {
         if (!menu) return undefined;
-        const act = menu.items.find((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it) && !it.disabled);
+        const act = menu.items.find((it): it is MenuAction => isMenuAction(it) && !it.disabled);
         return act?.id;
       };
 
@@ -1202,7 +1278,7 @@ export const Menubar = /* @__PURE__ */ (() =>
       };
 
       const actionable = openMenu
-        ? openMenu.items.filter((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it))
+        ? openMenu.items.filter(isMenuAction)
         : [];
       const itemRoving = actionable.map((it) => ({ id: it.id, disabled: it.disabled }));
 
@@ -1275,23 +1351,12 @@ export const Menubar = /* @__PURE__ */ (() =>
                       return true;
                     }
                   },
-                  children: openMenu.items.map((item, idx) => {
-                    if ("divider" in item) return jsx(Divider, { key: `div-${idx}` });
-                    return jsx(Press, {
-                      key: item.id,
-                      id: `${props.id}-item-${item.id}`,
-                      label: item.label,
-                      variant: "ghost",
-                      color: item.color,
-                      disabled: item.disabled,
-                      selected: s.activeItemId === item.id,
-                      a11y: { role: "menuitem" },
-                      onPress: () => {
-                        send.close({});
-                        item.onSelect();
-                      },
-                    });
-                  }),
+                  children: openMenu.items.map((item, idx) =>
+                    menuLine(item, idx, props.id, s.activeItemId, (chosen) => {
+                      send.close({});
+                      chosen.onSelect();
+                    }),
+                  ),
                 }),
               })
             : null,
@@ -1468,6 +1533,9 @@ export const ConfirmPress = /* @__PURE__ */ (() =>
         variant: s.armed ? "solid" : "default",
         width: props.width,
         disabled: props.disabled,
+        ...(props.width === "fill" && {
+          children: jsx(Stack, { align: "center", children: jsx(Text, { children: s.armed ? (props.confirmLabel ?? `Press again to ${props.label.toLowerCase()}`) : props.label }) }),
+        }),
         onKey: (e: KeyEvent) => {
           if (e.key !== "Escape" || !s.armed) return;
           send.disarm({});
@@ -1936,7 +2004,10 @@ const ManagedAlertDialog = /* @__PURE__ */ (() =>
             label: props.title,
             kind: "modal",
             dismissOnOutsidePress: false,
-            dismissOnEscape: false,
+            onDismiss: () => {
+              close();
+              props.onCancel?.();
+            },
             a11y: { role: "alertdialog" },
             children: renderAlertCard(props, close),
           }),
@@ -1958,7 +2029,10 @@ export function AlertDialog(props: AlertDialogProps) {
     label: props.title,
     kind: "modal",
     dismissOnOutsidePress: false,
-    dismissOnEscape: false,
+    onDismiss: () => {
+      close();
+      props.onCancel?.();
+    },
     a11y: { role: "alertdialog" },
     children: renderAlertCard(props, close),
   });
@@ -2140,14 +2214,25 @@ export const Carousel = /* @__PURE__ */ (() =>
         id: props.id,
         label: props.label,
         padding: "sm",
+        onKey: (e: KeyEvent) => {
+          const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (by) go(cur + by);
+          return Boolean(by);
+        },
         children: jsx(Stack, {
           gap: "sm",
           children: [
             jsx(Surface, {
               id: `${props.id}-slide-${slide.id}`,
+              key: slide.id,
               label: slide.label,
               color: "surfaceHigh",
               padding: "sm",
+              drag: count > 1 ? "x" : undefined,
+              onDragEnd: ({ dx, vx, width, cancelled }: DragEvent & { cancelled: boolean }) => {
+                // Far enough, or a flick.
+                if (!cancelled && Math.abs(dx + projectDistance(vx)) > width * 0.4) go(cur + (dx > 0 ? -1 : 1));
+              },
               children: slide.content,
             }),
             jsx(Stack, {
@@ -2212,6 +2297,8 @@ export interface MeterProps {
   high?: number;
   optimum?: number;
   width?: number;
+  /** Shows only the control. The label is still there for agents and screen readers. */
+  bare?: boolean;
 }
 
 function meterColor(value: number, min: number, max: number, low?: number, high?: number, optimum?: number): Signal {
@@ -2247,6 +2334,7 @@ export function Meter({
   high,
   optimum,
   width = 220,
+  bare,
 }: MeterProps) {
   const clamped = Math.max(min, Math.min(max, value));
   const span = Math.max(1e-9, max - min);
@@ -2263,7 +2351,7 @@ export function Meter({
     gap: "xs",
     a11y: { role: "meter", valueMin: min, valueMax: max, valueNow: clamped },
     children: [
-      jsx(Stack, {
+      bare ? null : jsx(Stack, {
         direction: "row",
         start: jsx(Text, { size: "sm", children: label }),
         end: jsx(Text, { size: "sm", mono: true, color: tone, children: `${pct}%` }),
@@ -2294,6 +2382,8 @@ export interface ImageCropperProps {
   minZoom?: number;
   maxZoom?: number;
   onCropChange?: (crop: CropRect) => void;
+  /** What is behind the crop, in the size of the control. */
+  picture?: readonly Drawing[];
 }
 
 export const ImageCropper = /* @__PURE__ */ (() =>
@@ -2336,6 +2426,7 @@ export const ImageCropper = /* @__PURE__ */ (() =>
       const cx = Math.max(0, Math.min(maxPanX, Math.round((maxPanX / 2) + s.panX)));
       const cy = Math.max(0, Math.min(maxPanY, Math.round((maxPanY / 2) + s.panY)));
 
+      const within = (pan: number, room: number) => Math.max(-room / 2, Math.min(room / 2, pan));
       const emit = (panX: number, panY: number, nextZoom: number) => {
         const z = Math.round(Math.max(minZ, Math.min(maxZ, nextZoom)) * 100) / 100;
         const bw = Math.round(w / z);
@@ -2365,15 +2456,23 @@ export const ImageCropper = /* @__PURE__ */ (() =>
         children: jsx(Stack, {
           gap: "xs",
           children: [
-            jsx(Canvas, {
+            jsx(Pad, {
+              id: `${props.id}-pad`,
               label: props.label,
+              framed: true,
               width: w,
               height: h,
-              shapes: [bgRects, guides],
-              onStart: (at: Point) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
-              onMove: (at: Point) => {
-                const within = (pan: number, room: number) => Math.max(-room / 2, Math.min(room / 2, pan));
-                emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom);
+              shapes: [...(props.picture ?? []), ...(props.picture ? [] : [bgRects]), guides],
+              onStart: (at: PadPoint) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
+              onMove: (at: PadPoint) => emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom),
+              onKey: (e: KeyEvent) => {
+                const by = e.shift ? 20 : 4;
+                const step = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[e.key];
+                if (step) emit(within(s.panX + step[0]!, maxPanX), within(s.panY + step[1]!, maxPanY), zoom);
+                else if (e.key === "+" || e.key === "=") emit(s.panX, s.panY, zoom + 0.25);
+                else if (e.key === "-") emit(s.panX, s.panY, zoom - 0.25);
+                else return false;
+                return true;
               },
             }),
             jsx(Stack, {

@@ -66,6 +66,9 @@ export function moveInGroup(elements: Element[], from: Element, key: string): El
   return members[(at + step + members.length) % members.length];
 }
 
+/** Whether an arrow key also chooses what it goes to, as in every radio group. */
+export const choosesOnArrow = ({ type, props }: Element, key: string): boolean => type === "Press" && props.a11y?.role === "radio" && key.startsWith("Arrow");
+
 export const overlayKey = ({ props }: Element): string => String(props.id ?? props.key ?? props.label);
 
 /** What gets the focus when a modal or popover opens. A popover for an input leaves it in the input. */

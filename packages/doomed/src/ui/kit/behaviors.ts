@@ -293,6 +293,10 @@ export function collapseDisclosure(state: DisclosureState, id: string): Disclosu
 export interface TreeNode {
   id: string;
   label: string;
+  /** An icon before the label. */
+  icon?: string;
+  /** A small text at the end of the row. */
+  detail?: string;
   disabled?: boolean;
   children?: readonly TreeNode[];
 }
@@ -300,6 +304,8 @@ export interface TreeNode {
 export interface FlatTreeRow {
   id: string;
   label: string;
+  icon?: string;
+  detail?: string;
   level: number;
   parentId: string | null;
   hasChildren: boolean;
@@ -323,7 +329,7 @@ export function flattenTree(nodes: readonly TreeNode[], expandedIds: readonly st
     for (const node of listNodes) {
       const hasChildren = Boolean(node.children && node.children.length > 0);
       const expanded = hasChildren && expandedSet.has(node.id);
-      out.push({ id: node.id, label: node.label, level: depth, parentId: parent, hasChildren, expanded, ...(node.disabled && { disabled: true }) });
+      out.push({ id: node.id, label: node.label, level: depth, parentId: parent, hasChildren, expanded, ...(node.icon && { icon: node.icon }), ...(node.detail && { detail: node.detail }), ...(node.disabled && { disabled: true }) });
       if (expanded && node.children) walk(node.children, depth + 1, node.id);
     }
   };
@@ -685,8 +691,11 @@ export interface InteractionDefinition<
   transitions: Transitions;
   /** Optional semantic description exposed in `⟨S, T, M⟩` agent inspection. */
   description?: string;
-  /** Sends a transition after `every` milliseconds, and again while `every` gives a number. Null stops the timer. */
-  timers?: Record<string, { every: (state: Infer<State>) => number | null; send: keyof Transitions & string }>;
+  /**
+   * Sends a transition after `every` milliseconds, or in each frame, and again while `every` gives a value. Null stops the timer.
+   * `tell` runs after the transition, and is where a timer calls the functions in `props`, such as `onChange`.
+   */
+  timers?: Record<string, { every: (state: Infer<State>) => number | "frame" | null; send: keyof Transitions & string; tell?: (state: Infer<State>, props: Props) => void }>;
   view: (state: Infer<State>, send: InteractionSenders<Transitions>, props: Props) => Node;
 }
 
@@ -816,4 +825,36 @@ export function createChange<T>(value: T, reason: string, previous?: T): ChangeD
     ...(previous !== undefined && { previous }),
     reason,
   };
+}
+
+// ============================================================================
+// 13. Tree Reordering (rows with a depth, moved with everything under them)
+// ============================================================================
+
+export interface TreeRow {
+  id: string;
+  depth: number;
+}
+
+/** A row and everything under it. */
+export function treeRowBlock<Row extends TreeRow>(rows: readonly Row[], at: number): Row[] {
+  let end = at + 1;
+  while (rows[end] && rows[end]!.depth > rows[at]!.depth) end++;
+  return rows.slice(at, end);
+}
+
+/**
+ * Moves a row with everything under it. `to` is its index among the rows that stay.
+ * A row is at most one level under the one before it, and never above the level of the one after it.
+ */
+export function moveTreeRow<Row extends TreeRow>(rows: readonly Row[], id: string, to: number, depth: number, maxDepth = Infinity): Row[] {
+  const from = rows.findIndex((row) => row.id === id);
+  if (from < 0) return [...rows];
+  const block = treeRowBlock(rows, from);
+  const rest = rows.filter((row) => !block.includes(row));
+  const at = Math.max(0, Math.min(rest.length, to));
+  const highest = at === 0 ? 0 : Math.min(maxDepth, rest[at - 1]!.depth + 1);
+  const lowest = Math.min(highest, rest[at]?.depth ?? 0);
+  const by = Math.max(lowest, Math.min(highest, depth)) - block[0]!.depth;
+  return [...rest.slice(0, at), ...block.map((row) => ({ ...row, depth: Math.min(maxDepth, row.depth + by) })), ...rest.slice(at)];
 }

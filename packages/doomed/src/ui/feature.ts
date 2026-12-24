@@ -436,6 +436,8 @@ export const Text = foundation<
     mono?: boolean;
     /** Uses an editorial serif font (Georgia / New York) for display headings and literary copy. */
     serif?: boolean;
+    /** A line under the text or through it. */
+    line?: "under" | "through";
     /** Horizontal text alignment within the available width. */
     align?: Align;
     /** Clamps wrapped output to at most `maxLines` lines, adding an ellipsis when truncated. */
@@ -616,6 +618,8 @@ export const Surface = foundation<
     InteractiveProps &
     BackdropProps & {
     color?: SurfaceTone | Signal | "control" | "contrast";
+    /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
+    palette?: string;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
     /** Maximum content width in logical pixels. */

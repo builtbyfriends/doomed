@@ -199,7 +199,7 @@ async function runExplore({ loaded, session, options }: Context): Promise<boolea
   return false;
 }
 
-async function runTests({ loaded, args: [only = ""], options }: Context): Promise<boolean> {
+async function runTests({ project, loaded, args: [only = ""], options }: Context): Promise<boolean> {
   cases.length = 0;
   const files = readdirSync(loaded.directory, { recursive: true }).map(String);
   for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) {
@@ -209,7 +209,7 @@ async function runTests({ loaded, args: [only = ""], options }: Context): Promis
   const failures: { name: string; error: string }[] = [];
   for (const { name, run } of picked) {
     try {
-      run(new AppTest(loaded.app, loaded.createServer));
+      run(new AppTest(loaded.app, loaded.createServer, { design: project.config.design }));
     } catch (error) {
       const msg = (error as Error).message;
       failures.push({ name, error: msg });
@@ -565,7 +565,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
       const fileTotal = cases.length;
       for (const { name, run } of cases) {
         try {
-          run(new AppTest(loaded.app, loaded.createServer));
+          run(new AppTest(loaded.app, loaded.createServer, { design: project.config.design }));
         } catch (error) {
           fileFailures++;
           const msg = (error as Error).message;

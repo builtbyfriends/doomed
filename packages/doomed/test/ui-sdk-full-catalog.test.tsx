@@ -414,10 +414,11 @@ describe("UI-SDK Form & Input Primitives (Autocomplete, Field, OtpInput, DateInp
     h.click("Write");
     expect(checkedList).toEqual(["read", "write"]);
 
-    // Rating click 5th star + ArrowLeft -> 4
-    h.click("score-star-5");
+    // Rating click in the middle -> 3rd star, End -> 5, ArrowLeft -> 4
+    h.click("score");
+    expect(stars).toBe(3);
+    h.key("End");
     expect(stars).toBe(5);
-    h.surface.focusByLabel("score-star-5");
     h.key("ArrowLeft");
     expect(stars).toBe(4);
 

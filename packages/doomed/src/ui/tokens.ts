@@ -159,6 +159,8 @@ export interface Design {
   radius?: Partial<typeof RADIUS>;
   layout?: Partial<typeof LAYOUT>;
   motion?: Partial<typeof MOTION> & { preset?: MotionPersonality };
+  /** Other values for the color tokens, by name. `<Surface palette="night">` uses them for itself and everything in it. */
+  palettes?: Record<string, Partial<Record<ColorName, Color>>>;
 }
 
 export const mix = (from: number, to: number, amount: number): number =>
@@ -246,6 +248,8 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
   const motionPreset: MotionPersonality = design.motion?.preset ?? "balanced";
   const personality = MOTION_PERSONALITIES[motionPreset] ?? MOTION_PERSONALITIES.balanced;
   return {
+    design,
+    isDark,
     color: {
       ...color,
       /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
@@ -287,11 +291,41 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
   };
 }
 
+const scopedLooks = new WeakMap<Look, Map<string, Look>>();
+
+/** The tokens inside a `Surface` with a `palette`: the same names and sizes, with the colors of that palette. */
+export function paletteLook(look: Look, name: string | undefined): Look {
+  if (name === undefined) return look;
+  let known = scopedLooks.get(look);
+  if (!known) scopedLooks.set(look, (known = new Map()));
+  let scoped = known.get(name);
+  if (!scoped) {
+    const { palettes, ...design } = look.design;
+    const color = palettes?.[name];
+    if (!color) throw new Error(`There is no palette "${name}". Add it to design.palettes in doomed.config.ts. Known: ${Object.keys(palettes ?? {}).join(", ") || "none"}`);
+    // A palette in a palette also comes from the design, so it looks the same everywhere.
+    scoped = { ...lookOf({ ...design, color: { ...design.color, ...color } }, look.isDark), design: look.design };
+    known.set(name, scoped);
+    scopedLooks.set(scoped, known);
+  }
+  return scoped;
+}
+
 /** What the window shows before the app draws. */
 export const backgroundOf = (design: Design = {}): Color => ({ light: lookOf(design, false).color.background, dark: lookOf(design, true).color.background });
 
 /** Each pair of colors that people couldn't read, with the correction. */
 export function unreadable(design: Design = {}): string[] {
+  const { palettes = {}, ...base } = design;
+  return [
+    ...unreadableColors(base),
+    ...Object.entries(palettes).flatMap(([name, color]) =>
+      unreadableColors({ ...base, color: { ...base.color, ...color } }).map((problem) => `palettes.${name}: ${problem}`),
+    ),
+  ];
+}
+
+function unreadableColors(design: Design): string[] {
   const themes = design.theme === "light" || design.theme === "dark" ? [design.theme] : (["light", "dark"] as const);
   return themes.flatMap((theme) => {
     const { color, tint } = lookOf(design, theme === "dark");

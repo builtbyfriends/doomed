@@ -7,7 +7,7 @@ import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } 
 import { captureCursorPoint, CursorOverlay } from "./motion/cursors";
 import { normalizeShortcut } from "./engine";
 import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
-import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
+import { choosesOnArrow, groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
 import { SidebarFold } from "./fold";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "./motion/gesture";
 import { boundaries, isFullBleedShell, Layout, rowWith, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
@@ -41,6 +41,10 @@ function collectOverlays(elements: Element[], out: Element[] = []): Element[] {
   }
   return out;
 }
+
+/** The palette of the nearest surface around an overlay. The overlay shows on top of everything, but keeps those colors. */
+const paletteAround = (elements: Element[], overlay: Element): string | undefined =>
+  pathTo(elements, overlay)?.findLast((element) => element.type === "Surface" && element.props.palette !== undefined)?.props.palette;
 
 /** Finds a control or interactive element again after a change or an update: id, key, or `nth` with its label. */
 interface Name {
@@ -293,6 +297,7 @@ export class Surface {
   private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
   private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
+  private askedFocus?: string;
   /** The open modals and popovers, and what had the focus before each. */
   private openOverlays: { key: string; before?: Name }[] = [];
   /** The Tab stop that the group with the focus had. */
@@ -391,6 +396,17 @@ export class Surface {
   /** Programmatically moves keyboard focus to the first enabled control with `id` or `label`. */
   focusByLabel(label: string): void {
     if (this.stale) this.draw();
+    this.focusNamed(label);
+    this.changed();
+  }
+
+  /** Puts the focus there after the next drawing, because an action often also shows what gets the focus. */
+  askFocus(label: string): void {
+    this.askedFocus = label;
+    this.changed();
+  }
+
+  private focusNamed(label: string): void {
     const target = controls(this.elements).find((el) => !el.props.disabled && (el.props.id === label || el.props.label === label));
     if (!target) return;
     this.focus(target, true);
@@ -398,7 +414,6 @@ export class Surface {
       const len = String(target.props.value ?? "").length;
       this.select(len, len);
     }
-    this.changed();
   }
 
   private now(): number {
@@ -476,6 +491,11 @@ export class Surface {
       this.keepAttention();
       this.marks.update(this.elements);
     }
+    if (this.askedFocus !== undefined) {
+      const label = this.askedFocus;
+      this.askedFocus = undefined;
+      this.focusNamed(label);
+    }
     const { elements } = this;
     const { color: { background } } = this.look;
     const page = this.pagePadding();
@@ -525,7 +545,7 @@ export class Surface {
     for (const ov of openOverlays) {
       overlayRegions.push(scrollRegions.length);
       const inside: AnimatedSegment[] | undefined = dragged && !held ? [] : undefined;
-      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside);
+      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside, paletteAround(elements, ov));
       const lifted = inside?.find(({ element }) => element === dragged!.element);
       overlayLayers.push(layer);
       overlayShapes.push(...(lifted ? pinShapes(layer.shapes, lifted, this.distanceOf(dragged!, lifted.area)) : layer.shapes));
@@ -1691,7 +1711,11 @@ export class Surface {
         return;
       }
       const member = moveInGroup(this.elements, element, event.key);
-      if (member) return this.focusOn(member, true);
+      if (member) {
+        this.focusOn(member, true);
+        if (choosesOnArrow(member, event.key)) member.props.onPress({ shift: false, mod: false, alt: false });
+        return;
+      }
     }
     this.options.onShortcut?.(this.shortcutCombo(event));
   }
