@@ -141,6 +141,8 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Follows the computer's theme
 - Apps change token values
 - Apps name their own colors
+- Icons from SVG paths
+- Contrast checks in app tests
 - Padding per side pair
 - Named palettes for one surface
 - Apps bring their own fonts

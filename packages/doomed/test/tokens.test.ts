@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import * as doomed from "../src/index";
 import { contrast, lookOf, oklch, oklchOver, signalNames, unreadable } from "../src/ui/tokens";
 import { sevenYearsDesign } from "../../../examples/seven-years/src/tokens";
 
@@ -48,4 +49,9 @@ test("the selected row of a menu stands out, in both themes", () => {
     const { surfaceHigh, control } = lookOf({}, isDark).color;
     expect(contrast(surfaceHigh, control)).toBeGreaterThan(1.08);
   }
+});
+
+test("an app can check the contrast of its own design", () => {
+  expect(doomed.contrast(0xffffff, 0x000000)).toBeCloseTo(21, 5);
+  expect(doomed.unreadable({ color: { muted: { light: 0xbbbbbb, dark: 0xbbbbbb } } })[0]).toContain("color.muted.light on background has a contrast of");
 });

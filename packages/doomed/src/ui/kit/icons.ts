@@ -2,6 +2,7 @@
 import type { Shape } from "../../window";
 import type { CanvasColor, Drawing, Ink } from "../feature";
 import type { Look } from "../tokens";
+import { type IconPath, partsOf } from "./icon-path";
 
 export type IconName =
   | "pencil"
@@ -208,9 +209,16 @@ export const ICON_DATA: Record<string, IconPart[]> = {
   ],
 };
 
-/** Registers a custom 16x16 vector icon usable on both native desktop and web `<Icon name="..." />`. */
-export function registerIcon(name: string, parts: IconPart[]): void {
-  ICON_DATA[name] = parts;
+/**
+ * Adds an icon for `<Icon name="..." />`, from the path of an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C..." })`.
+ * It also takes parts that are already points on a 16 × 16 grid.
+ */
+export function registerIcon(name: string, icon: IconPath | (IconPath | IconPart)[]): void {
+  try {
+    ICON_DATA[name] = [icon].flat().flatMap((part) => ("path" in part ? partsOf(part) : [part]));
+  } catch (error) {
+    throw new Error(`The icon "${name}" can't be drawn. ${(error as Error).message}`);
+  }
 }
 
 /** An icon as shapes for a `Canvas`, with its top left at `x`, `y`. */

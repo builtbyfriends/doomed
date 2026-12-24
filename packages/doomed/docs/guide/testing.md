@@ -24,6 +24,7 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 - **Sync & faults**: `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`
 - **Multiplayer & restarts**: `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)`, `open()`, `relaunch()` (preserves SQLite/outbox & feature state across restarts)
 - **Assertions & inspection**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `scopedState(id)`, `derivedOf(key)`, `widgetState(id)`, `audit()`, `checkPattern(pattern)`, `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`
+- **Design**: `unreadable(design)` from `"doomed"` lists the color pairs that `doomed check` rejects, and `contrast(a, b)` is the ratio of two colors
 
 ## Fuzzing, Chaos & Time-Travel Debugging
 - `doomed explore --runs 300 --json`: Fuzzes actions, offline/online partitions, server rejections, timers, and relaunches; emits minimized steps + a copy-pasteable `dm1_...` replay token.

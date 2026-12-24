@@ -4,7 +4,7 @@ import { drivePath } from "../../src/drive-socket";
 import type { DriveCommand, DriveReply } from "../../src/ui/inspect/drive";
 import { Viewport } from "../../src/window/viewport";
 import type { Project } from "../project";
-import { linesOf } from "./path";
+import { linesOf } from "../../src/ui/kit/path";
 import { openPictures } from "./picture";
 
 export const DRIVE_USAGE = `  drive screen                   What the window shows. With --in "Group", all of that group
