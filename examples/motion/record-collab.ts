@@ -6,9 +6,9 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { clamp, ease, lerp, spring } from "../../packages/doomed/src/ui/motion";
-import { evalCubicBezier, minimumJerk, planPointerPath, retargetPointerPath } from "../../packages/doomed/src/ui/pointer";
+import { evalCubicBezier, minimumJerk, planPointerPath, retargetPointerPath } from "../../packages/doomed/src/ui/motion/pointer";
 import type { Area, Shape } from "../../packages/doomed/src/window";
-import { bitmapContext, drawArea, releaseContext } from "../../packages/doomed/src/window/macos-draw";
+import { bitmapContext, drawArea, releaseContext } from "../../packages/doomed/src/window/macos/draw";
 import { withAutoreleasePool } from "../../packages/doomed/src/window/objc";
 import {
   box,

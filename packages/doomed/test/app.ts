@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktop, type DesktopWindow } from "./desktop";
 import type { InputEvent } from "../src";
-import type { Recording } from "../src/ui/recording";
+import type { Recording } from "../src/ui/inspect/recording";
 import { endProcessesIn, endProcessesWithTests } from "./leftovers";
 import type { TestProject } from "./project";
 import { waitFor } from "./wait";

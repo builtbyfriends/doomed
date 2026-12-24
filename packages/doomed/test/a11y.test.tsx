@@ -7,7 +7,7 @@ import { Engine } from "../src/ui/engine";
 import { Surface as UiSurface } from "../src/ui/surface";
 import type { A11yNode, Page, Shape } from "../src/window";
 import { Viewport } from "../src/window/viewport";
-import { AccessibilityTree, attachAccessibility, doomedViewClass } from "../src/window/macos-a11y";
+import { AccessibilityTree, attachAccessibility, doomedViewClass } from "../src/window/macos/a11y";
 import { message, nsString, selector, withAutoreleasePool, type ObjectPointer } from "../src/window/objc";
 
 const noopCall = () => {};

@@ -1,12 +1,12 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
-import type { ActivePreset, AnimatedSegment } from "./animator";
+import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
 import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
-import { iconShapes } from "./icons";
+import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import { canvasScale, computeAnchoredPosition } from "./positioning";
+import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { optionsOf, pathTo, textOf } from "./screen";
 import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { startUpdateServer } from "../src/server";
+import { startUpdateServer } from "../src/updater/server";
 import { AGENT_USAGE, agentCommands, runAgentCommand } from "./agent";
 import { lintAgentDocs } from "./agent/doc-lint";
 import { DRIVE_USAGE, drive } from "./agent/drive";

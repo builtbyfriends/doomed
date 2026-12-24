@@ -5,7 +5,7 @@ import { availableParallelism } from "node:os";
 import { FRAME_MS, type Entry, type Snapshot } from "../../src/ui/engine";
 import type { Element } from "../../src/ui/feature";
 import { controls, optionsOf } from "../../src/ui/screen";
-import { Simulation } from "../../src/ui/simulation";
+import { Simulation } from "../../src/ui/inspect/simulation";
 import type { LoadedApp } from "./load";
 
 /** Steps name what is on the screen or network, so a shorter list is still something real. */

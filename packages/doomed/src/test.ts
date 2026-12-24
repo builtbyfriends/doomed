@@ -3,12 +3,12 @@
 import type { CursorPoint } from "./sync/protocol";
 import type { SyncServer } from "./sync/server";
 import { estimatedMetrics } from "./text";
-import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/audit";
-import { checkPattern, type PatternName } from "./ui/conformance";
+import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/inspect/audit";
+import { checkPattern, type PatternName } from "./ui/inspect/conformance";
 import type { Engine, Outcome, Snapshot } from "./ui/engine";
 import type { App, Element, Point } from "./ui/feature";
 import { toText } from "./ui/screen";
-import { Simulation } from "./ui/simulation";
+import { Simulation } from "./ui/inspect/simulation";
 import { isSafeUrl, Surface } from "./ui/surface";
 import type { Design } from "./ui/tokens";
 

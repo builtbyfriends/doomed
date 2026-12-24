@@ -1,5 +1,5 @@
 // Platform-agnostic durable local storage contract for Doomed's sync engine.
-// Implemented by `storage-sqlite.ts` (desktop `bun:sqlite` WAL) and `storage-idb.ts` (browser IndexedDB).
+// Implemented by `storage/sqlite.ts` (desktop `bun:sqlite` WAL) and `storage/idb.ts` (browser IndexedDB).
 import type { AuthCredentials, MutationRejection, OutboxMutation, PatchOp, PersistedSyncData, SyncCookie } from "./protocol";
 
 export interface PullPersistBatch {

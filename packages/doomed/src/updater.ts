@@ -1,12 +1,12 @@
 import type { AppContext } from ".";
 import { AppProcess, type AppProcessEvents } from "./app-process";
-import { readCrashRecordingTail, reportCrashIncident, type IncidentStage } from "./incidents";
-import { usable, type Launch } from "./launch";
+import { readCrashRecordingTail, reportCrashIncident, type IncidentStage } from "./updater/incidents";
+import { usable, type Launch } from "./updater/launch";
 import type { Input } from "./messages";
-import { rebuild } from "./rebuild";
-import { TARGET, verifyRelease, type Release, type SignedRelease } from "./release";
-import type { UpdateStore } from "./update-store";
-import { listenForReleases } from "./update-stream";
+import { rebuild } from "./updater/rebuild";
+import { TARGET, verifyRelease, type Release, type SignedRelease } from "./updater/release";
+import type { UpdateStore } from "./updater/store";
+import { listenForReleases } from "./updater/stream";
 import type { Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 

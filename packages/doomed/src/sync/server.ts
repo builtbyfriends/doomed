@@ -3,7 +3,7 @@
 // with in-memory (tests/simulation) and bun:sqlite (dev/production) backends.
 import { Database } from "bun:sqlite";
 import { carryShape, firstValues, mergeRichTextShape, normalize, shapeHasRichText, shapeProblem } from "../ui/fields";
-import { unwrap } from "../ui/recorder";
+import { unwrap } from "../ui/inspect/recorder";
 import {
   PROTOCOL_VERSION,
   type CursorPoint,

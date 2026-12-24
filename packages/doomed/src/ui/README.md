@@ -1,0 +1,16 @@
+# `packages/doomed/src/ui`
+
+Headless, deterministic UI engine composed in five layers (Tokens → Foundations → Components → Features → Screens).
+
+## Facade + subfolder pairs
+
+| Facade | Folder | Contents |
+| :--- | :--- | :--- |
+| `kit.ts` | `kit/` | Layer 2 `behaviors.ts`, anchored `positioning.ts`, `icons.ts`, and Layer 3 `primitives.ts` / `primitives-extra.ts` |
+| `motion.ts` | `motion/` | Post-layout `animator.ts`, multiplayer `cursors.ts`, drag velocity `gesture.ts`, biomechanical `pointer.ts`, and motion telemetry `inspect.ts` |
+| `inspect.ts` | `inspect/` | `audit.ts`, WAI-ARIA `conformance.ts`, `agent-bridge.ts`, `drive.ts`, `marks.ts`, `perf.ts`, `recorder.ts`, `recording.ts`, `simulation.ts`, `use.ts` |
+
+## Core root modules
+
+- **Model & tokens:** `tokens.ts` (design tokens, OKLCH, contrast), `fields.ts` (typed schemas & migrations), `feature.ts` (Layer 1 foundations, `feature()`, `app()`), `router.ts` (`screen()`, `createRouter()`).
+- **Execution & rendering:** `engine.ts` (deterministic state/sync engine), `components.ts` (prop memoization), `reuse.ts` (element-tree diffing), `layout.ts` / `bento.ts` / `fold.ts` (layout, bento packing & narrow-window sidebar folding), `focus.ts` (roving/overlay focus routing), `surface.ts` (screen interaction & compositing), `screen.ts` (semantic control tree), `start.ts` (desktop process runner), `tidy.ts` (idle GC).

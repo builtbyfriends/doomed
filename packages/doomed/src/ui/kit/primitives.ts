@@ -1,0 +1,2837 @@
+// Layer 3: Built-in accessible, token-styled primitive component kit matching UI-SDK capabilities.
+// Composed strictly from Layer 1 foundations + Layer 2 pure behaviors + defineInteraction.
+// Written in plain .ts using jsx() so non-JSX apps build cleanly with zero runtime dependencies.
+import { jsx } from "../../jsx-runtime";
+import {
+  clampRange,
+  computeVirtualWindow,
+  defineInteraction,
+  disclosureFields,
+  isExpanded,
+  isSelected,
+  popupFields,
+  rangeFromRatio,
+  rangeKey,
+  ratioFromRange,
+  reorderByDrag,
+  reorderKey,
+  resizeByDelta,
+  resizeFields,
+  resizeKey,
+  rovingFields,
+  rovingKey,
+  selectAll,
+  selectionFields,
+  selectItem,
+  selectRange,
+  stepRange,
+  toggleDisclosure,
+  toggleItem,
+  toggleTreeNode,
+  treeFields,
+  treeKey,
+  typeaheadFields,
+  typeaheadKey,
+  flattenTree,
+  type TreeNode,
+} from "./behaviors";
+import {
+  Canvas,
+  Divider,
+  Grid,
+  Input,
+  Overlay,
+  Press,
+  Scroll,
+  Stack,
+  Surface,
+  Text,
+  type DragEvent,
+  type Drawing,
+  type KeyEvent,
+  type Node,
+  type Placement,
+  type PressEvent,
+} from "../feature";
+import { flag, list, number, optional, text } from "../fields";
+import type { Signal, SurfaceTone } from "../tokens";
+
+// What `Tabs` and `ReorderList` share: during a drag the items show in the new order, and the app gets it at the release.
+const draggedOrderFields = () => ({ order: list(text()) });
+const draggedOrderTransitions = {
+  arrange: (s: { order: string[] }, input: { order: string[] }) => {
+    s.order = input.order;
+  },
+  settle: (s: { order: string[] }) => {
+    s.order = [];
+  },
+};
+
+function inDraggedOrder<T extends { id: string }>(items: readonly T[], order: readonly string[]): readonly T[] {
+  if (order.length !== items.length || !items.every(({ id }) => order.includes(id))) return items;
+  return order.map((id) => items.find((item) => item.id === id)!);
+}
+
+function reorderDrag<T extends { id: string }>({ id, items, order, prefix, axis, send, onReorder, onStart }: {
+  id: string;
+  items: readonly T[];
+  order: readonly string[];
+  prefix: string;
+  axis: "x" | "y";
+  send: { arrange: (input: { order: string[] }) => void; settle: (input?: {}) => void };
+  onReorder: (items: T[]) => void;
+  onStart?: () => void;
+}) {
+  const now = inDraggedOrder(items, order).map((item) => item.id);
+  return {
+    drag: axis,
+    cursor: "grab" as const,
+    onDragStart: () => onStart?.(),
+    onDragMove: ({ over }: DragEvent) => {
+      const next = reorderByDrag(now, id, over, { prefix, axis });
+      if (next.some((each, index) => each !== now[index])) send.arrange({ order: next });
+    },
+    onDragEnd: ({ over, cancelled }: DragEvent & { cancelled: boolean }) => {
+      send.settle({});
+      if (cancelled) return;
+      const next = reorderByDrag(now, id, over, { prefix, axis });
+      if (next.some((each, index) => each !== items[index]!.id)) onReorder([...inDraggedOrder(items, next)]);
+    },
+  };
+}
+
+// ============================================================================
+// 1. Tabs (tablist / tab / tabpanel + roving + single Tab stop)
+// ============================================================================
+
+export interface TabItem {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  content: Node;
+}
+
+export interface TabsProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  items: readonly TabItem[];
+  value?: string;
+  defaultValue?: string;
+  orientation?: "horizontal" | "vertical";
+  onChange?: (id: string) => void;
+  /** Lets people reorder the tabs by dragging, or with Alt and an arrow. */
+  onReorder?: (items: TabItem[]) => void;
+}
+
+export const Tabs = /* @__PURE__ */ (() =>
+  defineInteraction("tabs", {
+  description: "Tabbed interface with roving keyboard navigation and tabpanel switching.",
+  state: {
+    activeId: optional(text()),
+    ...draggedOrderFields(),
+  },
+  transitions: {
+    select: (s, input: { id: string }) => {
+      s.activeId = input.id;
+    },
+    ...draggedOrderTransitions,
+  },
+  view: (s, send, given: TabsProps) => {
+    const props = { ...given, items: inDraggedOrder(given.items, s.order) };
+    const orientation = props.orientation ?? "horizontal";
+    const { onReorder } = props;
+    const firstEnabled = props.items.find((i) => !i.disabled)?.id ?? props.items[0]?.id ?? "";
+    const current = props.value ?? s.activeId ?? props.defaultValue ?? firstEnabled;
+    const activeItem = props.items.find((i) => i.id === current) ?? props.items[0];
+    const selectTab = (id: string) => {
+      send.select({ id });
+      props.onChange?.(id);
+    };
+    const tabList = jsx(Stack, {
+      id: `${props.id}-list`,
+      label: props.label,
+      direction: orientation === "vertical" ? "column" : "row",
+      gap: "xs",
+      roving: orientation,
+      active: `${props.id}-tab-${current}`,
+      a11y: { role: "tablist" },
+      onKey: (e: KeyEvent) => {
+        if (e.alt && onReorder) {
+          const reordered = reorderKey(props.items, props.items.findIndex(({ id }) => id === current), e.key, true);
+          if (reordered) onReorder(reordered.items);
+          return reordered !== null;
+        }
+        const moved = rovingKey({ activeId: current }, e.key, props.items, { orientation, loop: true });
+        if (moved?.activeId && moved.activeId !== current) {
+          selectTab(moved.activeId);
+          return true;
+        }
+      },
+      children: props.items.map((item) => {
+        const isActive = item.id === current;
+        return jsx(Press, {
+          key: item.id,
+          id: `${props.id}-tab-${item.id}`,
+          label: item.label,
+          disabled: item.disabled,
+          compact: true,
+          selected: isActive,
+          variant: isActive ? "outline" : "ghost",
+          shadow: isActive ? "sm" : undefined,
+          a11y: {
+            role: "tab",
+            ...(isActive && { controls: `${props.id}-panel-${item.id}` }),
+          },
+          onPress: () => selectTab(item.id),
+          ...(onReorder &&
+            !item.disabled &&
+            reorderDrag({ id: item.id, items: given.items, order: s.order, prefix: `${props.id}-tab-`, axis: orientation === "vertical" ? "y" : "x", send, onReorder, onStart: () => selectTab(item.id) })),
+          children: jsx(Text, {
+            size: "sm",
+            weight: isActive ? "medium" : "regular",
+            color: isActive ? "text" : "muted",
+            children: item.label,
+          }),
+        });
+      }),
+    });
+
+    return jsx(Stack, {
+      id: props.id,
+      gap: "sm",
+      direction: orientation === "vertical" ? "row" : "column",
+      children: [
+        jsx(Surface, {
+          color: "surfaceLow",
+          border: "none",
+          radius: "md",
+          padding: "xs",
+          children: tabList,
+        }),
+        activeItem
+          ? jsx(Surface, {
+              id: `${props.id}-panel-${activeItem.id}`,
+              label: activeItem.label,
+              padding: "sm",
+              a11y: { role: "tabpanel" },
+              children: activeItem.content,
+            })
+          : null,
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 2. Select (anchored popover + roving + typeahead + Escape focus recovery)
+// ============================================================================
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface SelectProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  value?: string;
+  defaultValue?: string;
+  /** Enables multi-select mode; options toggle without closing the popover. */
+  multiple?: boolean;
+  /** Controlled multi-select values (used when `multiple` is true). */
+  values?: readonly string[];
+  /** Uncontrolled initial multi-select values. */
+  defaultValues?: readonly string[];
+  placeholder?: string;
+  options: readonly SelectOption[];
+  disabled?: boolean;
+  placement?: Placement;
+  onChange?: (value: string) => void;
+  /** Called with updated selected values array in `multiple` mode. */
+  onValuesChange?: (values: string[]) => void;
+}
+
+export const Select = /* @__PURE__ */ (() =>
+  defineInteraction("select", {
+  description: "Accessible dropdown select (single and multi-value) with anchored popover, roving focus, and typeahead.",
+  state: {
+    ...popupFields(),
+    ...rovingFields(),
+    ...typeaheadFields(),
+    ...selectionFields(),
+    selectedValue: optional(text()),
+    initializedMulti: flag(false),
+  },
+  transitions: {
+    toggle: (s, input: { initialId?: string }) => {
+      s.open = !s.open;
+      if (s.open && input.initialId) s.activeId = input.initialId;
+    },
+    open: (s, input: { initialId?: string }) => {
+      s.open = true;
+      if (input.initialId) s.activeId = input.initialId;
+    },
+    close: (s) => {
+      s.open = false;
+    },
+    pick: (s, input: { value: string }) => {
+      s.selectedValue = input.value;
+      s.activeId = input.value;
+      s.open = false;
+    },
+    toggleMulti: (s, input: { value: string; current: string[] }) => {
+      const next = toggleItem({ selected: input.current, anchorId: s.anchorId }, input.value, { mode: "multiple" });
+      s.selected = next.selected;
+      s.anchorId = next.anchorId;
+      s.activeId = input.value;
+      s.initializedMulti = true;
+    },
+    key: (s, input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }, ctx) => {
+      const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+      if (moved) {
+        s.activeId = moved.activeId;
+        return;
+      }
+      if (input.text.length === 1) {
+        const matched = typeaheadKey(s, input.text, input.items, ctx.now, { activeId: s.activeId });
+        if (matched) {
+          s.buffer = matched.buffer;
+          s.lastAt = matched.lastAt;
+          if (matched.matchedId) s.activeId = matched.matchedId;
+        }
+      }
+    },
+  },
+  view: (s, send, props: SelectProps) => {
+    const isMulti = Boolean(props.multiple);
+    const currentValue = props.value ?? s.selectedValue ?? props.defaultValue ?? "";
+    const currentValues = props.values ?? (s.initializedMulti ? s.selected : (props.defaultValues ?? []));
+    const currentOpt = props.options.find((o) => o.value === currentValue);
+    const multiLabels = currentValues
+      .map((v) => props.options.find((o) => o.value === v)?.label ?? v)
+      .filter(Boolean);
+    const display = isMulti
+      ? (multiLabels.length > 0 ? multiLabels.join(", ") : (props.placeholder ?? props.label))
+      : (currentOpt?.label ?? props.placeholder ?? props.label);
+    const hasSelection = isMulti ? multiLabels.length > 0 : Boolean(currentOpt);
+    const rovingItems = props.options.map((o) => ({ id: o.value, label: o.label, disabled: o.disabled }));
+    const firstEnabled = props.options.find((o) => !o.disabled)?.value;
+    const initialId = isMulti ? (currentValues[0] ?? firstEnabled) : (currentValue || firstEnabled);
+    const activeVal = s.activeId ?? initialId ?? null;
+
+    const commit = (val: string) => {
+      const opt = props.options.find((o) => o.value === val);
+      if (!opt || opt.disabled) return;
+      if (isMulti) {
+        const next = toggleItem({ selected: [...currentValues], anchorId: s.anchorId }, val, { mode: "multiple" });
+        send.toggleMulti({ value: val, current: [...currentValues] });
+        props.onValuesChange?.(next.selected);
+      } else {
+        send.pick({ value: val });
+        props.onChange?.(val);
+      }
+    };
+
+    return jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Press, {
+          id: `${props.id}-trigger`,
+          label: props.label,
+          disabled: props.disabled,
+          variant: "outline",
+          a11y: {
+            role: "combobox",
+            expanded: s.open,
+            controls: `${props.id}-listbox`,
+            ...(s.open && activeVal && { activeDescendant: `${props.id}-opt-${activeVal}` }),
+          },
+          onKey: (e: KeyEvent) => {
+            if (!s.open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              send.open({ initialId });
+              return true;
+            }
+          },
+          onPress: () => send.toggle({ initialId }),
+          children: jsx(Stack, {
+            direction: "row",
+            gap: "sm",
+            align: "center",
+            children: [
+              jsx(Text, { color: hasSelection ? "text" : "muted", children: display }),
+              jsx(Text, { size: "xs", color: "muted", children: s.open ? "▴" : "▾" }),
+            ],
+          }),
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-overlay`,
+          label: `${props.label} Options`,
+          kind: "popover",
+          open: s.open,
+          anchor: `${props.id}-trigger`,
+          placement: props.placement ?? "bottom-start",
+          onDismiss: () => send.close({}),
+          children: jsx(Surface, {
+            id: `${props.id}-listbox`,
+            label: props.label,
+            color: "surfaceHigh",
+            border: "strong",
+            radius: "md",
+            padding: "xs",
+            shadow: "lg",
+            roving: "vertical",
+            active: activeVal && `${props.id}-opt-${activeVal}`,
+            a11y: { role: "listbox" },
+            onKey: (e: KeyEvent) => {
+              if ((e.key === "Enter" || e.key === " ") && activeVal) {
+                commit(activeVal);
+                return true;
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.text.length === 1) {
+                send.key({ key: e.key, text: e.text, items: rovingItems });
+                return true;
+              }
+            },
+            children:
+              props.options.length > 8
+                ? jsx(Scroll, {
+                    id: `${props.id}-scroll`,
+                    label: props.label,
+                    maxHeight: 260,
+                    gap: "xs",
+                    children: props.options.map((opt) => {
+                      const isChosen = isMulti ? currentValues.includes(opt.value) : opt.value === currentValue;
+                      return jsx(Press, {
+                        key: opt.value,
+                        id: `${props.id}-opt-${opt.value}`,
+                        label: opt.label,
+                        variant: "ghost",
+                        selected: isMulti ? isChosen : opt.value === activeVal,
+                        disabled: opt.disabled,
+                        a11y: { role: "option", ...(isMulti && { checked: isChosen }) },
+                        onPress: () => commit(opt.value),
+                        ...(isMulti && {
+                          children: jsx(Stack, {
+                            direction: "row",
+                            gap: "xs",
+                            align: "center",
+                            children: [
+                              jsx(Text, { mono: true, size: "xs", color: isChosen ? "accent" : "muted", children: isChosen ? "✓" : "·" }),
+                              jsx(Text, { children: opt.label }),
+                            ],
+                          }),
+                        }),
+                      });
+                    }),
+                  })
+                : props.options.map((opt) => {
+              const isChosen = isMulti ? currentValues.includes(opt.value) : opt.value === currentValue;
+              return jsx(Press, {
+                key: opt.value,
+                id: `${props.id}-opt-${opt.value}`,
+                label: opt.label,
+                variant: "ghost",
+                selected: isMulti ? isChosen : opt.value === activeVal,
+                disabled: opt.disabled,
+                a11y: { role: "option", ...(isMulti && { checked: isChosen }) },
+                onPress: () => commit(opt.value),
+                ...(isMulti && {
+                  children: jsx(Stack, {
+                    direction: "row",
+                    gap: "xs",
+                    align: "center",
+                    children: [
+                      jsx(Text, { mono: true, size: "xs", color: isChosen ? "accent" : "muted", children: isChosen ? "✓" : "·" }),
+                      jsx(Text, { children: opt.label }),
+                    ],
+                  }),
+                }),
+              });
+            }),
+          }),
+        }),
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 3. Combobox (filterable search input + anchored listbox + Enter commit)
+// ============================================================================
+
+export interface ComboboxProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  value?: string;
+  placeholder?: string;
+  options: readonly SelectOption[];
+  disabled?: boolean;
+  placement?: Placement;
+  onChange?: (value: string) => void;
+}
+
+export const Combobox = /* @__PURE__ */ (() =>
+  defineInteraction("combobox", {
+  description: "Filterable search combobox with anchored option list and keyboard selection.",
+  state: {
+    ...popupFields(),
+    ...rovingFields(),
+    query: text(""),
+  },
+  transitions: {
+    input: (s, input: { query: string; firstId: string | null }) => {
+      s.query = input.query;
+      s.open = true;
+      s.activeId = input.firstId;
+    },
+    move: (s, input: { key: string; items: { id: string; disabled?: boolean }[] }) => {
+      s.open = true;
+      const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+      if (moved) s.activeId = moved.activeId;
+    },
+    commit: (s, input: { label: string }) => {
+      s.query = input.label;
+      s.open = false;
+    },
+    close: (s) => {
+      s.open = false;
+    },
+  },
+  view: (s, send, props: ComboboxProps) => {
+    const q = s.query.trim().toLowerCase();
+    const filtered = props.options.filter(
+      (o) => !q || o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
+    );
+    const rovingItems = filtered.map((o) => ({ id: o.value, disabled: o.disabled }));
+    const currentOpt = props.options.find((o) => o.value === props.value);
+    const activeOpt =
+      filtered.find((o) => o.value === s.activeId && !o.disabled) ??
+      filtered.find((o) => !o.disabled);
+    const isPopupOpen = s.open && filtered.length > 0;
+
+    const commitOpt = (opt: SelectOption) => {
+      if (opt.disabled) return;
+      send.commit({ label: opt.label });
+      props.onChange?.(opt.value);
+    };
+
+    return jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Input, {
+          id: `${props.id}-input`,
+          label: props.label,
+          value: s.open ? s.query : (currentOpt?.label ?? s.query),
+          placeholder: props.placeholder ?? props.label,
+          disabled: props.disabled,
+          a11y: {
+            role: "combobox",
+            expanded: isPopupOpen,
+            controls: `${props.id}-listbox`,
+            ...(isPopupOpen && activeOpt && { activeDescendant: `${props.id}-opt-${activeOpt.value}` }),
+          },
+          onChange: (nextQuery: string) => {
+            const lq = nextQuery.trim().toLowerCase();
+            const firstMatch = props.options.find(
+              (o) => !o.disabled && (!lq || o.label.toLowerCase().includes(lq) || o.value.toLowerCase().includes(lq)),
+            );
+            send.input({ query: nextQuery, firstId: firstMatch?.value ?? null });
+          },
+          onKey: (e: KeyEvent) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+              send.move({ key: e.key, items: rovingItems });
+              return true;
+            }
+            if (e.key === "Enter" && activeOpt) {
+              commitOpt(activeOpt);
+              return true;
+            }
+            if (e.key === "Escape" && s.open) {
+              send.close({});
+              return true;
+            }
+          },
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-overlay`,
+          label: `${props.label} Suggestions`,
+          kind: "popover",
+          open: isPopupOpen,
+          anchor: `${props.id}-input`,
+          placement: props.placement ?? "bottom-start",
+          onDismiss: () => send.close({}),
+          children: jsx(Surface, {
+            id: `${props.id}-listbox`,
+            label: props.label,
+            color: "surfaceHigh",
+            border: "strong",
+            radius: "md",
+            padding: "xs",
+            shadow: "lg",
+            a11y: { role: "listbox" },
+            children: filtered.map((opt) =>
+              jsx(Press, {
+                key: opt.value,
+                id: `${props.id}-opt-${opt.value}`,
+                label: opt.label,
+                variant: "ghost",
+                selected: activeOpt?.value === opt.value,
+                disabled: opt.disabled,
+                a11y: { role: "option" },
+                onPress: () => commitOpt(opt),
+              }),
+            ),
+          }),
+        }),
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 4. Menu (dropdown action menu with dividers, shortcuts, roving + typeahead)
+// ============================================================================
+
+export type MenuItem =
+  | {
+      id: string;
+      label: string;
+      shortcut?: string;
+      color?: Signal;
+      disabled?: boolean;
+      onSelect: () => void;
+    }
+  | { divider: true };
+
+export interface MenuProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  triggerLabel?: string;
+  items: readonly MenuItem[];
+  placement?: Placement;
+}
+
+export const Menu = /* @__PURE__ */ (() =>
+  defineInteraction("menu", {
+  description: "Action menu popup with roving keyboard navigation and typeahead.",
+  state: {
+    ...popupFields(),
+    ...rovingFields(),
+    ...typeaheadFields(),
+  },
+  transitions: {
+    toggle: (s, input: { initialId?: string }) => {
+      s.open = !s.open;
+      if (s.open && input.initialId) s.activeId = input.initialId;
+    },
+    close: (s) => {
+      s.open = false;
+    },
+    key: (s, input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }, ctx) => {
+      const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+      if (moved) {
+        s.activeId = moved.activeId;
+        return;
+      }
+      if (input.text.length === 1) {
+        const matched = typeaheadKey(s, input.text, input.items, ctx.now, { activeId: s.activeId });
+        if (matched) {
+          s.buffer = matched.buffer;
+          s.lastAt = matched.lastAt;
+          if (matched.matchedId) s.activeId = matched.matchedId;
+        }
+      }
+    },
+  },
+  view: (s, send, props: MenuProps) => {
+    const actionable = props.items.filter((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it));
+    const firstEnabled = actionable.find((it) => !it.disabled)?.id;
+    const rovingItems = actionable.map((it) => ({ id: it.id, label: it.label, disabled: it.disabled }));
+
+    return jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Press, {
+          id: `${props.id}-trigger`,
+          label: props.triggerLabel ?? props.label,
+          a11y: {
+            role: "button",
+            expanded: s.open,
+            controls: `${props.id}-menu`,
+          },
+          onPress: () => send.toggle({ initialId: firstEnabled }),
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-overlay`,
+          label: props.label,
+          kind: "popover",
+          open: s.open,
+          anchor: `${props.id}-trigger`,
+          placement: props.placement ?? "bottom-start",
+          onDismiss: () => send.close({}),
+          children: jsx(Surface, {
+            id: `${props.id}-menu`,
+            label: props.label,
+            color: "surfaceHigh",
+            border: "strong",
+            radius: "md",
+            padding: "xs",
+            shadow: "lg",
+            roving: "vertical",
+            active: s.activeId && `${props.id}-item-${s.activeId}`,
+            a11y: { role: "menu" },
+            onKey: (e: KeyEvent) => {
+              if ((e.key === "Enter" || e.key === " ") && s.activeId) {
+                const chosen = actionable.find((it) => it.id === s.activeId);
+                if (chosen && !chosen.disabled) {
+                  send.close({});
+                  chosen.onSelect();
+                  return true;
+                }
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.text.length === 1) {
+                send.key({ key: e.key, text: e.text, items: rovingItems });
+                return true;
+              }
+            },
+            children: props.items.map((item, idx) => {
+              if ("divider" in item) return jsx(Divider, { key: `div-${idx}` });
+              return jsx(Press, {
+                key: item.id,
+                id: `${props.id}-item-${item.id}`,
+                label: item.label,
+                variant: "ghost",
+                color: item.color,
+                disabled: item.disabled,
+                selected: s.activeId === item.id,
+                a11y: { role: "menuitem" },
+                onPress: () => {
+                  send.close({});
+                  item.onSelect();
+                },
+                children: item.shortcut
+                  ? jsx(Stack, {
+                      direction: "row",
+                      gap: "md",
+                      start: jsx(Text, { color: item.color, children: item.label }),
+                      end: jsx(Text, { size: "xs", color: "muted", mono: true, children: item.shortcut }),
+                    })
+                  : undefined,
+              });
+            }),
+          }),
+        }),
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 5. Accordion & Collapsible (disclosure + roving headers)
+// ============================================================================
+
+export interface AccordionItem {
+  id: string;
+  title: string;
+  content: Node;
+  disabled?: boolean;
+}
+
+export interface AccordionProps {
+  id: string;
+  key?: string | number;
+  items: readonly AccordionItem[];
+  multiple?: boolean;
+  defaultExpanded?: string[];
+}
+
+export const Accordion = /* @__PURE__ */ (() =>
+  defineInteraction("accordion", {
+  description: "Expandable accordion supporting single and multi-panel disclosure.",
+  state: {
+    ...disclosureFields(),
+    ...rovingFields(),
+    initialized: flag(false),
+  },
+  transitions: {
+    toggle: (s, input: { id: string; multiple: boolean; defaultExpanded?: string[] }) => {
+      const base = s.initialized ? s.expanded : (input.defaultExpanded ?? []);
+      const next = toggleDisclosure({ expanded: base }, input.id, { multiple: input.multiple });
+      s.expanded = next.expanded;
+      s.activeId = input.id;
+      s.initialized = true;
+    },
+    move: (s, input: { key: string; items: { id: string; disabled?: boolean }[] }) => {
+      const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+      if (moved) s.activeId = moved.activeId;
+    },
+  },
+  view: (s, send, props: AccordionProps) => {
+    const expanded = s.initialized ? s.expanded : (props.defaultExpanded ?? []);
+    const rovingItems = props.items.map((it) => ({ id: it.id, disabled: it.disabled }));
+
+    return jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      roving: "vertical",
+      active: s.activeId && `${props.id}-hdr-${s.activeId}`,
+      onKey: (e: KeyEvent) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+          send.move({ key: e.key, items: rovingItems });
+          return true;
+        }
+      },
+      children: props.items.map((item) => {
+        const open = isExpanded({ expanded }, item.id);
+        return jsx(Stack, {
+          key: item.id,
+          gap: "xs",
+          children: [
+            jsx(Press, {
+              id: `${props.id}-hdr-${item.id}`,
+              label: item.title,
+              variant: "ghost",
+              disabled: item.disabled,
+              selected: s.activeId === item.id,
+              a11y: {
+                role: "button",
+                expanded: open,
+                ...(open && { controls: `${props.id}-panel-${item.id}` }),
+              },
+              onPress: () =>
+                send.toggle({
+                  id: item.id,
+                  multiple: Boolean(props.multiple),
+                  defaultExpanded: props.defaultExpanded,
+                }),
+              children: jsx(Stack, {
+                direction: "row",
+                gap: "sm",
+                align: "center",
+                children: [
+                  jsx(Text, { size: "xs", color: "muted", children: open ? "▾" : "▸" }),
+                  jsx(Text, { weight: "medium", children: item.title }),
+                ],
+              }),
+            }),
+            open
+              ? jsx(Surface, {
+                  id: `${props.id}-panel-${item.id}`,
+                  padding: "sm",
+                  children: item.content,
+                })
+              : null,
+          ],
+        });
+      }),
+    });
+  },
+}))();
+
+export interface CollapsibleProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children?: Node;
+}
+
+export const Collapsible = /* @__PURE__ */ (() =>
+  defineInteraction("collapsible", {
+  description: "Standalone expandable disclosure section.",
+  state: {
+    open: flag(false),
+    touched: flag(false),
+  },
+  transitions: {
+    set: (s, input: { open: boolean }) => {
+      s.open = input.open;
+      s.touched = true;
+    },
+  },
+  view: (s, send, props: CollapsibleProps) => {
+    const isOpen = props.open !== undefined ? props.open : s.touched ? s.open : Boolean(props.defaultOpen);
+    return jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Press, {
+          id: `${props.id}-trigger`,
+          label: props.label,
+          variant: "ghost",
+          a11y: {
+            role: "button",
+            expanded: isOpen,
+            ...(isOpen && { controls: `${props.id}-body` }),
+          },
+          onPress: () => {
+            const next = !isOpen;
+            send.set({ open: next });
+            props.onOpenChange?.(next);
+          },
+          children: jsx(Stack, {
+            direction: "row",
+            gap: "sm",
+            align: "center",
+            children: [
+              jsx(Text, { size: "xs", color: "muted", children: isOpen ? "▾" : "▸" }),
+              jsx(Text, { children: props.label }),
+            ],
+          }),
+        }),
+        isOpen
+          ? jsx(Stack, {
+              id: `${props.id}-body`,
+              gap: "xs",
+              children: props.children,
+            })
+          : null,
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 6. Checkbox, Switch, and Slider (range + dragSlop=0 + keyboard)
+// ============================================================================
+
+export function Checkbox({
+  id,
+  label,
+  checked,
+  onChange,
+  disabled,
+}: {
+  id?: string;
+  key?: string | number;
+  label: string;
+  checked: boolean | "mixed";
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const shapes: Drawing[] =
+    checked === true
+      ? [
+          { box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "accent" },
+          { points: [5, 10, 8.5, 13.5, 15, 6.5], stroke: 2, color: "onAccent" },
+        ]
+      : checked === "mixed"
+        ? [
+            { box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "accent" },
+            { points: [5.5, 10, 14.5, 10], stroke: 2, color: "onAccent" },
+          ]
+        : [{ box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "surface", border: "borderStrong", borderWidth: 1.5 }];
+
+  return jsx(Press, {
+    id,
+    label,
+    variant: "ghost",
+    compact: true,
+    disabled,
+    a11y: { role: "checkbox", checked },
+    onPress: () => onChange(checked !== true),
+    children: jsx(Stack, {
+      direction: "row",
+      gap: "sm",
+      align: "center",
+      children: [
+        jsx(Canvas, { plain: true, label: `${label} checkbox`, width: 20, height: 20, shapes }),
+        jsx(Text, { children: label }),
+      ],
+    }),
+  });
+}
+
+export function Switch({
+  id,
+  label,
+  checked,
+  onChange,
+  disabled,
+}: {
+  id?: string;
+  key?: string | number;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return jsx(Press, {
+    id,
+    label,
+    variant: "ghost",
+    compact: true,
+    disabled,
+    a11y: { role: "switch", checked },
+    onPress: () => onChange(!checked),
+    children: jsx(Stack, {
+      direction: "row",
+      gap: "sm",
+      align: "center",
+      children: [
+        jsx(Canvas, {
+          plain: true,
+          label: `${label} switch`,
+          width: 38,
+          height: 22,
+          shapes: [
+            { box: true, x: 1, y: 1, width: 36, height: 20, radius: 10, color: checked ? "accent" : "borderStrong" },
+            { circle: true, x: checked ? 27 : 11, y: 11, radius: 7.5, color: 0xffffff, shadow: "sm" },
+          ],
+        }),
+        jsx(Text, { children: label }),
+      ],
+    }),
+  });
+}
+
+/** The thumb's middle is 9 px from the ends of a slider's drawing. */
+const trackRatio = (ratio: number, width: number): number => (ratio * width - 9) / (width - 18);
+
+export function Slider({
+  id,
+  label,
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  width = 160,
+  disabled,
+  color = "accent",
+  format = String,
+  onChange,
+}: {
+  id?: string;
+  key?: string | number;
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  width?: number;
+  disabled?: boolean;
+  color?: Signal;
+  /** What the value says next to the track, such as `1:04` for 64 seconds. */
+  format?: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  const cfg = { min, max, step };
+  const clamped = clampRange(value, cfg);
+  const ratio = ratioFromRange(clamped, cfg);
+  const trackW = Math.max(80, width);
+  const usable = trackW - 18;
+  const thumbX = 9 + Math.round(usable * ratio);
+  const fillW = Math.max(4, thumbX - 9);
+
+  const track = `${id ?? `slider-${label}`}-track`;
+  const follow = ({ ratioX }: DragEvent) => {
+    const next = rangeFromRatio(trackRatio(ratioX, trackW), cfg);
+    if (next !== clamped) onChange(next);
+  };
+
+  return jsx(Stack, {
+    direction: "row",
+    gap: "sm",
+    align: "center",
+    children: [
+      jsx(Text, { size: "sm", children: label }),
+      jsx(Press, {
+        id,
+        label,
+        variant: "ghost",
+        compact: true,
+        disabled,
+        cursor: "ew-resize",
+        dragSlop: 0,
+        dragTrack: track,
+        a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: clamped },
+        onPress: () => {},
+        onDragStart: follow,
+        onDragMove: follow,
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(clamped, e.key, cfg);
+          if (next !== clamped) {
+            onChange(next);
+            return true;
+          }
+        },
+        children: jsx(Canvas, {
+          id: track,
+          plain: true,
+          label: `${label} track`,
+          width: trackW,
+          height: 20,
+          shapes: [
+            { box: true, x: 9, y: 8, width: usable, height: 4, radius: 2, color: "control" },
+            { box: true, x: 9, y: 8, width: fillW, height: 4, radius: 2, color },
+            { circle: true, x: thumbX, y: 10, radius: 7.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+          ],
+        }),
+      }),
+      jsx(Text, { size: "sm", mono: true, color: "muted", children: format(clamped) }),
+    ],
+  });
+}
+
+export interface RangeSliderProps {
+  id?: string;
+  key?: string | number;
+  label: string;
+  value: readonly [number, number];
+  min?: number;
+  max?: number;
+  step?: number;
+  width?: number;
+  disabled?: boolean;
+  color?: Signal;
+  onChange: (value: [number, number]) => void;
+}
+
+export function RangeSlider({
+  id,
+  label,
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  width = 160,
+  disabled,
+  color = "accent",
+  onChange,
+}: RangeSliderProps) {
+  const cfg = { min, max, step };
+  const lo = clampRange(Math.min(value[0], value[1]), cfg);
+  const hi = clampRange(Math.max(value[0], value[1]), cfg);
+  const loCfg = { min, max: hi, step };
+  const hiCfg = { min: lo, max, step };
+  const trackW = Math.max(80, width);
+  const usable = trackW - 18;
+  const loX = 9 + Math.round(usable * ratioFromRange(lo, cfg));
+  const hiX = 9 + Math.round(usable * ratioFromRange(hi, cfg));
+
+  const setLo = (next: number) => {
+    const clamped = clampRange(next, loCfg);
+    if (clamped !== lo) onChange([clamped, hi]);
+  };
+  const setHi = (next: number) => {
+    const clamped = clampRange(next, hiCfg);
+    if (clamped !== hi) onChange([lo, clamped]);
+  };
+
+  /** The closest thumb follows the pointer. */
+  const follow = ({ ratioX }: DragEvent) => {
+    const at = rangeFromRatio(trackRatio(ratioX, trackW), cfg);
+    if (at <= lo || (at < hi && at - lo < hi - at)) setLo(at);
+    else setHi(at);
+  };
+
+  return jsx(Stack, {
+    id,
+    label,
+    direction: "row",
+    gap: "xs",
+    align: "center",
+    children: [
+      jsx(Text, { size: "sm", children: label }),
+      jsx(Press, {
+        id: id ? `${id}-min` : undefined,
+        label: `${label} minimum`,
+        compact: true,
+        variant: "outline",
+        radius: "full",
+        disabled,
+        a11y: { role: "slider", valueMin: min, valueMax: hi, valueNow: lo },
+        onPress: () => {},
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(lo, e.key, loCfg);
+          if (next !== lo) {
+            setLo(next);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "xs", mono: true, color, children: String(lo) }),
+      }),
+      jsx(Stack, {
+        cursor: "ew-resize",
+        dragSlop: 0,
+        ...(!disabled && { onDragStart: follow, onDragMove: follow }),
+        children: jsx(Canvas, {
+          plain: true,
+          label: `${label} range`,
+          width: trackW,
+          height: 24,
+          shapes: [
+            { box: true, x: 9, y: 10, width: usable, height: 4, radius: 2, color: "control" },
+            { box: true, x: loX, y: 10, width: Math.max(4, hiX - loX), height: 4, radius: 2, color },
+            { circle: true, x: loX, y: 12, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+            { circle: true, x: hiX, y: 12, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+          ],
+        }),
+      }),
+      jsx(Press, {
+        id: id ? `${id}-max` : undefined,
+        label: `${label} maximum`,
+        compact: true,
+        variant: "outline",
+        radius: "full",
+        disabled,
+        a11y: { role: "slider", valueMin: lo, valueMax: max, valueNow: hi },
+        onPress: () => {},
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(hi, e.key, hiCfg);
+          if (next !== hi) {
+            setHi(next);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "xs", mono: true, color, children: String(hi) }),
+      }),
+    ],
+  });
+}
+
+// ============================================================================
+// 7. TreeView (WAI-ARIA tree / treeitem + ArrowRight/ArrowLeft hierarchy)
+// ============================================================================
+
+export interface TreeViewProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  nodes: readonly TreeNode[];
+  defaultExpanded?: string[];
+  selectedId?: string;
+  onSelect?: (id: string) => void;
+}
+
+export const TreeView = /* @__PURE__ */ (() =>
+  defineInteraction("tree-view", {
+  description: "Hierarchical tree view with WAI-ARIA ArrowRight/ArrowLeft expand and navigation.",
+  state: {
+    ...treeFields(),
+    initialized: flag(false),
+  },
+  transitions: {
+    applyTree: (s, input: { activeId: string | null; expanded: string[] }) => {
+      s.activeId = input.activeId;
+      s.expanded = input.expanded;
+      s.initialized = true;
+    },
+    toggle: (s, input: { id: string; defaultExpanded?: string[] }) => {
+      const base = s.initialized ? s.expanded : (input.defaultExpanded ?? []);
+      const next = toggleTreeNode({ activeId: input.id, expanded: base }, input.id);
+      s.activeId = next.activeId;
+      s.expanded = next.expanded;
+      s.initialized = true;
+    },
+    focus: (s, input: { id: string; defaultExpanded?: string[] }) => {
+      if (!s.initialized) {
+        s.expanded = [...(input.defaultExpanded ?? [])];
+        s.initialized = true;
+      }
+      s.activeId = input.id;
+    },
+  },
+  view: (s, send, props: TreeViewProps) => {
+    const expanded = s.initialized ? s.expanded : (props.defaultExpanded ?? []);
+    const flat = flattenTree(props.nodes, expanded);
+    const activeId = s.activeId ?? props.selectedId ?? flat[0]?.id ?? null;
+
+    return jsx(Stack, {
+      id: props.id,
+      label: props.label,
+      gap: "xs",
+      roving: "vertical",
+      active: activeId && `${props.id}-node-${activeId}`,
+      a11y: { role: "tree" },
+      onKey: (e: KeyEvent) => {
+        if (e.key === "Enter" || e.key === " ") {
+          if (activeId) {
+            props.onSelect?.(activeId);
+            return true;
+          }
+        }
+        const next = treeKey({ activeId, expanded }, e.key, props.nodes);
+        if (next) {
+          send.applyTree(next);
+          return true;
+        }
+      },
+      children: flat.map((row) => {
+        const prefix = `${"  ".repeat(row.level - 1)}${row.hasChildren ? (row.expanded ? "▾ " : "▸ ") : "  "}`;
+        return jsx(Press, {
+          key: row.id,
+          id: `${props.id}-node-${row.id}`,
+          label: row.label,
+          variant: "ghost",
+          disabled: row.disabled,
+          selected: row.id === activeId || row.id === props.selectedId,
+          a11y: {
+            role: "treeitem",
+            level: row.level,
+            ...(row.hasChildren && { expanded: row.expanded }),
+          },
+          onPress: () => {
+            if (row.hasChildren) send.toggle({ id: row.id, defaultExpanded: props.defaultExpanded });
+            else send.focus({ id: row.id, defaultExpanded: props.defaultExpanded });
+            props.onSelect?.(row.id);
+          },
+          children: jsx(Text, { mono: true, children: `${prefix}${row.label}` }),
+        });
+      }),
+    });
+  },
+}))();
+
+// ============================================================================
+// 8. SplitPane (resize behavior + drag handle + keyboard resizing)
+// ============================================================================
+
+export interface SplitPaneProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  direction?: "horizontal" | "vertical";
+  size?: number;
+  defaultSize?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onResize?: (size: number) => void;
+  first: Node;
+  second: Node;
+}
+
+export const SplitPane = /* @__PURE__ */ (() =>
+  defineInteraction("split-pane", {
+  description: "Resizable split pane with draggable divider and keyboard Arrow support.",
+  state: {
+    ...resizeFields(240),
+    dragOrigin: number(240),
+    dragging: flag(false),
+    initialized: flag(false),
+  },
+  transitions: {
+    beginDrag: (s, input: { origin: number }) => {
+      s.dragOrigin = input.origin;
+      s.dragging = true;
+      s.size = input.origin;
+      s.initialized = true;
+    },
+    set: (s, input: { size: number }) => {
+      s.size = input.size;
+      s.initialized = true;
+    },
+    endDrag: (s) => {
+      s.dragging = false;
+    },
+  },
+  view: (s, send, props: SplitPaneProps) => {
+    const isHoriz = (props.direction ?? "horizontal") === "horizontal";
+    const min = props.min ?? 120;
+    const max = props.max ?? 600;
+    const step = props.step ?? 16;
+    const current = props.size ?? (s.initialized ? s.size : (props.defaultSize ?? 240));
+
+    return jsx(Stack, {
+      id: props.id,
+      direction: isHoriz ? "row" : "column",
+      gap: "xs",
+      children: [
+        jsx(Stack, {
+          id: `${props.id}-first`,
+          maxWidth: isHoriz ? current : undefined,
+          gap: "none",
+          // Keeps the pane as wide as its size when what is in it is narrower.
+          children: isHoriz ? [props.first, jsx(Canvas, { plain: true, label: "", width: current, height: 1, shapes: [] })] : props.first,
+        }),
+        jsx(Press, {
+          id: `${props.id}-handle`,
+          label: props.label,
+          compact: true,
+          variant: "outline",
+          cursor: isHoriz ? "ew-resize" : "ns-resize",
+          dragSlop: 0,
+          a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: current },
+          onPress: () => {},
+          onDragStart: () => send.beginDrag({ origin: current }),
+          onDragMove: (e: DragEvent) => {
+            const base = s.dragging ? s.dragOrigin : current;
+            const next = resizeByDelta(base, isHoriz ? e.dx : e.dy, { min, max });
+            send.set({ size: next });
+            props.onResize?.(next);
+          },
+          onDragEnd: () => send.endDrag({}),
+          onKey: (e: KeyEvent) => {
+            const next = resizeKey(current, e.key, { min, max, step });
+            if (next !== current) {
+              send.set({ size: next });
+              props.onResize?.(next);
+              return true;
+            }
+          },
+          children: jsx(Text, { size: "xs", color: "muted", children: isHoriz ? "⋮" : "⋯" }),
+        }),
+        jsx(Stack, {
+          id: `${props.id}-second`,
+          width: isHoriz ? "fill" : undefined,
+          children: props.second,
+        }),
+      ],
+    });
+  },
+}))();
+
+// ============================================================================
+// 9. ReorderList (pointer drag + Alt+Arrow keyboard reordering)
+// ============================================================================
+
+export interface ReorderItem {
+  id: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface ReorderListProps<T extends ReorderItem = ReorderItem> {
+  id: string;
+  key?: string | number;
+  label: string;
+  orientation?: "horizontal" | "vertical";
+  items: readonly T[];
+  onReorder: (items: T[]) => void;
+  renderItem?: (item: T, index: number) => Node;
+}
+
+const ReorderWidget = /* @__PURE__ */ (() =>
+  defineInteraction("reorder-list", {
+    description: "List that people reorder by dragging, or with Alt and an arrow.",
+    state: draggedOrderFields(),
+    transitions: draggedOrderTransitions,
+    view: (s, send, props: ReorderListProps) => {
+      const items = inDraggedOrder(props.items, s.order);
+      const isRow = props.orientation === "horizontal";
+      return jsx(Stack, {
+        id: props.id,
+        label: props.label,
+        direction: isRow ? "row" : "column",
+        gap: "xs",
+        children: items.map((item, idx) =>
+          jsx(Press, {
+            key: item.id,
+            id: `${props.id}-item-${item.id}`,
+            label: item.label,
+            variant: "outline",
+            disabled: item.disabled,
+            onPress: () => {},
+            ...(!item.disabled &&
+              reorderDrag({ id: item.id, items: props.items, order: s.order, prefix: `${props.id}-item-`, axis: isRow ? "x" : "y", send, onReorder: props.onReorder })),
+            onKey: (e: KeyEvent) => {
+              const moved = reorderKey(items, idx, e.key, e.alt);
+              if (moved) {
+                props.onReorder(moved.items);
+                return true;
+              }
+            },
+            children: props.renderItem
+              ? props.renderItem(item, idx)
+              : jsx(Stack, {
+                  direction: "row",
+                  gap: "sm",
+                  align: "center",
+                  children: [
+                    jsx(Text, { size: "xs", color: "muted", children: "⋮⋮" }),
+                    jsx(Text, { children: item.label }),
+                  ],
+                }),
+          }),
+        ),
+      });
+    },
+  }))();
+
+/** The dragged item follows the pointer, and the others make room. `onReorder` gets the new order at the release. */
+export function ReorderList<T extends ReorderItem>(props: ReorderListProps<T>) {
+  return jsx(ReorderWidget, props as unknown as ReorderListProps);
+}
+
+// ============================================================================
+// 10. VirtualList (windowed scrolling rendering only visible slice + overscan)
+// ============================================================================
+
+export interface VirtualListProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  count: number;
+  itemHeight: number;
+  height: number;
+  overscan?: number;
+  scrollTop?: number;
+  onScroll?: (scrollTop: number) => void;
+  renderItem: (index: number) => Node;
+}
+
+export const VirtualList = /* @__PURE__ */ (() =>
+  defineInteraction("virtual-list", {
+    description: "Windowed scrolling list that dynamically re-windows on Native and Web scroll events.",
+    state: {
+      scrollTop: number(0),
+    },
+    transitions: {
+      scroll: (s, input: { top: number }) => {
+        s.scrollTop = Math.max(0, input.top);
+      },
+    },
+    view: (s, send, props: VirtualListProps) => {
+      const effectiveTop = props.scrollTop ?? s.scrollTop;
+      const win = computeVirtualWindow({
+        count: props.count,
+        itemHeight: props.itemHeight,
+        viewportHeight: props.height,
+        scrollTop: effectiveTop,
+        overscan: props.overscan ?? 3,
+      });
+      return jsx(Scroll, {
+        id: props.id,
+        label: props.label,
+        maxHeight: props.height,
+        gap: "none",
+        contentHeight: win.totalHeight,
+        contentOffset: win.offsetTop,
+        scrollTop: props.scrollTop,
+        onScroll: (top: number) => {
+          send.scroll({ top });
+          props.onScroll?.(top);
+        },
+        children: win.visibleIndices.map((idx) =>
+          jsx(Stack, {
+            key: idx,
+            children: props.renderItem(idx),
+          }),
+        ),
+      });
+    },
+  }))();
+
+// ============================================================================
+// 11. Listbox (single/multi selection + Shift+Click range + Cmd toggle + typeahead)
+// ============================================================================
+
+export interface ListboxOption {
+  id: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface ListboxProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  options: readonly ListboxOption[];
+  mode?: "single" | "multiple";
+  selected?: string[];
+  defaultSelected?: string[];
+  disallowEmpty?: boolean;
+  onSelectionChange?: (ids: string[]) => void;
+}
+
+export const Listbox = /* @__PURE__ */ (() =>
+  defineInteraction("listbox", {
+  description: "Selectable list supporting single/multi selection, Shift+Click ranges, and typeahead.",
+  state: {
+    ...selectionFields(),
+    ...rovingFields(),
+    ...typeaheadFields(),
+    initialized: flag(false),
+  },
+  transitions: {
+    applySelection: (s, input: { selected: string[]; anchorId: string | null; activeId?: string | null }) => {
+      s.selected = input.selected;
+      s.anchorId = input.anchorId;
+      if (input.activeId !== undefined) s.activeId = input.activeId;
+      s.initialized = true;
+    },
+    key: (s, input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }, ctx) => {
+      const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+      if (moved) {
+        s.activeId = moved.activeId;
+        return;
+      }
+      if (input.text.length === 1) {
+        const matched = typeaheadKey(s, input.text, input.items, ctx.now, { activeId: s.activeId });
+        if (matched) {
+          s.buffer = matched.buffer;
+          s.lastAt = matched.lastAt;
+          if (matched.matchedId) s.activeId = matched.matchedId;
+        }
+      }
+    },
+  },
+  view: (s, send, props: ListboxProps) => {
+    const mode = props.mode ?? "single";
+    const curSelected = props.selected ?? (s.initialized ? s.selected : (props.defaultSelected ?? []));
+    const curState = { selected: curSelected, anchorId: s.anchorId };
+    const orderedIds = props.options.filter((o) => !o.disabled).map((o) => o.id);
+    const rovingItems = props.options.map((o) => ({ id: o.id, label: o.label, disabled: o.disabled }));
+
+    const commitSelection = (next: { selected: string[]; anchorId: string | null }, activeId?: string | null) => {
+      send.applySelection({ ...next, activeId });
+      props.onSelectionChange?.(next.selected);
+    };
+
+    return jsx(Surface, {
+      id: props.id,
+      label: props.label,
+      padding: "xs",
+      roving: "vertical",
+      active: s.activeId && `${props.id}-opt-${s.activeId}`,
+      a11y: { role: "listbox" },
+      onKey: (e: KeyEvent) => {
+        if (e.mod && e.key.toLowerCase() === "a" && mode === "multiple") {
+          commitSelection(selectAll(orderedIds, { mode }), s.activeId);
+          return true;
+        }
+        if ((e.key === " " || e.key === "Enter") && s.activeId) {
+          const next = mode === "multiple"
+            ? toggleItem(curState, s.activeId, { mode, disallowEmpty: props.disallowEmpty })
+            : selectItem(curState, s.activeId, { mode, disallowEmpty: props.disallowEmpty });
+          commitSelection(next, s.activeId);
+          return true;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.text.length === 1) {
+          send.key({ key: e.key, text: e.text, items: rovingItems });
+          return true;
+        }
+      },
+      children: props.options.map((opt) =>
+        jsx(Press, {
+          key: opt.id,
+          id: `${props.id}-opt-${opt.id}`,
+          label: opt.label,
+          variant: "ghost",
+          disabled: opt.disabled,
+          selected: isSelected(curState, opt.id),
+          a11y: { role: "option" },
+          onPress: (ev?: PressEvent) => {
+            let next;
+            if (mode === "multiple" && ev?.shift) {
+              next = selectRange(curState, opt.id, orderedIds, { mode });
+            } else if (mode === "multiple" && ev?.mod) {
+              next = toggleItem(curState, opt.id, { mode, disallowEmpty: props.disallowEmpty });
+            } else {
+              next = selectItem(curState, opt.id, { mode, disallowEmpty: props.disallowEmpty });
+            }
+            commitSelection(next, opt.id);
+          },
+        }),
+      ),
+    });
+  },
+}))();
+
+// ============================================================================
+// 12. Dialog (self-managed or controlled Modal) & Tooltip (hover-anchored)
+// ============================================================================
+
+export interface DialogProps {
+  id?: string;
+  key?: string | number;
+  title: string;
+  open?: boolean;
+  trigger?: string;
+  onOpenChange?: (open: boolean) => void;
+  onDismiss?: () => void;
+  footer?: Node;
+  children?: Node;
+}
+
+const ManagedDialog = /* @__PURE__ */ (() =>
+  defineInteraction("dialog", {
+  description: "Modal dialog with trigger button, focus trap, and Escape dismissal.",
+  state: {
+    ...popupFields(),
+  },
+  transitions: {
+    open: (s) => { s.open = true; },
+    close: (s) => { s.open = false; },
+  },
+  view: (s, send, props: DialogProps & { id: string; trigger: string }) =>
+    jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Press, {
+          id: `${props.id}-trigger`,
+          label: props.trigger,
+          a11y: { role: "button", expanded: s.open },
+          onPress: () => {
+            send.open({});
+            props.onOpenChange?.(true);
+          },
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-modal`,
+          open: s.open,
+          label: props.title,
+          kind: "modal",
+          onDismiss: () => {
+            send.close({});
+            props.onDismiss?.();
+            props.onOpenChange?.(false);
+          },
+          children: jsx(Surface, {
+            color: "surface",
+            border: "strong",
+            radius: "lg",
+            padding: "md",
+            shadow: "lg",
+            label: props.title,
+            children: jsx(Stack, {
+              gap: "md",
+              children: [
+                jsx(Text, { size: "lg", role: "heading", children: props.title }),
+                props.children,
+                props.footer,
+              ],
+            }),
+          }),
+        }),
+      ],
+    }),
+}))();
+
+export function Dialog(props: DialogProps) {
+  if (props.trigger !== undefined && props.open === undefined) {
+    return jsx(ManagedDialog, { ...props, id: props.id ?? props.title, trigger: props.trigger });
+  }
+  return jsx(Overlay, {
+    id: props.id,
+    open: Boolean(props.open),
+    label: props.title,
+    kind: "modal",
+    onDismiss: () => {
+      props.onDismiss?.();
+      props.onOpenChange?.(false);
+    },
+    children: jsx(Surface, {
+      color: "surface",
+      border: "strong",
+      radius: "lg",
+      padding: "md",
+      shadow: "lg",
+      label: props.title,
+      children: jsx(Stack, {
+        gap: "md",
+        children: [
+          jsx(Text, { size: "lg", role: "heading", children: props.title }),
+          props.children,
+          props.footer,
+        ],
+      }),
+    }),
+  });
+}
+
+export interface TooltipProps {
+  id: string;
+  key?: string | number;
+  content: string;
+  placement?: Placement;
+  children: Node;
+}
+
+export const Tooltip = /* @__PURE__ */ (() =>
+  defineInteraction("tooltip", {
+  description: "Hover-triggered anchored tooltip.",
+  state: {
+    open: flag(false),
+  },
+  transitions: {
+    hover: (s, input: { hovered: boolean }) => {
+      s.open = input.hovered;
+    },
+  },
+  view: (s, send, props: TooltipProps) =>
+    jsx(Stack, {
+      id: props.id,
+      gap: "xs",
+      children: [
+        jsx(Stack, {
+          id: `${props.id}-anchor`,
+          onHoverChange: (hovered: boolean) => send.hover({ hovered }),
+          children: props.children,
+        }),
+        jsx(Overlay, {
+          id: `${props.id}-tip`,
+          label: props.content,
+          kind: "toast",
+          open: s.open,
+          anchor: `${props.id}-anchor`,
+          placement: props.placement ?? "top",
+          children: jsx(Surface, {
+            color: "contrast",
+            padding: "xs",
+            radius: "sm",
+            children: jsx(Text, { size: "xs", children: props.content }),
+          }),
+        }),
+      ],
+    }),
+}))();
+
+// ============================================================================
+// 13. CommandPalette (modal + live search + grouped commands + shortcuts)
+// ============================================================================
+
+export interface CommandItem {
+  id: string;
+  label: string;
+  shortcut?: string;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+export interface CommandGroup {
+  heading: string;
+  items: readonly CommandItem[];
+}
+
+export interface CommandPaletteProps {
+  id: string;
+  key?: string | number;
+  open: boolean;
+  label?: string;
+  placeholder?: string;
+  groups: readonly CommandGroup[];
+  onDismiss: () => void;
+}
+
+export const CommandPalette = /* @__PURE__ */ (() =>
+  defineInteraction("command-palette", {
+    description: "Modal command palette with live search filtering, grouped commands, and keyboard navigation.",
+    state: {
+      query: text(""),
+      ...rovingFields(),
+    },
+    transitions: {
+      search: (s, input: { query: string; firstId: string | null }) => {
+        s.query = input.query;
+        s.activeId = input.firstId;
+      },
+      move: (s, input: { key: string; items: { id: string; disabled?: boolean }[] }) => {
+        const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+        if (moved) s.activeId = moved.activeId;
+      },
+      reset: (s) => {
+        s.query = "";
+        s.activeId = null;
+      },
+    },
+    view: (s, send, props: CommandPaletteProps) => {
+      const q = s.query.trim().toLowerCase();
+      const filteredGroups = props.groups
+        .map((g) => ({
+          heading: g.heading,
+          items: g.items.filter(
+            (it) => !q || it.label.toLowerCase().includes(q) || g.heading.toLowerCase().includes(q),
+          ),
+        }))
+        .filter((g) => g.items.length > 0);
+      const flat = filteredGroups.flatMap((g) => g.items);
+      const rovingItems = flat.map((it) => ({ id: it.id, disabled: it.disabled }));
+      const activeItem = flat.find((it) => it.id === s.activeId && !it.disabled) ?? flat.find((it) => !it.disabled);
+
+      const close = () => {
+        send.reset({});
+        props.onDismiss();
+      };
+      const execute = (it: CommandItem) => {
+        if (it.disabled) return;
+        close();
+        it.onSelect();
+      };
+
+      return jsx(Overlay, {
+        id: `${props.id}-overlay`,
+        open: props.open,
+        kind: "modal",
+        label: props.label ?? "Command Palette",
+        onDismiss: close,
+        children: jsx(Surface, {
+          color: "surface",
+          border: "strong",
+          radius: "lg",
+          padding: "md",
+          shadow: "lg",
+          label: props.label ?? "Command Palette",
+          children: jsx(Stack, {
+            gap: "sm",
+            children: [
+              jsx(Input, {
+                id: `${props.id}-search`,
+                label: "Command Search",
+                placeholder: props.placeholder ?? "Type a command...",
+                value: s.query,
+                width: "fill",
+                a11y: {
+                  role: "combobox",
+                  expanded: flat.length > 0,
+                  ...(flat.length > 0 && { controls: `${props.id}-listbox` }),
+                  ...(activeItem && { activeDescendant: `${props.id}-cmd-${activeItem.id}` }),
+                },
+                onChange: (nextQ: string) => {
+                  const lq = nextQ.trim().toLowerCase();
+                  const first = props.groups
+                    .flatMap((g) => g.items.map((it) => ({ ...it, heading: g.heading })))
+                    .find((it) => !it.disabled && (!lq || it.label.toLowerCase().includes(lq) || it.heading.toLowerCase().includes(lq)));
+                  send.search({ query: nextQ, firstId: first?.id ?? null });
+                },
+                onKey: (e: KeyEvent) => {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+                    send.move({ key: e.key, items: rovingItems });
+                    return true;
+                  }
+                  if (e.key === "Enter" && activeItem) {
+                    execute(activeItem);
+                    return true;
+                  }
+                },
+              }),
+              flat.length === 0
+                ? jsx(Text, { size: "sm", color: "muted", children: "No matching commands" })
+                : jsx(Scroll, {
+                    id: `${props.id}-listbox`,
+                    label: props.label ?? "Command Results",
+                    maxHeight: 340,
+                    gap: "sm",
+                    a11y: { role: "listbox" },
+                    children: filteredGroups.map((group) =>
+                      jsx(Stack, {
+                        key: group.heading,
+                        gap: "xs",
+                        children: [
+                          jsx(Text, { size: "xs", weight: "medium", color: "muted", children: group.heading }),
+                          ...group.items.map((item) =>
+                            jsx(Press, {
+                              key: item.id,
+                              id: `${props.id}-cmd-${item.id}`,
+                              label: item.label,
+                              variant: "ghost",
+                              disabled: item.disabled,
+                              selected: activeItem?.id === item.id,
+                              a11y: { role: "option" },
+                              onPress: () => execute(item),
+                              children: item.shortcut
+                                ? jsx(Stack, {
+                                    direction: "row",
+                                    gap: "md",
+                                    start: jsx(Text, { children: item.label }),
+                                    end: jsx(Text, { size: "xs", mono: true, color: "muted", children: item.shortcut }),
+                                  })
+                                : undefined,
+                            }),
+                          ),
+                        ],
+                      }),
+                    ),
+                  }),
+            ],
+          }),
+        }),
+      });
+    },
+  }))();
+
+// ============================================================================
+// 14. ContextMenu (right-click anchorPoint menu with roving + typeahead)
+// ============================================================================
+
+export interface ContextMenuProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  items: readonly MenuItem[];
+  children: Node;
+}
+
+export const ContextMenu = /* @__PURE__ */ (() =>
+  defineInteraction("context-menu", {
+    description: "Right-click context menu anchored at cursor coordinates.",
+    state: {
+      ...popupFields(),
+      ...rovingFields(),
+      ...typeaheadFields(),
+      anchorX: number(0),
+      anchorY: number(0),
+    },
+    transitions: {
+      openAt: (s, input: { x: number; y: number; initialId?: string }) => {
+        s.open = true;
+        s.anchorX = Math.round(input.x);
+        s.anchorY = Math.round(input.y);
+        if (input.initialId) s.activeId = input.initialId;
+      },
+      close: (s) => {
+        s.open = false;
+      },
+      key: (s, input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }, ctx) => {
+        const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
+        if (moved) {
+          s.activeId = moved.activeId;
+          return;
+        }
+        if (input.text.length === 1) {
+          const matched = typeaheadKey(s, input.text, input.items, ctx.now, { activeId: s.activeId });
+          if (matched) {
+            s.buffer = matched.buffer;
+            s.lastAt = matched.lastAt;
+            if (matched.matchedId) s.activeId = matched.matchedId;
+          }
+        }
+      },
+    },
+    view: (s, send, props: ContextMenuProps) => {
+      const actionable = props.items.filter((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it));
+      const firstEnabled = actionable.find((it) => !it.disabled)?.id;
+      const rovingItems = actionable.map((it) => ({ id: it.id, label: it.label, disabled: it.disabled }));
+
+      return jsx(Stack, {
+        id: props.id,
+        children: [
+          jsx(Stack, {
+            id: `${props.id}-target`,
+            onContextMenu: (pt: { x: number; y: number }) => send.openAt({ x: pt.x, y: pt.y, initialId: firstEnabled }),
+            children: props.children,
+          }),
+          jsx(Overlay, {
+            id: `${props.id}-overlay`,
+            label: props.label,
+            kind: "popover",
+            open: s.open,
+            anchorPoint: { x: s.anchorX, y: s.anchorY },
+            placement: "bottom-start",
+            onDismiss: () => send.close({}),
+            children: jsx(Surface, {
+              id: `${props.id}-menu`,
+              label: props.label,
+              color: "surfaceHigh",
+              border: "strong",
+              radius: "md",
+              padding: "xs",
+              shadow: "lg",
+              roving: "vertical",
+              active: s.activeId && `${props.id}-item-${s.activeId}`,
+              a11y: { role: "menu" },
+              onKey: (e: KeyEvent) => {
+                if ((e.key === "Enter" || e.key === " ") && s.activeId) {
+                  const chosen = actionable.find((it) => it.id === s.activeId);
+                  if (chosen && !chosen.disabled) {
+                    send.close({});
+                    chosen.onSelect();
+                    return true;
+                  }
+                }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.text.length === 1) {
+                  send.key({ key: e.key, text: e.text, items: rovingItems });
+                  return true;
+                }
+              },
+              children: props.items.map((item, idx) => {
+                if ("divider" in item) return jsx(Divider, { key: `div-${idx}` });
+                return jsx(Press, {
+                  key: item.id,
+                  id: `${props.id}-item-${item.id}`,
+                  label: item.label,
+                  variant: "ghost",
+                  color: item.color,
+                  disabled: item.disabled,
+                  selected: s.activeId === item.id,
+                  a11y: { role: "menuitem" },
+                  onPress: () => {
+                    send.close({});
+                    item.onSelect();
+                  },
+                });
+              }),
+            }),
+          }),
+        ],
+      });
+    },
+  }))();
+
+// ============================================================================
+// 15. Calendar & DatePicker (deterministic zero-Date Gregorian grid + Popover)
+// ============================================================================
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+] as const;
+
+function isLeapYear(y: number): boolean {
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return isLeapYear(year) ? 29 : 28;
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+function parseIsoDate(iso?: string): { year: number; month: number; day: number } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
+  if (!m) return { year: 2026, month: 1, day: 1 };
+  const year = Number(m[1]);
+  const month = Math.max(1, Math.min(12, Number(m[2])));
+  const day = Math.max(1, Math.min(daysInMonth(year, month), Number(m[3])));
+  return { year, month, day };
+}
+
+function formatIsoDate(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export interface DateRange {
+  start: string | null;
+  end: string | null;
+}
+
+export interface CalendarProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  mode?: "single" | "multiple" | "range";
+  value?: string;
+  defaultValue?: string;
+  range?: DateRange;
+  dates?: readonly string[];
+  onChange?: (isoDate: string) => void;
+  onRangeChange?: (range: DateRange) => void;
+  onDatesChange?: (dates: string[]) => void;
+}
+
+export const Calendar = /* @__PURE__ */ (() =>
+  defineInteraction("calendar", {
+    description: "Deterministic Gregorian calendar supporting single, range, and multi-date selection with 2D grid navigation.",
+    state: {
+      viewYear: number(0),
+      viewMonth: number(0),
+      selectedDate: optional(text()),
+      focusedDate: optional(text()),
+      rangeStart: optional(text()),
+      rangeEnd: optional(text()),
+      multiDates: list(text()),
+      initializedMulti: flag(false),
+    },
+    transitions: {
+      shiftMonth: (s, input: { delta: number; baseYear: number; baseMonth: number }) => {
+        let y = input.baseYear;
+        let m = input.baseMonth + input.delta;
+        while (m < 1) {
+          m += 12;
+          y -= 1;
+        }
+        while (m > 12) {
+          m -= 12;
+          y += 1;
+        }
+        s.viewYear = y;
+        s.viewMonth = m;
+      },
+      pick: (s, input: { date: string }) => {
+        s.selectedDate = input.date;
+        s.focusedDate = input.date;
+      },
+      pickRange: (s, input: { start: string | null; end: string | null; focus: string }) => {
+        s.rangeStart = input.start;
+        s.rangeEnd = input.end;
+        s.focusedDate = input.focus;
+      },
+      pickMulti: (s, input: { dates: string[]; focus: string }) => {
+        s.multiDates = input.dates;
+        s.focusedDate = input.focus;
+        s.initializedMulti = true;
+      },
+      focus: (s, input: { date: string }) => {
+        s.focusedDate = input.date;
+      },
+    },
+    view: (s, send, props: CalendarProps) => {
+      const mode = props.mode ?? "single";
+      const curRange: DateRange = props.range !== undefined ? props.range : { start: s.rangeStart, end: s.rangeEnd };
+      const curDates: string[] = props.dates !== undefined ? [...props.dates] : (s.initializedMulti ? s.multiDates : []);
+      const selected = props.value ?? s.selectedDate ?? props.defaultValue ?? "2026-01-01";
+      const seedIso =
+        mode === "range"
+          ? (curRange.start ?? props.defaultValue ?? "2026-01-01")
+          : mode === "multiple"
+            ? (curDates[0] ?? props.defaultValue ?? "2026-01-01")
+            : selected;
+      const parsed = parseIsoDate(seedIso);
+      const year = s.viewYear > 0 ? s.viewYear : parsed.year;
+      const month = s.viewMonth >= 1 && s.viewMonth <= 12 ? s.viewMonth : parsed.month;
+      const totalDays = daysInMonth(year, month);
+      const dayList = Array.from({ length: totalDays }, (_, i) => {
+        const day = i + 1;
+        return { id: formatIsoDate(year, month, day), day };
+      });
+      const focused = s.focusedDate ?? seedIso;
+
+      const handlePick = (iso: string) => {
+        if (mode === "range") {
+          let next: DateRange;
+          if (!curRange.start || (curRange.start && curRange.end)) {
+            next = { start: iso, end: null };
+          } else if (iso < curRange.start) {
+            next = { start: iso, end: curRange.start };
+          } else {
+            next = { start: curRange.start, end: iso };
+          }
+          send.pickRange({ start: next.start, end: next.end, focus: iso });
+          props.onRangeChange?.(next);
+          return;
+        }
+        if (mode === "multiple") {
+          const exists = curDates.includes(iso);
+          const next = exists ? curDates.filter((d) => d !== iso) : [...curDates, iso];
+          send.pickMulti({ dates: next, focus: iso });
+          props.onDatesChange?.(next);
+          return;
+        }
+        send.pick({ date: iso });
+        props.onChange?.(iso);
+      };
+
+      const isDateSelected = (iso: string): boolean => {
+        if (mode === "range") {
+          if (iso === curRange.start || iso === curRange.end) return true;
+          return Boolean(curRange.start && curRange.end && iso >= curRange.start && iso <= curRange.end);
+        }
+        if (mode === "multiple") return curDates.includes(iso);
+        return iso === selected;
+      };
+
+      return jsx(Surface, {
+        id: props.id,
+        label: props.label,
+        padding: "sm",
+        children: jsx(Stack, {
+          gap: "sm",
+          children: [
+            jsx(Stack, {
+              direction: "row",
+              align: "center",
+              gap: "sm",
+              start: jsx(Press, {
+                id: `${props.id}-prev`,
+                label: "Previous Month",
+                compact: true,
+                variant: "ghost",
+                onPress: () => send.shiftMonth({ delta: -1, baseYear: year, baseMonth: month }),
+                children: jsx(Text, { children: "‹" }),
+              }),
+              end: jsx(Press, {
+                id: `${props.id}-next`,
+                label: "Next Month",
+                compact: true,
+                variant: "ghost",
+                onPress: () => send.shiftMonth({ delta: 1, baseYear: year, baseMonth: month }),
+                children: jsx(Text, { children: "›" }),
+              }),
+              children: jsx(Text, { weight: "bold", children: `${MONTH_NAMES[month - 1]} ${year}` }),
+            }),
+            jsx(Grid, {
+              id: `${props.id}-grid`,
+              label: props.label,
+              columns: 7,
+              gap: "xs",
+              roving: "both",
+              active: focused && `${props.id}-day-${focused}`,
+              a11y: { role: "grid" },
+              onKey: (e: KeyEvent) => {
+                if ((e.key === "Enter" || e.key === " ") && focused) {
+                  handlePick(focused);
+                  return true;
+                }
+                const moved = rovingKey({ activeId: focused }, e.key, dayList, { orientation: "grid", columns: 7, loop: false });
+                if (moved?.activeId) {
+                  send.focus({ date: moved.activeId });
+                  return true;
+                }
+              },
+              children: dayList.map(({ id: iso, day }) => {
+                const isSel = isDateSelected(iso);
+                return jsx(Press, {
+                  key: iso,
+                  id: `${props.id}-day-${iso}`,
+                  label: iso,
+                  compact: true,
+                  variant: isSel ? "solid" : "ghost",
+                  color: isSel ? "accent" : undefined,
+                  selected: isSel || iso === focused,
+                  a11y: { role: "gridcell" },
+                  onPress: () => handlePick(iso),
+                  children: jsx(Text, { size: "xs", mono: true, children: String(day) }),
+                });
+              }),
+            }),
+          ],
+        }),
+      });
+    },
+  }))();
+
+export interface DatePickerProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  mode?: "single" | "multiple" | "range";
+  value?: string;
+  defaultValue?: string;
+  range?: DateRange;
+  dates?: readonly string[];
+  placeholder?: string;
+  disabled?: boolean;
+  placement?: Placement;
+  onChange?: (isoDate: string) => void;
+  onRangeChange?: (range: DateRange) => void;
+  onDatesChange?: (dates: string[]) => void;
+}
+
+export const DatePicker = /* @__PURE__ */ (() =>
+  defineInteraction("date-picker", {
+    description: "Anchored calendar date picker supporting single, range, and multi-date modes with Escape focus recovery.",
+    state: {
+      ...popupFields(),
+      selectedDate: optional(text()),
+      rangeStart: optional(text()),
+      rangeEnd: optional(text()),
+      multiDates: list(text()),
+      initializedMulti: flag(false),
+    },
+    transitions: {
+      toggle: (s) => { s.open = !s.open; },
+      close: (s) => { s.open = false; },
+      pick: (s, input: { date: string }) => {
+        s.selectedDate = input.date;
+        s.open = false;
+      },
+      pickRange: (s, input: { start: string | null; end: string | null }) => {
+        s.rangeStart = input.start;
+        s.rangeEnd = input.end;
+        if (input.start && input.end) s.open = false;
+      },
+      pickMulti: (s, input: { dates: string[] }) => {
+        s.multiDates = input.dates;
+        s.initializedMulti = true;
+      },
+    },
+    view: (s, send, props: DatePickerProps) => {
+      const mode = props.mode ?? "single";
+      const current = props.value ?? s.selectedDate ?? "";
+      const curRange: DateRange = props.range !== undefined ? props.range : { start: s.rangeStart, end: s.rangeEnd };
+      const curDates: string[] = props.dates !== undefined ? [...props.dates] : (s.initializedMulti ? s.multiDates : []);
+      const displayText =
+        mode === "range"
+          ? (curRange.start && curRange.end ? `${curRange.start} → ${curRange.end}` : curRange.start ? `${curRange.start} → …` : "")
+          : mode === "multiple"
+            ? (curDates.length > 0 ? `${curDates.length} date${curDates.length === 1 ? "" : "s"}` : "")
+            : current;
+
+      return jsx(Stack, {
+        id: props.id,
+        gap: "xs",
+        children: [
+          jsx(Press, {
+            id: `${props.id}-trigger`,
+            label: props.label,
+            variant: "outline",
+            disabled: props.disabled,
+            a11y: {
+              role: "combobox",
+              expanded: s.open,
+              ...(s.open && { controls: `${props.id}-cal` }),
+            },
+            onPress: () => send.toggle({}),
+            children: jsx(Stack, {
+              direction: "row",
+              gap: "sm",
+              align: "center",
+              children: [
+                jsx(Text, { mono: true, color: displayText ? "text" : "muted", children: displayText || (props.placeholder ?? "Select date") }),
+                jsx(Text, { size: "xs", color: "muted", children: "▾" }),
+              ],
+            }),
+          }),
+          jsx(Overlay, {
+            id: `${props.id}-overlay`,
+            label: `${props.label} Calendar`,
+            kind: "popover",
+            open: s.open,
+            anchor: `${props.id}-trigger`,
+            placement: props.placement ?? "bottom-start",
+            onDismiss: () => send.close({}),
+            children: jsx(Calendar, {
+              id: `${props.id}-cal`,
+              label: props.label,
+              mode,
+              value: current || undefined,
+              defaultValue: props.defaultValue ?? "2026-01-01",
+              range: mode === "range" ? curRange : undefined,
+              dates: mode === "multiple" ? curDates : undefined,
+              onChange: (date: string) => {
+                send.pick({ date });
+                props.onChange?.(date);
+              },
+              onRangeChange: (r: DateRange) => {
+                send.pickRange(r);
+                props.onRangeChange?.(r);
+              },
+              onDatesChange: (ds: string[]) => {
+                send.pickMulti({ dates: ds });
+                props.onDatesChange?.(ds);
+              },
+            }),
+          }),
+        ],
+      });
+    },
+  }))();
+
+// ============================================================================
+// 16. DataTable (sortable columns + multi-row selection + optional virtualization)
+// ============================================================================
+
+export interface DataTableColumn {
+  key: string;
+  label: string;
+  sortable?: boolean;
+}
+
+export interface DataTableRow {
+  id: string;
+  [key: string]: any;
+}
+
+export interface DataTableProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  columns: readonly DataTableColumn[];
+  rows: readonly DataTableRow[];
+  selectable?: "none" | "single" | "multiple";
+  selected?: string[];
+  onSelectionChange?: (ids: string[]) => void;
+  onRowPress?: (id: string) => void;
+  maxHeight?: number;
+  itemHeight?: number;
+}
+
+export const DataTable = /* @__PURE__ */ (() =>
+  defineInteraction("data-table", {
+    description: "Sortable, selectable data table with WAI-ARIA grid/gridcell semantics.",
+    state: {
+      sortKey: optional(text()),
+      sortDir: text("asc"),
+      ...selectionFields(),
+      ...rovingFields(),
+      scrollTop: number(0),
+      initialized: flag(false),
+    },
+    transitions: {
+      sort: (s, input: { key: string }) => {
+        if (s.sortKey === input.key) {
+          s.sortDir = s.sortDir === "asc" ? "desc" : "asc";
+        } else {
+          s.sortKey = input.key;
+          s.sortDir = "asc";
+        }
+      },
+      applySelection: (s, input: { selected: string[]; anchorId: string | null; activeId?: string | null }) => {
+        s.selected = input.selected;
+        s.anchorId = input.anchorId;
+        if (input.activeId !== undefined) s.activeId = input.activeId;
+        s.initialized = true;
+      },
+      scroll: (s, input: { top: number }) => {
+        s.scrollTop = Math.max(0, input.top);
+      },
+    },
+    view: (s, send, props: DataTableProps) => {
+      const mode = props.selectable ?? "none";
+      const sorted = [...props.rows];
+      if (s.sortKey) {
+        const k = s.sortKey;
+        const dir = s.sortDir === "desc" ? -1 : 1;
+        sorted.sort((a, b) => {
+          const av = a[k];
+          const bv = b[k];
+          if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+          return String(av ?? "").localeCompare(String(bv ?? "")) * dir;
+        });
+      }
+      const orderedIds = sorted.map((r) => r.id);
+      const curSelected = props.selected ?? (s.initialized ? s.selected : []);
+      const curSelState = { selected: curSelected, anchorId: s.anchorId };
+
+      const useVirtual = props.maxHeight !== undefined && props.itemHeight !== undefined && sorted.length > 50;
+      const win = useVirtual
+        ? computeVirtualWindow({
+            count: sorted.length,
+            itemHeight: props.itemHeight!,
+            viewportHeight: props.maxHeight!,
+            scrollTop: s.scrollTop,
+            overscan: 3,
+          })
+        : null;
+      const visibleRows = win ? win.visibleIndices.map((idx) => sorted[idx]!) : sorted;
+
+      const renderRow = (row: DataTableRow) =>
+        jsx(Press, {
+          key: row.id,
+          id: `${props.id}-row-${row.id}`,
+          label: `${props.id}-row-${row.id}`,
+          variant: "ghost",
+          selected: mode !== "none" && isSelected(curSelState, row.id),
+          a11y: { role: "gridcell" },
+          onPress: (ev?: PressEvent) => {
+            if (mode !== "none") {
+              const next =
+                mode === "multiple" && ev?.shift
+                  ? selectRange(curSelState, row.id, orderedIds, { mode })
+                  : mode === "multiple" && ev?.mod
+                    ? toggleItem(curSelState, row.id, { mode })
+                    : selectItem(curSelState, row.id, { mode });
+              send.applySelection({ ...next, activeId: row.id });
+              props.onSelectionChange?.(next.selected);
+            }
+            props.onRowPress?.(row.id);
+          },
+          children: jsx(Stack, {
+            direction: "row",
+            gap: "md",
+            children: props.columns.map((col) =>
+              jsx(Text, { key: col.key, size: "sm", children: String(row[col.key] ?? "") }),
+            ),
+          }),
+        });
+
+      const header = jsx(Stack, {
+        direction: "row",
+        gap: "md",
+        children: props.columns.map((col) => {
+          const arrow = s.sortKey === col.key ? (s.sortDir === "asc" ? " ↑" : " ↓") : "";
+          return col.sortable
+            ? jsx(Press, {
+                key: col.key,
+                id: `${props.id}-col-${col.key}`,
+                label: col.label,
+                compact: true,
+                variant: "ghost",
+                onPress: () => send.sort({ key: col.key }),
+                children: jsx(Text, { size: "xs", weight: "bold", color: "muted", children: `${col.label}${arrow}` }),
+              })
+            : jsx(Text, { key: col.key, size: "xs", weight: "bold", color: "muted", children: col.label });
+        }),
+      });
+
+      const body = useVirtual
+        ? jsx(Scroll, {
+            id: `${props.id}-scroll`,
+            label: props.label,
+            maxHeight: props.maxHeight,
+            gap: "none",
+            contentHeight: win!.totalHeight,
+            contentOffset: win!.offsetTop,
+            onScroll: (top: number) => send.scroll({ top }),
+            children: visibleRows.map(renderRow),
+          })
+        : jsx(Stack, {
+            gap: "xs",
+            children: visibleRows.map(renderRow),
+          });
+
+      return jsx(Surface, {
+        id: props.id,
+        label: props.label,
+        padding: "sm",
+        roving: "vertical",
+        a11y: { role: "grid" },
+        children: jsx(Stack, {
+          gap: "xs",
+          children: [header, jsx(Divider, {}), body],
+        }),
+      });
+    },
+  }))();
+
+// ============================================================================
+// 17. NumberInput (clamped range input + stepper buttons + Arrow keys)
+// ============================================================================
+
+export interface NumberInputProps {
+  id?: string;
+  key?: string | number;
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}
+
+export function NumberInput({
+  id,
+  label,
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  disabled,
+  onChange,
+}: NumberInputProps) {
+  const cfg = { min, max, step };
+  const clamped = clampRange(value, cfg);
+  const commit = (next: number) => {
+    const c = clampRange(next, cfg);
+    if (c !== clamped) onChange(c);
+  };
+  return jsx(Stack, {
+    id,
+    direction: "row",
+    gap: "xs",
+    align: "center",
+    label,
+    children: [
+      jsx(Press, {
+        id: id ? `${id}-dec` : undefined,
+        label: `Decrease ${label}`,
+        compact: true,
+        variant: "outline",
+        disabled: disabled || clamped <= min,
+        onPress: () => commit(stepRange(clamped, -1, cfg)),
+        children: jsx(Text, { mono: true, children: "−" }),
+      }),
+      jsx(Input, {
+        id: id ? `${id}-input` : undefined,
+        label,
+        value: String(clamped),
+        disabled,
+        a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: clamped },
+        onChange: (raw: string) => {
+          const parsed = Number(raw);
+          if (raw.trim() !== "" && Number.isFinite(parsed)) commit(parsed);
+        },
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(clamped, e.key, cfg);
+          if (next !== clamped) {
+            commit(next);
+            return true;
+          }
+        },
+      }),
+      jsx(Press, {
+        id: id ? `${id}-inc` : undefined,
+        label: `Increase ${label}`,
+        compact: true,
+        variant: "outline",
+        disabled: disabled || clamped >= max,
+        onPress: () => commit(stepRange(clamped, 1, cfg)),
+        children: jsx(Text, { mono: true, children: "+" }),
+      }),
+    ],
+  });
+}
+
+// ============================================================================
+// 18. Drawer (Sheet) & Toaster (stacked multi-toast notification queue)
+// ============================================================================
+
+export interface DrawerProps {
+  id?: string;
+  key?: string | number;
+  title: string;
+  description?: string;
+  side?: "left" | "right" | "bottom";
+  open?: boolean;
+  trigger?: string;
+  onOpenChange?: (open: boolean) => void;
+  onDismiss?: () => void;
+  footer?: Node;
+  children?: Node;
+}
+
+const ManagedDrawer = /* @__PURE__ */ (() =>
+  defineInteraction("drawer", {
+    description: "Slide-over drawer sheet with trigger button, focus trap, and Escape dismissal.",
+    state: {
+      ...popupFields(),
+    },
+    transitions: {
+      open: (s) => { s.open = true; },
+      close: (s) => { s.open = false; },
+    },
+    view: (s, send, props: DrawerProps & { id: string; trigger: string }) => {
+      const side = props.side ?? "right";
+      const isVerticalSheet = side === "left" || side === "right";
+      return jsx(Stack, {
+        id: props.id,
+        gap: "xs",
+        children: [
+          jsx(Press, {
+            id: `${props.id}-trigger`,
+            label: props.trigger,
+            a11y: { role: "button", expanded: s.open },
+            onPress: () => {
+              send.open({});
+              props.onOpenChange?.(true);
+            },
+          }),
+          jsx(Overlay, {
+            id: `${props.id}-sheet`,
+            open: s.open,
+            label: props.title,
+            kind: "modal",
+            side,
+            onDismiss: () => {
+              send.close({});
+              props.onDismiss?.();
+              props.onOpenChange?.(false);
+            },
+            children: jsx(Surface, {
+              color: "surface",
+              border: "strong",
+              radius: isVerticalSheet ? "none" : "lg",
+              height: isVerticalSheet ? "fill" : undefined,
+              padding: "md",
+              label: props.title,
+              children: jsx(Stack, {
+                gap: "md",
+                height: isVerticalSheet ? "fill" : undefined,
+                end: props.footer,
+                children: [
+                  jsx(Stack, {
+                    gap: "xs",
+                    children: [
+                      jsx(Text, { size: "lg", role: "heading", children: props.title }),
+                      props.description ? jsx(Text, { size: "sm", color: "muted", children: props.description }) : null,
+                    ],
+                  }),
+                  props.children,
+                ],
+              }),
+            }),
+          }),
+        ],
+      });
+    },
+  }))();
+
+export function Drawer(props: DrawerProps) {
+  if (props.trigger !== undefined && props.open === undefined) {
+    return jsx(ManagedDrawer, { ...props, id: props.id ?? props.title, trigger: props.trigger });
+  }
+  const side = props.side ?? "right";
+  const isVerticalSheet = side === "left" || side === "right";
+  return jsx(Overlay, {
+    id: props.id,
+    open: Boolean(props.open),
+    label: props.title,
+    kind: "modal",
+    side,
+    onDismiss: () => {
+      props.onDismiss?.();
+      props.onOpenChange?.(false);
+    },
+    children: jsx(Surface, {
+      color: "surface",
+      border: "strong",
+      radius: isVerticalSheet ? "none" : "lg",
+      height: isVerticalSheet ? "fill" : undefined,
+      padding: "md",
+      label: props.title,
+      children: jsx(Stack, {
+        gap: "md",
+        height: isVerticalSheet ? "fill" : undefined,
+        end: props.footer,
+        children: [
+          jsx(Stack, {
+            gap: "xs",
+            children: [
+              jsx(Text, { size: "lg", role: "heading", children: props.title }),
+              props.description ? jsx(Text, { size: "sm", color: "muted", children: props.description }) : null,
+            ],
+          }),
+          props.children,
+        ],
+      }),
+    }),
+  });
+}
+
+export interface ToastEntry {
+  id: string;
+  message: string;
+  color?: SurfaceTone | Signal;
+  action?: { label: string; onPress: () => void };
+}
+
+export interface ToasterProps {
+  id?: string;
+  key?: string | number;
+  toasts: readonly ToastEntry[];
+  onDismiss?: (id: string) => void;
+}
+
+export function Toaster({ id, toasts, onDismiss }: ToasterProps) {
+  if (toasts.length === 0) return null;
+  return jsx(Overlay, {
+    id,
+    open: true,
+    kind: "toast",
+    label: "Notifications",
+    children: jsx(Stack, {
+      gap: "xs",
+      children: toasts.map((t) => {
+        const role = t.color === "danger" ? "alert" : "status";
+        return jsx(Surface, {
+          key: t.id,
+          color: t.color ?? "surfaceHigh",
+          border: "strong",
+          radius: "md",
+          padding: "sm",
+          label: t.message,
+          children: jsx(Stack, {
+            direction: "row",
+            gap: "sm",
+            align: "center",
+            children: [
+              jsx(Text, { size: "sm", role, children: t.message }),
+              t.action ? jsx(Press, { label: t.action.label, compact: true, onPress: t.action.onPress }) : null,
+              onDismiss
+                ? jsx(Press, {
+                    label: `Dismiss ${t.message}`,
+                    variant: "ghost",
+                    compact: true,
+                    onPress: () => onDismiss(t.id),
+                    children: jsx(Text, { size: "xs", children: "Dismiss" }),
+                  })
+                : null,
+            ],
+          }),
+        });
+      }),
+    }),
+  });
+}

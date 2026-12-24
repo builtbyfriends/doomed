@@ -7,7 +7,7 @@ import {
   inspectTransition,
   type GalleryVariantReport,
   type MotionReport,
-} from "../../src/ui/motion-inspect";
+} from "../../src/ui/motion/inspect";
 import { Surface } from "../../src/ui/surface";
 import type { Shape } from "../../src/window";
 import type { Session } from "./session";
@@ -26,7 +26,7 @@ export async function renderScreenshotBytes(
   format: ImageFormat = "png",
 ): Promise<Uint8Array> {
   if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen or map instead");
-  const { shapesToImage } = await import("../../src/window/macos-draw");
+  const { shapesToImage } = await import("../../src/window/macos/draw");
   let shapes: Shape[] = [];
   const surface = new Surface({
     metrics: await loadTextMetrics(),
@@ -58,7 +58,7 @@ export async function saveClip(
   { from = 0, to = session.count, fps = 6, isDark = false }: { from?: number; to?: number; fps?: number; isDark?: boolean } = {},
 ): Promise<void> {
   if (process.platform !== "darwin") throw new Error("clip only works on macOS");
-  const { framesToGif } = await import("../../src/window/macos-draw");
+  const { framesToGif } = await import("../../src/window/macos/draw");
   const start = Math.max(0, Math.min(from, session.count));
   const end = Math.max(start, Math.min(to, session.count));
   const metrics = await loadTextMetrics();
@@ -104,7 +104,7 @@ export async function renderMotionXRay(
   const capture = inspectTransition(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
   if (includeImage) {
-    const { shapesToImage } = await import("../../src/window/macos-draw");
+    const { shapesToImage } = await import("../../src/window/macos/draw");
     const composed = composeMotionXRayShapes(capture);
     image = shapesToImage(composed.shapes, composed.size, composed.background, options.format ?? "png");
   }
@@ -126,7 +126,7 @@ export async function renderMotionGallery(
   const gallery = buildMotionGallery(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
   if (includeImage) {
-    const { shapesToImage } = await import("../../src/window/macos-draw");
+    const { shapesToImage } = await import("../../src/window/macos/draw");
     image = shapesToImage(gallery.shapes, gallery.size, gallery.background, options.format ?? "png");
   }
   return { variants: gallery.variants, image };

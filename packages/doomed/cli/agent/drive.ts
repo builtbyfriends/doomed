@@ -1,7 +1,7 @@
 // Lets an agent use the app that is open now. The other commands work on a copy without a window.
 import { createConnection, type Socket } from "node:net";
 import { drivePath } from "../../src/drive-socket";
-import type { DriveCommand, DriveReply } from "../../src/ui/drive";
+import type { DriveCommand, DriveReply } from "../../src/ui/inspect/drive";
 import { Viewport } from "../../src/window/viewport";
 import type { Project } from "../project";
 import { linesOf } from "./path";
@@ -124,7 +124,7 @@ export async function renderPictureBytes(
   format: "png" | "jpeg" = "png",
 ): Promise<Uint8Array> {
   if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
-  const { shapesToImage } = await import("../../src/window/macos-draw");
+  const { shapesToImage } = await import("../../src/window/macos/draw");
   // Restore packed Canvas batch byte arrays that crossed JSON IPC as plain objects/arrays.
   const hydrated = shapes.map((s) => {
     if ("batch" in s && s.data && !(s.data instanceof Uint8Array)) {

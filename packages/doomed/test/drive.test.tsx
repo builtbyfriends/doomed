@@ -4,7 +4,7 @@ import { app, Canvas, Choice, choice, feature, flag, Input, list, number, Press,
 import { linesOf } from "../cli/agent/path";
 import { parseLine } from "../cli/agent/drive";
 import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/drive";
+import { Drive } from "../src/ui/inspect/drive";
 import { Engine } from "../src/ui/engine";
 import { Surface, type SurfaceState } from "../src/ui/surface";
 import { lookOf } from "../src/ui/tokens";

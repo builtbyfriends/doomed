@@ -32,7 +32,7 @@ import {
 import { createSyncServer } from "../src/sync/server";
 import { AppTest } from "../src/test";
 import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/drive";
+import { Drive } from "../src/ui/inspect/drive";
 import { Engine, redactEntry } from "../src/ui/engine";
 import { stateText, toMarkdown } from "../src/ui/inspect";
 import { toText } from "../src/ui/screen";

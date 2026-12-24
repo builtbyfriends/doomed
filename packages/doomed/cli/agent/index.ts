@@ -4,11 +4,11 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { AppTest, cases } from "../../src/test";
 import { estimatedMetrics } from "../../src/text";
-import { createAgent } from "../../src/ui/agent-bridge";
-import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "../../src/ui/audit";
+import { createAgent } from "../../src/ui/inspect/agent-bridge";
+import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "../../src/ui/inspect/audit";
 import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
-import { recordingPath } from "../../src/ui/recording";
+import { recordingPath } from "../../src/ui/inspect/recording";
 import type { RouterFeature } from "../../src/ui/router";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { Surface } from "../../src/ui/surface";
@@ -31,7 +31,7 @@ import { linesOf } from "./path";
 import { formatRuleViolations, inspectRules } from "./rules";
 import { formatOf, renderMotionGallery, renderMotionXRay, saveClip, saveScreenshot } from "./screenshot";
 import { Session } from "./session";
-import { formatMotionReport } from "../../src/ui/motion-inspect";
+import { formatMotionReport } from "../../src/ui/motion/inspect";
 
 export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, features, dependency graph, and dead-code check
   map [--at N]                   Semantic Markdown UI map: screen controls, live state, sync status, and actions

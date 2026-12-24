@@ -9,13 +9,13 @@ import { join, resolve } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "../cli/keys";
 import { loadProject } from "../cli/project";
-import { formatRecordingJsonl, type CrashIncident } from "../src/incidents";
-import { launch } from "../src/launch";
-import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/receipt";
-import { createRelease, TARGET } from "../src/release";
-import { startUpdateServer } from "../src/server";
-import { readRecording, recordingPath, startRecording } from "../src/ui/recording";
-import { listenForReleases } from "../src/update-stream";
+import { formatRecordingJsonl, type CrashIncident } from "../src/updater/incidents";
+import { launch } from "../src/updater/launch";
+import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/updater/receipt";
+import { createRelease, TARGET } from "../src/updater/release";
+import { startUpdateServer } from "../src/updater/server";
+import { readRecording, recordingPath, startRecording } from "../src/ui/inspect/recording";
+import { listenForReleases } from "../src/updater/stream";
 import { Updater, type UpdateStep } from "../src/updater";
 import { TestProject } from "./project";
 import { waitFor } from "./wait";
@@ -299,7 +299,7 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
       await readOrCreatePrivateKey(project);
       // Sign directly with the test key so we control valid vs rogue keys cleanly.
       const { signEd25519, signSshSig, publicKeySha256 } = await import("../cli/keys");
-      const { receiptSigningPayload } = await import("../src/receipt");
+      const { receiptSigningPayload } = await import("../src/updater/receipt");
       const veinReceipt = {
         id: "rcp_doomed_test",
         bundle_id: "bnd_1",

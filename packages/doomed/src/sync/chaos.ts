@@ -6,7 +6,7 @@ import { Engine, FRAME_MS, type Snapshot } from "../ui/engine";
 import type { App, Element } from "../ui/feature";
 import { deepEquals, firstValues, type Field, type Shape } from "../ui/fields";
 import { controls, optionsOf } from "../ui/screen";
-import { START } from "../ui/simulation";
+import { START } from "../ui/inspect/simulation";
 import { createRng, type SeededRng } from "./chaos-proxy";
 import { PresenceStore } from "./presence";
 import { PROTOCOL_VERSION, type LiveServerFrame, type PullResponse } from "./protocol";

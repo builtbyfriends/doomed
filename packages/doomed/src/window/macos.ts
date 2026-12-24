@@ -1,9 +1,9 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
 import { macosIsDark } from "./appearance";
-import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos-a11y";
-import { nsColor } from "./macos-draw";
-import { Pictures } from "./macos-picture";
-import { findSleep, wake, WOKEN, type Sleep } from "./macos-wait";
+import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos/a11y";
+import { nsColor } from "./macos/draw";
+import { Pictures } from "./macos/picture";
+import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { Scrolling } from "./scroll";

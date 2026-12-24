@@ -24,7 +24,7 @@ import {
 } from "../src";
 import { lostState, savedShape } from "../cli/saved-shape";
 import { createSyncServer, memorySyncBackend, reject, sqliteSyncBackend } from "../src/sync/server";
-import { WebTabCoordinator } from "../src/sync/storage-idb";
+import { WebTabCoordinator } from "../src/sync/storage/idb";
 import { SyncStore } from "../src/sync/store";
 import { parseRetryAfterMs, SyncTransport } from "../src/sync/transport";
 import { AppTest } from "../src/test";

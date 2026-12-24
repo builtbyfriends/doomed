@@ -1,6 +1,6 @@
 // Normalized two-layer sync store: Confirmed base layer + O(k) copy-on-write optimistic overlay + rebase-on-sync.
 import { carryShape, deepEquals, mergeRichTextShape, normalize, shapeHasRichText, shapeProblem } from "../ui/fields";
-import { readOnly, unwrap } from "../ui/recorder";
+import { readOnly, unwrap } from "../ui/inspect/recorder";
 import type {
   MutationRejection,
   OutboxMutation,

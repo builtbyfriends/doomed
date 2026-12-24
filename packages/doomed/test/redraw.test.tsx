@@ -1,7 +1,7 @@
 // A change must cost as little as what it changes: views, layout and pixels.
 import { expect, test } from "bun:test";
 import { app, Canvas, Choice, choice, circles, feature, flag, Input, lines, list, number, Press, record, rects, Stack, Surface as Box, Text, text } from "../src";
-import { Simulation } from "../src/ui/simulation";
+import { Simulation } from "../src/ui/inspect/simulation";
 import { estimatedMetrics, remembered } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { controls, toText } from "../src/ui/screen";

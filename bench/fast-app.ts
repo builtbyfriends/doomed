@@ -7,7 +7,7 @@ import { RUN_APP_CODE } from "../packages/doomed/src/messages";
 import { runProgram } from "../packages/doomed/src/program";
 import { AppProcess } from "../packages/doomed/src/app-process";
 import { openWindow } from "../packages/doomed/src/window/macos";
-import { Pictures } from "../packages/doomed/src/window/macos-picture";
+import { Pictures } from "../packages/doomed/src/window/macos/picture";
 import { ShmHost } from "../packages/doomed/src/window/shm";
 import { backgroundOf } from "../packages/doomed/src/ui/tokens";
 import benchApp from "./apps/doomed/src/app";

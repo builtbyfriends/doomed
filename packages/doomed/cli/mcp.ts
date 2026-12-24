@@ -11,7 +11,7 @@ import { getGuideTopic, GUIDE_TOPICS } from "./agent/guide";
 import { loadApp, sourceFingerprint, type LoadedApp } from "./agent/load";
 import { formatOf, renderMotionGallery, renderMotionXRay, renderScreenshotBytes } from "./agent/screenshot";
 import { Session } from "./agent/session";
-import { formatMotionReport } from "../src/ui/motion-inspect";
+import { formatMotionReport } from "../src/ui/motion/inspect";
 
 export type McpToolMode = "compact" | "full";
 

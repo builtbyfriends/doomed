@@ -1,7 +1,7 @@
 // Ephemeral real-time presence store (live multiplayer cursors, active selections, typing indicators).
 // Never persisted to SQLite/IndexedDB and never enters the durable mutation outbox.
 import { carryShape, deepEquals, firstValues, normalize, shapeProblem, type Shape } from "../ui/fields";
-import { readOnly, unwrap } from "../ui/recorder";
+import { readOnly, unwrap } from "../ui/inspect/recorder";
 import type { CursorPoint, PeerPresence } from "./protocol";
 import type { PresenceView } from "./schema";
 

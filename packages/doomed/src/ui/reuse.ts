@@ -1,6 +1,6 @@
 // Finds what stayed the same between two versions of the screen. An element that is the same object needs no new layout.
 import { isPackedBatch, type Element } from "./feature";
-import { isReadOnly } from "./recorder";
+import { isReadOnly } from "./inspect/recorder";
 
 /** The new elements, but with the old object for each one that didn't change. */
 export function reuse(old: Element[], fresh: Element[]): Element[] {

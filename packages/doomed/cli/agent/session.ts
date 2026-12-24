@@ -4,8 +4,8 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Engine, type Entry, type Outcome, type Snapshot } from "../../src/ui/engine";
 import { describeAll } from "../../src/ui/inspect";
-import { readRecording } from "../../src/ui/recording";
-import { Simulation, START } from "../../src/ui/simulation";
+import { readRecording } from "../../src/ui/inspect/recording";
+import { Simulation, START } from "../../src/ui/inspect/simulation";
 import { outputPath, type Project } from "../project";
 import type { LoadedApp } from "./load";
 

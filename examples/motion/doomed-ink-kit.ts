@@ -6,7 +6,7 @@
 import { resolve } from "node:path";
 import { clamp } from "../../packages/doomed/src/ui/motion";
 import type { Area, Box, ImageShape, Line, Shape, TextLine } from "../../packages/doomed/src/window";
-import { textWidth } from "../../packages/doomed/src/window/macos-text";
+import { textWidth } from "../../packages/doomed/src/window/macos/text";
 
 export const W = 1280;
 export const H = 720;

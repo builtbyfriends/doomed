@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { createDelta } from "../src/delta";
-import { formatRecordingJsonl, type CrashIncident } from "../src/incidents";
-import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/receipt";
-import { createRelease, TARGET, type Bundle } from "../src/release";
+import { createDelta } from "../src/updater/delta";
+import { formatRecordingJsonl, type CrashIncident } from "../src/updater/incidents";
+import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/updater/receipt";
+import { createRelease, TARGET, type Bundle } from "../src/updater/release";
 import { computeProjectTreeSha } from "./agent/feature-cache";
 import { compile, windowContract } from "./compile";
 import { readPrivateKey, readPublicKey } from "./keys";

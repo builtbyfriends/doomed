@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { dataDirectory } from "./data-directory";
-import type { Drive, DriveCommand } from "./ui/drive";
+import type { Drive, DriveCommand } from "./ui/inspect/drive";
 
 /** Windows only has pipes, which have names of their own. */
 export const drivePath = (app: string): string => (process.platform === "win32" ? `\\\\.\\pipe\\${app}.drive` : join(dataDirectory(app), "drive.sock"));

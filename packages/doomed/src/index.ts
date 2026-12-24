@@ -40,11 +40,11 @@ export {
   Text,
   TextArea,
 } from "./ui/feature";
-export { registerIcon } from "./ui/icons";
-export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/audit";
+export { registerIcon } from "./ui/kit/icons";
+export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/inspect/audit";
 export type { TileSize } from "./ui/bento";
-export { checkPattern } from "./ui/conformance";
-export type { PatternName } from "./ui/conformance";
+export { checkPattern } from "./ui/inspect/conformance";
+export type { PatternName } from "./ui/inspect/conformance";
 export {
   buildMotionGallery,
   captureMotionTrace,
@@ -53,8 +53,8 @@ export {
   computeSmoothnessLdlj,
   formatMotionReport,
   inspectTransition,
-} from "./ui/motion-inspect";
-export { formatPerf, PerfTracker } from "./ui/perf";
+} from "./ui/motion/inspect";
+export { formatPerf, PerfTracker } from "./ui/inspect/perf";
 export {
   clearSelection,
   closePopup,
@@ -101,7 +101,7 @@ export {
   typeaheadFields,
   typeaheadKey,
   clampRange,
-} from "./ui/behaviors";
+} from "./ui/kit/behaviors";
 export type {
   ChangeDetail,
   DisclosureState,
@@ -128,8 +128,8 @@ export type {
   TypeaheadResult,
   TypeaheadState,
   VirtualWindow,
-} from "./ui/behaviors";
-export { computeAnchoredPosition } from "./ui/positioning";
+} from "./ui/kit/behaviors";
+export { computeAnchoredPosition } from "./ui/kit/positioning";
 export {
   Accordion,
   AlertDialog,
@@ -271,7 +271,7 @@ export type {
 } from "./ui/kit";
 export { createRouter, formatPath, matchPath, screen } from "./ui/router";
 export type { ResolvedRoute, RouteMatch, RouterFeature, RouterOptions, Screen, ScreenContext, ScreenDefinition, ScreenGuardContext } from "./ui/router";
-export { createAgent, registerWebMcpTools } from "./ui/agent-bridge";
+export { createAgent, registerWebMcpTools } from "./ui/inspect/agent-bridge";
 export type {
   AgentActionInfo,
   AgentControl,
@@ -286,12 +286,12 @@ export type {
   WebMcpModelContext,
   WebMcpToolAnnotations,
   WebMcpToolRegistration,
-} from "./ui/agent-bridge";
+} from "./ui/inspect/agent-bridge";
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
-export { createVelocityTracker, projectDistance, rubberBand } from "./ui/gesture";
-export type { DragAxis, VelocityTracker } from "./ui/gesture";
-export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/pointer";
-export type { PlannedPointerPath } from "./ui/pointer";
+export { createVelocityTracker, projectDistance, rubberBand } from "./ui/motion/gesture";
+export type { DragAxis, VelocityTracker } from "./ui/motion/gesture";
+export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
+export type { PlannedPointerPath } from "./ui/motion/pointer";
 export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";
 export { collection, defineSync, deterministicUid } from "./sync/schema";
 export {
@@ -305,8 +305,8 @@ export {
   richTextSplice,
 } from "./sync/richtext";
 export type { RichTextDoc, RichTextId, RichTextOp } from "./sync/richtext";
-export { OpfsSqliteSyncStorage, requestPersistentStorage } from "./sync/storage-idb";
-export type { WebSqlExecutor } from "./sync/storage-idb";
+export { OpfsSqliteSyncStorage, requestPersistentStorage } from "./sync/storage/idb";
+export type { WebSqlExecutor } from "./sync/storage/idb";
 export type {
   A11yProps,
   Align,
@@ -328,7 +328,7 @@ export type {
   UiControls,
   WidthRole,
 } from "./ui/feature";
-export type { AuditFinding, AuditOptions, AuditRule, AuditSeverity, MotionAuditOptions } from "./ui/audit";
+export type { AuditFinding, AuditOptions, AuditRule, AuditSeverity, MotionAuditOptions } from "./ui/inspect/audit";
 export type {
   CapturedMotionFrame,
   CrossingPoint,
@@ -339,9 +339,9 @@ export type {
   MoverKind,
   MoverReport,
   SceneMotionSummary,
-} from "./ui/motion-inspect";
-export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/perf";
-export type { IconName, IconPart } from "./ui/icons";
+} from "./ui/motion/inspect";
+export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/inspect/perf";
+export type { IconName, IconPart } from "./ui/kit/icons";
 export type { Infer } from "./ui/fields";
 /** Accessible form field wrapper (value) & serializable state field schema (type). */
 export const Field = FieldComponent;

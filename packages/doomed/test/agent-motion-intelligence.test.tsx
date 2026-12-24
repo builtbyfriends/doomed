@@ -33,7 +33,7 @@ import {
   text,
 } from "../src";
 import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/drive";
+import { Drive } from "../src/ui/inspect/drive";
 import { Engine } from "../src/ui/engine";
 import { Surface } from "../src/ui/surface";
 import type { Area, Shape, TextLine } from "../src/window";

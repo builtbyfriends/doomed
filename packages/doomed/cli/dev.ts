@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import type { AppContext, DoomedConfig } from "../src";
 import { AppProcess, type AppProcessEvents } from "../src/app-process";
 import { DRIVE, type Input } from "../src/messages";
-import { createDesktopAuthStorage } from "../src/sync/storage-sqlite";
+import { createDesktopAuthStorage } from "../src/sync/storage/sqlite";
 import { SyncTransport } from "../src/sync/transport";
 import type { AppOptions } from "../src/ui/start";
 import { backgroundOf } from "../src/ui/tokens";

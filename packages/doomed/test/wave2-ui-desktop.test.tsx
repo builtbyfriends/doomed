@@ -480,7 +480,7 @@ describe("Wave 2: Typography (weight, mono, align, maxLines, word-break), Grid, 
 
     // Headless macOS CoreGraphics/CoreText rasterization exercises drawImage (valid PNG + fallback) and mono font FFI cleanly
     if (process.platform === "darwin") {
-      const { shapesToPng } = await import("../src/window/macos-draw");
+      const { shapesToPng } = await import("../src/window/macos/draw");
       const png1x1 =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
       const bytes = shapesToPng(

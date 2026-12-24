@@ -12,11 +12,11 @@ import type {
 } from "../sync/protocol";
 import { deterministicUid, type SyncSchema } from "../sync/schema";
 import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot } from "../sync/store";
-import type { InteractionDefinition, InteractionInfo } from "./behaviors";
+import type { InteractionDefinition, InteractionInfo } from "./kit/behaviors";
 import { Components } from "./components";
 import type { App, Element, Feature, Node, UiControls } from "./feature";
 import { carryShape, deepEquals, firstValues, shapeProblem, type Shape } from "./fields";
-import { readOnly, Recorder, unwrap } from "./recorder";
+import { readOnly, Recorder, unwrap } from "./inspect/recorder";
 import { reuse } from "./reuse";
 
 export { deepEquals };

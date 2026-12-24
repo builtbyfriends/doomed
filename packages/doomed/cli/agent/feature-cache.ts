@@ -8,7 +8,7 @@ import {
   type DoomedCheckReceipt,
   type FeatureHashSummary,
   type VeinCheckReceipt,
-} from "../../src/receipt";
+} from "../../src/updater/receipt";
 import { exportPublicKeySsh, publicKeySha256, readOrCreatePrivateKey, signEd25519, signSshSig } from "../keys";
 import { outputPath, type Project } from "../project";
 import { releasedStates } from "../releases";

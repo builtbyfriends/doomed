@@ -7,8 +7,8 @@ import { getGuideTopic, GUIDE_TOPICS, listGuideTopics } from "../cli/agent/guide
 import { checkSourceRules } from "../cli/agent/rules";
 import { handleMcpRequest } from "../cli/mcp";
 import { loadProject } from "../cli/project";
-import { startUpdateServer } from "../src/server";
-import { TARGET } from "../src/release";
+import { startUpdateServer } from "../src/updater/server";
+import { TARGET } from "../src/updater/release";
 import { readOrCreatePrivateKey, readPublicKey } from "../cli/keys";
 
 const PKG_DIR = resolve(import.meta.dir, "..");

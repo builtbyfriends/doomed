@@ -8,8 +8,8 @@ import { loadEntry } from "../cli/agent/load";
 import { app, choice, collection, defineSync, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
 import { createSyncServer, memorySyncBackend } from "../src/sync/server";
 import { Engine, type Entry } from "../src/ui/engine";
-import { readRecording, startRecording } from "../src/ui/recording";
-import { Simulation } from "../src/ui/simulation";
+import { readRecording, startRecording } from "../src/ui/inspect/recording";
+import { Simulation } from "../src/ui/inspect/simulation";
 
 const only = (...features: App<any>["features"]): App<any> => app({ title: "Test", features, view: () => null });
 

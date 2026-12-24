@@ -1,8 +1,8 @@
 // The process with the window. It stays open while updates replace the app's code,
 // keeping the native OS window and the SyncTransport (HTTP + live WebSocket/SSE) uninterrupted.
-import { launch, type Launch } from "./launch";
+import { launch, type Launch } from "./updater/launch";
 import type { MacKeychainConfig, MacKeychainMode } from "./sync/keychain-macos";
-import { createDesktopAuthStorage } from "./sync/storage-sqlite";
+import { createDesktopAuthStorage } from "./sync/storage/sqlite";
 import { SyncTransport } from "./sync/transport";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";

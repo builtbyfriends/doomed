@@ -29,8 +29,8 @@ import {
   type MacKeychainDriver,
   type MacKeychainQuery,
 } from "../src/sync/keychain-macos";
-import { createDesktopAuthStorage, FileAuthStorage } from "../src/sync/storage-sqlite";
-import { UpdateStore } from "../src/update-store";
+import { createDesktopAuthStorage, FileAuthStorage } from "../src/sync/storage/sqlite";
+import { UpdateStore } from "../src/updater/store";
 
 const APP_ID = "com.example.shop";
 

@@ -25,7 +25,7 @@ export const webShmStubPlugin: Bun.BunPlugin = {
       contents: "export const getShmWriter = () => undefined;\n",
       loader: "ts",
     }));
-    build.onLoad({ filter: /[/\\]window[/\\](macos(-[a-z0-9]+)?|linux|windows|objc|appearance)\.ts$/ }, () => ({
+    build.onLoad({ filter: /[/\\]window[/\\](macos([/\\][^/\\]+)?|linux|windows|objc|appearance)\.ts$/ }, () => ({
       contents: "export const openWindow = () => { throw new Error('Native window unavailable in browser'); }; export const macosIsDark = () => false; export const macosReduceMotion = () => false; export const textWidth = () => 0; export const textHeight = () => 0; export const textAscent = () => 0; export const widthBefore = () => 0;\n",
       loader: "ts",
     }));
@@ -92,7 +92,7 @@ mountWebApp(appModule, {
     plugins.push({
       name: "doomed-web-no-mcp-stub",
       setup(build) {
-        build.onLoad({ filter: /[/\\]ui[/\\]agent-bridge\.ts$/ }, () => ({
+        build.onLoad({ filter: /[/\\]ui[/\\]inspect[/\\]agent-bridge\.ts$/ }, () => ({
           contents: "export const createAgent = () => undefined; export const registerWebMcpTools = () => () => {};\n",
           loader: "ts",
         }));

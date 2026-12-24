@@ -1,0 +1,32 @@
+# Size cap in bytes for each progressive-disclosure doc enforced by `bun run check:structure`.
+# Out of room? Cut prose or move detail one level deeper. Raise a cap only when a page covers a new subject.
+AGENTS.md	8192
+bench/README.md	3500
+docs/README.md	2000
+examples/README.md	2000
+examples/vein/AGENTS.md	2500
+packages/doomed/AGENTS.md	9500
+packages/doomed/README.md	2000
+packages/doomed/cli/README.md	2000
+packages/doomed/cli/agent/README.md	2000
+packages/doomed/docs/guide/README.md	2500
+packages/doomed/docs/guide/cli.md	3500
+packages/doomed/docs/guide/delivery.md	3000
+packages/doomed/docs/guide/drive.md	3000
+packages/doomed/docs/guide/evolution.md	3000
+packages/doomed/docs/guide/interactions.md	8000
+packages/doomed/docs/guide/mcp.md	3000
+packages/doomed/docs/guide/sync.md	4000
+packages/doomed/docs/guide/testing.md	3500
+packages/doomed/docs/guide/ui.md	6000
+packages/doomed/skills/doomed-feature-loop/SKILL.md	3500
+packages/doomed/skills/doomed-incident-triage/SKILL.md	3500
+packages/doomed/skills/doomed-interactions/SKILL.md	5500
+packages/doomed/skills/vein-delivery-loop/SKILL.md	3500
+packages/doomed/src/README.md	2500
+packages/doomed/src/sync/README.md	2000
+packages/doomed/src/ui/README.md	2500
+packages/doomed/src/updater/README.md	2000
+packages/doomed/src/window/README.md	2000
+packages/doomed/test/README.md	2000
+tools/README.md	2000

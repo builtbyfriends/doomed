@@ -12,8 +12,8 @@ import type { A11yRole, CursorKind, ShadowSize } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
-import type { DragAxis } from "./gesture";
-import type { IconName } from "./icons";
+import type { DragAxis } from "./motion/gesture";
+import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 

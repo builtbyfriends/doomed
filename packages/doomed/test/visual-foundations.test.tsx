@@ -141,7 +141,7 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
 
     // macOS CoreGraphics pixel verification: white shadowed box on pure white background darkens pixels BELOW the box
     if (process.platform === "darwin") {
-      const { bitmapContext, drawArea, releaseContext } = await import("../src/window/macos-draw");
+      const { bitmapContext, drawArea, releaseContext } = await import("../src/window/macos/draw");
       const w = 160;
       const hPx = 160;
       const pixels = new Uint8Array(w * hPx * 4);

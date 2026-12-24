@@ -1,6 +1,6 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { TARGET } from "../src/release";
+import { TARGET } from "../src/updater/release";
 import type { Project } from "./project";
 import type { SavedShape } from "./saved-shape";
 

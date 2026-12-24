@@ -1,7 +1,7 @@
 // Built-in token-constrained UI kit composed purely from Doomed foundations.
 // Written as plain .ts using jsx() directly so apps without JSX tsconfig (e.g. custom Canvas apps) build cleanly.
 import { jsx } from "../jsx-runtime";
-import { defineInteraction, popupFields } from "./behaviors";
+import { defineInteraction, popupFields } from "./kit/behaviors";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, type TileSize } from "./bento";
 import { Canvas, Divider, Grid, Overlay, Press, rects, Stack, Surface, Text, type Node, type Placement, type Point, type Space } from "./feature";
 import { clamp, type MotionPreset } from "./motion";
@@ -547,7 +547,7 @@ export {
   Tooltip,
   TreeView,
   VirtualList,
-} from "./primitives";
+} from "./kit/primitives";
 export type {
   AccordionItem,
   AccordionProps,
@@ -583,7 +583,7 @@ export type {
   TooltipProps,
   TreeViewProps,
   VirtualListProps,
-} from "./primitives";
+} from "./kit/primitives";
 export {
   AlertDialog,
   Autocomplete,
@@ -612,7 +612,7 @@ export {
   TimeInput,
   ToggleGroup,
   Toolbar,
-} from "./primitives-extra";
+} from "./kit/primitives-extra";
 export type {
   AlertDialogProps,
   AutocompleteProps,
@@ -649,4 +649,4 @@ export type {
   ToggleGroupItem,
   ToggleGroupProps,
   ToolbarProps,
-} from "./primitives-extra";
+} from "./kit/primitives-extra";

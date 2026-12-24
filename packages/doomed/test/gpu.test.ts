@@ -69,7 +69,7 @@ function batchShapes(step: number): Shape[] {
 async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines): Promise<number[]> {
   const { dlopen, toArrayBuffer } = await import("bun:ffi");
   const { getClass, message, selector } = await import("../src/window/objc");
-  const { Pictures } = await import("../src/window/macos-picture");
+  const { Pictures } = await import("../src/window/macos/picture");
   const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
   const { symbols } = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", {
     IOSurfaceGetBaseAddress: { args: ["ptr"], returns: "ptr" },

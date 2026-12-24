@@ -8,14 +8,14 @@ import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { app, collection, defineSync, feature, Press, text } from "../src";
 import { dataDirectory } from "../src/data-directory";
-import { applyDelta } from "../src/delta";
-import { createRelease, TARGET } from "../src/release";
-import { startUpdateServer } from "../src/server";
+import { applyDelta } from "../src/updater/delta";
+import { createRelease, TARGET } from "../src/updater/release";
+import { startUpdateServer } from "../src/updater/server";
 import { createSyncServer, memorySyncBackend } from "../src/sync/server";
 import { SyncTransport } from "../src/sync/transport";
-import { recordingPath, startRecording } from "../src/ui/recording";
+import { recordingPath, startRecording } from "../src/ui/inspect/recording";
 import { startApp } from "../src/ui/start";
-import { listenForReleases } from "../src/update-stream";
+import { listenForReleases } from "../src/updater/stream";
 import { ShmHost, ShmWriter } from "../src/window/shm";
 
 function makeMalformedDelta(matchesBytes: number[], addedBytes: number[]): Uint8Array {

@@ -1,0 +1,20 @@
+# `packages/doomed/src/window`
+
+Native desktop window contract, GPU/bitmap rendering hosts, shared-memory canvas batches, and scroll/display pacing.
+
+## Platform hosts
+
+| Path | Role |
+| :--- | :--- |
+| `macos.ts` + `macos/` | macOS AppKit host facade beside `macos/{a11y,draw,glyphs,gpu,gpu-worker,picture,text,wait}.ts` (Metal GPU + CoreText + VoiceOver) |
+| `objc.ts`, `appearance.ts` | Objective-C FFI bindings and macOS dark-mode / reduced-motion queries |
+| `windows.ts` | Win32 + Direct2D/DirectWrite host (GDI fallback) |
+| `linux.ts` | X11 + Cairo host (Xlib fallback) |
+
+## Shared window kernel
+
+- `index.ts` — `Shape`, `Page`, `A11yNode`, `InputEvent`, `AppWindow` contract and platform loader.
+- `batch.ts`, `shm.ts` — Packed binary shape batches and `mmap` zero-copy shared memory.
+- `viewport.ts`, `scroll.ts`, `changes.ts`, `pace.ts`, `platform-maps.ts` — GPU scroll viewport, dirty-rect diffing, display pacing, and cross-platform role/cursor maps.
+
+> When adding or moving files stubbed out of browser builds, keep the regex filter in `packages/doomed/cli/web.ts` in sync.
