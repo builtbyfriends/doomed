@@ -832,6 +832,8 @@ export const Overlay = foundation<
       attached?: boolean;
       /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
       offset?: number;
+      /** How wide a popover can get (defaults to `320`). It never gets wider than the window. */
+      maxWidth?: number;
       /** Set `false` for AlertDialog so clicking outside the backdrop does not dismiss. */
       dismissOnOutsidePress?: boolean;
       /** Set `false` to prevent Escape from dismissing the overlay (defaults to `true`). */
