@@ -165,6 +165,14 @@ describe("Diff", () => {
     t.sees("Old line 9");
   });
 
+  test("everything is readable, in light and dark", () => {
+    const t = open();
+    for (const layout of ["unified", "split"]) {
+      t.do("review.lay", { layout });
+      for (const isDark of [false, true]) expect(t.audit({ isDark }).filter(({ rule }) => rule === "low-contrast")).toEqual([]);
+    }
+  });
+
   test("two contents that are the same have no changes", () => {
     const t = new AppTest(app({ title: "Same", features: [], view: () => <Diff path="a.txt" before="x" after="x" /> }));
     t.sees("No changes");

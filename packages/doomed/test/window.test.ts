@@ -368,5 +368,7 @@ test("agents can't reach an app that isn't opened for them", async () => {
   // Whatever the environment says.
   await using app = await computer.launch(project, { DOOMED_DRIVE: "1" });
   await app.waitForColor(SURFACE, 100, 120);
-  expect(await project.command(["drive", "screen"], { env: computer.environment })).toContain("isn't open to agents");
+  const said = await project.command(["drive", "screen"], { env: computer.environment });
+  expect(said).toContain("isn't open. Waiting up to 5 seconds for it");
+  expect(said).toContain("isn't open to agents. Open it with: doomed start");
 }, TIMEOUT_MS);

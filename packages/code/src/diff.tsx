@@ -55,6 +55,9 @@ function keptChanges(path: string, content: Content, context?: number): Changes 
   return changes;
 }
 
+const signalOf = (side: DiffSide) => (side === "after" ? "success" : "danger");
+const toneOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? "surface" : signalOf(side));
+
 const DiffView = defineInteraction("diff", {
   description: "Changes in a file. Folded lines can be opened.",
   state: { opened: list(number()) },
@@ -87,8 +90,9 @@ const DiffView = defineInteraction("diff", {
     const digits = String(last).length;
 
     const numberOf = (line: Line | undefined) => String(line?.number ?? "").padStart(digits);
-    const gutter = ({ side, line }: Pick<Side, "side" | "line">, shown: string) => {
-      const content = <Text mono size="sm" color="muted">{shown}</Text>;
+    const gutter = (type: Pair["type"], { side, line }: Pick<Side, "side" | "line">, shown: string) => {
+      // `muted` isn't readable on every row with a color.
+      const content = <Text mono size="sm" color={type === "same" ? "muted" : signalOf(side)}>{shown}</Text>;
       if (!onLine) return content;
       return (
         <Press flush variant="ghost" label={`${side === "before" ? "Old line" : "Line"} ${line.number}`} onPress={() => onLine({ side, line: line.number })}>
@@ -101,7 +105,6 @@ const DiffView = defineInteraction("diff", {
         <Text mono size="sm" color="text">{runs.length > 0 ? runs.map(({ text, color }) => (color ? <Text color={color}>{text}</Text> : text)) : " "}</Text>
       </Stack>
     );
-    const toneOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? "surface" : side === "after" ? "success" : "danger");
     const signOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? " " : side === "after" ? "+" : "-");
 
     const unified = (pair: Pair) => {
@@ -110,7 +113,7 @@ const DiffView = defineInteraction("diff", {
       return (
         <Surface color={toneOf(pair.type, side)} padding="none" radius="none" border="none">
           <Stack direction="row" gap="none" align="start">
-            {gutter({ side, line }, ` ${numberOf(pair.before)} ${numberOf(pair.after)} ${signOf(pair.type, side)} `)}
+            {gutter(pair.type, { side, line }, ` ${numberOf(pair.before)} ${numberOf(pair.after)} ${signOf(pair.type, side)} `)}
             {codeOf((side === "after" ? after : before)[line.index] ?? [])}
           </Stack>
         </Surface>
@@ -122,7 +125,7 @@ const DiffView = defineInteraction("diff", {
         <Surface color={line ? toneOf(pair.type, side) : "surfaceLow"} width="fill" height="fill" padding="none" radius="none" border="none">
           {line ? (
             <Stack direction="row" gap="none" align="start">
-              {gutter({ side, line }, ` ${numberOf(line)} ${signOf(pair.type, side)} `)}
+              {gutter(pair.type, { side, line }, ` ${numberOf(line)} ${signOf(pair.type, side)} `)}
               {codeOf((side === "after" ? after : before)[line.index] ?? [])}
             </Stack>
           ) : (
