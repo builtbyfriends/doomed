@@ -432,6 +432,7 @@ export async function devDesktop(project: Project): Promise<void> {
     title: config.name,
     ...size,
     background: background === undefined ? backgroundOf(config.design) : { light: background, dark: background },
+    ...(config.design?.glass && { glass: true }),
   };
 
   let window: AppWindow | undefined;

@@ -91,7 +91,7 @@ function keyOf(shape: Shape): string {
     for (let i = 0; i < shape.points.length; i++) pts += (i ? "," : "") + Math.round(shape.points[i]! * 1_000);
     return `L|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${roundInt(shape.stroke)}|${shape.color}|${shape.fill ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${pts}`;
   }
-  return `B|${gradientKey(shape.gradient)}|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${shape.shadow ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
+  return `B|${shape.cuts ? "c" : ""}|${gradientKey(shape.gradient)}|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${shape.shadow ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
 }
 
 /** Fast structural equality for Shape values, matching `keyOf`. */
@@ -123,7 +123,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
     for (let i = 0; i < a.points.length; i++) if (!sameNum(a.points[i], b.points[i])) return false;
     return true;
   }
-  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && gradientKey(a.gradient) === gradientKey(b.gradient) && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && a.shadow === b.shadow && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
+  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && Boolean(a.cuts) === Boolean(b.cuts) && a.color === b.color && gradientKey(a.gradient) === gradientKey(b.gradient) && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && a.shadow === b.shadow && sameAlpha(a.alpha, b.alpha) && sameClip(a.clip, b.clip);
 }
 
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */

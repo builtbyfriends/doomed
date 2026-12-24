@@ -162,6 +162,24 @@ export interface FontFiles {
 /** What each kind of text uses: `sans` for all text, `mono` and `serif` for text with that prop. */
 export type Fonts = Partial<Record<"sans" | "mono" | "serif", FontFiles>>;
 
+/** The surfaces that can be glass. */
+export type GlassTone = SurfaceTone | "control";
+
+/** One number for both themes, or one for each. */
+type Level = number | { light: number; dark: number };
+
+/** How a see-through surface looks. Its color stays the one of its token, which is also what shows where the computer has no glass. */
+export interface Glass {
+  /** How much the color covers what is behind it, from 0 to 1. */
+  opacity: Level;
+  /** How far it blurs what is behind it, in pixels. A window on a Mac has the blur of macOS instead. */
+  blur: number;
+  /** Changes to the colors behind it, in browsers. 1 keeps them. */
+  saturate?: Level;
+  contrast?: Level;
+  brightness?: Level;
+}
+
 /** What an app can change. Everything that is left out keeps its value (or derives from sibling tokens). */
 export interface Design {
   /** `system` follows the computer. That is also what happens without this. */
@@ -177,6 +195,8 @@ export interface Design {
   /** The app's own fonts. They become a part of the app. Letters that they don't have come from the computer's fonts. */
   fonts?: Fonts;
   radius?: Partial<typeof RADIUS>;
+  /** How surfaces with `glass` look, by their color. The others stay solid. */
+  glass?: Partial<Record<GlassTone, Glass>>;
   layout?: Partial<typeof LAYOUT>;
   motion?: Partial<typeof MOTION> & { preset?: MotionPersonality };
   /** Other values for the color tokens, by name. `<Surface palette="night">` uses them for itself and everything in it. */
@@ -199,6 +219,15 @@ function luminance(rgb: number): number {
 
 /** Enough to read text of any size (WCAG AA). */
 export const READABLE = 4.5;
+
+/** The most see-through color that looks like `result` on `below`, so that it also fits when something else shows through `below`. */
+export function unmix(below: number, result: number): { color: number; alpha: number } {
+  const channels = [16, 8, 0].map((shift) => [(below >> shift) & 0xff, (result >> shift) & 0xff] as const);
+  const alpha = Math.max(...channels.map(([from, to]) => (to > from ? (to - from) / (255 - from) : to < from ? (from - to) / from : 0)));
+  if (alpha === 0) return { color: result, alpha };
+  const color = channels.reduce((all, [from, to]) => (all << 8) | Math.max(0, Math.min(255, Math.round(from + (to - from) / alpha))), 0);
+  return { color, alpha };
+}
 
 /** How well one color shows on another, from 1 to 21. */
 export function contrast(a: number, b: number): number {
@@ -241,6 +270,14 @@ export interface SignalContainer {
 
 /** All resolved tokens of one theme. */
 export type Look = ReturnType<typeof lookOf>;
+
+/** A `Glass` in one theme. */
+export type GlassLook = Record<keyof Glass, number>;
+
+const glassLook = (glass: Glass, isDark: boolean): GlassLook => {
+  const at = (level: Level = 1) => (typeof level === "number" ? level : isDark ? level.dark : level.light);
+  return { opacity: at(glass.opacity), blur: glass.blur, saturate: at(glass.saturate), contrast: at(glass.contrast), brightness: at(glass.brightness) };
+};
 
 /** `systemIsDark` is what the computer has, also when `isDark` comes from a theme that the app chose. */
 export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = isDarkNow) {
@@ -299,6 +336,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
     space,
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
+    glass: Object.fromEntries(Object.entries(design.glass ?? {}).map(([tone, glass]) => [tone, glassLook(glass, isDark)])) as Partial<Record<GlassTone, GlassLook>>,
     layout: { ...LAYOUT, ...design.layout },
     motion: {
       fast: design.motion?.fast ?? MOTION.fast,

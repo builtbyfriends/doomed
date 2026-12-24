@@ -374,7 +374,7 @@ export type { Infer } from "./ui/fields";
 export const Field = FieldComponent;
 export type Field<T> = FieldSchema<T>;
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
-export type { CodeColor, Color, Design, FontFiles, Fonts, MotionName, MotionPersonality, OwnColor, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
+export type { CodeColor, Color, Design, FontFiles, Fonts, Glass, GlassTone, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize, OwnColor } from "./ui/tokens";
 export type {
   MacCodeSignatureInfo,
   MacKeychainBackend,
