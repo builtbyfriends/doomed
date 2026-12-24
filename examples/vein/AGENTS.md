@@ -1,4 +1,4 @@
-# Vein Control Plane (Doomed App)
+# Vein (Doomed App)
 
 Native desktop & web operator console for viewing and interacting with **Vein** (`builtbyfriends/vein`) built on latest **Doomed**.
 

@@ -127,7 +127,7 @@ interface DomElement extends DomNode {
   files?: ArrayLike<ChosenFile> | null;
   __dmFilesOver?: boolean;
   __dmHandlers?: Record<string, ((event: DomEvent) => void) | undefined>;
-  __dmTag?: string;
+  __dmKind?: string;
   __dmKey?: string | number;
   __dmDrawing?: boolean;
   __dmDrag?: DragState;
@@ -213,6 +213,7 @@ interface DomCtx2D {
   shadowOffsetY: number;
 }
 interface DomDocument {
+  documentElement?: DomElement;
   title: string;
   activeElement: DomElement | null;
   body?: DomElement | null;
@@ -471,7 +472,7 @@ html, body {
 .dm-divided[class*="dm-gap-"] { gap: calc(2 * var(--divide) + 1px); }
 .dm-divided > * + * { position: relative; }
 .dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
-.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-stack.dm-row.dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
@@ -1403,6 +1404,8 @@ function tagFor(element: Element): string {
 
 /** What each element would do if the page skipped it. The same element object always gives the same answer. */
 let pageWidth: number | undefined;
+/** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
+let hasOwnTheme = false;
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -1884,7 +1887,7 @@ function syncElement(
       syncInteractiveAttrs(node, props, doc);
       const scoped = scopedLook(look, props);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined ? undefined : scoped;
+      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
       if (node.__dmLook !== own) {
         node.__dmLook = own;
         for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
@@ -2101,22 +2104,24 @@ function patchChildren(
   for (let i = 0; i < elements.length; i++) {
     const element = elements[i]!;
     const tag = tagFor(element);
+    // Only an element of the same type takes over a node, so nothing that the other type set stays on it.
+    const kind = `${element.type} ${tag}`;
     const rkey = reconcileKeyOf(element);
     let child: DomElement | undefined;
 
     if (rkey !== undefined) {
       const match = keyed.get(rkey);
-      if (match && !used.has(match) && match.__dmTag === tag) child = match;
+      if (match && !used.has(match) && match.__dmKind === kind) child = match;
     }
     if (!child) {
       const positional = oldNodes[i];
-      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmTag === tag) {
+      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmKind === kind) {
         child = positional;
       }
     }
     if (!child) {
       child = doc.createElement(tag);
-      child.__dmTag = tag;
+      child.__dmKind = kind;
     }
 
     child.__dmKey = rkey;
@@ -2213,6 +2218,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       userToggledTheme = true;
       themeOverride = theme;
       look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      // The stylesheet has the theme that the page started with.
+      hasOwnTheme = true;
+      const page = doc.documentElement?.style;
+      for (const [name, value] of cssColors(look)) page?.setProperty?.(name, value);
+      page?.setProperty?.("color-scheme", resolvedDark() ? "dark" : "light");
       scheduleRender();
       paintCursorOverlay();
     },

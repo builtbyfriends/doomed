@@ -444,19 +444,21 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
       if (probes.length >= limit) break;
     }
 
+    // Without messages and other overlays, which the probes leave out too.
+    const still = surface.inspectAttentionShift(undefined, "hover");
     const checkShift = (mode: "hover" | "focus", rule: "hover-layout-shift" | "focus-layout-shift", el: Element) => {
       const shifted = surface.inspectAttentionShift(el, mode);
-      if (shifted.length !== targets.length) {
+      if (shifted.length !== still.length) {
         push({
           rule,
           severity: "error",
           label: String(el.props?.label ?? el.type),
-          detail: `${mode} on "${el.props?.label ?? el.type}" changed target count (${targets.length} → ${shifted.length})`,
+          detail: `${mode} on "${el.props?.label ?? el.type}" changed target count (${still.length} → ${shifted.length})`,
         });
         return;
       }
-      for (let i = 0; i < targets.length; i++) {
-        const a = targets[i]!;
+      for (let i = 0; i < still.length; i++) {
+        const a = still[i]!;
         const b = shifted[i]!;
         const delta = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
         if (delta > tol) {

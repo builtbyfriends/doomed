@@ -5,7 +5,7 @@ import { Shell } from "./shell";
 import { veinSync } from "./sync";
 
 export default app({
-  title: "Vein Control Plane",
+  title: "Vein",
   sync: veinSync,
   features: [Shell, Bundles, Bridge],
   view: () => <Shell />,
