@@ -58,6 +58,7 @@ import {
   type PressEvent,
 } from "../feature";
 import { flag, list, number, optional, text } from "../fields";
+import type { RadiusName } from "../tokens";
 import { projectDistance } from "../motion/gesture";
 import type { Signal, SurfaceTone } from "../tokens";
 import { type IconName, iconDrawing } from "./icons";
@@ -586,6 +587,12 @@ export type MenuItem =
       shortcut?: string;
       /** An icon before the label. */
       icon?: string;
+      /** Shown before the label instead of an icon, such as an `Avatar`. */
+      picture?: Node;
+      /** Muted text at the end, such as how many there are. */
+      detail?: string;
+      /** The menu stays open after a press, for checks of which someone can pick more than one. */
+      keepOpen?: boolean;
       /** Shows a check mark, for a setting that is on or for the chosen one of a group. */
       checked?: boolean;
       color?: Signal;
@@ -594,7 +601,7 @@ export type MenuItem =
       items?: undefined;
     }
   /** Opens another menu next to it, on hover, with a click or with ArrowRight. */
-  | { id: string; label: string; icon?: string; disabled?: boolean; items: readonly MenuItem[] }
+  | { id: string; label: string; icon?: string; picture?: Node; detail?: string; disabled?: boolean; items: readonly MenuItem[] }
   | { divider: true }
   /** A small title above a group of items. */
   | { heading: string };
@@ -665,7 +672,7 @@ export function menuCard(options: MenuCardOptions, level = 0): Node {
   const enter = (item: MenuAction, byKey: boolean) => send.point({ level, id: item.id, opens: true, ...(byKey && { first: firstLine(item.items ?? []) }) });
   const choose = (item: MenuAction, byKey: boolean) => {
     if (item.items) return enter(item, byKey);
-    close();
+    if (!item.keepOpen) close();
     item.onSelect();
   };
   return jsx(Surface, {
@@ -729,7 +736,9 @@ function menuLine(item: MenuItem, index: number, menuId: string, activeId: strin
   if ("divider" in item) return jsx(Divider, { key: `div-${index}` });
   if ("heading" in item) return jsx(Text, { key: `heading-${index}`, size: "xs", color: "muted", children: item.heading });
   const { shortcut, checked, color }: Partial<MenuChoice> = item.items ? {} : item;
-  const plain = !item.icon && !shortcut && checked === undefined && !item.items;
+  const { picture = item.icon && jsx(Icon, { name: item.icon, color }), detail } = item;
+  const mark = item.items ? jsx(Icon, { name: "chevronRight", size: 12 }) : checked ? jsx(Icon, { name: "check", size: 12 }) : shortcut ? jsx(Text, { size: "xs", color: "muted", mono: true, children: shortcut }) : undefined;
+  const plain = !picture && !detail && !shortcut && checked === undefined && !item.items;
   const label = jsx(Text, { size: "sm", color, children: item.label });
   return jsx(Press, {
     key: item.id,
@@ -754,8 +763,8 @@ function menuLine(item: MenuItem, index: number, menuId: string, activeId: strin
           direction: "row",
           gap: "md",
           align: "center",
-          start: item.icon ? jsx(Stack, { direction: "row", gap: "xs", align: "center", children: [jsx(Icon, { name: item.icon, color }), label] }) : label,
-          end: item.items ? jsx(Icon, { name: "chevronRight", size: 12 }) : checked ? jsx(Icon, { name: "check", size: 12 }) : shortcut ? jsx(Text, { size: "xs", color: "muted", mono: true, children: shortcut }) : undefined,
+          start: picture ? jsx(Stack, { direction: "row", gap: item.picture ? "sm" : "xs", align: "center", children: [picture, label] }) : label,
+          end: detail ? jsx(Stack, { direction: "row", gap: "sm", align: "center", children: [jsx(Text, { size: "xs", color: "muted", children: detail }), mark] }) : mark,
         }),
   });
 }
@@ -767,6 +776,10 @@ export interface MenuProps {
   triggerLabel?: string;
   /** Shows only this icon on the button. */
   triggerIcon?: string;
+  /** What the button shows instead of its label, such as a face. */
+  trigger?: Node;
+  /** How the button looks. With `trigger` or `triggerIcon` it is a compact `ghost`, unless this says something else. */
+  triggerLook?: { variant?: "default" | "ghost" | "solid" | "outline" | "line"; radius?: "none" | RadiusName; flush?: boolean; selected?: boolean };
   items: readonly MenuItem[];
   placement?: Placement;
   onOpenChange?: (open: boolean) => void;
@@ -806,7 +819,8 @@ export const Menu = /* @__PURE__ */ (() =>
         jsx(Press, {
           id: `${props.id}-trigger`,
           label: props.triggerLabel ?? props.label,
-          ...(props.triggerIcon && { compact: true, variant: "ghost", children: jsx(Icon, { name: props.triggerIcon }) }),
+          ...((props.trigger || props.triggerIcon) && { compact: true, variant: "ghost", children: props.trigger ?? jsx(Icon, { name: props.triggerIcon! }) }),
+          ...props.triggerLook,
           a11y: {
             role: "button",
             expanded: s.open,
