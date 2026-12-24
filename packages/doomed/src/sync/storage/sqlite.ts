@@ -392,7 +392,7 @@ export interface DesktopAuthStorageOptions {
 /**
  * Creates the platform-appropriate desktop `AuthStorage`:
  * - On macOS: returns a prompt-free `MacKeychainAuthStorage` (Data Protection Keychain when properly
- *   signed & provisioned, restricted `0600` file storage for dev/ad-hoc/un-provisioned/hidden runs, and
+ *   signed & provisioned, restricted `0600` file storage for dev/ad-hoc/un-provisioned runs, and
  *   strictly per-call non-interactive guards on opt-in legacy calls without mutating global process state).
  * - On Windows / Linux: returns restricted-permission `FileAuthStorage`.
  */

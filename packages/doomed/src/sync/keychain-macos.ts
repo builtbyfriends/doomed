@@ -15,7 +15,7 @@
 //    `com.apple.application-identifier`). Data Protection Keychain never uses legacy ACLs and survives
 //    rebuilds and live updates with zero password prompts.
 // 3. Explicitly bypasses legacy `login.keychain-db` in `"auto"` mode (default) for `doomed dev` (`bun`),
-//    ad-hoc builds (`--sign -`), unsigned builds, hidden tests (`DOOMED_HIDDEN=1`), and un-provisioned
+//    ad-hoc builds (`--sign -`), unsigned builds, and un-provisioned
 //    binaries — storing credentials in a `0600` file inside Application Support instead.
 // 4. Enforces non-interactive security flags on EVERY Keychain call (`LAContext.interactionNotAllowed = true`
 //    via `kSecUseAuthenticationContext`, `kSecUseAuthenticationUIFail`, and `SecKeychainSetUserInteractionAllowed(false)`)
@@ -206,9 +206,6 @@ export function resolveMacKeychainPlan(options: ResolveMacKeychainPlanOptions): 
 
   if (cfg.mode === "file") {
     return filePlan("explicitly configured to use 0600 file storage");
-  }
-  if (env.DOOMED_HIDDEN === "1") {
-    return filePlan("headless test run (DOOMED_HIDDEN=1) — skipped macOS Keychain");
   }
   if (options.isDev) {
     return filePlan("development mode (doomed dev) — skipped macOS Keychain to avoid dev/prod prompts");
@@ -762,7 +759,7 @@ function credentialsEqual(a: AuthCredentials | null, b: AuthCredentials): boolea
  * - Uses Data Protection Keychain when the app is properly signed & provisioned (migrating any prior
  *   `auth.json` via DualReadWrite -> VerifiedCutover -> Tombstone so plaintext is never deleted unless
  *   Keychain read-back succeeds).
- * - Uses `0600` file storage for dev, ad-hoc, unsigned, hidden, or un-provisioned builds so macOS
+ * - Uses `0600` file storage for dev, ad-hoc, unsigned, or un-provisioned builds so macOS
  *   never pops up the legacy login Keychain password prompt.
  * - Gracefully downgrades to `0600` file storage if Keychain ever returns `-34018`, `-25308`, or `-25291`.
  */

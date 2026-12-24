@@ -120,7 +120,7 @@ describe("macOS Keychain policy planner (zero password prompts)", () => {
     expect(plan.account).toBe("sync-auth");
   });
 
-  test("auto mode skips legacy login Keychain for ad-hoc, dev, bun host, hidden tests, and un-provisioned Developer ID builds", () => {
+  test("auto mode skips legacy login Keychain for ad-hoc, dev, bun host, and un-provisioned Developer ID builds", () => {
     const adHoc = resolveMacKeychainPlan({ appId: APP_ID, signature: SIG_ADHOC, env: {} });
     expect(adHoc.backend).toBe("file");
     expect(adHoc.reason).toContain("ad-hoc");
@@ -132,10 +132,6 @@ describe("macOS Keychain policy planner (zero password prompts)", () => {
     const bunHost = resolveMacKeychainPlan({ appId: APP_ID, signature: SIG_BUN_HOST, env: {} });
     expect(bunHost.backend).toBe("file");
     expect(bunHost.reason).toContain('"bun"');
-
-    const hidden = resolveMacKeychainPlan({ appId: APP_ID, signature: SIG_PROVISIONED, env: { DOOMED_HIDDEN: "1" } });
-    expect(hidden.backend).toBe("file");
-    expect(hidden.reason).toContain("DOOMED_HIDDEN=1");
 
     const unprovisioned = resolveMacKeychainPlan({ appId: APP_ID, signature: SIG_DEV_ID_UNPROVISIONED, env: {} });
     expect(unprovisioned.backend).toBe("file");

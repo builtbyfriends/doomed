@@ -60,7 +60,7 @@ export function findWindow(pid: number, id?: number): DesktopWindow | undefined 
   });
 }
 
-/** The window's pixels as RGBA. Unlike the `screencapture` command, this can capture windows that are outside every display. */
+/** The window's pixels as RGBA. Other windows in front of it don't matter. */
 export function pixelsOf({ id }: DesktopWindow, resolution = ONE_PIXEL_PER_POINT): { width: number; height: number; pixels: Buffer } {
   // CGRectNull, which means the bounds of the window.
   const image = coreGraphics.CGWindowListCreateImage(Infinity, Infinity, 0, 0, INCLUDING_WINDOW, id, IGNORE_SHADOW | resolution);

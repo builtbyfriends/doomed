@@ -19,7 +19,7 @@ Native desktop & web app framework written in TypeScript for Bun. **This file is
 
 ```sh
 bun install
-bun test                                      # full suite (macOS opens hidden windows; DOOMED_HIDDEN=0 to show)
+bun test                                      # full suite (macOS opens windows in front: use Mothership, one file at a time)
 bun test packages/doomed/test/surface.test.tsx # targeted inner loop
 bun run doc:lint                              # AGENTS.md, SKILL.md, and guide drift/budget/Unicode check
 bun run check:structure                       # folder-shape & doc-budget check (tools/docs-budget.tsv)

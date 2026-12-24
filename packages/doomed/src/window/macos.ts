@@ -46,8 +46,6 @@ const { symbols: animation } = dlopen("/System/Library/Frameworks/QuartzCore.fra
 
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
-const ACTIVATION_POLICY_PROHIBITED = 2;
-const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
@@ -100,16 +98,6 @@ const CHECK_MS = { inUse: 1000 / 240, atRest: 1000 / 60 };
 const SLEEP_MS = 1_000;
 /** How long after the last event or change it counts as in use. */
 const IN_USE_MS = 1_000;
-
-/**
- * For tests, so that they don't get in the way of whoever uses the Mac. The window is real and other
- * programs can capture it, but it is far outside every display, and macOS never lets the app come to the
- * front or have a Dock icon.
- */
-const HIDDEN = process.env.DOOMED_HIDDEN === "1";
-const FAR_AWAY = -16_000;
-/** NSWindowCollectionBehaviorStationary. Mission Control would otherwise bring the window onto the display. */
-const COLLECTION_BEHAVIOR_STATIONARY = 1 << 4;
 
 const create = (type: ObjectPointer): ObjectPointer => get(get(type, selector("alloc")), selector("init"))!;
 
@@ -300,7 +288,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const { app, window, contentView, delegate, layer } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
-    setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_PROHIBITED : ACTIVATION_POLICY_REGULAR);
+    setInteger(app, selector("setActivationPolicy:"), ACTIVATION_POLICY_REGULAR);
     setObject(app, selector("setDelegate:"), delegate);
     addQuitMenu(app, options.title);
     run(app, selector("finishLaunching"));
@@ -312,21 +300,14 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setObject(contentView, selector("setLayer:"), layer);
     setBool(contentView, selector("setWantsLayer:"), true);
     setBool(window, selector("setReleasedWhenClosed:"), false);
-    // macOS moves a window with a title bar back onto the display.
-    setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
+    setInteger(window, selector("setStyleMask:"), STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setBackground(window, background);
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
-    if (HIDDEN) {
-      setInteger(window, selector("setCollectionBehavior:"), COLLECTION_BEHAVIOR_STATIONARY);
-      setPair(window, selector("setFrameOrigin:"), FAR_AWAY, FAR_AWAY);
-      setObject(window, selector("orderBack:"), null);
-    } else {
-      run(window, selector("center"));
-      setObject(window, selector("makeKeyAndOrderFront:"), null);
-      setBool(app, selector("activateIgnoringOtherApps:"), true);
-    }
+    run(window, selector("center"));
+    setObject(window, selector("makeKeyAndOrderFront:"), null);
+    setBool(app, selector("activateIgnoringOtherApps:"), true);
     // Not before this, because setting the size and showing the window can both resize it.
     setObject(window, selector("setDelegate:"), delegate);
     observe(app, selector("addObserver:forKeyPath:options:context:"), delegate, nsString("effectiveAppearance"), 0, null);
@@ -607,7 +588,6 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
 
     setCursor(cursor) {
-      if (HIDDEN) return;
       withAutoreleasePool(() => {
         const sel = CURSOR_SELECTOR[cursor] ?? "arrowCursor";
         const nsCursor = get(getClass("NSCursor"), selector(sel));

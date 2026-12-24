@@ -1,6 +1,6 @@
 # `packages/doomed/test`
 
-Bun test suites for the Doomed framework (`bun test` from repo root). On macOS, desktop tests run with hidden off-screen windows by default (`DOOMED_HIDDEN=0` to show them).
+Bun test suites for the Doomed framework (`bun test` from repo root). On macOS the test windows open in front, so run them on a Mac that nobody is using (Mothership, not the MacBook Pro), one test file at a time. On Linux, run them with `xvfb-run -a bun test`.
 
 ## Harness helpers
 

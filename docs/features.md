@@ -191,7 +191,6 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Each refresh scrolls equally far
 - Resizes with the layout
 - Quits with Cmd-Q
-- Hidden windows for tests
 - Requests sent from window process
 - Frozen app code gets stopped
 - Custom drawing without features

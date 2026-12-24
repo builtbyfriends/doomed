@@ -50,7 +50,6 @@ if (!res.success) {
 console.log(`Built AOT harness in ${((performance.now() - tBuild) / 1000).toFixed(2)}s\n`);
 
 const child = Bun.spawn([BINARY], {
-  env: { ...process.env, DOOMED_HIDDEN: "1" },
   stdout: "pipe",
   stderr: "inherit",
 });

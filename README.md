@@ -112,7 +112,7 @@ Other examples:
 
 Testing & benchmarks:
 
-- `bun run test`: runs the test suite (requires a desktop session). On macOS, test windows open off-screen without a Dock icon or focus; set `DOOMED_HIDDEN=0` to show them. On Linux, run under `xvfb-run bun test`.
+- `bun run test`: runs the test suite (requires a desktop session). On macOS the test windows open in front, so run them on a Mac that nobody is using (Mothership, not the MacBook Pro), one test file at a time. On Linux, run under `xvfb-run bun test`.
 - `bun packages/doomed/test/measure.ts`: measures update payload sizes and swap latency.
 - `bun run bench:fast`: ~17s AOT benchmark covering launch, typing, 5k-row filtering, 120 Hz scrolling, 250–128k moving squares, idle CPU, and memory (`--save` updates the saved baseline).
 
@@ -168,7 +168,7 @@ Doomed handles macOS Keychain explicitly so the `"wants to use your confidential
 - **Zero interactive prompts**: every `Security.framework` query enforces `LAContext.interactionNotAllowed = true` and `kSecUseAuthenticationUIFail`, and opt-in legacy calls scope `SecKeychainSetUserInteractionAllowed(false)` per call without mutating global process state.
 - **Safe default (`macos.keychain: "auto"`)**:
   - Uses Apple's modern, prompt-free **Data Protection Keychain** (`kSecUseDataProtectionKeychain`) automatically when signed with `MAC_SIGN_IDENTITY` and a Developer ID provisioning profile (`MAC_PROVISIONING_PROFILE` or `macos.provisioningProfile`). Both `doomed dmg` and `doomed publish` seal complete `.app` bundles (`_CodeSignature/CodeResources` + `embedded.provisionprofile`) so live updates satisfy `amfid` and keep Keychain access without prompting, and read-verify migrated items before removing `auth.json`.
-  - Explicitly bypasses the legacy file-based `login.keychain-db` for `doomed dev`, ad-hoc (`--sign -`), unsigned, hidden test (`DOOMED_HIDDEN=1`), and un-provisioned builds — storing sync auth tokens in a `0600` file in Application Support instead so changing CDHashes never trigger password prompts.
+  - Explicitly bypasses the legacy file-based `login.keychain-db` for `doomed dev`, ad-hoc (`--sign -`), unsigned, and un-provisioned builds — storing sync auth tokens in a `0600` file in Application Support instead so changing CDHashes never trigger password prompts.
 - Override per app with `macos: { keychain: "auto" | "data-protection" | "legacy" | "file", provisioningProfile?: "..." }` in `doomed.config.ts`, or `DOOMED_KEYCHAIN_MODE` at runtime. Run `doomed keychain` to inspect your project's signing and Keychain readiness.
 
 ## Constraints

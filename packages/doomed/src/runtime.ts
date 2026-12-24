@@ -118,7 +118,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   showing = true;
   if (early) window.draw(...early);
   await started;
-  if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
+  if (process.env.DOOMED_TEST_INPUT === "1") void postEventsFromInput(window.post);
   await window.run();
   syncTransport.close();
   await updater.close();
@@ -126,7 +126,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   process.exit();
 }
 
-/** For tests: a hidden window gets no clicks or keys, so each line of the program's input is one event. */
+/** For tests, so that they don't move the real mouse: each line of the program's input is one click, key or other event. */
 async function postEventsFromInput(post: (event: InputEvent) => void): Promise<void> {
   for await (const line of console) if (line) post(JSON.parse(line));
 }
