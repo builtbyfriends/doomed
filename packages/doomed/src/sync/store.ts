@@ -82,6 +82,15 @@ interface TransactionBackup {
   undoStack: HistoryEntry[];
   redoStack: HistoryEntry[];
   rejections: MutationRejection[];
+  /** Only when the action signed out. */
+  cleared?: ClearedData;
+}
+
+/** What `clearAll()` removes besides the outbox, history and rejections. */
+interface ClearedData {
+  confirmed: Map<string, Record<string, any>[]>;
+  inFlightIds: number[];
+  status: Pick<SyncStore, "cookie" | "lastSyncedAt" | "bootstrapped" | "error" | "authRequired">;
 }
 
 /**
@@ -377,6 +386,13 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     this.undoStack = backup.undoStack;
     this.redoStack = backup.redoStack;
     this.rejections = backup.rejections;
+    if (backup.cleared) {
+      for (const [key, rows] of backup.cleared.confirmed) {
+        for (const row of rows) this.setConfirmed(key, this.schema.collections[key]!, row);
+      }
+      for (const id of backup.cleared.inFlightIds) this.inFlightIds.add(id);
+      Object.assign(this, backup.cleared.status);
+    }
     for (const key of this.versions.keys()) this.bumpCollection(key);
     this.bumpStatus();
   }
@@ -803,6 +819,20 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
   /** Clears all synced data, cookie, outbox, and rejections (used on `signOut()`). */
   clearAll(): void {
+    this.ensureTxBackup();
+    if (this.txBackup) {
+      this.txBackup.cleared ??= {
+        confirmed: new Map([...this.confirmed].map(([key, map]) => [key, [...map.values()]])),
+        inFlightIds: [...this.inFlightIds],
+        status: {
+          cookie: this.cookie,
+          lastSyncedAt: this.lastSyncedAt,
+          bootstrapped: this.bootstrapped,
+          error: this.error,
+          authRequired: this.authRequired,
+        },
+      };
+    }
     for (const [key, map] of this.confirmed) {
       map.clear();
       this.overlay.get(key)!.clear();

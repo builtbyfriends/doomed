@@ -57,6 +57,9 @@
 | `feature` | State, actions and view together |
 | `state` | Plain data with typed fields |
 | `actions` | Only way to change state |
+| `derived` | Memoized values from state and synced data, computed again only when what they read changes |
+| `scoped` | Many instances of one feature, each with its own state (`scoped: true`) |
+| `events` | Typed messages between features (`defineEvents`, `emit`, `on`) |
 | `sync` | Normalized collections, optimistic mutators, and live presence (`defineSync`) |
 | `collections` | Typed synced entity tables with O(1) secondary indexes |
 | `mutators` | Pure synchronous client/server mutations with rebase-on-sync |
@@ -79,9 +82,10 @@
 - Zero-relayout 120 FPS spring-interpolated multiplayer cursors with semantic anchor & Canvas projection
 - Consecutive unsent mutation coalescing (`coalesceKey`) and origin-scoped selective `sync.undo()` / `sync.redo()` via semantic `inverse` mutators
 - Opt-in `richText()` collaborative field backed by Eg-walker + FugueMax (non-interleaving concurrent text merges, zero stored tombstones, tree-shaken when unused)
-- Permanent server rejection rollback + `onRejected` hooks (non-blocking)
+- Permanent server rejection rollback + `onRejected` hooks (non-blocking), and `sync.revertOnReject` to put local state such as a draft back
+- Range-Based Set Reconciliation (RBSR): with CVR on, a restarted server sends only the differences
 - Bearer auth persistence (kept out of recordings; explicit prompt-free macOS Data Protection Keychain with `0600` file fallback for dev/ad-hoc/un-provisioned builds) + single-flight 401 token refresh + `signOut()` wipe
-- Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`)
+- Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`), and `doomed/server/edge` for Cloudflare Durable Objects (`createDurableObjectSyncAdapter`) with hibernating WebSockets
 - Renamed/converted state, synced collection, and mutator schemas validated by `doomed publish` (`was` & `dropped`)
 
 ### Field types
