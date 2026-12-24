@@ -359,6 +359,7 @@ export type {
   RovingOrientation,
   TextWeight,
   UiControls,
+  Used,
   WidthRole,
 } from "./ui/feature";
 export type { AuditFinding, AuditOptions, AuditRule, AuditSeverity, MotionAuditOptions } from "./ui/inspect/audit";

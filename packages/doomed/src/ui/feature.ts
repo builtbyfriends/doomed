@@ -58,6 +58,12 @@ type Uses<Used> = {
     : never;
 };
 
+/**
+ * What a view gets for one of the features that it `uses`, for the props of a component that it passes them to:
+ * `const Page = ({ state, actions }: Used<typeof Inbox>) => ...` and `<Page {...uses.Inbox} />`.
+ */
+export type Used<F extends Feature> = Uses<{ it: F }>["it"];
+
 /** Imperative, deterministic UI & OS helpers exposed on action contexts (`context.ui`). */
 export interface UiControls {
   /** Copies plain text to the system or browser clipboard. */
