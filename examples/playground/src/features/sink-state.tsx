@@ -22,8 +22,9 @@ export const SinkState = feature("sink-state", {
     // Type to jump + Before Saturday
     currency: text("ARS"),
     note: text("Water the ferns, return the library books, buy oat milk"),
-    undoCount: number(3),
-    redoCount: number(0),
+    // What the note was before each change, and what Undo took back.
+    notesBefore: { ...list(text()), first: ["Water the ferns", "Water the ferns, return the library books"] },
+    notesAfter: list(text()),
   },
   actions: {
     setCabin: { input: { v: text() }, run: (s, { v }) => { s.cabin = v; } },
@@ -51,24 +52,28 @@ export const SinkState = feature("sink-state", {
     setNote: {
       input: { v: text() },
       run: (s, { v }) => {
+        if (v === s.note) return;
+        s.notesBefore = [...s.notesBefore, s.note].slice(-99);
+        s.notesAfter = [];
         s.note = v;
-        s.undoCount = Math.min(9, s.undoCount + 1);
       },
     },
     undoNote: {
       run: (s) => {
-        if (s.undoCount <= 0) return;
-        s.undoCount--;
-        s.redoCount++;
-        s.note = "Water the ferns, return the library books";
+        const note = s.notesBefore.at(-1);
+        if (note === undefined) return;
+        s.notesBefore = s.notesBefore.slice(0, -1);
+        s.notesAfter = [...s.notesAfter, s.note];
+        s.note = note;
       },
     },
     redoNote: {
       run: (s) => {
-        if (s.redoCount <= 0) return;
-        s.redoCount--;
-        s.undoCount++;
-        s.note = "Water the ferns, return the library books, buy oat milk";
+        const note = s.notesAfter.at(-1);
+        if (note === undefined) return;
+        s.notesAfter = s.notesAfter.slice(0, -1);
+        s.notesBefore = [...s.notesBefore, s.note];
+        s.note = note;
       },
     },
   },

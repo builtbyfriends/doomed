@@ -44,7 +44,7 @@ export function BentoStory({ preset, disabled, s, a }: { preset: string; disable
           id="bento-order"
           label="Layers"
           items={(s.order as string[]).map((name) => ({ id: name, label: name }))}
-          onReorder={(items) => a.setOrder({ items })}
+          onReorder={(next) => a.setOrder({ items: next.map(({ id }) => id) })}
         />
       </BentoCard>
       <BentoCard color="contrast" title="Count it." detail="One press, one step." tags={["Press"]}>

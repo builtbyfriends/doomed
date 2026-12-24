@@ -12,6 +12,10 @@ import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone }
 
 export { computeAnchoredPosition };
 
+const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** The positions between characters. An emoji can be several units of a string, but it's one character. */
+export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
+
 /** True when the root screen element is a viewport-filling shell (`height="fill"` or a row containing a `width="sidebar"` pane). */
 export function isFullBleedShell(elements: readonly Element[]): boolean {
   const flow = elements.filter((e) => e.type !== "Overlay");
@@ -91,6 +95,19 @@ export interface Target {
   /** True when this target is partially clipped by an enclosing `<Scroll>` viewport edge. */
   scrollClipped?: boolean;
 }
+
+/** A row of a multi-line input, and which part of its text is in it. */
+export interface TextRow {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** The row that shows the caret. */
+export const rowWith = (rows: TextRow[], caret: number): number => {
+  const row = rows.findIndex(({ end }) => caret <= end);
+  return row === -1 ? rows.length - 1 : row;
+};
 
 /** What the person is doing, which isn't part of the app's state. */
 export interface Attention {
@@ -1820,6 +1837,41 @@ export class Layout {
     return this.attention.focused === element ? this.attention.caret : undefined;
   }
 
+  /** The rows of a multi-line input, which wrap to its width, and the first one that shows. */
+  textRows(element: Element, { width, height }: Size, text = this.inputDisplayValue(element), caret = this.caretIn(element)): { rows: TextRow[]; first: number; rowHeight: number } {
+    const size = this.look.textSize.md;
+    const rowHeight = lineHeight(size);
+    const rows: TextRow[] = [];
+    let pos = 0;
+    for (const paragraph of text.split("\n")) {
+      let start = pos;
+      for (const line of this.wrap(paragraph, Math.max(1, width - 2 * CONTROL_PADDING_X), size, false)) {
+        rows.push({ text: line, start, end: start + line.length });
+        start += line.length;
+        if (paragraph[start - pos] === " ") start++;
+      }
+      pos += paragraph.length + 1;
+    }
+    const visible = Math.max(1, Math.floor(Math.max(1, height - 2 * CONTROL_PADDING_Y) / rowHeight));
+    const last = caret === undefined ? rows.length - 1 : rowWith(rows, caret);
+    return { rows, first: Math.max(0, last - visible + 1), rowHeight };
+  }
+
+  /** Where in its text a point in a multi-line input is, from the top left of the input. */
+  textIndexAt(element: Element, area: Size, x: number, y: number): number {
+    const { rows, first, rowHeight } = this.textRows(element, area);
+    const row = Math.max(0, Math.min(rows.length - 1, first + Math.floor((y - CONTROL_PADDING_Y) / rowHeight)));
+    return this.indexInRow(rows[row]!, x - CONTROL_PADDING_X);
+  }
+
+  /** The position in a row that is closest to a distance from its start. */
+  indexInRow({ text, start }: TextRow, x: number): number {
+    const distance = (index: number) => Math.abs(this.xInRow(text, index) - x);
+    return start + boundaries(text).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
+  }
+
+  xInRow = (text: string, index: number): number => this.metrics.widthBefore(text, index, this.look.textSize.md, false);
+
   private input({ width, height }: Block, element: Element): Shape[] {
     const { props } = element;
     const { color, radius } = this.look;
@@ -1873,33 +1925,9 @@ export class Layout {
         return shapes;
       }
 
-      const rawLines = shownText.split("\n");
-      const visualLines: { text: string; start: number; end: number }[] = [];
-      let pos = 0;
-      for (const para of rawLines) {
-        const wrapped = this.wrap(para, innerW, size, false);
-        let subPos = pos;
-        for (const lineStr of wrapped) {
-          visualLines.push({ text: lineStr, start: subPos, end: subPos + lineStr.length });
-          subPos += lineStr.length;
-          if (para[subPos - pos] === " ") subPos++;
-        }
-        pos += para.length + 1;
-      }
-
       const effectiveCaret = caret !== undefined ? caretPos + comp.length : undefined;
-      let caretRow = visualLines.length - 1;
-      if (effectiveCaret !== undefined) {
-        for (let i = 0; i < visualLines.length; i++) {
-          const vl = visualLines[i]!;
-          if (effectiveCaret <= vl.end || i === visualLines.length - 1) {
-            caretRow = i;
-            break;
-          }
-        }
-      }
-      const visibleRows = Math.max(1, Math.floor(innerH / lh));
-      const scrollRow = Math.max(0, caretRow - visibleRows + 1);
+      const { rows: visualLines, first: scrollRow } = this.textRows(element, { width, height }, shownText, effectiveCaret);
+      const caretRow = rowWith(visualLines, effectiveCaret ?? shownText.length);
       const [selFrom, selTo] =
         focused && !typing ? ([this.attention.anchor, this.attention.caret].sort((a, b) => a - b) as [number, number]) : [0, 0];
       const hasSel = selTo > selFrom && !comp;
@@ -1984,7 +2012,10 @@ export class Layout {
     const scale = canvasScale(props.width, width);
     const height = Math.round(props.height * scale);
     const isPlain = Boolean(props.plain);
-    const clip = isPlain ? undefined : { x: 1, y: 1, width: width - 2, height: height - 2 };
+    // What someone draws or drags in a plain canvas stays in it. A knob in a plain one without that can reach out of it.
+    const isOpen = isPlain && !props.onStart && !props.onMove;
+    const inset = isPlain ? 0 : 1;
+    const clip = isOpen ? undefined : { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset };
     const shapes: Shape[] = isPlain
       ? []
       : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];

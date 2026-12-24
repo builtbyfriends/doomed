@@ -142,7 +142,8 @@ export class GlyphAtlas {
   layout(shape: TextLine, scale: number, dark: boolean): ShapedGlyph[] | null {
     this.prepare(scale, dark);
     const mono = Boolean(shape.mono);
-    const key = `${shape.size} ${shape.bold ? 1 : 0} ${mono ? 1 : 0} ${shape.text}`;
+    const serif = Boolean(shape.serif);
+    const key = `${shape.size} ${shape.bold ? 1 : 0} ${mono ? 1 : 0} ${serif ? 1 : 0} ${shape.text}`;
     let found = this.layouts.get(key);
     if (found !== undefined) return found ? found.glyphs : null;
     found = this.olderLayouts.get(key);
@@ -155,16 +156,16 @@ export class GlyphAtlas {
       this.olderLayouts = this.layouts;
       this.layouts = new Map();
     }
-    const built = this.shapeText(shape.text, shape.size, shape.bold, mono, scale);
+    const built = this.shapeText(shape.text, shape.size, shape.bold, mono, serif, scale);
     this.layouts.set(key, built);
     return built ? built.glyphs : null;
   }
 
-  private shapeText(text: string, size: number, bold: boolean, mono: boolean, scale: number): LineLayout | null {
+  private shapeText(text: string, size: number, bold: boolean, mono: boolean, serif: boolean, scale: number): LineLayout | null {
     return withAutoreleasePool(() => {
-      const ctLines = linesOf(text, size, bold, mono);
-      const ascent = textAscent(size, bold, mono);
-      const height = textLineHeight(size, bold, mono);
+      const ctLines = linesOf(text, size, bold, mono, serif);
+      const ascent = textAscent(size, bold, mono, serif);
+      const height = textLineHeight(size, bold, mono, serif);
       const result: ShapedGlyph[] = [];
       const fontKey = nsString("NSFont");
 

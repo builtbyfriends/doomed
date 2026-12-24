@@ -164,3 +164,24 @@ test.if(process.platform === "darwin")("the GPU draws premultiplied alpha boxes,
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
 });
+
+test.if(process.platform === "darwin")("the GPU draws serif text and shadows like the CPU", async () => {
+  const card = (shadow?: "sm" | "md" | "lg"): Shape[] => [
+    { x: 0, y: 0, width: 200, height: 120, color: 0xffffff },
+    { x: 14, y: 12, width: 70, height: 60, color: 0xffffff, border: 0xdddddd, radius: 10, shadow },
+    { x: 104, y: 12, width: 80, height: 50, color: 0xffffff, radius: 4, shadow },
+    { x: 20, y: 24, width: 60, height: 24, text: "Reef", size: 20, bold: true, serif: true, color: 0x111111 },
+    { x: 110, y: 24, width: 60, height: 24, text: "Reef", size: 20, bold: false, serif: true, color: 0x111111 },
+  ];
+  const far = (a: number[], b: number[]) => a.reduce((sum, value, index) => sum + Math.abs(value - b[index]!), 0) / a.length;
+  const added = (after: number[], before: number[]) => after.map((value, index) => value - before[index]!);
+  const flat = { cpu: await readPixels([card()], Infinity, Infinity), gpu: await readPixels([card()], 1, 1) };
+  expect(flat.cpu.filter((value, index) => Math.abs(value - flat.gpu[index]!) > 64).length / flat.cpu.length).toBeLessThan(0.002);
+  for (const shadow of ["sm", "md", "lg"] as const) {
+    const cpu = added(await readPixels([card(shadow)], Infinity, Infinity), flat.cpu);
+    const gpu = added(await readPixels([card(shadow)], 1, 1), flat.gpu);
+    expect(far(cpu, gpu)).toBeLessThan(0.2 * far(cpu, cpu.map(() => 0)));
+  }
+  const sans = card("md").map((shape) => ("text" in shape ? { ...shape, serif: false } : shape));
+  expect(far(await readPixels([card("md")], 1, 1), await readPixels([sans], 1, 1))).toBeGreaterThan(0.3);
+});

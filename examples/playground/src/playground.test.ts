@@ -206,3 +206,20 @@ test("Kitchen Sink cards respond to a real pointer and keys", (t) => {
   t.wait(3);
   t.sees("0:03 / 3:07");
 });
+
+test("Bento story: a dragged row stays where it was put", (t) => {
+  t.do("router.push", { path: "/story/bento-layout" });
+  t.drag("1. Foundations", { to: "3. Primitives" });
+  t.equal((t.engine.state["story-state"] as any).order, ["2. Behaviors", "3. Primitives", "1. Foundations", "4. Screens"]);
+});
+
+test("Kitchen Sink note: Undo and Redo go through what was typed", (t) => {
+  const note = () => (t.engine.state["sink-state"] as any).note;
+  const first = note();
+  t.type("Saturday Checklist", "Buy milk");
+  t.equal(note(), "Buy milk");
+  t.press("Undo (3)");
+  t.equal(note(), first);
+  t.press("Redo (1)");
+  t.equal(note(), "Buy milk");
+});

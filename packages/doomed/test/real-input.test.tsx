@@ -6,6 +6,7 @@ import {
   app,
   ConfirmPress,
   feature,
+  Input,
   list,
   Listbox,
   Menubar,
@@ -16,6 +17,7 @@ import {
   RadioGroup,
   RangeSlider,
   ReorderList,
+  Scroll,
   Select,
   Slider,
   SplitPane,
@@ -23,6 +25,7 @@ import {
   Surface,
   Tabs,
   Text,
+  TextArea,
   text,
   ToggleGroup,
   Toolbar,
@@ -308,4 +311,125 @@ test("a long list scrolls to where the app says", () => {
   t.click("Jump");
   t.click("Track 5002");
   expect(stateOf(t).log).toEqual(["Track 5002"]);
+});
+
+describe("typing", () => {
+  const Fields = feature("fields", {
+    state: { card: text(), note: text(), top: number(0) },
+    actions: {
+      card: { input: { v: text() }, run: (s, { v }) => void (s.card = v.replace(/\D/g, "").slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ")) },
+      note: { input: { v: text() }, run: (s, { v }) => void (s.note = v) },
+    },
+    view: () => null,
+  });
+  function fields(view: (state: any, actions: any) => Node, note = "") {
+    const Shown = feature("fields", { ...Fields.definition, view } as any);
+    const engine = new Engine(app({ title: "Typing", features: [Shown], view: () => <Shown /> }));
+    if (note) engine.apply({ type: "action", name: "fields.note", input: { v: note }, by: "person", at: 1, seed: 1 });
+    let now = 1000;
+    const state: any = { attention: { anchor: 0, caret: 0 } };
+    let shapes: any[] = [];
+    const window: Window = new Window({
+      metrics: estimatedMetrics,
+      width: 400,
+      height: 400,
+      now: () => now,
+      render: () =>
+        engine.render(
+          (name, input) => (engine.apply({ type: "action", name, input, by: "person", at: now, seed: 1 }), window.changed()),
+          (id, transition, input) => (engine.apply({ type: "widget", id, transition, input, at: now, seed: 1 }), window.changed()),
+        ),
+      draw: (all: any) => (shapes = all),
+      copy: () => {},
+      state,
+    } as any);
+    window.draw();
+    const key = (name: string, more: object = {}) =>
+      window.handle({ type: "key", key: name, text: name.length === 1 ? name : "", shift: false, option: false, command: false, ...more } as any);
+    return {
+      window,
+      key,
+      click: (x: number, y: number) => {
+        window.handle({ type: "down", x, y, clicks: 1, shift: false });
+        window.handle({ type: "up", x, y });
+      },
+      write: (all: string) => [...all].forEach((character) => key(character)),
+      wheel: (x: number, y: number, by: number) => window.handle({ type: "scroll", x, y, by } as any),
+      wait: (ms: number) => void (now += ms),
+      shape: (words: string) => (window.draw(), shapes.find((shape) => shape.text === words)),
+      get state() {
+        window.draw();
+        return engine.state.fields as any;
+      },
+    };
+  }
+
+  test("the caret stays behind what was typed when the app adds spaces to it", () => {
+    const t = fields((s, a) => <Input id="card" label="Card" value={s.card} onChange={(v) => a.card({ v })} />);
+    t.key("Tab");
+    t.write("4242424242424242");
+    expect(t.state.card).toBe("4242 4242 4242 4242");
+    t.key("ArrowLeft", { command: true });
+    t.write("123");
+    expect(t.state.card).toBe("1234 2424 2424 2424");
+    t.write("56");
+    expect(t.state.card).toBe("1235 6424 2424 2424");
+    t.key("ArrowRight", { command: true });
+    t.key("Backspace");
+    expect(t.state.card).toBe("1235 6424 2424 242");
+  });
+
+  test("arrows go from row to row in the same column, also through wrapped and shorter rows", () => {
+    const t = fields((s, a) => <TextArea id="note" label="Note" rows={6} value={s.note} onChange={(v) => a.note({ v })} />, "abcdef\nxy\nghijkl");
+    t.key("Tab");
+    t.key("ArrowDown", { command: true });
+    t.key("ArrowLeft");
+    t.key("ArrowUp");
+    t.key("ArrowUp");
+    t.write("1");
+    expect(t.state.note).toBe("abcde1f\nxy\nghijkl");
+    t.key("End");
+    t.write("2");
+    t.key("ArrowDown");
+    t.key("Home");
+    t.write("3");
+    expect(t.state.note).toBe("abcde1f2\n3xy\nghijkl");
+  });
+
+  test("a click in a wrapped row puts the caret there", () => {
+    const words = "Water the ferns, return the library books, buy oat milk, and then call the plumber about the kitchen tap";
+    const t = fields((s, a) => <TextArea id="note" label="Note" rows={6} value={s.note} onChange={(v) => a.note({ v })} />, words);
+    let first = words;
+    while (!t.shape(first)) first = first.slice(0, first.lastIndexOf(" "));
+    const { x, y, height } = t.shape(first);
+    t.click(x + 1, y + height * 1.5 + 5);
+    t.write("*");
+    expect(t.state.note).toBe(`${first} *${words.slice(first.length + 1)}`);
+    t.key("ArrowUp");
+    t.key("Home");
+    t.write("*");
+    expect(t.state.note.startsWith("*Water")).toBe(true);
+  });
+
+  test("at the end of a list the wheel scrolls what is around it, but not in the same gesture", () => {
+    const rows = (from: number) => Array.from({ length: 30 }, (_, i) => <Text key={from + i}>{`Row ${from + i}`}</Text>);
+    const t = fields(() => (
+      <Stack height="fill">
+        <Scroll id="outer" label="Outer" height="fill">
+          <Scroll id="inner" label="Inner" maxHeight={100}>{rows(0)}</Scroll>
+          {rows(100)}
+        </Scroll>
+      </Stack>
+    ));
+    const outer = () => t.shape("Row 100").y;
+    const start = outer();
+    t.wheel(100, 60, 5000);
+    expect(outer()).toBe(start);
+    t.wait(50);
+    t.wheel(100, 60, 40);
+    expect(outer()).toBe(start);
+    t.wait(400);
+    t.wheel(100, 60, 40);
+    expect(outer()).toBe(start - 40);
+  });
 });

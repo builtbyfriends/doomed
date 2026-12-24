@@ -132,13 +132,20 @@ export function NotesAndControlsCards({ s, a, st, sta }: { s: any; a: any; st: a
           rows={4}
           value={s.note}
           onChange={(v) => a.setNote({ v })}
+          onKey={(e) => {
+            // The same history as the buttons.
+            if (!e.mod || e.key.toLowerCase() !== "z") return;
+            if (e.shift) a.redoNote();
+            else a.undoNote();
+            return true;
+          }}
         />
         <Stack direction="row" gap="xs" align="center">
-          <Press id="sink-undo" label={`Undo (${s.undoCount})`} compact variant="outline" disabled={s.undoCount === 0} onPress={() => a.undoNote()}>
-            <Text size="xs" mono>{`↺ ${s.undoCount}`}</Text>
+          <Press id="sink-undo" label={`Undo (${s.notesBefore.length})`} compact variant="outline" disabled={s.notesBefore.length === 0} onPress={() => a.undoNote()}>
+            <Text size="xs" mono>{`↺ ${s.notesBefore.length}`}</Text>
           </Press>
-          <Press id="sink-redo" label={`Redo (${s.redoCount})`} compact variant="outline" disabled={s.redoCount === 0} onPress={() => a.redoNote()}>
-            <Text size="xs" mono>{`↻ ${s.redoCount}`}</Text>
+          <Press id="sink-redo" label={`Redo (${s.notesAfter.length})`} compact variant="outline" disabled={s.notesAfter.length === 0} onPress={() => a.redoNote()}>
+            <Text size="xs" mono>{`↻ ${s.notesAfter.length}`}</Text>
           </Press>
         </Stack>
       </BentoCard>

@@ -1,6 +1,7 @@
 // Unified Metal renderer for boxes, packed rects/circles/lines, polylines, and CoreText glyph-atlas text.
 // When shared memory is present, Metal wraps the mmap region with newBufferWithBytesNoCopy (zero copy).
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
+import { SHADOW_SPEC } from "./macos-draw";
 import { GlyphAtlas, type ShapedGlyph } from "./macos-glyphs";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import type { ShmHost } from "./shm";
@@ -233,7 +234,8 @@ struct BoxData {
   uint outsideColor;
   uint flags;
   float alpha;
-  uint unused;
+  /** For a shadow, which has flag 4: how far it reaches. */
+  float blur;
 };
 
 struct BoxOut {
@@ -244,10 +246,11 @@ struct BoxOut {
 vertex BoxOut boxVertex(uint index [[vertex_id]], uint box [[instance_id]], constant BoxData *boxes [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
   BoxData b = boxes[box];
   bool opaque = (b.flags & 2u) != 0u;
-  float x0 = opaque ? floor(b.clip.x) : max(floor(b.rect.x) - 1.0, floor(b.clip.x));
-  float y0 = opaque ? floor(b.clip.y) : max(floor(b.rect.y) - 1.0, floor(b.clip.y));
-  float x1 = opaque ? ceil(b.clip.z) : min(ceil(b.rect.z) + 1.0, ceil(b.clip.z));
-  float y1 = opaque ? ceil(b.clip.w) : min(ceil(b.rect.w) + 1.0, ceil(b.clip.w));
+  float edge = 1.0 + ((b.flags & 4u) ? ceil(b.blur) : 0.0);
+  float x0 = opaque ? floor(b.clip.x) : max(floor(b.rect.x) - edge, floor(b.clip.x));
+  float y0 = opaque ? floor(b.clip.y) : max(floor(b.rect.y) - edge, floor(b.clip.y));
+  float x1 = opaque ? ceil(b.clip.z) : min(ceil(b.rect.z) + edge, ceil(b.clip.z));
+  float y1 = opaque ? ceil(b.clip.w) : min(ceil(b.rect.w) + edge, ceil(b.clip.w));
   if (x1 <= x0 || y1 <= y0) return { float4(2, 2, 0, 1), box };
   float2 at = float2((index & 1) ? x1 : x0, (index & 2) ? y1 : y0);
   return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1), box };
@@ -262,9 +265,39 @@ float boxAlpha(float2 at, float4 rect, float radius) {
   return saturate(0.5 - dist);
 }
 
+/** The integral of a Gaussian from the middle to each of two points, from -0.5 to 0.5. */
+float2 halfErf(float2 x) {
+  float2 s = sign(x), a = abs(x);
+  float2 d = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+  d *= d;
+  return 0.5 * (s - s / (d * d));
+}
+
+/** How much of a blurred rounded box is at a point: exact from left to right, in steps from top to bottom. */
+float shadowAlpha(float2 at, float4 rect, float radius, float sigma) {
+  float2 halfSize = (rect.zw - rect.xy) * 0.5;
+  float2 p = at - (rect.xy + rect.zw) * 0.5;
+  float r = max(0.0, min(radius, min(halfSize.x, halfSize.y)));
+  float from = clamp(-3.0 * sigma, p.y - halfSize.y, p.y + halfSize.y);
+  float to = clamp(3.0 * sigma, p.y - halfSize.y, p.y + halfSize.y);
+  float step = (to - from) / 8.0, sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float y = from + step * (float(i) + 0.5);
+    float inCorner = min(halfSize.y - r - abs(p.y - y), 0.0);
+    float reach = halfSize.x - r + sqrt(max(0.0, r * r - inCorner * inCorner));
+    float2 ends = halfErf((p.x + float2(-reach, reach)) * (0.70710678 / sigma));
+    sum += (ends.y - ends.x) * exp(-y * y / (2.0 * sigma * sigma)) * step;
+  }
+  return sum / (2.50662827 * sigma);
+}
+
 fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buffer(0)]]) {
   constant BoxData &b = boxes[in.box];
   float2 at = in.position.xy;
+  if (b.flags & 4u) {
+    float2 cut = saturate(min(at - b.clip.xy, b.clip.zw - at) + 0.5);
+    return half4(half3(rgb(b.color)), 1.0h) * half(shadowAlpha(at, b.rect, b.radius, b.blur * 0.5) * cut.x * cut.y * b.alpha);
+  }
   float2 halfSize = (b.rect.zw - b.rect.xy) * 0.5;
   float2 center = (b.rect.xy + b.rect.zw) * 0.5;
   float margin = max(b.radius, (b.flags & 1u) ? b.borderWidth : 0.0) + 1.0;
@@ -646,7 +679,7 @@ export class Gpu {
         } else if ("image" in shape) {
           return false;
         } else {
-          totalBoxes++;
+          totalBoxes += shape.shadow ? 2 : 1;
         }
       }
     }
@@ -720,6 +753,7 @@ export class Gpu {
         outsideColor: number,
         flags: number,
         alpha = 1,
+        blur = 0,
       ) => {
         if (!boxShared) return;
         const word = (boxStart + boxCount * BOX_WORDS * 4) >> 2;
@@ -738,10 +772,11 @@ export class Gpu {
         boxShared.integers[word + 12] = outsideColor;
         boxShared.integers[word + 13] = flags;
         boxShared.floats[word + 14] = alpha;
+        boxShared.floats[word + 15] = blur;
         boxCount++;
       };
       const pushBox = (box: Box, opaqueOutside?: number) => {
-        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, alpha = 1, clip } = box;
+        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip } = box;
         if (alpha <= 0.001) return;
         const cx0 = clip ? Math.max(clipLeft, clip.x * scale) : clipLeft;
         const cy0 = clip ? Math.max(clipTop, clip.y * scale) : clipTop;
@@ -754,10 +789,14 @@ export class Gpu {
         const y0 = snap ? Math.round(y * scale) : y * scale;
         const x1 = snap ? Math.round((x + width) * scale) : (x + width) * scale;
         const y1 = snap ? Math.round((y + height) * scale) : (y + height) * scale;
+        const spec = shadow && SHADOW_SPEC[shadow];
+        const blur = spec ? spec.blur * scale : 0;
+        const down = spec ? spec.dy * scale : 0;
         // If this box overlaps any pending text, flush the pending box+glyph layer first to keep exact painter's order.
-        if (glyphCount > 0 && overlapsGlyphs(Math.max(x0, cx0), Math.max(y0, cy0), Math.min(x1, cx1), Math.min(y1, cy1))) {
+        if (glyphCount > 0 && overlapsGlyphs(Math.max(x0 - blur, cx0), Math.max(y0 - blur, cy0), Math.min(x1 + blur, cx1), Math.min(y1 + down + blur, cy1))) {
           flushLayer();
         }
+        if (spec) writeBox(x0, y0 + down, x1, y1 + down, cx0, cy0, cx1, cy1, radius * scale, 0, 0, 0, 0, 4, alpha * spec.alpha, blur);
         const isOpaque = opaqueOutside !== undefined && alpha >= 0.999 && !clip;
         const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0);
         writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha);
@@ -819,7 +858,7 @@ export class Gpu {
       };
 
       const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
-      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip ? rawFirst : undefined;
+      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       if (firstBox) pushBox(firstBox, background);
       else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2, 1);

@@ -10,7 +10,7 @@ import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature"
 import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
 import { SidebarFold } from "./fold";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "./gesture";
-import { isFullBleedShell, Layout, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
+import { boundaries, isFullBleedShell, Layout, rowWith, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./perf";
 import { canvasScale } from "./positioning";
@@ -166,9 +166,24 @@ const IN_USE_MS = 2_000;
 /** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
 const EXTRA = 1;
 
-const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "grapheme" });
-/** The positions between characters. An emoji can be several units of a string, but it's one character. */
-const boundaries = (text: string) => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
+/** A wheel or trackpad sends events this close together in one gesture. */
+const GESTURE_MS = 200;
+/** What moves the caret together with Command. */
+const COMMAND_EDITS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete"]);
+
+/** Where the caret goes when the app shows something else than what was typed, such as "4242 4" for "42424". */
+function caretIn(shown: string, typed: string, caret: number): number {
+  if (caret >= typed.length) return shown.length;
+  const isSign = (character: string) => !/[\p{L}\p{N}]/u.test(character);
+  let left = [...typed.slice(0, caret)].filter((character) => !isSign(character)).length;
+  let at = 0;
+  for (const character of shown) {
+    if (left === 0) break;
+    if (!isSign(character)) left--;
+    at += character.length;
+  }
+  return at;
+}
 
 const before = (text: string, index: number) => boundaries(text).findLast((at) => at < index) ?? 0;
 const after = (text: string, index: number) => boundaries(text).find((at) => at > index) ?? text.length;
@@ -264,6 +279,14 @@ export class Surface {
   private baseShapes: Shape[] = [];
   private overlayShapes: Shape[] = [];
   private scrollRegions: ScrollRegion[] = [];
+  /** Where the scroll regions of each overlay start in `scrollRegions`. */
+  private overlayRegions: number[] = [];
+  /** The nested `<Scroll>` that the last wheel event moved. */
+  private lastWheel: { id: string; at: number } | undefined;
+  /** What an input has if the app takes what was typed as it is. */
+  private typed: { before: string; value: string } | undefined;
+  /** Where the caret wants to be when it moves up and down through shorter rows. */
+  private goal: { caret: number; x: number } | undefined;
   private overlayLayers: OverlayLayer[] = [];
   private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
@@ -486,7 +509,9 @@ export class Surface {
     const overlayShapes: Shape[] = [];
     const overlayA11y: A11yNode[] = [];
     const vpH = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 600);
+    const overlayRegions: number[] = [];
     for (const ov of openOverlays) {
+      overlayRegions.push(scrollRegions.length);
       const inside: AnimatedSegment[] | undefined = dragged && !held ? [] : undefined;
       const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside);
       const lifted = inside?.find(({ element }) => element === dragged!.element);
@@ -495,6 +520,7 @@ export class Surface {
       overlayA11y.push(...layer.a11y);
     }
     this.scrollRegions = scrollRegions;
+    this.overlayRegions = overlayRegions;
     this.overlayLayers = overlayLayers;
     this.overlayShapes = overlayShapes;
 
@@ -805,7 +831,14 @@ export class Surface {
     } else {
       this.names.focused = this.nameOf(element);
       if (isTextInput(element)) {
-        const { length } = String(element.props.value ?? "");
+        const value = String(element.props.value ?? "");
+        const { length } = value;
+        const { typed } = this;
+        // Until the app has an answer, the input still shows what was there before.
+        if (typed && value !== typed.before) {
+          this.typed = undefined;
+          if (value !== typed.value) this.select(caretIn(value, typed.value, this.attention.anchor), caretIn(value, typed.value, this.attention.caret));
+        }
         this.attention.caret = Math.min(this.attention.caret, length);
         this.attention.anchor = Math.min(this.attention.anchor, length);
       }
@@ -997,16 +1030,25 @@ export class Surface {
     if (event.x === undefined || event.y === undefined || this.scrollRegions.length === 0) return false;
     const px = event.x;
     const py = event.y + this.scroll;
-    for (let i = this.scrollRegions.length - 1; i >= 0; i--) {
+    const now = this.now();
+    // What is behind an overlay doesn't scroll when a list in the overlay is at its end.
+    let first = 0;
+    let isInside = false;
+    for (let i = this.scrollRegions.length - 1; i >= first; i--) {
       const r = this.scrollRegions[i]!;
       if (px < r.x || px >= r.x + r.width || py < r.y || py >= r.y + r.height) continue;
       if (r.maxScroll <= 0) continue;
+      if (!isInside) first = this.overlayRegions.findLast((start) => start <= i) ?? 0;
+      isInside = true;
       const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
       const next = Math.max(0, Math.min(r.maxScroll, prev + event.by));
       if (next !== prev) this.setNested(r, next);
-      if (next !== prev || this.contentHeight <= this.height) return true;
+      // At the end of a list, what is around it scrolls, but not with the rest of the gesture that got there.
+      else if (this.lastWheel?.id !== r.id || now - this.lastWheel.at > GESTURE_MS) continue;
+      this.lastWheel = { id: r.id, at: now };
+      return true;
     }
-    return false;
+    return isInside && (first > 0 || this.contentHeight <= this.height);
   }
 
   /** Scrolls each `<Scroll>` around an element as far as it takes to show it. */
@@ -1534,6 +1576,7 @@ export class Surface {
   }
 
   private select(anchor: number, caret: number): void {
+    this.typed = undefined;
     this.attention.anchor = anchor;
     this.attention.caret = caret;
   }
@@ -1546,16 +1589,9 @@ export class Surface {
   private indexAt(target: Target, x: number, y?: number): number {
     const value = String(target.element.props.value ?? "");
     if (isMultiline(target.element) && y !== undefined) {
-      const lines = value.split("\n");
-      const lh = Math.round(this.look.textSize.md * 1.45);
-      const row = Math.max(0, Math.min(lines.length - 1, Math.floor((y - target.y - 7) / lh)));
-      let offset = 0;
-      for (let i = 0; i < row; i++) offset += lines[i]!.length + 1;
-      const line = lines[row]!;
-      const tx = target.textX ?? target.x + 13;
-      const dist = (idx: number) => Math.abs(tx + this.options.metrics.widthBefore(line, idx, this.look.textSize.md, false) - x);
-      const local = boundaries(line).reduce((best, idx) => (dist(idx) < dist(best) ? idx : best), 0);
-      return offset + local;
+      // All of it, also if only a part of the input shows.
+      const area = this.locate(target.element) ?? target;
+      return this.layout.textIndexAt(target.element, area, x - area.x, y - area.y);
     }
     const distance = (index: number) => Math.abs(this.xOf(target, index) - x);
     return boundaries(value).reduce((best, index) => (distance(index) < distance(best) ? index : best), 0);
@@ -1716,7 +1752,11 @@ export class Surface {
       props.onChange(prev.value);
       return true;
     }
-    if (event.command || event.control) return false;
+    if (event.control || (event.command && !COMMAND_EDITS.has(event.key))) return false;
+    if (isMultiline(element) && /^(Arrow(Up|Down)|Home|End)$/.test(event.key) && !event.command) {
+      go(this.inRows(element, event.key, caret));
+      return true;
+    }
 
     switch (event.key) {
       case "Enter":
@@ -1760,6 +1800,21 @@ export class Surface {
     return false;
   }
 
+  /** Where the caret goes from row to row, or to an end of its row. */
+  private inRows(element: Element, key: string, caret: number): number {
+    const path = pathTo(this.elements, element);
+    const { rows } = this.layout.textRows(element, path ? this.areaOf(path) : { width: this.width, height: this.height });
+    const row = rowWith(rows, caret);
+    const { text, start, end } = rows[row]!;
+    if (key === "Home") return start;
+    if (key === "End") return end;
+    const x = this.goal?.caret === caret ? this.goal.x : this.layout.xInRow(text, caret - start);
+    const next = rows[row + (key === "ArrowUp" ? -1 : 1)];
+    const at = next ? this.layout.indexInRow(next, x) : key === "ArrowUp" ? 0 : end;
+    this.goal = { caret: at, x };
+    return at;
+  }
+
   /** Replaces the selected text. The app decides what the input then has. */
   private insert(added: string): void {
     if (!isTextInput(this.focused)) return;
@@ -1773,6 +1828,8 @@ export class Surface {
     if (hist.undo.length > 100) hist.undo.shift();
     hist.redo.length = 0;
     this.select(from + added.length, from + added.length);
-    onChange(value.slice(0, from) + added + value.slice(to));
+    const next = value.slice(0, from) + added + value.slice(to);
+    this.typed = { before: value, value: next };
+    onChange(next);
   }
 }

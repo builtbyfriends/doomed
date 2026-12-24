@@ -99,7 +99,8 @@ const shadowCgColor = kept((alpha: number) => {
   return get(ns, selector("CGColor"))!;
 });
 
-const SHADOW_SPEC = {
+/** Where each shadow is, in logical pixels. The blur is twice the standard deviation, as in CoreGraphics. */
+export const SHADOW_SPEC = {
   sm: { dy: 1, blur: 3, alpha: 0.09 },
   md: { dy: 4, blur: 12, alpha: 0.12 },
   lg: { dy: 10, blur: 26, alpha: 0.18 },
