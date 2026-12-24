@@ -38,8 +38,10 @@ const STORE = 1;
 const TRIANGLE_STRIP = 4;
 const STORAGE_SHARED = 0;
 
-/** With more points, the CPU draws it. The GPU looks at each of them for each pixel. */
+/** The GPU looks at each point of a line for each pixel in its area. A line with this many points can have any size. */
 const MAX_POINTS = 32;
+/** With more points, its points times its area can be this large. For more, the CPU draws it. */
+const MAX_WORK = MAX_POINTS * 256 * 256;
 const LINE_WORDS = 16;
 const BOX_WORDS = 20;
 const GLYPH_WORDS = 12;
@@ -100,25 +102,39 @@ vertex Corner corner(uint index [[vertex_id]], uint line [[instance_id]], consta
   return { float4(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2, 0, 1), line };
 }
 
+/** The area under y = min(max(x, 0), 1), up to x. */
+float areaTo(float x) {
+  return x <= 0.0 ? 0.0 : x < 1.0 ? x * x * 0.5 : x - 0.5;
+}
+
+/**
+ * How much of a pixel is to the right of an edge, negative for an edge that goes up. The pixel is from 0 to 1.
+ * The sum for all edges is what the shape covers. An edge that goes the same way back adds nothing, so the way to a hole doesn't show.
+ */
+float beside(float2 a, float2 b) {
+  float top = saturate(a.y), bottom = saturate(b.y);
+  if (top == bottom) return 0.0;
+  float slope = (b.x - a.x) / (b.y - a.y);
+  float from = 1.0 - (a.x + (top - a.y) * slope), to = 1.0 - (a.x + (bottom - a.y) * slope);
+  float part = abs(to - from) < 0.01 ? saturate((from + to) * 0.5) : (areaTo(to) - areaTo(from)) / (to - from);
+  return (bottom - top) * part;
+}
+
 fragment float4 pixel(Corner in [[stage_in]], constant Line *lines [[buffer(0)]], constant float2 *points [[buffer(1)]], constant Round &round [[buffer(3)]]) {
   constant Line &line = lines[in.line];
   float2 at = in.position.xy;
-  float toLine = INFINITY, toEdge = INFINITY;
-  int winding = 0;
+  float toLine = INFINITY, covered = 0;
   for (uint i = 0; i < line.count; i++) {
     bool closes = i + 1 == line.count;
     float2 a = points[line.first + i], b = points[line.first + (closes ? 0 : i + 1)];
+    if (line.filled) covered += beside(a - at + 0.5, b - at + 0.5);
+    if (closes && line.count > 1) continue;
     float2 along = b - a, from = at - a;
     float2 away = from - along * saturate(dot(from, along) / max(dot(along, along), 1e-6));
-    float distance = dot(away, away);
-    toEdge = min(toEdge, distance);
-    if (!closes || line.count == 1) toLine = min(toLine, distance);
-    float side = along.x * from.y - along.y * from.x;
-    if (a.y <= at.y && b.y > at.y && side > 0) winding++;
-    if (a.y > at.y && b.y <= at.y && side < 0) winding--;
+    toLine = min(toLine, dot(away, away));
   }
   float stroke = min(saturate(line.radius - sqrt(toLine) + 0.5), 2 * line.radius);
-  float fill = line.filled ? saturate(0.5 + (winding ? 1 : -1) * sqrt(toEdge)) : 0;
+  float fill = saturate(abs(covered));
   float2 cut = saturate(min(at - line.clip.xy, line.clip.zw - at) + 0.5);
   float4 color = float4(rgb(line.color), 1) * stroke + float4(rgb(line.fill), 1) * fill * (1 - stroke);
   return color * (cut.x * cut.y * line.alpha * inRound(at, round));
@@ -575,7 +591,8 @@ export class Gpu {
   }
 
   static canDraw(line: Line): boolean {
-    return line.points.length <= 2 * MAX_POINTS;
+    const count = line.points.length / 2;
+    return count <= MAX_POINTS || count * line.width * line.height <= MAX_WORK;
   }
 
   private ensureQueue(): ObjectPointer {
@@ -675,7 +692,7 @@ export class Gpu {
    * Draws all dirty areas of a frame (plus an optional shifted GPU blit from the previously shown texture) in a
    * single async Metal pass with zero CoreGraphics and zero IOSurfaceLock. Non-overlapping sibling boxes and text
    * lines coalesce into a single box draw call and a single glyph draw call while preserving exact painter's order.
-   * Returns false if any shape requires CoreGraphics fallback (e.g. color emoji or >32-point polyline).
+   * Returns false if any shape requires CoreGraphics fallback (e.g. color emoji, or a large polyline with many points).
    */
   drawFrame(
     texture: ObjectPointer,

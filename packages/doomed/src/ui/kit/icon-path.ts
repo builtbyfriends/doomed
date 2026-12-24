@@ -21,10 +21,12 @@ const GRID = 16;
 const FINE = 160;
 /** How far a line can be from its curve, on the grid. */
 const TOLERANCE = 0.04;
-/** The GPU of a Mac draws lines with up to this many points. */
+/** The GPU of a Mac draws lines of any size with up to this many points. */
 const GPU_POINTS = 32;
 /** The length of a line that only has its round ends. */
 const DOT = 0.02;
+/** How far points of an area with holes are from each other while it looks for the way to a hole, on the grid. */
+const NEAR = 1;
 /** The edge of a filled area has a line too, which is too thin to see. */
 const FILL_STROKE = 0.05;
 
@@ -117,11 +119,8 @@ function areasOf(lines: Point[][], isEvenOdd: boolean): Point[][] {
 
 function withHoles(outer: Point[], holes: Point[][]): Point[] {
   const all = [outer, ...holes];
-  const length = all.reduce((sum, line) => sum + line.reduce((own, point, i) => own + distance(point, line[(i + 1) % line.length]!), 0), 0);
-  // The GPU would show the way to the hole as a faint line. The CPU doesn't, and draws lines with more points.
-  const step = Math.min(1, length / (GPU_POINTS + 1));
   const way = turn(outer) > 0;
-  let [area, ...left] = all.map((line) => dense(line, step)) as [Point[], ...Point[][]];
+  let [area, ...left] = all.map((line) => dense(line)) as [Point[], ...Point[][]];
   left = left.map((hole) => (turn(hole) > 0 === way ? hole.reverse() : hole));
   while (left.length > 0) {
     // The nearest hole is first, so that the way to it doesn't go through another.
@@ -137,15 +136,24 @@ function withHoles(outer: Point[], holes: Point[][]): Point[] {
     const [line] = left.splice(best.hole, 1) as [Point[]];
     area = [...area.slice(0, best.from + 1), ...line.slice(best.to), ...line.slice(0, best.to + 1), ...area.slice(best.from)];
   }
-  return [...area, area[0]!];
+  return straight([...area, area[0]!]);
 }
 
-/** The same loop, without its last point again, and with no points farther from each other than `step`. */
-function dense(line: Point[], step: number): Point[] {
+/** Without the points in the middle of a straight line. */
+const straight = (line: Point[]) =>
+  line.filter((point, i) => {
+    const [before, after] = [line[i - 1], line[i + 1]];
+    if (!before || !after) return true;
+    const [ax, ay, bx, by] = [point[0] - before[0], point[1] - before[1], after[0] - point[0], after[1] - point[1]];
+    return Math.abs(ax * by - ay * bx) > 1e-9 || ax * bx + ay * by <= 0;
+  });
+
+/** The same loop, without its last point again, and with points near each other, so that the way to a hole is short. */
+function dense(line: Point[]): Point[] {
   const loop = distance(line[0]!, line.at(-1)!) < 1e-6 ? line.slice(0, -1) : line;
   return loop.flatMap((point, i) => {
     const next = loop[(i + 1) % loop.length]!;
-    const pieces = Math.max(1, Math.ceil(distance(point, next) / step));
+    const pieces = Math.max(1, Math.ceil(distance(point, next) / NEAR));
     return Array.from({ length: pieces }, (_, piece): Point => [point[0] + ((next[0] - point[0]) * piece) / pieces, point[1] + ((next[1] - point[1]) * piece) / pieces]);
   });
 }
