@@ -138,6 +138,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
+- Apps name their own colors
 - Padding per side pair
 - Named palettes for one surface
 - Apps bring their own fonts

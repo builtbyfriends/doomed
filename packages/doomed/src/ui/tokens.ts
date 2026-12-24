@@ -1,5 +1,5 @@
 // Pragmatic Material Design 3-aligned design tokens.
-// Closed vocabulary: apps override token values (or supply OKLCH colors) in `doomed.config.ts`, never invent ad-hoc CSS.
+// Closed vocabulary: apps override token values (or supply OKLCH colors) and name their own colors in `doomed.config.ts`, never invent ad-hoc CSS.
 
 /** 0xRRGGBB, for each theme. */
 export interface Color {
@@ -132,6 +132,10 @@ export const MOTION_PERSONALITIES: Record<
 };
 
 export type ColorName = keyof typeof COLORS;
+/** A color that the app named in `design.color`. */
+export type OwnColor = string & {};
+/** The values of tokens, and of the app's own colors. */
+export type Colors = Partial<Record<ColorName, Color>> & Record<OwnColor, Color>;
 export type SurfaceTone = "surface" | "surfaceLow" | "surfaceHigh";
 export type Signal = "accent" | "info" | "warning" | "danger" | "success";
 /** What a part of highlighted code is. */
@@ -164,7 +168,8 @@ export interface Design {
   theme?: "system" | "light" | "dark";
   /** Outer margin around the screen in pixels (defaults to `space.lg`; set `0` for full-bleed desktop shells). */
   page?: number;
-  color?: Partial<Record<ColorName, Color>>;
+  /** Values for the tokens, and colors with a name of your own: `<Surface color="brand">`, `<Text color="brand">` and `Canvas` shapes know them. */
+  color?: Colors;
   /** The lowest contrast of text that `check` accepts, instead of 4.5. With less, more people can't read it. */
   minContrast?: number;
   space?: Partial<typeof SPACE>;
@@ -175,7 +180,7 @@ export interface Design {
   layout?: Partial<typeof LAYOUT>;
   motion?: Partial<typeof MOTION> & { preset?: MotionPersonality };
   /** Other values for the color tokens, by name. `<Surface palette="night">` uses them for itself and everything in it. */
-  palettes?: Record<string, Partial<Record<ColorName, Color>>>;
+  palettes?: Record<string, Colors>;
 }
 
 export const mix = (from: number, to: number, amount: number): number =>
@@ -309,6 +314,25 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
     hasExplicitPage: design.page !== undefined,
   };
 }
+
+/** The value of a color, also of one that the app named. */
+export function colorOf(look: Look, name: ColorName | OwnColor): number {
+  const found = (look.color as Record<string, number>)[name];
+  if (found === undefined) throw new Error(`There is no color "${name}". Add it to design.color in doomed.config.ts. Known: ${Object.keys(look.color).join(", ")}`);
+  return found;
+}
+
+/** A color of the app as a surface, with what is written on it, and as text. */
+export function ownColorOf(look: Look, name: OwnColor): { fill: number; on: number; ink: number } {
+  const fill = colorOf(look, name);
+  const { color, isDark, design } = look;
+  return { fill, on: inkOn(fill, design.minContrast), ink: readableInk(fill, [color.surface, color.background], isDark, color.text) };
+}
+
+export const isOwnColor = (name: string): boolean => !(name in COLORS);
+
+/** The names that the app added. */
+export const ownColorNames = ({ color, palettes = {} }: Design = {}): OwnColor[] => [...new Set([color ?? {}, ...Object.values(palettes)].flatMap(Object.keys))].filter(isOwnColor);
 
 const scopedLooks = new WeakMap<Look, Map<string, Look>>();
 
