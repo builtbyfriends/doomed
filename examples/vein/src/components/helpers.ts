@@ -1,4 +1,4 @@
-// Pure formatting, semantic badge mapping, and Vein quarantine transition helpers.
+// What the states, checks and actions of Vein are called and look like.
 import type { Signal } from "doomed";
 import { nextQuarantineTransition, type BundleStateName, type QuarantineActionName } from "../sync";
 
@@ -7,50 +7,26 @@ export function shortSha(sha: string): string {
   return sha.length > 10 ? sha.slice(0, 10) : sha;
 }
 
-export function stateLabel(state: BundleStateName): string {
-  switch (state) {
-    case "verified":
-      return "Verified";
-    case "admitted":
-      return "Admitted";
-    case "re_queued":
-      return "Re-Queued";
-    case "quarantined":
-      return "Quarantined";
-    case "fixing":
-      return "Fixing";
-    case "fix_forward":
-      return "Fix Forward";
-    case "needs_hil":
-      return "Needs HIL";
-    case "waiting":
-      return "Waiting";
-    case "abandoned":
-      return "Abandoned";
-    case "rejected":
-      return "Rejected";
-  }
+interface StateLook {
+  label: string;
+  /** What it means for the change. */
+  detail: string;
+  icon: "statusDone" | "statusWorking" | "statusNeeds" | "clock" | "close";
+  color?: Signal;
 }
 
-export function stateSignal(state: BundleStateName): Signal {
-  switch (state) {
-    case "verified":
-      return "success";
-    case "admitted":
-    case "re_queued":
-      return "info";
-    case "quarantined":
-    case "rejected":
-      return "danger";
-    case "fixing":
-    case "fix_forward":
-    case "needs_hil":
-    case "waiting":
-      return "warning";
-    case "abandoned":
-      return "accent";
-  }
-}
+export const STATES: Record<BundleStateName, StateLook> = {
+  verified: { label: "Verified", detail: "It passed the check, and is in the last good version.", icon: "statusDone", color: "success" },
+  admitted: { label: "Waiting", detail: "The next check includes it.", icon: "clock" },
+  re_queued: { label: "Waiting again", detail: "It has a fix. The next check includes it.", icon: "clock" },
+  quarantined: { label: "Quarantined", detail: "It failed, so it's out until someone fixes it.", icon: "statusNeeds", color: "danger" },
+  fixing: { label: "Being fixed", detail: "Someone works on a fix.", icon: "statusWorking", color: "warning" },
+  fix_forward: { label: "Needs a fix", detail: "It can't be undone, so the last good version waits for a fix.", icon: "statusNeeds", color: "danger" },
+  needs_hil: { label: "Needs a person", detail: "Agents couldn't fix it. A person has to decide.", icon: "statusNeeds", color: "danger" },
+  waiting: { label: "Parked", detail: "Nothing happens until someone resumes it.", icon: "clock", color: "warning" },
+  abandoned: { label: "Abandoned", detail: "Nobody will fix it.", icon: "close" },
+  rejected: { label: "Rejected", detail: "It wasn't accepted.", icon: "close" },
+};
 
 export function isAttentionState(state: BundleStateName): boolean {
   return (
@@ -62,36 +38,23 @@ export function isAttentionState(state: BundleStateName): boolean {
   );
 }
 
-export function providerSignal(provider: "doomed" | "blood-k2" | "shell"): Signal {
-  if (provider === "doomed") return "accent";
-  if (provider === "blood-k2") return "danger";
-  return "info";
-}
+/** Who ran a check, from least to most trusted. */
+export const TRUST = {
+  self_reported: "on the author's computer",
+  harness_attested: "in the agent's harness",
+  central_trusted: "on the central server",
+} as const;
 
-export function trustTierLabel(tier: "self_reported" | "harness_attested" | "central_trusted"): string {
-  if (tier === "central_trusted") return "CentralTrusted";
-  if (tier === "harness_attested") return "HarnessAttested";
-  return "SelfReported";
-}
-
-export interface ActionButtonMeta {
-  action: QuarantineActionName;
-  label: string;
-  color: Signal;
-}
-
-const ALL_ACTION_BUTTONS: ActionButtonMeta[] = [
-  { action: "ClaimFix", label: "Claim Fix", color: "accent" },
-  { action: "FixPassed", label: "Mark Fix Passed", color: "success" },
-  { action: "FixFailed", label: "Record Fix Failed", color: "warning" },
-  { action: "EscalateHil", label: "Escalate HIL", color: "warning" },
-  { action: "ParkWaiting", label: "Park Waiting", color: "info" },
-  { action: "ResumeFromWait", label: "Resume Quarantine", color: "info" },
-  { action: "Abandon", label: "Abandon", color: "danger" },
+const ACTIONS: { action: QuarantineActionName; label: string }[] = [
+  { action: "ClaimFix", label: "Start a fix" },
+  { action: "FixPassed", label: "Fix passed" },
+  { action: "FixFailed", label: "Fix failed" },
+  { action: "ResumeFromWait", label: "Resume" },
+  { action: "EscalateHil", label: "Ask a person" },
+  { action: "ParkWaiting", label: "Park" },
+  { action: "Abandon", label: "Abandon" },
 ];
 
-export function legalActionsFor(state: BundleStateName, attempts: number, maxAttempts: number): ActionButtonMeta[] {
-  return ALL_ACTION_BUTTONS.filter(
-    (meta) => nextQuarantineTransition(state, attempts, maxAttempts, meta.action) !== null,
-  );
-}
+/** What can be done with a change now. The first one is the most likely. */
+export const actionsFor = (state: BundleStateName, attempts: number, maxAttempts: number) =>
+  ACTIONS.filter(({ action }) => nextQuarantineTransition(state, attempts, maxAttempts, action) !== null);
