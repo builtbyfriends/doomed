@@ -195,6 +195,11 @@ export interface A11yNode extends Area {
 }
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
+export interface WheelArea extends Area {
+  /** Only takes what goes sideways. */
+  isStrip?: boolean;
+}
+
 export interface Page {
   height: number;
   /** The shapes are all that is between these two. That is more than the window shows, so that it can scroll on its own. */
@@ -206,6 +211,8 @@ export interface Page {
   jump: boolean;
   /** The color behind the shapes. */
   background?: number;
+  /** Where the wheel is for something in the page, such as a list, and not for the page. In the page, as the shapes are. */
+  wheels?: WheelArea[];
   /** Accessible elements in `[from, to]`. Omitted when unchanged from the previous frame. */
   a11y?: A11yNode[];
 }

@@ -234,6 +234,26 @@ const scaled = (shape: Shape, scale: number): Shape =>
     Object.entries(shape).map(([name, value]) => [name, SCALED.has(name) ? (value as number) * scale : name === "points" ? (value as number[]).map((at) => at * scale) : value]),
   ) as unknown as Shape;
 
+/** What fills a box up to its edges stays inside of the line around it, as on the web. What reaches further is meant to. */
+function keepInside(shapes: Shape[], from: number, box: Box): void {
+  const line = box.borderWidth ?? 1;
+  const inner = { x: box.x + line, y: box.y + line, width: box.width - 2 * line, height: box.height - 2 * line };
+  if (inner.width <= 0 || inner.height <= 0) return;
+  const radius = Math.max(0, (box.radius ?? 0) - line);
+  const [right, bottom] = [box.x + box.width, box.y + box.height];
+  for (let i = from; i < shapes.length; i++) {
+    const shape = shapes[i]!;
+    if ("text" in shape || ("shadow" in shape && shape.shadow)) continue;
+    const [end, low] = [shape.x + shape.width, shape.y + shape.height];
+    if (shape.x < box.x - 0.01 || shape.y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
+    const isBeside = shape.x < inner.x + radius || end > right - line - radius;
+    const isAtCorner = radius > 0 && isBeside && (shape.y < inner.y + radius || low > bottom - line - radius);
+    if (!isAtCorner && shape.x >= inner.x && shape.y >= inner.y && end <= right - line && low <= bottom - line) continue;
+    const clip: Clip = intersectClip(shape.clip, inner);
+    shapes[i] = { ...shape, clip: isAtCorner && !clip.round ? { ...clip, round: { ...inner, radius } } : clip };
+  }
+}
+
 function clipShape(shape: Shape, clip: Area): Shape {
   return { ...shape, clip: intersectClip(shape.clip, clip) };
 }
@@ -451,10 +471,14 @@ export class Layout {
     // Not while it's out of view, because the app's code draws it.
     const behind = el?.props.backdrop && y < bottom && y + block.height > top ? this.backdrop(block, isBox ? (own?.[0] as Box) : undefined) : [];
     if (!isBox) behind.forEach(add);
+    let frame: Box | undefined;
     if (own) {
       for (let i = 0; i < own.length; i++) {
         const idx = add(own[i]!);
-        if (i === 0 && idx >= 0 && elementSeg && isBox) elementSeg.boxIndex = idx;
+        if (i === 0 && idx >= 0 && isBox) {
+          frame = shapes[idx] as Box;
+          if (elementSeg) elementSeg.boxIndex = idx;
+        }
       }
     }
     if (isBox) behind.forEach(add);
@@ -462,6 +486,7 @@ export class Layout {
       const ctrl = this.control(block, el);
       for (let i = 0; i < ctrl.length; i++) {
         const idx = add(ctrl[i]!);
+        if (i === 0 && idx >= 0 && el.type === "Press") frame = shapes[idx] as Box;
         if (idx >= 0 && pressSeg && i === 0 && !("text" in ctrl[i]!) && !("points" in ctrl[i]!) && !("batch" in ctrl[i]!) && !("image" in ctrl[i]!)) {
           pressSeg.boxIndex = idx;
           if (elementSeg && el.type === "Press") elementSeg.boxIndex = idx;
@@ -474,6 +499,7 @@ export class Layout {
       }
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
+    const contentIdx = shapes.length;
     if (el && isStrip(el) && blocks) {
       const contentWidth = content.scrollContentWidth!;
       const maxScroll = Math.max(0, contentWidth - block.width);
@@ -563,6 +589,7 @@ export class Layout {
         this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, outerClip);
       }
     }
+    if (frame?.border !== undefined) keepInside(shapes, contentIdx, frame);
     const endIdx = shapes.length;
     if (elementSeg) elementSeg.end = endIdx;
     if (pressSeg) pressSeg.end = endIdx;
@@ -1066,7 +1093,7 @@ export class Layout {
 
   private naturalWidth(element: Element): number {
     let width = this.naturalWidths.get(element);
-    if (width === undefined) this.naturalWidths.set(element, (width = this.measure(element)));
+    if (width === undefined) this.naturalWidths.set(element, (width = Math.min(this.measure(element), element.props?.maxWidth ?? Infinity)));
     return width;
   }
 
@@ -1635,7 +1662,16 @@ export class Layout {
       });
       const dividerGap = isDivided ? LINE : 0;
       const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
-      const remaining = Math.max(0, width - fixed - totalGap);
+      let remaining = Math.max(0, width - fixed - totalGap);
+      // What would get more than its `maxWidth` leaves the rest to the others.
+      for (let i = 0; i < children.length; i++) {
+        const most = children[i]!.props?.maxWidth;
+        if (widths[i]! >= 0 || most === undefined || most > remaining / fills) continue;
+        widths[i] = most;
+        remaining -= most;
+        fills--;
+        i = -1;
+      }
       // Next to panes that take all the room, a pane still gets some. But that must not make a narrow row wider than it is.
       const fairShare = Math.max(1, Math.floor((width - totalGap) / children.length));
       const eachFill = fills > 0 ? Math.max(Math.min(120, fairShare), Math.floor(remaining / fills)) : 0;
@@ -1665,6 +1701,13 @@ export class Layout {
         align ?? "start",
       );
       const height = Math.max(naturalH, minHeight);
+      // A pane that takes the full height is as high as the highest one next to it, as on the web.
+      for (const [index, placed] of line.entries()) {
+        const child = children[index]!;
+        if (child.props?.height !== "fill" || placed.block.height >= height) continue;
+        placed.block = this.place(child, placed.block.width, ink, height, hasSidebar && child.type === "Surface" && child.props.width !== undefined);
+        tops[index] = 0;
+      }
       const shapes: Shape[] | undefined =
         dividerXs.length > 0 ? dividerXs.map((dx) => ({ x: dx, y: 0, width: LINE, height, color: this.look.color.border })) : undefined;
       return {
@@ -1674,10 +1717,16 @@ export class Layout {
       };
     }
 
+    // What is at the end stays there, as on the web, and what is before it gets narrower. Unless there is hardly any room for that.
+    const widths = children.map((child) => Math.min(width, this.naturalWidth(child)));
+    if (endCount > 0 && endCount < children.length) {
+      const over = widths.reduce((sum, own) => sum + own + gap, -gap) - width;
+      if (over > 0.5 && widths[0]! - over >= width / 3) widths[0]! -= over;
+    }
     const lines: Placed[][] = [];
     let x = Infinity;
-    for (const child of children) {
-      const own = Math.min(width, this.naturalWidth(child));
+    for (const [index, child] of children.entries()) {
+      const own = widths[index]!;
       if (x + own > width + 0.5) {
         lines.push([]);
         x = 0;
@@ -2295,10 +2344,10 @@ export class Layout {
     const scale = canvasScale(props.width, width);
     const height = Math.round(props.height * scale);
     const isPlain = Boolean(props.plain);
-    // What someone draws or drags in a plain canvas stays in it. A knob in a plain one without that can reach out of it.
-    const isOpen = isPlain && !props.onStart && !props.onMove;
+    // Nothing reaches out of it, as in the browser.
     const inset = isPlain ? 0 : 1;
-    const clip = isOpen ? undefined : { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset };
+    const inside = { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset };
+    const clip: Clip = isPlain ? inside : { ...inside, round: { ...inside, radius: this.look.radius.sm - inset } };
     const shapes: Shape[] = isPlain
       ? []
       : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];

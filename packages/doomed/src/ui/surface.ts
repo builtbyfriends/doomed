@@ -1,7 +1,8 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
-import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, TextLine } from "../window";
+import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, TextLine, WheelArea } from "../window";
+import { GESTURE_MS } from "../window/scroll";
 import { getShmWriter } from "../window/shm";
 import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } from "./motion/animator";
 import { captureCursorPoint, CursorOverlay } from "./motion/cursors";
@@ -182,8 +183,6 @@ const IN_USE_MS = 2_000;
 /** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
 const EXTRA = 1;
 
-/** A wheel or trackpad sends events this close together in one gesture. */
-const GESTURE_MS = 200;
 /** What moves the caret together with Command. */
 const COMMAND_EDITS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete"]);
 
@@ -601,11 +600,12 @@ export class Surface {
     const baseA11y = this.layout.a11y(this.block, page, page, from, to);
     const a11y = overlayA11y.length > 0 ? [...baseA11y, ...overlayA11y] : baseA11y;
     const a11yChanged = !sameA11y(a11y, this.lastA11y);
+    const wheels = this.wheelAreas();
     this.jump = false;
     const tDraw = performance.now();
     // The window has the same content already.
     const known = this.shown?.page;
-    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
+    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(known.wheels, wheels) && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
       this.perf.recordFrame({
         renderMs: tRender - t0,
         layoutMs: tLayout - tRender,
@@ -620,8 +620,8 @@ export class Surface {
       return;
     }
     if (a11yChanged) this.lastA11y = a11y;
-    const nextPage: Page = a11yChanged ? { height, from, to, position, jump, background, a11y } : { height, from, to, position, jump, background };
-    this.basePage = { height, from, to, position, jump: false, background };
+    this.basePage = { height, from, to, position, jump: false, background, wheels };
+    const nextPage: Page = { ...this.basePage, jump, ...(a11yChanged && { a11y }) };
     this.shown = { shapes: fullShapes, page: nextPage };
     this.options.draw(fullShapes, nextPage);
     this.perf.recordFrame({
@@ -1147,6 +1147,18 @@ export class Surface {
     this.options.onTakeFiles?.(next !== undefined);
     before?.props.onFilesOver?.(false);
     next?.props.onFilesOver?.(true);
+  }
+
+  /** What the window has to leave the wheel to. */
+  private wheelAreas(): WheelArea[] {
+    const areas = this.scrollRegions.filter(({ maxScroll }) => maxScroll > 0).map(({ x, y, width, height, isStrip }): WheelArea => ({ x, y, width, height, ...(isStrip && { isStrip }) }));
+    const { focused } = this;
+    if (!focused || !this.elements) return areas;
+    const group: Element[] = (isPart(focused) && pathTo(this.elements, focused)?.at(-2)?.props.children) || [focused];
+    const element = group.find((child) => child?.props?.onWheel && !child.props.disabled);
+    const area = element && this.locate(element);
+    if (area) areas.push({ x: area.x, y: area.y + this.scroll, width: area.width, height: area.height });
+    return areas;
   }
 
   /** A pinch or wheel for what is under the pointer. Without the focus, the wheel alone stays for scrolling. */

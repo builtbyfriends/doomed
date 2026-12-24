@@ -1,6 +1,9 @@
 // Turns scrolling into one step for each refresh of the display. Events come whenever the mouse or trackpad sends them,
 // so without this some refreshes would get two and others none.
 
+/** Without an event for this long, the next one is another movement of the hand. */
+export const GESTURE_MS = 200;
+
 /** Events can take this long to arrive. */
 const ARRIVAL_MS = 2;
 /** What an event says about when it happened is wrong if it's further away than this. */

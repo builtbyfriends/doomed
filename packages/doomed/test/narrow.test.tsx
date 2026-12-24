@@ -1,7 +1,7 @@
 /** @jsxImportSource doomed */
 // Tests for elements with less room than they ask for: a drawing gets smaller, and the parts of a row share the row.
 import { describe, expect, test } from "bun:test";
-import { app, Canvas, feature, rects, Stack, Surface as Card, Text, type Element, type Point } from "../src";
+import { app, Canvas, feature, Pad, rects, Stack, Surface as Card, Text, type Element, type Point } from "../src";
 import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface } from "../src/ui/surface";
@@ -102,4 +102,69 @@ describe("A row with less room than its parts want", () => {
       expect(Math.max(...cards.map((card) => card.width)) - Math.min(...cards.map((card) => card.width))).toBeLessThanOrEqual(1);
     });
   }
+});
+
+describe("As in the browser", () => {
+  const shapesOf = (view: () => any) => {
+    const { surface } = open(600, view);
+    return surface.picture.shapes.map((shape) => shape as any);
+  };
+
+  test("what fills a box stays inside of its border, and what is in the middle isn't cut", () => {
+    const shapes = shapesOf(() => (
+      <Card radius="lg" padding="none">
+        <Stack gap="none">
+          <Canvas label="Header" plain width={600} height={60} shapes={[{ box: true, x: 0, y: 0, width: 600, height: 60, color: 0xff0000 }, { box: true, x: 200, y: 20, width: 10, height: 10, color: 0x00ff00 }]} />
+          <Text>Below</Text>
+        </Stack>
+      </Card>
+    ));
+    const frame = shapes.find((shape) => shape.border !== undefined);
+    const header = shapes.find((shape) => shape.color === 0xff0000);
+    expect(header.clip.x).toBe(frame.x + 1);
+    expect(header.clip.round).toEqual({ x: frame.x + 1, y: frame.y + 1, width: frame.width - 2, height: frame.height - 2, radius: frame.radius - 1 });
+    expect(shapes.find((shape) => shape.color === 0x00ff00).clip.round).toBeUndefined();
+  });
+
+  test("a Pad doesn't draw outside of its area", () => {
+    const shapes = shapesOf(() => <Pad id="map" label="Map" width={100} height={80} shapes={[{ points: [-500, 40, 900, 40], stroke: 4, color: 0xff0000 }]} onStart={() => {}} />);
+    expect(shapes.find((shape) => shape.color === 0xff0000).clip).toMatchObject({ width: 100, height: 80 });
+  });
+
+  test("in a row, what has a maxWidth leaves the rest to the others", () => {
+    const shapes = shapesOf(() => (
+      <Stack direction="row" gap="none">
+        <Card width="fill" maxWidth={130} label="A" color="accent"><Text>A</Text></Card>
+        <Card width="fill" maxWidth={50} label="B" color="accent"><Text>B</Text></Card>
+        <Card width="fill" label="C" color="accent"><Text>C</Text></Card>
+      </Stack>
+    ));
+    const [a, b, c] = shapes.filter((shape) => shape.border !== undefined);
+    expect([a.width, b.width]).toEqual([130, 50]);
+    expect([b.x, c.x]).toEqual([a.x + 130, a.x + 180]);
+    expect(c.width).toBeGreaterThan(300);
+  });
+
+  test("what is at the end of a row stays there, and what is before it breaks into lines", () => {
+    const shapes = shapesOf(() => (
+      <Card maxWidth={260} padding="none">
+        <Stack direction="row" start={<Text>A long name that needs more than one line</Text>} end={<Canvas label="Heart" plain width={30} height={30} shapes={[{ box: true, x: 0, y: 0, width: 30, height: 30, color: 0xff0000 }]} />} />
+      </Card>
+    ));
+    const frame = shapes.find((shape) => shape.border !== undefined);
+    const heart = shapes.find((shape) => shape.color === 0xff0000);
+    expect(heart.x + 30).toBe(frame.x + frame.width);
+    expect(heart.y - frame.y).toBeLessThan(30);
+  });
+
+  test("panes of a row that take the full height are as high as the highest one", () => {
+    const shapes = shapesOf(() => (
+      <Stack direction="row">
+        <Card width="fill" height="fill" label="A"><Stack><Text>One</Text><Text>Two</Text><Text>Three</Text></Stack></Card>
+        <Card width="fill" height="fill" label="B"><Text>One</Text></Card>
+      </Stack>
+    ));
+    const [a, b] = shapes.filter((shape) => shape.border !== undefined);
+    expect([b.y, b.height]).toEqual([a.y, a.height]);
+  });
 });

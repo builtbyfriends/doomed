@@ -205,7 +205,7 @@ interface DomCtx2D {
   lineCap: string;
   lineJoin: string;
   font: string;
-  textBaseline: string;
+  measureText?(text: string): { fontBoundingBoxAscent?: number };
   textAlign: string;
   globalAlpha: number;
   shadowColor: string;
@@ -883,9 +883,10 @@ function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look):
       const family = FAMILIES[drawing.mono ? "mono" : drawing.serif ? "serif" : "sans"];
       ctx.fillStyle = inkHex(look, drawing.color);
       ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? "700 " : ""}${size}px ${family}`;
-      ctx.textBaseline = "top";
+      // As in a window, `y` is the top of the line, and not of its letters.
+      const ascent = Math.round(ctx.measureText?.("H").fontBoundingBoxAscent ?? size);
       ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
-      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
+      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y) + ascent);
       ctx.restore();
       continue;
     }
