@@ -664,7 +664,7 @@ export class Layout {
             ? Math.min(480, Math.max(200, viewportWidth - 2 * margin))
             : kind === "toast"
               ? Math.min(360, Math.max(200, viewportWidth - 2 * margin))
-              : Math.min(320, Math.max(180, viewportWidth - 2 * margin));
+              : Math.min(overlay.props.maxWidth ?? 320, Math.max(180, viewportWidth - 2 * margin));
     const innerChildren: Element[] = overlay.props.children ?? [];
     const wrapper: Element = innerChildren.length === 1 ? innerChildren[0]! : { type: "Stack", props: { gap: "sm", children: innerChildren } };
     const cardW = kind === "modal" ? maxW : Math.min(maxW, Math.max(160, this.naturalWidth(wrapper)));

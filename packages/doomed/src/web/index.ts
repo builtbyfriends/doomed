@@ -1762,6 +1762,7 @@ function syncElement(
         patchChildren(doc, card, props.children, look, dpr, -1, false);
       } else if (kind === "popover") {
         node.setAttribute("role", "dialog");
+        node.style.maxWidth = props.maxWidth !== undefined ? `min(${props.maxWidth}px, calc(100vw - 32px))` : "";
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
