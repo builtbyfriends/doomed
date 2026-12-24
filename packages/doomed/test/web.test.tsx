@@ -185,6 +185,19 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a popover is as wide as `maxWidth` lets it be", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Stack><Overlay kind="popover" open label="Code" maxWidth={600}><Text>Hi</Text></Overlay></Stack> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.className.includes("dm-popover"))[0].style.maxWidth).toBe("min(600px, calc(100vw - 32px))");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a Text with parts has one element for each, and goes back to plain text", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;

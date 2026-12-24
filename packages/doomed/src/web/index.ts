@@ -1759,6 +1759,7 @@ function syncElement(
       } else if (kind === "popover") {
         node.style.maxWidth = props.maxWidth !== undefined ? `min(${props.maxWidth}px, 100vw - 32px)` : "";
         node.setAttribute("role", "dialog");
+        node.style.maxWidth = props.maxWidth !== undefined ? `min(${props.maxWidth}px, calc(100vw - 32px))` : "";
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);

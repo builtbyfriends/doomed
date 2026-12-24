@@ -118,6 +118,14 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
     }
   });
 
+  test("a popover gets as wide as `maxWidth`, but not wider than the window", () => {
+    const layout = new Layout(estimatedMetrics, { anchor: 0, caret: 0 }, lookOf());
+    const children = [{ type: "Text", props: { mono: true, children: [{ type: "text", props: { value: "x".repeat(200) } }] } }];
+    const widthOf = (maxWidth: number | undefined, window: number) => layout.layoutOverlay({ type: "Overlay", props: { kind: "popover", label: "Code", maxWidth, children } }, window, 600, 0).cardArea.width;
+    const { page } = lookOf();
+    expect([widthOf(undefined, 1000), widthOf(600, 1000), widthOf(600, 500)]).toEqual([320, 600, 500 - 2 * Math.max(16, page)]);
+  });
+
   test("Surface shadow emits Box.shadow, expands dirty-rect room, and renders downward shadow pixels on macOS", async () => {
     const Demo = feature("shadow", {
       state: {},
