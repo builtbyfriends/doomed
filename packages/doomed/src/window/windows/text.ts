@@ -34,13 +34,13 @@ export function comMethod<Ret extends "void" | "u32" | "i32">(
   return { call };
 }
 
-const release = (object: Pointer): void => void comMethod(object, 2, [], "u32").call(object);
+export const release = (object: Pointer): void => void comMethod(object, 2, [], "u32").call(object);
 
 /** Calls a method whose last argument is where the new object goes. */
-function make(object: Pointer, slot: number, args: readonly ArgType[], ...params: any[]): Pointer {
+export function make(object: Pointer, slot: number, args: readonly ArgType[], ...params: any[]): Pointer {
   const out = new BigUint64Array(1);
   const result = comMethod(object, slot, [...args, "ptr"], "u32").call(object, ...params, ptr(out));
-  if (result !== OK || !out[0]) throw new Error(`DirectWrite failed (0x${(result >>> 0).toString(16)})`);
+  if (result !== OK || !out[0]) throw new Error(`Windows failed (0x${(result >>> 0).toString(16)})`);
   return Number(out[0]) as Pointer;
 }
 
@@ -186,7 +186,7 @@ export function faceOf(bold: boolean, mono = false, serif = false, italic = fals
 const formats = new Map<string, Pointer>();
 
 /** An `IDWriteTextFormat`. A line of text stays one line. */
-function textFormat(size: number, bold: boolean, mono = false, serif = false, italic = false): Pointer {
+export function textFormat(size: number, bold: boolean, mono = false, serif = false, italic = false): Pointer {
   const key = `${size} ${bold} ${mono} ${serif} ${italic}`;
   let format = formats.get(key);
   if (!format) {

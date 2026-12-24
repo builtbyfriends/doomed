@@ -4,6 +4,7 @@ import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { decodeBatch, X11_KEYSYMS } from "./batch";
 import { loadCairo, paintCairo } from "./cairo";
 import { exactText, useFonts } from "./cairo/text";
+import { Clipboard } from "./linux/clipboard";
 import { ATK_ROLE_NAME, X11_CURSOR_SHAPE } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
@@ -63,7 +64,8 @@ const LEAVE_WINDOW_MASK = 1 << 5;
 const POINTER_MOTION_MASK = 1 << 6;
 const EXPOSURE_MASK = 1 << 15;
 const STRUCTURE_NOTIFY_MASK = 1 << 17;
-const EVENT_MASK = KEY_PRESS_MASK | BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | LEAVE_WINDOW_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK;
+const PROPERTY_CHANGE_MASK = 1 << 22;
+const EVENT_MASK = KEY_PRESS_MASK | BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | LEAVE_WINDOW_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK | PROPERTY_CHANGE_MASK;
 
 const SHIFT_MASK = 1 << 0;
 const CONTROL_MASK = 1 << 2;
@@ -176,6 +178,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let lastClickX = 0;
   let lastClickY = 0;
   const viewport = new Viewport(onEvent);
+  const clipboard = new Clipboard(display as Pointer, window, (text) => viewport.tell({ type: "paste", text }));
+  const press = (event: Extract<InputEvent, { type: "key" }>) => {
+    if (event.command && event.key === "v") clipboard.paste();
+    else viewport.tell(event);
+  };
   let current: Shape[] = [];
 
   function paint(): void {
@@ -264,18 +271,20 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           const sym = Number(keysymOut[0]!);
           const named = X11_KEYSYMS[sym];
           if (named) {
-            viewport.tell({ type: "key", key: named, text: "", shift, option, command });
+            press({ type: "key", key: named, text: "", shift, option, command });
           } else if (len > 0) {
             const raw = keyBuf.subarray(0, len).toString("utf8");
             const printable = !command && !/[\u0000-\u001f\u007f]/.test(raw);
             const key = sym >= 0x20 && sym <= 0x7e ? String.fromCharCode(sym).toLowerCase() : raw;
-            viewport.tell({ type: "key", key: command ? key : raw, text: printable ? raw : "", shift, option, command });
+            press({ type: "key", key: command ? key : raw, text: printable ? raw : "", shift, option, command });
           }
           break;
         }
         case CLIENT_MESSAGE:
           if (event.readBigUInt64LE(56) === deleteWindow) open = false;
           break;
+        default:
+          clipboard.handle(event);
       }
     }
     x11.XFlush(display);
@@ -319,7 +328,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
 
     setFonts: (fonts) => void useFonts(fonts),
     size: () => ({ width, height }),
-    copy() {},
+    copy: (text) => clipboard.copy(text),
     post(event) {
       if (event.type === "scroll") {
         if (viewport.scrollBy(event.by, height)) {
@@ -327,6 +336,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           paint();
           x11.XFlush(display);
         }
+      } else if (event.type === "key") {
+        press(event);
       } else {
         viewport.tell(event);
       }
