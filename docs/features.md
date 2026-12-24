@@ -161,6 +161,9 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Each app chooses its contrast
 - Own theme for one surface
 - Unreadable colors fail the check
+- Spacer elements fail the check
+- Copied tokens fail the check
+- Repeated colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
 - Sidebar folds in narrow windows
@@ -258,7 +261,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
-| `audit` | Audits rendered layout, table columns, a11y, contrast, hover/focus shift, and `--motion` stability |
+| `audit` | Audits rendered layout, table columns, spacers, a11y, contrast, hover/focus shift, and `--motion` stability |
 | `log` | Shows steps and their changes |
 | `do` | Runs an action by name |
 | `press` | Presses a button by label |

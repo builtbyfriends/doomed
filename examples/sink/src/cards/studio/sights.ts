@@ -1,5 +1,6 @@
 // The sights of the map card, and the picture of the city.
 import { type Drawing, fitView, type View } from "doomed";
+import { colors } from "../../colors";
 
 export const VIEW = { width: 659, height: 470 };
 export const ZOOM = { min: 0.3, max: 2.5 };
@@ -61,12 +62,12 @@ export function drawMap(camera: View, selected: readonly string[]): Drawing[] {
     }
     // A label with a point at the sight. The room for the letters is for 12 px.
     const width = sight.name.length * 6 + 32;
-    const back = on ? 0x201914 : 0xffffff;
+    const back = on ? colors.ink : 0xffffff;
     shapes.push(
       { box: true, x: left - width / 2, y: top - 31, width, height: 24, radius: 9, color: back, shadow: "sm" },
       { points: [left - 5, top - 8, left, top - 2, left + 5, top - 8], stroke: 0, fill: back },
       { circle: true, x: left - width / 2 + 13, y: top - 19, radius: 5, color: KINDS[sight.kind] },
-      { x: left - width / 2 + 23, y: top - 27, text: sight.name, size: "xs", bold: true, color: on ? 0xffffff : 0x201914 },
+      { x: left - width / 2 + 23, y: top - 27, text: sight.name, size: "xs", bold: true, color: on ? 0xffffff : colors.ink },
     );
   }
   return shapes;

@@ -1,4 +1,5 @@
 import { defineConfig } from "doomed";
+import { colors } from "./src/colors";
 
 /** The same value in both themes: a card keeps its color. */
 const both = (rgb: number) => ({ light: rgb, dark: rgb });
@@ -68,6 +69,7 @@ export default defineConfig({
     space: { md: 14, lg: 22 },
     radius: { sm: 10, md: 14, lg: 22 },
     color: palette(DAY),
+    customColors: colors,
     // The colors of the cards. On a card, `surfaceLow` is the card and `surface` is a panel on it.
     palettes: {
       /** White, also for a panel on a card with another color. */

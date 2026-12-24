@@ -1,4 +1,5 @@
 import { defineConfig } from "doomed";
+import { colors } from "./src/colors";
 
 export default defineConfig({
   id: "dev.doomed.explainer",
@@ -8,6 +9,7 @@ export default defineConfig({
   window: { width: 1280, height: 840 },
   design: {
     theme: "dark",
+    customColors: colors,
     fonts: { mono: { regular: "fonts/CommitMono-Regular.ttf", bold: "fonts/CommitMono-Bold.ttf" } },
     page: 0,
     text: { xs: 12, sm: 14, md: 18, lg: 22, xl: 32 },

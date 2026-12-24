@@ -1,6 +1,7 @@
 // Pointing at a color tries it. A press keeps it.
 import { Canvas, feature, Press, Stack, Text, text } from "doomed";
 import { Column } from "../../components/parts";
+import { colors } from "../../colors";
 
 const COLORS: Record<string, number> = { clay: 0xb75d3f, moss: 0x5f7d3a, harbor: 0x2f6a9f, saffron: 0xdfa02d, slate: 0x4d5561 };
 const nameOf = (id: string) => id[0]!.toUpperCase() + id.slice(1);
@@ -17,7 +18,7 @@ export const ThemePreview = feature("motion-theme", {
     const color = COLORS[shown]!;
     return (
       <Column maxWidth={260} gap="md">
-        <Canvas plain label={`Sunday market run in ${shown}`} width={260} height={62} shapes={[{ box: true, x: 0, y: 0, width: 260, height: 62, radius: 12, color: 0xffffff, shadow: "md" }, { box: true, x: 0, y: 0, width: 260, height: 62, radius: 12, color, alpha: 0.16 }, { box: true, x: 10, y: 11, width: 4, height: 40, radius: 2, color }, { x: 24, y: 12, text: "Sunday market run", size: "sm", bold: true, color: 0x201914 }, { x: 24, y: 32, text: "Sat 9:30 · Mercado", size: "xs", color: 0x5c534d }]} />
+        <Canvas plain label={`Sunday market run in ${shown}`} width={260} height={62} shapes={[{ box: true, x: 0, y: 0, width: 260, height: 62, radius: 12, color: 0xffffff, shadow: "md" }, { box: true, x: 0, y: 0, width: 260, height: 62, radius: 12, color, alpha: 0.16 }, { box: true, x: 10, y: 11, width: 4, height: 40, radius: 2, color }, { x: 24, y: 12, text: "Sunday market run", size: "sm", bold: true, color: colors.ink }, { x: 24, y: 32, text: "Sat 9:30 · Mercado", size: "xs", color: 0x5c534d }]} />
         <Stack align="center">
           <Stack direction="row" gap="xs" roving="horizontal" active={`theme-${s.value}`} label="Event color" a11y={{ role: "radiogroup" }}>
             {Object.entries(COLORS).map(([id, swatch]) => (

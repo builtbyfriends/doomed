@@ -2,6 +2,7 @@
 import { boxPartAt, type Drawing, feature, list, number, Pad, record, type ResizableBox, resizeBox, Stack, text, Text } from "doomed";
 import { Ends } from "../../components/parts";
 import { glyph } from "../../icons";
+import { colors } from "../../colors";
 
 const VIEW = { width: 300, height: 170 };
 const LIMITS = { ...VIEW, minWidth: 96, minHeight: 56 };
@@ -71,7 +72,7 @@ function raise(s: { windows: { id: string }[] }, id: string): void {
   s.windows.push(...s.windows.splice(s.windows.findIndex((each) => each.id === id), 1));
 }
 function draw({ id, x, y, width, height }: ResizableBox & { id: string }, front: boolean): Drawing[] {
-  const look = id === "console" ? { back: 0x15110f, line: 0x4a423c, text: 0xf4eadc, muted: 0x7fd6a4 } : { back: 0xffffff, line: 0xdcd7cf, text: 0x201914, muted: 0x6b625a };
+  const look = id === "console" ? { back: 0x15110f, line: 0x4a423c, text: colors.cream, muted: 0x7fd6a4 } : { back: 0xffffff, line: 0xdcd7cf, text: colors.ink, muted: 0x6b625a };
   const line = (text: string, at: number, color: "text" | "muted" = "text"): Drawing[] => (at + 16 < height ? [{ x: x + 10, y: y + at, text: text.slice(0, Math.floor((width - 16) / (id === "console" ? 8 : 6.4))), size: "xs", mono: id === "console", color: look[color] }] : []);
   return [
     { box: true, x, y, width, height, radius: 8, color: look.back, shadow: front ? "md" : "sm" },

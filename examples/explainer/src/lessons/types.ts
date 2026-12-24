@@ -1,4 +1,4 @@
-import type { Drawing } from "doomed";
+import type { CanvasColor, Drawing } from "doomed";
 
 /** The time in milliseconds at which a word starts. `nth` is for a word that comes more than once. */
 export type Cue = (word: string, nth?: number) => number;
@@ -15,7 +15,7 @@ export interface Step {
   focus?: readonly string[] | null;
   /** Where the hand goes. `null` takes it away. */
   hand?: Target | null;
-  glow?: { text: Target; color: number } | null;
+  glow?: { text: Target; color: CanvasColor } | null;
   burst?: { text: Target; symbol: string };
 }
 

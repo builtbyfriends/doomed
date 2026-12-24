@@ -25,7 +25,7 @@ Use `Bento` for an overview with cards of different sizes:
 </Bento>
 ```
 
-- `size` in columns × rows: `small` 1×1 (default), `wide` 2×1, `tall` 1×2, `large` 2×2, `full` the whole width.
+- `size`: `small` 1×1 (default), `wide` 2×1, `tall` 1×2, `large` 2×2, `full` the whole width.
 - `columns` is the most columns (default 4). No column is narrower than `minColumnWidth` (default 240).
 - Later cards go into gaps, and cards grow until there are none, so the order on the screen can differ from the code.
 - Rows have the same height. Put long content in a `tall` card or in a `Scroll` with `maxHeight`. A card as wide as the grid is only as high as its content.
@@ -37,12 +37,12 @@ Use `Bento` for an overview with cards of different sizes:
 - **Straight lines.** Columns line up: `DataTable` for rows with three or more values, and `ListRow` for lists and sidebars.
 - **Color means something.** Gray text for details. A `Badge` only for a state that someone has to act on.
 - **Plain words.** Labels say what someone gets, not the technology.
-- **Real room.** Nothing is cut off or mostly empty. Use `gap` and `padding`, not an empty `Canvas`.
+- **Real room.** Nothing is cut off or mostly empty. Use `gap`, `padding`, `minHeight` or `end`: `check` rejects empty elements as spacers.
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can find them with `--in`.
-- `gap` and the `padding` of a `Surface` also take pixels: `gap={6}`. So does `minHeight`, which centers the children of a row.
+- `gap` and the `padding` of a `Surface` also take pixels that no token has: `gap={6}`. So does `minHeight`, which centers the children of a row.
 - Board: `<Scroll direction="row" height="fill">` with a `<Surface width="fill" maxWidth={280} height="fill">` for each column.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` to put controls at both ends.
 - A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. Give the sidebar a `label` and the page a heading.

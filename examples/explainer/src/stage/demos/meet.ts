@@ -3,6 +3,7 @@ import type { Cue, DrawStage } from "../../lessons/types";
 import { appWindow, card, line, title, WIDTH, words } from "../drawings";
 import { burst, dots, glow, hand, ring, waves } from "../marks";
 import { fade, popIn, shape, spring } from "../motion";
+import { colors } from "../../colors";
 
 const pressed = (t: number, ...times: number[]) => Math.max(0, ...times.map((at) => spring(t - at, 180) * (1 - spring(t - at - 380, 300))));
 
@@ -12,7 +13,7 @@ function key(x: number, y: number, width: number, label: string, down: number): 
   return [
     ...(down > 0 ? glow(x - width / 2, y - 26, width, 52, 0xffffff, down * 0.9) : []),
     { box: true, x: x - width / 2, y: y + 14, width, height: 18, color: 0x1a1a1a, border: "borderStrong", borderWidth: 1.5 },
-    { box: true, x: x - width / 2, y: top, width, height: 52, color: down > 0.5 ? 0x141414 : 0x000000, border: down > 0.5 ? 0x8a8a8a : "borderStrong", borderWidth: 1.5 },
+    { box: true, x: x - width / 2, y: top, width, height: 52, color: down > 0.5 ? "control" : 0x000000, border: down > 0.5 ? colors.gray : "borderStrong", borderWidth: 1.5 },
     words(x, top + 15, label, { mono: true, align: "center", size: "md", alpha: lerp(0.6, 1, down) }),
   ];
 }
@@ -109,7 +110,7 @@ export const readers: DrawStage = {
         return [
           { box: true, x: 10, y, width: 440, height: 82, color: "background", border: t >= times[i]! && t < (times[i + 1] ?? all) ? 0xffffff : "border", alpha: lerp(0.35, 1, on) },
           words(28, y + 32, name.toUpperCase(), { mono: true, size: "xs", color: "muted" }),
-          ...(t >= all && t < forgot ? glow(...LABELS[i]!, 0xffff64, fade(t, all)) : []),
+          ...(t >= all && t < forgot ? glow(...LABELS[i]!, colors.marker, fade(t, all)) : []),
           ...rows[i]!.map((drawing) => ({ ...drawing, alpha: on }) as Drawing),
         ];
       }),

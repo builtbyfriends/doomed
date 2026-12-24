@@ -38,13 +38,15 @@ export const Theme = feature("overlays-theme", {
         <Surface palette={s.accent} theme={s.scheme} color="surface" radius="md" padding="none" border="none" shadow="md" label="Preview">
           <Stack direction="row" gap="none">
             <Surface color="surfaceHigh" border="none" radius="md" padding="sm" maxWidth={150} height="fill">
-              <Stack gap="xs">
+              <Stack
+                gap="xs"
+                height="fill"
+                end={<Stack direction="row" gap="xs" align="center"><Avatar color="control" name="Jo Berg" size={24} /><Text size="xs" color="muted">Jo Berg</Text></Stack>}
+              >
                 <Canvas plain label="Logo" width={24} height={34} shapes={[{ box: true, x: 2, y: 2, width: 22, height: 22, radius: 7, color: "accent" }]} />
                 {PLACES.map(({ icon, label }, i) => (
                   <Surface key={label} color={i === 0 ? "accent" : "surfaceHigh"} border="none" radius="sm" padding="xs"><Labeled icon={icon} weight={i === 0 ? "bold" : "regular"}>{label}</Labeled></Surface>
                 ))}
-                <Canvas plain label="" width={110} height={196} shapes={[]} />
-                <Stack direction="row" gap="xs" align="center"><Avatar color="control" name="Jo Berg" size={24} /><Text size="xs" color="muted">Jo Berg</Text></Stack>
               </Stack>
             </Surface>
             <Surface width="fill" border="none" radius="md" padding="md">

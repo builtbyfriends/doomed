@@ -280,7 +280,7 @@ async function checkTypes({ project }: Context): Promise<{ ok: boolean; output: 
 }
 
 function checkRules({ loaded, project }: Context) {
-  const ruleViolations = inspectRules(loaded.directory);
+  const ruleViolations = inspectRules(loaded.directory, project.config.design);
   const contrastIssues = unreadable(project.config.design);
   const broken = [...formatRuleViolations(ruleViolations), ...contrastIssues];
   return { ok: broken.length === 0, ruleViolations, contrastIssues, broken };

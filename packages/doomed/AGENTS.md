@@ -7,6 +7,7 @@ TypeScript apps made of features. Each feature owns its local `state`, memoized 
 - Use `{ now, random, uid, scopeId, db, mutate, sync, presence, derived, emit, ui, uses }` from action/mutator context; never call wall-clock, RNG, `setTimeout`, `fetch`, or `console.log`.
 - Put filtered/sorted/counted projections in `derived`, bind optimistic local UI rollback to `sync.revertOnReject(mid, patch)`, use `scoped: true` for multi-instance panes/editors, and `defineEvents` instead of circular `uses`.
 - Preserve every `was(...)` and `dropped` schema migration across releases (`doomed guide evolution`).
+- Space comes from `gap`, `padding`, `minHeight` and `end`, never from an empty `Canvas`, `Stack` or `Text`. Use a token when it has the value (`gap="sm"`, not `gap={8}`), and `defineColor` for a color that you need three times.
 - Give every list row a `label` (e.g. `<Press label={c.name}>` or `<Surface label={row.title}>`) and put `color="accent"` on the single primary action.
 
 ## Worked Example (Zero-Split-Attention Reference)

@@ -1,6 +1,7 @@
 import type { CanvasColor, Drawing } from "doomed";
 import { lerp } from "doomed";
 import { spring } from "./motion";
+import { colors } from "../colors";
 
 /** A soft light behind something: many boxes, each larger and as faint. */
 export function glow(x: number, y: number, width: number, height: number, color: CanvasColor, strength = 1): Drawing[] {
@@ -61,7 +62,7 @@ export function ring(x: number, y: number, radius: number, text: string, t: numb
         const [u, v] = [(line[i - (i % 2)]! - 0.5) * size * 0.66, (line[i - (i % 2) + 1]! - 0.5) * size - radius];
         return i % 2 ? y + u * sin + v * cos : x + u * cos - v * sin;
       });
-      const color = letter === ">" ? 0x8a8a8a : 0xffffff;
+      const color = letter === ">" ? colors.gray : 0xffffff;
       return [
         ...[9, 6, 4].map((stroke): Drawing => ({ points, stroke, color, alpha: 0.09 * light * light })),
         { points, stroke: 2.1, color, alpha: 0.35 + 0.65 * light },

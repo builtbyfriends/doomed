@@ -1,5 +1,6 @@
 import { explore, replay, rewind, writeDown } from "../stage/demos/log";
 import type { Chapter } from "./types";
+import { colors } from "../colors";
 
 const CHECK = `export const Counter = feature("counter", {
   state: { count: number() },
@@ -74,7 +75,7 @@ No? Let's have somebody press buttons.`,
               { on: "check", code: CHECKED, focus: ["checks", "Never below"], hand: "checks" },
               { on: "tests", focus: null, hand: '"Never below zero"' },
               { on: "two", focus: ["decrement", "Never below"], hand: "decrement" },
-              { on: "problem", glow: { text: "s.count--", color: 0xf85149 }, hand: "s.count--" },
+              { on: "problem", glow: { text: "s.count--", color: colors.wrong }, hand: "s.count--" },
             ],
           },
         },
