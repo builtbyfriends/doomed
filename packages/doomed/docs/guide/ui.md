@@ -31,22 +31,22 @@ Use `Bento` for an overview with cards of different sizes:
 - Rows have the same height. Put long content in a `tall` card or in a `Scroll` with `maxHeight`. A card as wide as the grid is only as high as its content.
 
 ## Look at it
-`doomed shot screen.png [--at N] [--theme dark]` makes a picture on macOS and Linux, without a window. Open it after each change to a view, and check:
+`doomed shot screen.png [--at N] [--theme dark]` makes a picture on macOS and Linux, without a window. After each change to a view, check:
 - **One main thing.** One `color="accent"` button, and one large title. Nothing says the same thing twice.
 - **Few boxes.** No `Surface` directly in another `Surface`. Use a gap, a `Divider` or `divided` for parts of one thing.
-- **Straight lines.** Columns line up. Use `DataTable` for rows with three or more values, and `ListRow` for lists and sidebars.
+- **Straight lines.** Columns line up: `DataTable` for rows with three or more values, and `ListRow` for lists and sidebars.
 - **Color means something.** Gray text for details. A `Badge` only for a state that someone has to act on.
 - **Plain words.** Labels say what someone gets, not the technology.
-- **Real room.** Nothing is cut off or mostly empty. Use `gap` and `padding`, never an empty `Canvas`.
+- **Real room.** Nothing is cut off or mostly empty. Use `gap` and `padding`, not an empty `Canvas`.
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can find them with `--in`.
 - `gap` and `padding` also take pixels: `gap={6}`, `padding={{ x: 12, y: 6 }}`. So does `minHeight`, which centers the children of a row.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` to put controls at both ends.
-- A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. So give the sidebar a `label` and the page a heading.
-- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens (add your own, such as `brand`, for a `Surface`, `Text` or `Canvas`), `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name), `glass` (`{ surfaceLow: { opacity, blur } }`; not on Windows or Linux), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
-- VoiceOver and web ARIA get every `label` and `role`.
+- A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. Give the sidebar a `label` and the page a heading.
+- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens (add your own, such as `brand`, for a `Surface`, `Text` or `Canvas`), `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name; an action can `ui.setPalette(name, colors)`), `glass` (`{ surfaceLow: { opacity, blur } }`; not on Windows or Linux), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
+- VoiceOver and ARIA get every `label` and `role`.
 - Views in `src/components/` MUST NOT call `feature()` or `defineSync()`.
 
 ## Deterministic Motion & Canvas Batches

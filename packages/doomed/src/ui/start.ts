@@ -368,6 +368,7 @@ function run(
     get theme() {
       return surface.theme;
     },
+    setPalette: (name, colors) => surface.setPalette(name, colors),
     focus: (label) => surface.askFocus(label),
   });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
