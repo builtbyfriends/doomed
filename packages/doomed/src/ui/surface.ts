@@ -7,7 +7,7 @@ import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } 
 import { captureCursorPoint, CursorOverlay } from "./cursors";
 import { normalizeShortcut } from "./engine";
 import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
-import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStopOf } from "./focus";
+import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "./gesture";
 import { isFullBleedShell, Layout, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
@@ -1645,23 +1645,7 @@ export class Surface {
       }
     }
     const scope = topModal ? [topModal.overlay] : this.elements;
-    const rawStops = controls(scope).filter(({ props }) => !props.disabled);
-    // Collapse each `roving` ancestor into a single logical Tab stop (focused child -> selected child -> first child).
-    const stops: Element[] = [];
-    const seenGroups = new Set<Element>();
-    for (const stop of rawStops) {
-      const path = pathTo(scope, stop);
-      const rovingAncestor = path?.find((el) => el !== stop && Boolean(el.props?.roving));
-      if (!rovingAncestor) {
-        stops.push(stop);
-        continue;
-      }
-      if (seenGroups.has(rovingAncestor)) continue;
-      seenGroups.add(rovingAncestor);
-      const rep = tabStopOf(rovingAncestor, this.attention.focused);
-      if (rep) stops.push(rep);
-    }
-
+    const stops = tabStops(scope, this.attention.focused);
     const current = stops.indexOf(this.attention.focused!);
     const element = stops.at(current === -1 && step === -1 ? -1 : (current + step) % stops.length);
     if (!element) return;

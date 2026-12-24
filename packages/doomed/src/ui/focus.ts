@@ -21,6 +21,27 @@ export function tabStopOf(group: Element, focused?: Element): Element | undefine
   );
 }
 
+/** Every place that Tab stops at, in order. */
+export function tabStops(elements: Element[], focused?: Element): Element[] {
+  // One walk for all, because a long list has thousands of controls.
+  const groups = new Map<Element, Element>();
+  const walk = (inside: Element[], group: Element | undefined) => {
+    for (const element of inside) {
+      if (group) groups.set(element, group);
+      if (element.props.children) walk(element.props.children, group ?? (element.props.roving ? element : undefined));
+    }
+  };
+  walk(elements, undefined);
+  const seen = new Set<Element>();
+  return enabled(elements).flatMap((control) => {
+    const group = groups.get(control);
+    if (!group) return [control];
+    if (seen.has(group)) return [];
+    seen.add(group);
+    return tabStopOf(group, focused) ?? [];
+  });
+}
+
 /** Groups can be inside groups, such as toggles in a toolbar. The outer one decides. */
 function activeOf(group: Element): string | undefined {
   return typeof group.props.active === "string" ? group.props.active : undefined;

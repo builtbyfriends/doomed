@@ -19,7 +19,8 @@ async function compileCurrent(project: Project, stripChecks = true): Promise<str
   return file;
 }
 
-async function buildExecutable(project: Project, stripChecks = true): Promise<string> {
+/** Without `stripChecks`, agents can use the app. */
+export async function buildExecutable(project: Project, stripChecks = true): Promise<string> {
   const outfile = outputPath(project, process.platform === "win32" ? `${project.config.name}.exe` : project.config.name);
   await rename(await compileCurrent(project, stripChecks), outfile);
   return outfile;

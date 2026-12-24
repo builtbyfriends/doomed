@@ -21,9 +21,13 @@ const square = (color: number, more = "") => `
   }
 `;
 
+/** Changes only the window, which the app's code of any version can still talk to. */
+const WINDOW_FILE = "window/viewport.ts";
+const DRAW = "  draw(content: Shape[], page: Page | undefined, height: number): void {\n";
+
 /** Makes the window draw this color instead of green, whatever the app's code says. */
 const drawGreenAs = (color: number) => (code: string) =>
-  code.replace("window.draw(shapes, page)", `window.draw(shapes.map((shape) => (shape.color === ${GREEN} ? { ...shape, color: ${color} } : shape)), page)`);
+  code.replace(DRAW, `${DRAW}    content = content.map((shape) => ("color" in shape && shape.color === ${GREEN} ? { ...shape, color: ${color} } : shape));\n`);
 
 /** Something that the window and the app's code have to agree on. */
 const needNewWindow = (code: string) => `${code}\nexport const added = ${Math.random()};\n`;
@@ -34,7 +38,7 @@ test("an update replaces the app's code at once, and its window at the next laun
   {
     await using app = await computer.launch(project);
     await app.waitForColor(ORANGE);
-    await project.changeFramework("runtime.ts", drawGreenAs(BLUE));
+    await project.changeFramework(WINDOW_FILE, drawGreenAs(BLUE));
     await app.withoutRestart(async () => {
       await project.publish(square(GREEN));
       await app.waitForColor(GREEN);
@@ -94,7 +98,7 @@ test("a version whose window crashes isn't opened again", async () => {
   {
     await using app = await computer.launch(project);
     await app.waitForColor(ORANGE);
-    await project.changeFramework("runtime.ts", (code) => code.replace("await window.run();", `process.kill(process.pid, "SIGKILL");`));
+    await project.changeFramework(WINDOW_FILE, (code) => code.replace(DRAW, `${DRAW}    process.kill(process.pid, "SIGKILL");\n`));
     await project.publish(square(GREEN));
     await app.waitForColor(GREEN);
     await Bun.sleep(TRIAL_MS);

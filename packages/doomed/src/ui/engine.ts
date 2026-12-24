@@ -766,6 +766,9 @@ export class Engine {
     };
   }
 
+  /** Gets each error that a view had. If it throws, `render` does too. Otherwise the screen shows the error in place of the view. */
+  onViewError?: (error: unknown, feature: string) => void;
+
   private view(feature: Feature, call: Call, host: WidgetExpandHost): Element[] {
     if (this.features.get(feature.feature) !== feature) throw new Error(`Add ${feature.feature} to the app's features list`);
     const { definition } = feature;
@@ -783,7 +786,8 @@ export class Engine {
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      console.error(`View error in feature "${feature.feature}":`, error);
+      if (this.onViewError) this.onViewError(error, feature.feature);
+      else console.error(`View error in feature "${feature.feature}":`, error);
       made = [
         {
           type: "Surface",

@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "doomed-workspace",
+      "devDependencies": {
+        "doomed": "workspace:*",
+      },
     },
     "examples/board": {
       "name": "board",
