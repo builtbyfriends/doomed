@@ -18,6 +18,10 @@ const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
 
+/** Next to a pane, what takes the full height and says no width takes the room that is left, as on the web. */
+const widthInRow = ({ type, props }: Element): "sidebar" | "fill" | undefined =>
+  props?.width ?? (props?.height === "fill" || (type === "Scroll" && props?.maxHeight === undefined) ? "fill" : undefined);
+
 /** True when the root screen element is a viewport-filling shell (`height="fill"` or a row containing a `width="sidebar"` pane). */
 export function isFullBleedShell(elements: readonly Element[]): boolean {
   const flow = elements.filter((e) => e.type !== "Overlay");
@@ -1495,7 +1499,7 @@ export class Layout {
       let fixed = 0;
       let fills = 0;
       const widths = children.map((child) => {
-        const role = child.props?.width as "sidebar" | "fill" | undefined;
+        const role = widthInRow(child);
         if (role === "fill") {
           fills++;
           return -1;

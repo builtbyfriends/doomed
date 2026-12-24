@@ -811,6 +811,31 @@ describe("Default Full-Bleed Shell & Auto-Fill Sidebar/Scroll Layout", () => {
     expect(explicitBox.y).toBe(16);
   });
 
+  test("a Scroll next to a sidebar takes exactly the room that is left, whatever is in it", () => {
+    const page = (content: string) =>
+      feature("scroll-shell", {
+        state: {},
+        actions: {},
+        view: () => (
+          <Stack direction="row">
+            <BoxSurface width="sidebar" label="Side"><Text>Files</Text></BoxSurface>
+            <Scroll label="Changes" height="fill">
+              <BoxSurface color="accent" radius="none" border="none"><Text>{content}</Text></BoxSurface>
+            </Scroll>
+          </Stack>
+        ),
+      });
+    for (const content of ["Short", "Much longer than the window is wide. ".repeat(20)]) {
+      const Shell = page(content);
+      const { shapes } = createSurfaceHarness(app({ title: "Shell", features: [Shell], view: () => <Shell /> }), { width: 900, height: 500 });
+      const boxes = shapes.filter((s): s is Box => "color" in s && "width" in s && !("text" in s) && !("points" in s) && !("batch" in s));
+      const card = boxes.find(({ clip }) => clip)!;
+      expect(card.clip).toMatchObject({ x: 249, width: 651 });
+      // All of it, except for the room of the scrollbar.
+      expect(card).toMatchObject({ x: 249, width: 641 });
+    }
+  });
+
   test("mountWebApp applies full-bleed shell, flush sidebar, and auto-fill Scroll defaults automatically", () => {
     const dom = createMockDom();
     const prevDoc = (globalThis as any).document;
