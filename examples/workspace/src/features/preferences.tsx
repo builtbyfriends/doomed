@@ -1,69 +1,24 @@
-// Layer 4: Preferences view reading/updating Tasks preferences via `uses`.
-import {
-  Checkbox,
-  DatePicker,
-  Drawer,
-  feature,
-  NumberInput,
-  Slider,
-  Stack,
-  Switch,
-  Text,
-} from "doomed";
+// What people can change about how new tasks and sprints work.
+import { DatePicker, Drawer, feature, FieldRow, Kbd, NumberInput, Stack, Surface, Switch, Text } from "doomed";
 import { Tasks } from "./tasks";
 
 export const Preferences = feature("preferences", {
   uses: { tasks: Tasks },
   state: {},
   actions: {},
-  view: (_s, _a, _db, { tasks }) => (
-    <Stack gap="md" label="Workspace Settings">
-      <Text size="lg" role="heading">Workspace Settings</Text>
-      <Switch
-        id="pref-autosave"
-        label="Auto Save"
-        checked={tasks.state.autoSave}
-        onChange={(value) => tasks.actions.setAutoSave({ value })}
-      />
-      <Checkbox
-        id="pref-compact"
-        label="Compact Density"
-        checked={tasks.state.compactMode}
-        onChange={(value) => tasks.actions.setCompactMode({ value })}
-      />
-      <NumberInput
-        id="pref-capacity"
-        label="Sprint Capacity"
-        value={tasks.state.sprintCapacity}
-        min={1}
-        max={50}
-        step={1}
-        onChange={(value) => tasks.actions.setCapacity({ value })}
-      />
-      <Slider
-        id="pref-volume"
-        label="Notification Volume"
-        value={tasks.state.volume}
-        min={0}
-        max={100}
-        step={5}
-        onChange={(value) => tasks.actions.setVolume({ value })}
-      />
-      <DatePicker
-        id="pref-release-date"
-        label="Target Release Date"
-        value={tasks.state.releaseDate}
-        onChange={(date) => tasks.actions.setReleaseDate({ date })}
-      />
-      <Drawer
-        id="shortcuts-drawer"
-        title="Keyboard Shortcuts"
-        description="Global and widget navigation shortcuts."
-        trigger="View Shortcuts"
-        side="right"
-      >
-        <Text mono>⌘K — Open Command Palette</Text>
-      </Drawer>
-    </Stack>
+  view: (_s, _a, _db, { tasks: { state, actions } }) => (
+    <Surface color="surface" border="none" radius="none" width="fill" height="fill" padding="lg" label="Settings">
+      <Stack gap="lg" maxWidth={560}>
+        <Text size="lg" role="heading">Settings</Text>
+        <Stack divided gap="md">
+          <FieldRow label="Points in a sprint" value={<NumberInput id="sprint-points" label="Points in a sprint" value={state.sprintPoints} min={1} max={50} onChange={(value) => actions.setSprintPoints({ value })} />} />
+          <FieldRow label="New tasks are due on" value={<DatePicker id="new-due-date" label="New tasks are due on" value={state.newDueDate} onChange={(date) => actions.setNewDueDate({ date })} />} />
+          <Switch id="tells-added" label="Say when a task was added" checked={state.tellsAdded} onChange={(value) => actions.setTellsAdded({ value })} />
+        </Stack>
+        <Drawer id="shortcuts-drawer" title="Keyboard shortcuts" trigger="Keyboard shortcuts" side="right">
+          <Stack direction="row" align="center" start={<Text>Find a task</Text>} end={<Kbd>⌘K</Kbd>} />
+        </Drawer>
+      </Stack>
+    </Surface>
   ),
 });

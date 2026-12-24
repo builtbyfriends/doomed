@@ -1351,7 +1351,7 @@ export class Surface {
   }
 
   /** Measures interactive targets on a scratch Layout with simulated hover/focus without mutating or flickering the live window. */
-  inspectAttentionShift(control: Element, mode: "hover" | "focus"): Target[] {
+  inspectAttentionShift(control: Element | undefined, mode: "hover" | "focus"): Target[] {
     const scratchAttention: Attention =
       mode === "hover"
         ? { ...this.attention, hovered: control }

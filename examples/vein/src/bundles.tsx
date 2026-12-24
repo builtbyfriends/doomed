@@ -1,10 +1,10 @@
-// Bundles & Quarantine Master-Detail feature: clean single-row filters + full-width search + 4-tab inspector.
-import { Badge, Choice, EmptyState, Input, Press, Scroll, Stack, Surface, Text, choice, optional, text, feature } from "doomed";
+// The list of changes, and the one that is open.
+import { Choice, EmptyState, Icon, Input, ListRow, Scroll, Stack, Surface, Text, choice, optional, text, feature } from "doomed";
 import { BundleDetailPane } from "./components/bundle-detail";
-import { isAttentionState, shortSha, stateLabel, stateSignal } from "./components/helpers";
+import { isAttentionState, STATES } from "./components/helpers";
 import { veinSync, type QuarantineActionName } from "./sync";
 
-const FILTER_OPTIONS = ["All", "Alerts", "Verified", "Queued"] as const;
+const FILTER_OPTIONS = ["All", "Attention", "Waiting", "Verified"] as const;
 const TAB_OPTIONS = ["overview", "receipts", "handoff", "replay"] as const;
 
 export const Bundles = feature("bundles", {
@@ -32,10 +32,13 @@ export const Bundles = feature("bundles", {
         s.error = "";
       },
     },
-    setDomain: {
-      input: { domain: text() },
-      run: (s, { domain }) => {
+    showOnly: {
+      input: { domain: text(), filter: choice(FILTER_OPTIONS) },
+      run: (s, { domain, filter }) => {
         s.domainFilter = domain;
+        s.filter = filter;
+        s.query = "";
+        s.selectedId = null;
         s.error = "";
       },
     },
@@ -62,11 +65,12 @@ export const Bundles = feature("bundles", {
     transition: {
       input: {
         action: choice(["ClaimFix", "FixPassed", "FixFailed", "EscalateHil", "ParkWaiting", "ResumeFromWait", "Abandon"] as const),
+        id: text(),
       },
-      run: (s, { action }, { db, mutate }) => {
-        const targetId = s.selectedId && db.bundles.has(s.selectedId) ? s.selectedId : db.bundles.all()[0]?.id;
-        if (!targetId) return;
-        mutate.transitionBundle({ bundleId: targetId, action: action as QuarantineActionName, note: s.note.trim() });
+      run: (s, { action, id }, { db, mutate }) => {
+        if (!db.bundles.has(id)) return;
+        s.selectedId = id;
+        mutate.transitionBundle({ bundleId: id, action: action as QuarantineActionName, note: s.note.trim() });
         s.note = "";
         s.error = "";
       },
@@ -78,17 +82,16 @@ export const Bundles = feature("bundles", {
     }
   },
   checks: {
-    "selected bundle exists when set": (s, db) => s.selectedId === null || db.bundles.has(s.selectedId),
-    "active detail tab is valid": (s) => TAB_OPTIONS.includes(s.activeTab),
-  },
+    "The open change is on the list": (s, db) => s.selectedId === null || db.bundles.has(s.selectedId),
+      },
   view: (s, a, db) => {
     const q = s.query.trim().toLowerCase();
     const allBundles = db.bundles.all();
     const visible = allBundles.filter((b) => {
       if (s.domainFilter !== "all" && b.domain !== s.domainFilter) return false;
-      if (s.filter === "Alerts" && !isAttentionState(b.state)) return false;
+      if (s.filter === "Attention" && !isAttentionState(b.state)) return false;
       if (s.filter === "Verified" && b.state !== "verified") return false;
-      if (s.filter === "Queued" && b.state !== "admitted" && b.state !== "re_queued") return false;
+      if (s.filter === "Waiting" && b.state !== "admitted" && b.state !== "re_queued") return false;
       if (q) {
         const hay = `${b.id} ${b.commitSha} ${b.intent} ${b.domain} ${b.author} ${b.agent} ${b.state}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -96,99 +99,49 @@ export const Bundles = feature("bundles", {
       return true;
     });
 
-    if (s.filter === "Alerts" && !q && s.domainFilter === "all" && visible.length === 0) {
-      return (
-        <Surface color="surfaceLow" border="none" radius="none" padding="md" width="fill" height="fill" label="Quarantine Clear">
-          <Stack gap="md" width="fill">
-            <EmptyState
-              title="Quarantine & HIL Queue Clear"
-              detail="0 bundles are quarantined, fixing, fix-forward, or waiting on human review."
-              action={{ label: "View All Bundles", onPress: () => a.setFilter({ filter: "All" }) }}
-            />
-          </Stack>
-        </Surface>
-      );
-    }
-
-    const selected =
-      (s.selectedId ? visible.find((b) => b.id === s.selectedId) ?? db.bundles.get(s.selectedId) : undefined) ??
-      visible[0] ??
-      null;
-    const bundleReceipts = selected ? db.receipts.by("byBundle", selected.id) : [];
+    const selected = visible.find((b) => b.id === s.selectedId) ?? (s.selectedId ? db.bundles.get(s.selectedId) : undefined) ?? visible[0];
+    const heading = s.domainFilter === "all" ? "Changes" : (db.domains.get(s.domainFilter)?.name ?? s.domainFilter);
 
     return (
-      <Stack direction="row" height="fill" gap="none" label="Bundles Workspace">
-        <Surface color="surfaceLow" width="sidebar" height="fill" radius="none" padding="sm" label="Bundle Queue">
-          <Stack gap="sm" height="fill">
-            <Input
-              label="Search bundles"
-              placeholder="Search SHA, intent, author..."
-              width="fill"
-              value={s.query}
-              onChange={(query) => a.setQuery({ query })}
-            />
-            <Choice
-              label="State filter"
-              value={s.filter}
-              options={[...FILTER_OPTIONS]}
-              onChange={(filter) => a.setFilter({ filter: filter as (typeof FILTER_OPTIONS)[number] })}
-            />
-            {s.domainFilter !== "all" && (
-              <Stack direction="row" align="center" spread>
-                <Badge label={`Domain: ${s.domainFilter}`} color="info" />
-                <Press label="Clear domain filter" variant="ghost" compact onPress={() => a.setDomain({ domain: "all" })} />
+      <Stack direction="row" width="fill" height="fill" gap="none" divided>
+        <Surface color="surface" border="none" radius="none" width="fill" maxWidth={344} height="fill" padding={{ x: "sm", y: "lg" }} label="Changes">
+          <Stack gap="md" height="fill">
+            <Surface border="none" padding={{ x: "sm", y: "none" }}>
+              <Stack gap="md">
+                <Text size="lg" role="heading">{heading}</Text>
+                <Input label="Search changes" placeholder="Search" width="fill" value={s.query} onChange={(query) => a.setQuery({ query })} />
+                <Choice label="Show" value={s.filter} options={[...FILTER_OPTIONS]} onChange={(filter) => a.setFilter({ filter: filter as (typeof FILTER_OPTIONS)[number] })} />
               </Stack>
-            )}
-            <Scroll label="Bundle List" height="fill">
-              {visible.length === 0 ? (
-                <EmptyState title="No matching bundles" detail="Clear search or widen the state filter." />
-              ) : (
-                <Stack gap="xs" label="Filtered Bundles">
-                  {visible.map((b) => {
-                    const isSelected = selected?.id === b.id;
-                    const rowLabel = `${shortSha(b.commitSha)} · ${b.domain}`;
-                    return (
-                      <Press
-                        key={b.id}
-                        label={rowLabel}
-                        selected={isSelected}
-                        onPress={() => a.select({ id: b.id })}
-                      >
-                        <Stack gap="xs">
-                          <Stack
-                            direction="row"
-                            align="center"
-                            start={<Text size="xs" mono weight="bold">{shortSha(b.commitSha)}</Text>}
-                            end={<Badge label={stateLabel(b.state)} color={stateSignal(b.state)} />}
-                          />
-                          <Text size="sm" maxLines={2} color="text">{b.intent}</Text>
-                          <Stack direction="row" gap="xs" align="center">
-                            <Text size="xs" color="muted">{`${b.domain} · ${b.agent}`}</Text>
-                            {b.irreversible && <Badge label="Irrev" color="warning" />}
-                            {b.receiptDiverged && <Badge label="Div" color="danger" />}
-                          </Stack>
-                        </Stack>
-                      </Press>
-                    );
-                  })}
-                </Stack>
-              )}
+            </Surface>
+            <Scroll label="List of changes" height="fill" gap="xs">
+              {visible.length === 0 && <EmptyState title={s.filter === "Attention" && !q ? "Nothing needs attention" : "No changes found"} />}
+              {visible.map((b) => (
+                <ListRow
+                  key={b.id}
+                  label={b.intent}
+                  detail={s.domainFilter === "all" ? `${STATES[b.state].label} · ${b.domain}` : STATES[b.state].label}
+                  start={<Icon name={STATES[b.state].icon} color={STATES[b.state].color ?? "muted"} />}
+                  selected={selected?.id === b.id}
+                  onPress={() => a.select({ id: b.id })}
+                />
+              ))}
             </Scroll>
           </Stack>
         </Surface>
-
-        <Stack width="fill" height="fill" label="Bundle Detail Container">
+        {selected ? (
           <BundleDetailPane
             bundle={selected}
-            receipts={bundleReceipts}
+            receipts={db.receipts.by("byBundle", selected.id)}
             activeTab={s.activeTab}
             note={s.note}
             error={s.error}
             onTabChange={(tab) => a.setTab({ tab: tab as (typeof TAB_OPTIONS)[number] })}
             onNoteChange={(note) => a.setNote({ note })}
-            onTransition={(action) => a.transition({ action })}
+            onTransition={(action) => a.transition({ action, id: selected.id })}
           />
-        </Stack>
+        ) : (
+          <Surface color="surface" border="none" radius="none" width="fill" height="fill" />
+        )}
       </Stack>
     );
   },

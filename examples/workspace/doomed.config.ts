@@ -5,5 +5,6 @@ export default defineConfig({
   name: "Workspace",
   version: "0.1.0",
   entry: "src/app.tsx",
-  window: { width: 920, height: 760 },
+  window: { width: 1080, height: 680 },
+  design: { page: 0 },
 });
