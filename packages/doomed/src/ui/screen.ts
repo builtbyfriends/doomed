@@ -1,5 +1,6 @@
 // The screen as an agent reads it.
 import { isPackedBatch, type Drawing, type Element } from "./feature";
+import type { Signal } from "./tokens";
 
 const CONTROLS = ["Press", "Link", "Input", "TextArea", "Choice"];
 /** A drawing isn't for the keyboard. */
@@ -192,22 +193,29 @@ export interface TextRun {
   mono?: boolean;
   serif?: boolean;
   italic?: boolean;
+  mark?: Signal;
+  /** Only the first part of a `Text` with a `bar` has it. */
+  bar?: Signal;
 }
 
 /** The parts of a `Text`, or nothing if all of it looks the same. */
 export function runsOf(element: Element): TextRun[] | undefined {
-  if (!element.props.children.some(({ type }: Element) => type === "Text")) return undefined;
+  const { mark, bar, children } = element.props;
+  if (!mark && !bar && !children.some(({ type }: Element) => type === "Text")) return undefined;
   const runs: TextRun[] = [];
+  let nextBar: Signal | undefined;
   const add = ({ type, props }: Element, from: Omit<TextRun, "text">): void => {
     if (type !== "Text") {
       const text = textOf({ type, props });
       const last = runs.at(-1);
       if (!text) return;
-      if (last && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif && last.italic === from.italic) last.text += text;
-      else runs.push({ ...from, text });
+      if (last && !nextBar && last.mark === from.mark && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif && last.italic === from.italic) last.text += text;
+      else runs.push({ ...from, ...(nextBar && { bar: nextBar }), text });
+      nextBar = undefined;
       return;
     }
-    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif, italic: props.italic ?? from.italic };
+    nextBar = props.bar ?? nextBar;
+    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif, italic: props.italic ?? from.italic, mark: props.mark ?? from.mark };
     for (const child of props.children) add(child, own);
   };
   add(element, { weight: element.props.role === "heading" ? "bold" : undefined });

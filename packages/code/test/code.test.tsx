@@ -3,6 +3,7 @@ import { app, choice, feature, list, optional, record, number, Stack, Text, text
 import { AppTest } from "doomed/test";
 import typescript from "@shikijs/langs-precompiled/typescript";
 import { Diff, FileTree, highlighter } from "../src";
+import { blend, type Blended, editOf, markedRuns } from "../src/blend";
 import { changesOf, type Fold, inOneColumn, type Pair } from "../src/rows";
 
 const numbered = (count: number) => Array.from({ length: count }, (_, at) => `line ${at + 1}\n`).join("");
@@ -78,6 +79,66 @@ describe("the rows of a diff", () => {
   });
 });
 
+/** `3~4` is an edited line, `3-` a removed one and `+4` an added one. */
+const blendedRows = (rows: Blended[]) =>
+  rows.map((row) => {
+    if (row.type === "fold") return `fold ${row.count}`;
+    if (row.type === "edit") return `${row.before.number}~${row.after.number}`;
+    if (row.type === "removed") return row.lines.map(({ number }) => `${number}-`).join(" ");
+    return row.type === "added" ? `+${row.after.number}` : `${row.before!.number} ${row.after!.number}`;
+  });
+const blendOf = (before: string, after: string) => blendedRows(blend(changesOf("a.ts", { before, after })));
+
+describe("a blended diff", () => {
+  test("an edited line is one row, and removed lines come before added ones", () => {
+    expect(blendOf("const rate = 0.1;\nold();\nlast\n", "const rate = 0.2;\nlast\n")).toEqual(["1~1", "2-", "3 2"]);
+    expect(blendOf("import a\nfoo(1, 2)\n", "class B {}\n")).toEqual(["1- 2-", "+1"]);
+  });
+
+  test("an edited line is found when new lines are before it, between two, or after it", () => {
+    const [one, two] = ["const before = itemsTotal(items);", "const tax = before * rate;"];
+    const [oneNow, twoNow] = ["let before = itemsTotal(items);", "const tax = round(before * rate);"];
+    expect(blendOf(`${one}\n${two}\n`, `// New\n${oneNow}\nif (x) y();\n${twoNow}\nz();\n`)).toEqual(["+1", "1~2", "+3", "2~4", "+5"]);
+  });
+
+  test("every line of both files is in the rows once", () => {
+    const before = "a(1)\nb(2, 3)\nc\nd(4)\ne\n";
+    for (const after of ["b(2, 5)\na(1)\nd(4, 4)\n", "", "x\ny\nz\nb(2)\n", `new\n${before}`, "e\nd(4)\nc\n"]) {
+      const { rows, ...lines } = changesOf("a", { before, after }, 99);
+      const all = blend({ rows, ...lines }) as Exclude<Blended, Fold>[];
+      const old = all.flatMap((row) => (row.type === "removed" ? row.lines : row.type === "added" ? [] : (row.before ?? [])));
+      const now = all.flatMap((row) => (row.type === "removed" ? [] : (row.after ?? [])));
+      expect(old.map(({ index }) => index)).toEqual(lines.before.map((_, index) => index));
+      expect(now.map(({ index }) => index)).toEqual(lines.after.map((_, index) => index));
+    }
+  });
+
+  test("a very large change still gives each line, without comparing all of them", () => {
+    const rows = blendOf(numbered(400), numbered(400).replaceAll("line", "row"));
+    expect(rows.slice(0, 2)).toEqual([Array.from({ length: 400 }, (_, at) => `${at + 1}-`).join(" "), "+1"]);
+    expect(rows).toHaveLength(401);
+  });
+
+  test("new words are marked, and gone words have a place in the new line", () => {
+    expect(editOf('import { a } from "x";', 'import { a, b } from "x";')).toMatchObject({ added: [[10, 13]], gone: [] });
+    expect(editOf('import { a, b } from "x";', 'import { b } from "x";')).toMatchObject({ added: [], gone: [9] });
+    expect(editOf("const rate = 0.1;", "const rate = 0.2;")).toMatchObject({ added: [[15, 16]], gone: [15] });
+    expect(editOf("return sum; // Old", "return sum;")).toMatchObject({ added: [], gone: [11] });
+    expect(editOf("return sum;", "throw error(reason);")).toBeUndefined();
+  });
+
+  test("marks cut the colored parts, and no text gets lost", () => {
+    const runs = [{ text: "const", color: "keyword" as const }, { text: " rate = 2;" }];
+    expect(markedRuns(runs, { added: [[3, 8]], gone: [8, 15] })).toEqual([
+      { text: "con", color: "keyword" },
+      { text: "st", color: "keyword", isNew: true },
+      { text: " ra", isNew: true },
+      { text: "te = 2;", isAfterGone: true },
+      { text: " ", isAfterGone: true },
+    ]);
+  });
+});
+
 describe("the colors of code", () => {
   const code = highlighter([typescript]);
 
@@ -108,9 +169,9 @@ const BEFORE = numbered(20);
 const AFTER = BEFORE.replace("line 10\n", "ten\n");
 const at = { side: choice(["after", "before"]), line: number() };
 const Review = feature("review", {
-  state: { layout: choice(["unified", "split"]), notes: list(record(at)), pressed: optional(record(at)) },
+  state: { layout: choice(["unified", "split", "blended"]), notes: list(record(at)), pressed: optional(record(at)) },
   actions: {
-    lay: { input: { layout: choice(["unified", "split"]) }, run: (s, { layout }) => { s.layout = layout; } },
+    lay: { input: { layout: choice(["unified", "split", "blended"]) }, run: (s, { layout }) => { s.layout = layout; } },
     note: { input: at, run: (s, note) => { s.notes.push(note); } },
     press: { input: at, run: (s, where) => { s.pressed = where; } },
   },
@@ -165,9 +226,42 @@ describe("Diff", () => {
     t.sees("Old line 9");
   });
 
+  const EDITED = numbered(6).replace("line 2\n", "").replace("line 5\n", "line five, 5\n");
+  const openBlended = (nameRemoved?: (lines: readonly string[]) => string) =>
+    new AppTest(app({ title: "Blended", features: [], view: () => <Diff layout="blended" path="a.txt" before={numbered(6)} after={EDITED} nameRemoved={nameRemoved} /> }));
+
+  test("blended shows the file as it is now, and says what was removed", () => {
+    const t = openBlended((lines) => `“${lines.join()}”`);
+    t.sees("~1 +0 -1");
+    t.sees("Removed “line 2” (1 line)");
+    t.sees("line five, 5");
+    expect(t.screen()).not.toMatch(/^\s*line 5$/m);
+  });
+
+  test("in blended, a press on an edited line or on removed lines shows the old code, and Escape hides it", () => {
+    const t = openBlended();
+    t.press("What line 4 was");
+    expect(t.screen()).toMatch(/line 5$/m);
+    t.key("Escape");
+    expect(t.screen()).not.toMatch(/line 5$/m);
+    t.press("Removed 1 line, from old line 2");
+    expect(t.screen()).toMatch(/line 2$/m);
+  });
+
+  test("in blended, a note on a removed line shows under its place", () => {
+    const t = open();
+    t.do("review.lay", { layout: "blended" });
+    t.do("review.note", { side: "before", line: 10 });
+    t.press("Line 10");
+    t.sees("Pressed after 10");
+    const screen = t.screen();
+    expect(screen.indexOf("Removed 1 line")).toBeLessThan(screen.indexOf("Note on before 10"));
+    expect(screen.indexOf("Note on before 10")).toBeLessThan(screen.indexOf("ten"));
+  });
+
   test("everything is readable, in light and dark", () => {
     const t = open();
-    for (const layout of ["unified", "split"]) {
+    for (const layout of ["unified", "split", "blended"]) {
       t.do("review.lay", { layout });
       for (const isDark of [false, true]) expect(t.audit({ isDark }).filter(({ rule }) => rule === "low-contrast")).toEqual([]);
     }

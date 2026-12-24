@@ -523,6 +523,9 @@ html, body {
 .dm-mono { font-family: ${FAMILIES.mono}; }
 .dm-serif { font-family: ${FAMILIES.serif}; }
 .dm-italic { font-style: italic; }
+.dm-mark { background: var(--mark); border-radius: 3px; padding-block: 1px; }
+.dm-bar { position: relative; }
+.dm-bar::before { content: ""; position: absolute; left: -1px; top: calc((1.2em - 1lh) / 2); width: 2px; height: 1lh; background: var(--bar); }
 .dm-line-under { text-decoration: underline; }
 .dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }
@@ -1754,6 +1757,7 @@ function syncElement(
         if (props.label) card.setAttribute("aria-label", props.label);
         patchChildren(doc, card, props.children, look, dpr, -1, false);
       } else if (kind === "popover") {
+        node.style.maxWidth = props.maxWidth !== undefined ? `min(${props.maxWidth}px, 100vw - 32px)` : "";
         node.setAttribute("role", "dialog");
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
@@ -2062,11 +2066,13 @@ function placePopover(doc: DomDocument, node: DomElement, props: any): void {
 function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
   if (node.children.length === 0) node.textContent = "";
   while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
-  runs.forEach(({ text, color, weight, mono, serif, italic }, index) => {
+  runs.forEach(({ text, color, weight, mono, serif, italic, mark, bar }, index) => {
     let part = node.children[index];
     if (!part) node.appendChild((part = doc.createElement("span")));
-    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif", italic && "dm-italic"].filter(Boolean).join(" ");
+    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif", italic && "dm-italic", mark && "dm-mark", bar && "dm-bar"].filter(Boolean).join(" ");
     if (part.className !== classes) part.className = classes;
+    if (mark) part.style.setProperty?.("--mark", `var(--tint-${mark})`);
+    if (bar) part.style.setProperty?.("--bar", `var(--tint-${bar}-ink)`);
     if (part.textContent !== text) part.textContent = text;
   });
 }

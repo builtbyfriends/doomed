@@ -221,6 +221,20 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a part with a mark and a bar has their classes", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Text>a <Text mark="success" bar="danger">b</Text></Text> }), { root: dom.root });
+    try {
+      const text = findAll(dom.root, (n) => n.className.split(" ").includes("dm-text")).at(-1);
+      expect(text.children.map((part: any) => [part.className, part.textContent])).toEqual([["", "a "], ["dm-mark dm-bar", "b"]]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a Text with the color text keeps it on a tinted Surface", () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;

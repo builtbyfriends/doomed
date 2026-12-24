@@ -203,6 +203,9 @@ interface Placed {
 /** Large text needs less room between its lines. */
 const LINE_HEIGHT = { text: 1.45, heading: 1.25 };
 const HEADING_SIZE = 20;
+/** The `mark` and the `bar` of a `Text`. */
+const MARK_RADIUS = 3;
+const BAR = 2;
 const lineHeight = (size: number) => Math.round(size * (size < HEADING_SIZE ? LINE_HEIGHT.text : LINE_HEIGHT.heading));
 const CONTROL_PADDING_X = 13;
 /** A plain field starts nearly where the text above it does. */
@@ -664,7 +667,7 @@ export class Layout {
             ? Math.min(480, Math.max(200, viewportWidth - 2 * margin))
             : kind === "toast"
               ? Math.min(360, Math.max(200, viewportWidth - 2 * margin))
-              : Math.min(320, Math.max(180, viewportWidth - 2 * margin));
+              : Math.min(overlay.props.maxWidth ?? 320, Math.max(180, viewportWidth - 2 * margin));
     const innerChildren: Element[] = overlay.props.children ?? [];
     const wrapper: Element = innerChildren.length === 1 ? innerChildren[0]! : { type: "Stack", props: { gap: "sm", children: innerChildren } };
     const cardW = kind === "modal" ? maxW : Math.min(maxW, Math.max(160, this.naturalWidth(wrapper)));
@@ -1872,7 +1875,7 @@ export class Layout {
   private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
     const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
     const height = lineHeight(size);
-    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, start: 0 }));
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, mark, bar, start: 0 }));
     let text = "";
     for (const part of parts) {
       part.start = text.length;
@@ -1937,6 +1940,8 @@ export class Layout {
     const { align = "start" } = props;
     const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
     let widest = 0;
+    // What is behind the text comes first, so that it never covers a letter next to it.
+    const behind: Box[] = [];
     const shapes = lines.flatMap(([start, end], index): TextLine[] => {
       let pieces = cut(start, end);
       if (isCut && index === lines.length - 1) {
@@ -1956,8 +1961,11 @@ export class Layout {
       return pieces.flatMap(({ part, text: shown }, at) => {
         const left = x;
         x += widths[at]!;
+        const { bold, mono, serif, italic, mark, bar } = part;
+        if (mark) behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: this.look.tint[mark].fill });
+        // A part that breaks into lines has its bar only where it starts.
+        if (bar && part.start >= start) behind.push({ x: left - 1, y: index * height, width: BAR, height, color: this.look.tint[bar].ink });
         if (!shown.trim()) return [];
-        const { bold, mono, serif, italic } = part;
         return {
           x: left,
           y: index * height + base - this.metrics.ascent(size, bold, mono, serif, italic),
@@ -1973,7 +1981,7 @@ export class Layout {
         };
       });
     });
-    return { shapes, height: lines.length * height, width: widest };
+    return { shapes: [...behind, ...shapes], height: lines.length * height, width: widest };
   }
 
   private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false, italic = false): string[] {

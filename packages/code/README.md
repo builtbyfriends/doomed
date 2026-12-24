@@ -22,7 +22,8 @@ const code = highlighter([typescript]);
 | `before`, `after` | The file's content, or use `patch` |
 | `patch` | A Git patch. Lines that aren't in it can't be opened |
 | `code` | From `highlighter()`. Without it, the code has no colors |
-| `layout` | `unified` (default) or `split` |
+| `layout` | `unified` (default), `split` or `blended`: the file as it is now, where an edited line is one row and removed lines are a thin line between two rows. A press on either shows the old code |
+| `nameRemoved` | For `blended`: gets removed lines and says what they were, such as `icon imports` |
 | `context` | How many lines around a change show (default 3) |
 | `notes` | `{ side, line, content }[]`: elements under a line |
 | `onLine` | Makes the line numbers buttons, named `Line 12` and `Old line 12` |
