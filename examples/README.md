@@ -15,3 +15,4 @@ Workspace member apps built with Doomed (`examples/*` in the root `package.json`
 | [`motion/`](motion/) | Motion intelligence and collaborative pointer demos ([`README.md`](motion/README.md)) |
 | [`seven-years/`](seven-years/) | Editorial/content-heavy multi-view app with custom design tokens |
 | [`square/`](square/) | Minimal `Canvas` app (`bun run dmg` builds a `.dmg`) |
+| [`explainer/`](explainer/) | "How Doomed works", a page for browsers (`bun run web`) with figures that play in steps |

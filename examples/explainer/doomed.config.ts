@@ -1,0 +1,35 @@
+import { defineConfig } from "doomed";
+
+export default defineConfig({
+  id: "dev.doomed.explainer",
+  name: "How Doomed works",
+  version: "0.1.0",
+  entry: "src/app.tsx",
+  window: { width: 960, height: 900 },
+  design: {
+    text: { xs: 12, sm: 14, md: 17, lg: 26, xl: 44 },
+    radius: { sm: 6, md: 10, lg: 14 },
+    color: {
+      background: { light: 0xffffff, dark: 0x14151a },
+      surfaceLow: { light: 0xf8f7f5, dark: 0x1a1b22 },
+      surface: { light: 0xffffff, dark: 0x1f2029 },
+      surfaceHigh: { light: 0xf1efeb, dark: 0x282a36 },
+      control: { light: 0xefece6, dark: 0x2a2c38 },
+      border: { light: 0xe4e1da, dark: 0x2e303c },
+      borderStrong: { light: 0xc9c4b9, dark: 0x4a4d5e },
+      text: { light: 0x17181d, dark: 0xf6f3ec },
+      muted: { light: 0x5c5e69, dark: 0xa6a9b8 },
+      accent: { light: 0xbe2f7c, dark: 0xf472b6 },
+      info: { light: 0x1d68c4, dark: 0x8be9fd },
+      success: { light: 0x19753c, dark: 0x5be38a },
+      warning: { light: 0x8f5a00, dark: 0xf5c26b },
+      danger: { light: 0xb3261e, dark: 0xff7b7b },
+      keyword: { light: 0xbe2f7c, dark: 0xff79c6 },
+      string: { light: 0x7a6200, dark: 0xf1fa8c },
+      number: { light: 0x6a3fc4, dark: 0xbd93f9 },
+      comment: { light: 0x5c5e69, dark: 0x9aa2c4 },
+      function: { light: 0x19753c, dark: 0x50fa7b },
+      type: { light: 0x0f6a78, dark: 0x8be9fd },
+    },
+  },
+});

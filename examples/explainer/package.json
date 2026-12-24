@@ -1,0 +1,15 @@
+{
+  "name": "explainer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "doomed start",
+    "web": "doomed web --serve --port 3000",
+    "check": "doomed check"
+  },
+  "dependencies": {
+    "@doomed/code": "workspace:*",
+    "@shikijs/langs-precompiled": "4.8.2",
+    "doomed": "workspace:*"
+  }
+}
