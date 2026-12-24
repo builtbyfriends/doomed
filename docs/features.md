@@ -145,7 +145,11 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
-- Apps name their own colors
+- Apps add their own typed colors
+- Typed palettes with `definePalette`
+- Button, input and choice sizes (`controls`)
+- Whole theme from three colors (`fromPalette`)
+- Imports DTCG token files (`fromDTCG`)
 - Icons from SVG paths
 - Contrast checks in app tests
 - Padding per side pair
