@@ -1,6 +1,5 @@
 // "Now playing": three lists that play what's pressed, with progress that runs and can be dragged.
-import { Canvas, feature, flag, number, Press, Slider, Stack, Surface, Tabs, text, Text, type Drawing } from "doomed";
-import { SinkCard } from "../stories/SinkCard";
+import { BentoCard, Canvas, feature, flag, number, Press, Slider, Stack, Surface, Tabs, text, Text, type Drawing } from "doomed";
 
 const TRACKS = [
   { id: "harbour", title: "Harbour Bell", seconds: 214 },
@@ -105,11 +104,12 @@ export const SinkPlayer = feature("sink-player", {
       );
 
     return (
-      <SinkCard
+      <BentoCard
+        size="large"
         label="Now Playing"
         title="Now playing."
-        hint="Press a track to play or pause it. Drag the progress to seek."
-        parts={["Tabs", "Press", "Slider"]}
+        detail="Press a track to play or pause it. Drag the progress to seek."
+        tags={["Tabs", "Press", "Slider"]}
       >
         <Stack direction="row" gap="md" align="center">
           <Canvas plain label="Saltwater Hymns cover" width={72} height={72} shapes={ALBUM_ART} />
@@ -145,7 +145,7 @@ export const SinkPlayer = feature("sink-player", {
             />
           </Stack>
         </Surface>
-      </SinkCard>
+      </BentoCard>
     );
   },
 });

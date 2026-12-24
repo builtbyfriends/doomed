@@ -1,6 +1,5 @@
 // "Wire the flow": a node canvas to drag, pan, zoom and connect.
-import { Canvas, feature, list, number, Press, record, Stack, text, Text, type Drawing, type KeyEvent } from "doomed";
-import { SinkCard } from "../stories/SinkCard";
+import { BentoCard, Canvas, feature, list, number, Press, record, Stack, text, Text, type Drawing, type KeyEvent } from "doomed";
 
 const VIEW = { width: 396, height: 304 };
 const NODE = { width: 118, height: 52 };
@@ -133,22 +132,25 @@ export const SinkFlow = feature("sink-flow", {
     "wires join two nodes": (s) => s.wires.every((w) => w.from !== w.to),
   },
   view: (s, a) => (
-    <SinkCard
+    <BentoCard
+      size="large"
       label="Wire the Flow"
       title="Wire the flow."
-      hint="Drag a node or the background. Drag from a right-hand port to another node to connect them."
-      parts={["Canvas", "Press"]}
+      detail="Drag a node or the background. Drag from a right-hand port to another node to connect them."
+      tags={["Canvas", "Press"]}
     >
-      <Canvas
-        id="sink-flow-canvas"
-        plain
-        label="Flow"
-        {...VIEW}
-        shapes={drawFlow(s)}
-        onStart={({ x, y }) => a.grab({ x, y })}
-        onMove={({ x, y }) => a.move({ x, y })}
-        onEnd={() => a.drop()}
-      />
+      <Stack align="center">
+        <Canvas
+          id="sink-flow-canvas"
+          plain
+          label="Flow"
+          {...VIEW}
+          shapes={drawFlow(s)}
+          onStart={({ x, y }) => a.grab({ x, y })}
+          onMove={({ x, y }) => a.move({ x, y })}
+          onEnd={() => a.drop()}
+        />
+      </Stack>
       <Stack
         direction="row"
         align="center"
@@ -188,7 +190,7 @@ export const SinkFlow = feature("sink-flow", {
           </Stack>
         }
       />
-    </SinkCard>
+    </BentoCard>
   ),
 });
 

@@ -1,8 +1,7 @@
 // A payment form that checks each field as it's filled, notifications with a parent checkbox, and a dialog that works a while.
 import {
-  Checkbox, Dialog, feature, Field, flag, Grid, Input, list, number, Press, Progress, RadioGroup, Select, Stack, Text, text,
+  BentoCard, Checkbox, Dialog, feature, Field, flag, Grid, Input, list, number, Press, Progress, RadioGroup, Select, Stack, Text, text,
 } from "doomed";
-import { SinkCard } from "../stories/SinkCard";
 
 const digits = (v: string, most: number) => v.replace(/\D/g, "").slice(0, most);
 const asCard = (v: string) => digits(v, 16).replace(/(.{4})(?=.)/g, "$1 ");
@@ -100,8 +99,8 @@ export const SinkForms = feature("sink-forms", {
       );
     };
     return (
-      <Grid columns={2} gap="md" label="Forms">
-        <SinkCard label="Take a Payment" title="Take a payment." hint="Each field says what's wrong as soon as it knows." parts={["Field", "Input", "Select"]}>
+      <>
+        <BentoCard size="tall" label="Take a Payment" title="Take a payment." detail="Each field says what's wrong as soon as it knows." tags={["Field", "Input", "Select"]}>
           {s.payment === "approved" ? (
             <Stack gap="sm">
               <Text size="xl" serif role="status">Payment approved</Text>
@@ -130,57 +129,55 @@ export const SinkForms = feature("sink-forms", {
               <Press id="sink-pay" label={busy ? "Processing…" : "Pay $48.00"} color="accent" width="fill" disabled={busy} onPress={() => a.pay()} />
             </Stack>
           )}
-        </SinkCard>
+        </BentoCard>
 
-        <Stack gap="md">
-          <SinkCard label="Notifications" title="Choose what reaches you." hint="The parent follows its children, and changes them all." parts={["Checkbox", "mixed"]}>
-            <Stack gap="xs">
-              <Checkbox
-                id="sink-notify-all"
-                label="All notifications"
-                checked={s.notify.length === NOTIFY.length ? true : s.notify.length > 0 ? "mixed" : false}
-                onChange={() => a.setNotify({ names: s.notify.length === NOTIFY.length ? [] : [...NOTIFY] })}
-              />
-              <Stack gap="xs" indent="md">
-                {NOTIFY.map((name) => (
-                  <Checkbox
-                    key={name}
-                    id={`sink-notify-${name}`}
-                    label={name}
-                    checked={s.notify.includes(name)}
-                    onChange={(on) => a.setNotify({ names: NOTIFY.filter((n) => (n === name ? on : s.notify.includes(n))) })}
-                  />
-                ))}
+        <BentoCard color="success" label="Notifications" title="Choose what reaches you." detail="The parent follows its children, and changes them all." tags={["Checkbox", "mixed"]}>
+          <Stack gap="xs">
+            <Checkbox
+              id="sink-notify-all"
+              label="All notifications"
+              checked={s.notify.length === NOTIFY.length ? true : s.notify.length > 0 ? "mixed" : false}
+              onChange={() => a.setNotify({ names: s.notify.length === NOTIFY.length ? [] : [...NOTIFY] })}
+            />
+            <Stack gap="xs" indent="md">
+              {NOTIFY.map((name) => (
+                <Checkbox
+                  key={name}
+                  id={`sink-notify-${name}`}
+                  label={name}
+                  checked={s.notify.includes(name)}
+                  onChange={(on) => a.setNotify({ names: NOTIFY.filter((n) => (n === name ? on : s.notify.includes(n))) })}
+                />
+              ))}
+            </Stack>
+          </Stack>
+        </BentoCard>
+
+        <BentoCard color="surfaceLow" label="Move Region" title="Move the region." detail="The dialog keeps the focus and gives it back." tags={["Dialog", "Progress"]}>
+          <Stack gap="sm">
+            <Text size="xl" serif>{regionName(s.region)}</Text>
+            {s.moving > 0 ? (
+              <Progress label={`Migrating to ${regionName(s.nextRegion)}…`} value={s.moving} width={200} />
+            ) : (
+              <Press id="sink-region" label="Move region" variant="outline" onPress={() => a.openRegion({ open: true })} />
+            )}
+          </Stack>
+          <Dialog
+            id="sink-region-dialog"
+            title="Move region"
+            open={s.regionOpen}
+            onDismiss={() => a.openRegion({ open: false })}
+            footer={
+              <Stack direction="row" gap="sm">
+                <Press label="Keep it" variant="outline" onPress={() => a.openRegion({ open: false })} />
+                <Press label="Move it" color="accent" disabled={s.nextRegion === s.region} onPress={() => a.moveRegion()} />
               </Stack>
-            </Stack>
-          </SinkCard>
-
-          <SinkCard label="Move Region" title="Move the region." hint="The dialog keeps the focus and gives it back." parts={["Dialog", "Progress"]}>
-            <Stack gap="sm">
-              <Text size="xl" serif>{regionName(s.region)}</Text>
-              {s.moving > 0 ? (
-                <Progress label={`Migrating to ${regionName(s.nextRegion)}…`} value={s.moving} width={200} />
-              ) : (
-                <Press id="sink-region" label="Move region" variant="outline" onPress={() => a.openRegion({ open: true })} />
-              )}
-            </Stack>
-            <Dialog
-              id="sink-region-dialog"
-              title="Move region"
-              open={s.regionOpen}
-              onDismiss={() => a.openRegion({ open: false })}
-              footer={
-                <Stack direction="row" gap="sm">
-                  <Press label="Keep it" variant="outline" onPress={() => a.openRegion({ open: false })} />
-                  <Press label="Move it" color="accent" disabled={s.nextRegion === s.region} onPress={() => a.moveRegion()} />
-                </Stack>
-              }
-            >
-              <RadioGroup id="sink-region-pick" label="Region" value={s.nextRegion} options={[...REGIONS]} onChange={(v) => a.pickRegion({ v })} />
-            </Dialog>
-          </SinkCard>
-        </Stack>
-      </Grid>
+            }
+          >
+            <RadioGroup id="sink-region-pick" label="Region" value={s.nextRegion} options={[...REGIONS]} onChange={(v) => a.pickRegion({ v })} />
+          </Dialog>
+        </BentoCard>
+      </>
     );
   },
 });

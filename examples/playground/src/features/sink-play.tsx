@@ -1,9 +1,8 @@
 // Small gestures: throw a card, reorder tabs, press twice, pick a format, one Tab stop, browse folders.
 import {
-  ConfirmPress, feature, Grid, list, number, Press, projectDistance, RadioGroup, Stack, Surface, Tabs, text, Text,
+  BentoCard, ConfirmPress, feature, list, number, Press, projectDistance, RadioGroup, Stack, Surface, Tabs, text, Text,
   ToggleGroup, Toolbar, TreeView,
 } from "doomed";
-import { SinkCard } from "../stories/SinkCard";
 
 const CARDS = [
   { id: "reef", title: "Reef walk", detail: "Saturday, 06:42", color: "info" },
@@ -66,8 +65,8 @@ export const SinkPlay = feature("sink-play", {
     const card = CARDS[s.top]!;
     const next = CARDS[(s.top + 1) % CARDS.length]!;
     return (
-      <Grid columns={2} gap="md" label="Gestures">
-        <SinkCard label="Throw It" title="Throw it." hint="Flick the card away. A small push springs back." parts={["Surface drag", "projectDistance"]}>
+      <>
+        <BentoCard color="accent" label="Throw It" title="Throw it." detail="Flick the card away. A small push springs back." tags={["Surface drag", "projectDistance"]}>
           <Stack gap="sm">
             <Surface
               key={`card-${s.thrown}`}
@@ -90,14 +89,14 @@ export const SinkPlay = feature("sink-play", {
             <Stack
               direction="row"
               align="center"
-              start={<Text size="xs" color="muted">{`Next: ${next.title}`}</Text>}
+              start={<Text size="xs">{`Next: ${next.title}`}</Text>}
               end={<Press id="sink-throw-next" label="Skip" compact variant="outline" onPress={() => a.throwCard()} />}
             />
-            <Text size="xs" mono color="muted">{`${s.thrown} thrown`}</Text>
+            <Text size="xs" mono>{`${s.thrown} thrown`}</Text>
           </Stack>
-        </SinkCard>
+        </BentoCard>
 
-        <SinkCard label="Reorder the Tabs" title="Reorder the tabs." hint="Drag a tab along the row, or press Alt and an arrow." parts={["Tabs", "Alt+←/→"]}>
+        <BentoCard size="wide" label="Reorder the Tabs" title="Reorder the tabs." detail="Drag a tab along the row, or press Alt and an arrow." tags={["Tabs", "Alt+←/→"]}>
           <Tabs
             id="sink-tabs"
             label="Project"
@@ -105,20 +104,22 @@ export const SinkPlay = feature("sink-play", {
             items={s.tabs.map((id) => ({ id, label: id, content: <Text size="sm" color="muted">{TAB_TEXT[id] ?? id}</Text> }))}
             onReorder={(items) => a.setTabs({ ids: items.map((item) => item.id) })}
           />
-        </SinkCard>
+        </BentoCard>
 
-        <SinkCard label="Press Twice" title="Press twice." hint="The first press arms the button. It disarms after 3 seconds, or with Escape." parts={["ConfirmPress"]}>
-          <Stack direction="row" gap="sm" align="center">
-            {s.trash > 0 ? (
-              <ConfirmPress id="sink-trash" label="Empty trash" confirmLabel="Press again to delete" onConfirm={() => a.emptyTrash()} />
-            ) : (
-              <Press id="sink-put-back" label="Put back 38 items" variant="outline" onPress={() => a.putBack()} />
-            )}
-            <Text size="sm" color="muted" role="status">{s.trash > 0 ? `${s.trash} items` : "Trash is empty"}</Text>
+        <BentoCard color="surfaceLow" label="Press Twice" title="Press twice." detail="The first press arms the button. It disarms after 3 seconds, or with Escape." tags={["ConfirmPress"]}>
+          <Stack align="center">
+            <Stack direction="row" gap="sm" align="center">
+              {s.trash > 0 ? (
+                <ConfirmPress id="sink-trash" label="Empty trash" confirmLabel="Press again to delete" onConfirm={() => a.emptyTrash()} />
+              ) : (
+                <Press id="sink-put-back" label="Put back 38 items" variant="outline" onPress={() => a.putBack()} />
+              )}
+              <Text size="sm" color="muted" role="status">{s.trash > 0 ? `${s.trash} items` : "Trash is empty"}</Text>
+            </Stack>
           </Stack>
-        </SinkCard>
+        </BentoCard>
 
-        <SinkCard label="Pick a Format" title="Pick a format." hint="Arrows move the choice and the focus together." parts={["RadioGroup"]}>
+        <BentoCard label="Pick a Format" title="Pick a format." detail="Arrows move the choice and the focus together." tags={["RadioGroup"]}>
           <RadioGroup id="sink-format" label="Format" value={s.format} options={[...FORMATS]} onChange={(v) => a.setFormat({ v })} />
           <Press
             id="sink-download"
@@ -126,9 +127,9 @@ export const SinkPlay = feature("sink-play", {
             variant="outline"
             onPress={() => {}}
           />
-        </SinkCard>
+        </BentoCard>
 
-        <SinkCard label="One Tab Stop" title="One Tab stop." hint="Tab enters the bar once. Arrows, Home and End move inside it." parts={["Toolbar", "ToggleGroup"]}>
+        <BentoCard size="wide" color="surfaceLow" label="One Tab Stop" title="One Tab stop." detail="Tab enters the bar once. Arrows, Home and End move inside it." tags={["Toolbar", "ToggleGroup"]}>
           <Toolbar id="sink-toolbar" label="Text format">
             <ToggleGroup
               id="sink-style"
@@ -149,12 +150,12 @@ export const SinkPlay = feature("sink-play", {
           <Text weight={s.styles.includes("bold") ? "bold" : "regular"} serif={s.styles.includes("serif")} align={s.align as "start"}>
             The tide leaves the rock pools full.
           </Text>
-        </SinkCard>
+        </BentoCard>
 
-        <SinkCard label="Music Folder" title="Browse the folder." hint="Right opens a folder, left closes it, and up and down move." parts={["TreeView"]}>
+        <BentoCard label="Music Folder" title="Browse the folder." detail="Right opens a folder, left closes it, and up and down move." tags={["TreeView"]}>
           <TreeView id="sink-folders" label="Music" nodes={FOLDERS} defaultExpanded={["orchard"]} selectedId={s.folder} onSelect={(id) => a.setFolder({ id })} />
-        </SinkCard>
-      </Grid>
+        </BentoCard>
+      </>
     );
   },
 });

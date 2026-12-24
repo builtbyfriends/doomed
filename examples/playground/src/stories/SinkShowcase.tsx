@@ -1,12 +1,12 @@
 // Editorial Bento Showcase ("Sink") inspired by ui-sdk.dev/sink — composed purely from Doomed primitives.
-import { Grid, Kbd, Stack, Text } from "doomed";
+import { Bento, Kbd, Stack, Text } from "doomed";
 import { SinkCells } from "../features/sink-cells";
 import { SinkFlow } from "../features/sink-flow";
 import { SinkForms } from "../features/sink-forms";
 import { SinkPlay } from "../features/sink-play";
 import { SinkPlayer } from "../features/sink-player";
-import { CabinAndTeamRow, VirtualTracksAndLayers } from "./SinkBentoCards";
-import { CoveSurveyCard, TypeaheadAndNotesCard } from "./SinkEditorialCards";
+import { CabinAndTeamCards, TracksAndLayersCards } from "./SinkBentoCards";
+import { CoveSurveyCard, NotesAndControlsCards } from "./SinkEditorialCards";
 
 export function SinkShowcase({
   sink,
@@ -41,19 +41,17 @@ export function SinkShowcase({
         }
       />
 
-      <Grid columns={2} gap="md" label="Showcase Grid">
+      <Bento label="Showcase">
         <SinkPlayer />
-        <Stack gap="md">
-          <SinkFlow />
-          <SinkCells />
-        </Stack>
-        <CabinAndTeamRow s={sink} a={sinkActions} />
-        <VirtualTracksAndLayers s={sink} a={sinkActions} />
+        <SinkFlow />
+        <SinkCells />
+        <CabinAndTeamCards s={sink} a={sinkActions} />
+        <SinkPlay />
+        <TracksAndLayersCards s={sink} a={sinkActions} />
         <CoveSurveyCard s={sink} a={sinkActions} />
-        <TypeaheadAndNotesCard s={sink} a={sinkActions} st={storyState} sta={storyActions} />
-      </Grid>
-      <SinkPlay />
-      <SinkForms />
+        <NotesAndControlsCards s={sink} a={sinkActions} st={storyState} sta={storyActions} />
+        <SinkForms />
+      </Bento>
     </Stack>
   );
 }

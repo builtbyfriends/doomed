@@ -1,6 +1,5 @@
 // "Select a block": a table whose cells are selected by dragging or with Shift, then summed, copied, cleared and undone.
-import { feature, Grid, list, number, Press, Stack, Surface, Text, text, type DragEvent, type KeyEvent } from "doomed";
-import { SinkCard } from "../stories/SinkCard";
+import { BentoCard, feature, Grid, list, number, Press, Stack, Surface, Text, text, type DragEvent, type KeyEvent } from "doomed";
 
 const COLUMNS = ["Jan", "Feb", "Mar", "Apr"] as const;
 const ROWS = ["North", "South", "East", "West"] as const;
@@ -86,11 +85,12 @@ export const SinkCells = feature("sink-cells", {
     };
 
     return (
-      <SinkCard
+      <BentoCard
+        size="wide"
         label="Select a Block"
         title="Select a block."
-        hint="Drag across cells, or hold Shift with the arrows. Delete clears them."
-        parts={["Press", "over", "roving"]}
+        detail="Drag across cells, or hold Shift with the arrows. Delete clears them."
+        tags={["Press", "over", "roving"]}
       >
         <Stack gap="xs" roving="both" active={cellId(s.toCell)} label="Visitors by region" onKey={onKey}>
           <Grid columns={5} gap="xs">
@@ -131,7 +131,7 @@ export const SinkCells = feature("sink-cells", {
           }
         />
         {s.note ? <Text size="xs" color="muted">{s.note}</Text> : null}
-      </SinkCard>
+      </BentoCard>
     );
   },
 });

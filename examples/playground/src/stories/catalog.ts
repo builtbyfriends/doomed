@@ -33,7 +33,7 @@ const CORE_STORIES: readonly StoryMeta[] = [
     summary: "Editorial Bento showcase inspired by ui-sdk.dev/sink: Now playing, Wire the flow, Cabin cards, Helix team, 10,000 tracks, Reorder layers, and Cove survey.",
     keys: ["Tab", "Arrow Keys", "⌘K"],
     presets: ["Default"],
-    code: `<Grid columns={2} gap="md">\n  <NowPlayingCard />\n  <WireFlowCard />\n  <RadioGroup variant="cards" ... />\n</Grid>`,
+    code: `<Bento label="Showcase">\n  <BentoCard size="large" title="Now playing.">...</BentoCard>\n  <BentoCard size="wide" title="Choose your cabin.">\n    <RadioGroup variant="cards" ... />\n  </BentoCard>\n</Bento>`,
   },
   {
     id: "typography-icons",

@@ -285,6 +285,8 @@ export class AppTest {
    * `ms` is how long it takes, so a short time is a flick. `hold` runs before the release.
    */
   drag(name: string, by: { x?: number; y?: number; to?: string; ms?: number; hold?: () => void }): void {
+    // Showing the one can scroll the other, so both are in view before either is measured.
+    if (by.to !== undefined) this.middleOf(by.to);
     const from = this.middleOf(name);
     const end = by.to === undefined ? { x: from.x + (by.x ?? 0), y: from.y + (by.y ?? 0) } : this.middleOf(by.to);
     const steps = 8;
