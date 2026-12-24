@@ -248,11 +248,13 @@ function keepInside(shapes: Shape[], from: number, box: Box): void {
   for (let i = from; i < shapes.length; i++) {
     const shape = shapes[i]!;
     if ("text" in shape || ("shadow" in shape && shape.shadow)) continue;
-    const [end, low] = [shape.x + shape.width, shape.y + shape.height];
-    if (shape.x < box.x - 0.01 || shape.y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
-    const isBeside = shape.x < inner.x + radius || end > right - line - radius;
-    const isAtCorner = radius > 0 && isBeside && (shape.y < inner.y + radius || low > bottom - line - radius);
-    if (!isAtCorner && shape.x >= inner.x && shape.y >= inner.y && end <= right - line && low <= bottom - line) continue;
+    // Something in a `Scroll` only reaches as far as the scroll.
+    const { x, y, width, height } = shape.clip ? intersectClip(shape.clip, shape) : shape;
+    const [end, low] = [x + width, y + height];
+    if (x < box.x - 0.01 || y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
+    const isBeside = x < inner.x + radius || end > right - line - radius;
+    const isAtCorner = radius > 0 && isBeside && (y < inner.y + radius || low > bottom - line - radius);
+    if (!isAtCorner && x >= inner.x && y >= inner.y && end <= right - line && low <= bottom - line) continue;
     const clip: Clip = intersectClip(shape.clip, inner);
     shapes[i] = { ...shape, clip: isAtCorner && !clip.round ? { ...clip, round: { ...inner, radius } } : clip };
   }
@@ -502,6 +504,8 @@ export class Layout {
           choiceSeg.boxIndex = idx;
           choiceSeg.area = { x: pill.x, y: pill.y, width: pill.width, height: pill.height };
         }
+        const seg = choiceSeg ?? (el.type === "Press" ? elementSeg : undefined);
+        if (idx >= 0 && seg && i > 0 && "points" in ctrl[i]!) (seg.glow ??= []).push(idx);
       }
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
@@ -1045,7 +1049,8 @@ export class Layout {
         const { box, ink } = this.button(element, this.ownWidth(block), block.height);
         if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) {
           const isRinged = this.attention.focused === element && this.attention.ring && !element.props.disabled;
-          return box ? [...(isRinged ? this.glow(box, box.radius ?? 0) : []), box] : [];
+          // The box is first, because its color changes smoothly.
+          return box ? [box, ...(isRinged ? this.glow(box, box.radius ?? 0) : [])] : [];
         }
         const isHovered = this.attention.hovered === element && !element.props.disabled;
         const corner = this.cornerOf(element, block.height);

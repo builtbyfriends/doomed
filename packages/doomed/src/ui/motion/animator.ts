@@ -21,6 +21,8 @@ export interface AnimatedSegment {
   area: Area;
   /** Index of the primary background/pill `Box` inside `baseShapes[]` (for SDF size morph & OKLab color lerp). */
   boxIndex?: number;
+  /** Indexes of the lines around that box that glow. They move and resize with it. */
+  glow?: number[];
   /** Whether unmounting this segment should leave a brief non-interactive fading ghost. */
   exitable: boolean;
   /** The element, so that a drag can find its own segment. Only for `drag`. */
@@ -147,10 +149,17 @@ function applyShapeTransform(
     const baseClip = shape.clip ? (moved ? movedClip(shape.clip, dx, dy) : shape.clip) : undefined;
     const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
     const nextAlpha = (shape.alpha ?? 1) * alpha;
+    const { dw = 0, dh = 0 } = boxOverride ?? {};
     const out: Line = {
       ...shape,
       x: shape.x + dx,
       y: shape.y + dy,
+      ...((dw !== 0 || dh !== 0) && {
+        width: shape.width + dw,
+        height: shape.height + dh,
+        // The corners keep their shape.
+        points: shape.points.map((at, i) => (i % 2 === 0 ? (at > shape.width / 2 ? at + dw : at) : at > shape.height / 2 ? at + dh : at)),
+      }),
       ...(nextAlpha < 0.999 && { alpha: nextAlpha }),
       ...(nextClip && { clip: nextClip }),
     };
@@ -613,12 +622,10 @@ export class Animator {
 
       if (seg.kind === "choice") {
         // Glide the selected pill Box smoothly across the Choice track
-        if (seg.boxIndex !== undefined && seg.boxIndex < n) {
-          dxArr[seg.boxIndex] = node.dx.value;
-          dyArr[seg.boxIndex] = node.dy.value;
-          if (Math.abs(node.dw.value) > 0.05 || Math.abs(node.dh.value) > 0.05) {
-            boxOverrides.set(seg.boxIndex, { dw: node.dw.value, dh: node.dh.value });
-          }
+        for (const i of seg.boxIndex === undefined ? [] : [seg.boxIndex, ...(seg.glow ?? [])]) {
+          dxArr[i] = node.dx.value;
+          dyArr[i] = node.dy.value;
+          if (Math.abs(node.dw.value) > 0.05 || Math.abs(node.dh.value) > 0.05) boxOverrides.set(i, { dw: node.dw.value, dh: node.dh.value });
         }
         continue;
       }
@@ -649,6 +656,7 @@ export class Animator {
         ov.dw = node.dw.value;
         ov.dh = node.dh.value;
         boxOverrides.set(seg.boxIndex, ov);
+        for (const i of seg.glow ?? []) boxOverrides.set(i, { dw: node.dw.value, dh: node.dh.value });
       }
     }
 

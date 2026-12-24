@@ -16,6 +16,7 @@ import {
   Link,
   type Node,
   Press,
+  Scroll,
   Stack,
   Surface as Card,
   Text,
@@ -54,6 +55,24 @@ describe("design.controls (compact component metrics)", () => {
       surface.draw();
       expect(shapesNow().filter((shape) => "points" in shape).length).toBe(6);
     }
+  });
+
+  test("the glow in the corner of a scrolled card stays inside the round corner", () => {
+    const { surface, shapesNow } = renderScreen(
+      () => (
+        <Card padding="none">
+          <Scroll>
+            <Press label="Save" onPress={() => {}} />
+          </Scroll>
+        </Card>
+      ),
+      { controls: { focusRing: { glow: 6 } } },
+    );
+    surface.handle({ type: "key", key: "Tab", text: "", shift: false, option: false, command: false });
+    surface.draw();
+    const glows = shapesNow().filter((shape) => "points" in shape);
+    expect(glows.length).toBe(6);
+    for (const line of glows) expect(line.clip?.round?.radius).toBeGreaterThan(0);
   });
 
   test("the focus ring glows around each control, but only with the focus", () => {
