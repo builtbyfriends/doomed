@@ -16,7 +16,7 @@ export const SwipeRows = feature("motion-swipe", {
     drag: { input: { at: number() }, run: (s, { at }) => { const x = s.from + at - s.grab; s.x = s.toX = x > 0 ? rubberBand(x, WIDTH) : x; } },
     drop: { input: { v: number() }, run: (s, { v }) => { if (s.x < -WIDTH * 0.6) springTo(s, -WIDTH, 0, v); else springTo(s, s.x + v * 120 < OPEN / 2 ? OPEN : 0, 0, v); } },
     open: { input: { open: number() }, run: (s, { open }) => springTo(s, open ? OPEN : 0, 0) },
-    select: { input: { by: number() }, run: (s, { by }) => { s.active = s.rows[Math.max(0, Math.min(s.rows.length - 1, s.rows.indexOf(s.active) + by))]!; s.x = s.toX = 0; } },
+    focus: { input: { id: text() }, run: (s, { id }) => { if (id === s.active) return; s.active = id; s.x = s.toX = 0; } },
     remove: { run: (s) => remove(s) },
     restore: { run: (s) => { s.rows = Object.keys(MAIL); s.active = "flight"; s.x = s.toX = 0; } },
   },
@@ -48,11 +48,15 @@ export const SwipeRows = feature("motion-swipe", {
     return (
       <Pad
         id="mail"
-        label={`${MAIL[s.active]!.title}. Left shows Archive and Delete`}
+        label="Mail"
         framed
         width={WIDTH}
         height={s.rows.length * ROW}
         shapes={shapes}
+        parts={s.rows.map((id, i) => ({ id, label: `${MAIL[id]!.title}. Left shows Archive and Delete`, x: 0, y: i * ROW, width: WIDTH, height: ROW, radius: "md" }))}
+        activePart={s.active}
+        onPartFocus={(id, from) => { if (from === "key") a.focus({ id }); }}
+        onPartPress={() => { if (s.toX === OPEN) a.remove(); }}
         onStart={({ x, y }) => a.grab({ id: rowAt(y), at: x })}
         onMove={({ x }) => { if (Math.abs(x - s.grab) > 3 || s.x !== s.from) a.drag({ at: x }); }}
         onEnd={({ x, vx }) => {
@@ -64,8 +68,7 @@ export const SwipeRows = feature("motion-swipe", {
         onKey={(e) => {
           if (e.key === "ArrowLeft") a.open({ open: 1 });
           else if (e.key === "ArrowRight" || e.key === "Escape") a.open({ open: 0 });
-          else if (e.key === "ArrowUp" || e.key === "ArrowDown") a.select({ by: e.key === "ArrowUp" ? -1 : 1 });
-          else if (e.key === "Backspace" || e.key === "Delete" || (e.key === "Enter" && s.toX === OPEN)) a.remove();
+          else if (e.key === "Backspace" || e.key === "Delete") a.remove();
           else return;
           return true;
         }}

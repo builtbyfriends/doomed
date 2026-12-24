@@ -1,6 +1,6 @@
-// A week to draw on: drag to add a plan, to move it, or to stretch it.
-import { Canvas, choice, feature, type KeyEvent, list, number, Pad, record, Scroll, Stack, text, Text } from "doomed";
-import { clock, dayAt, DAYS, dayX, drawWeek, END, HEIGHT, LENGTH, LONG, planAt, PLANS, START, STEP, timeAt, WIDTH } from "./week";
+// A week to draw on: drag to add a plan, to move it, or to stretch it. The pointer shows where a new one would go.
+import { Canvas, choice, feature, type KeyEvent, list, number, optional, Pad, record, Scroll, Stack, text, Text } from "doomed";
+import { boxOf, clock, dayAt, DAYS, dayX, drawWeek, END, HEIGHT, HOURS, LENGTH, LONG, planAt, PLANS, START, STEP, timeAt, WIDTH } from "./week";
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -12,11 +12,14 @@ export const WeekSpans = feature("studio-week", {
     /** The time between the start of the plan and the pointer. */
     grip: number(0),
     made: number(0),
+    /** Where a press would add a plan. */
+    ghost: optional(record({ day: number(), start: number() })),
   },
   actions: {
     grab: {
       input: { x: number(), y: number() },
       run: (s, { x, y }) => {
+        s.ghost = null;
         const hit = planAt(s.plans, x, y);
         if (hit) {
           s.held = hit.part;
@@ -45,8 +48,9 @@ export const WeekSpans = feature("studio-week", {
         else if (s.held === "end" || at > plan.start + LENGTH.min) plan.end = clamp(at, plan.start + LENGTH.min, Math.min(END, plan.start + LENGTH.max));
       },
     },
-    drop: { run: (s) => { s.held = "none"; } },
-    next: { input: { by: number() }, run: (s, { by }) => { s.picked = s.plans.at((s.plans.findIndex(({ id }) => id === s.picked) + by) % s.plans.length)?.id ?? ""; } },
+    drop: { run: (s, _input, { ui }) => { s.held = "none"; if (s.picked) ui.focus(`week-${s.picked}`); } },
+    pick: { input: { id: text() }, run: (s, { id }) => { s.picked = id; } },
+    hover: { input: { at: optional(record({ day: number(), start: number() })) }, run: (s, { at }) => { s.ghost = at; } },
     nudge: {
       input: { days: number(), time: number(), length: number() },
       run: (s, { days, time, length }) => {
@@ -67,7 +71,6 @@ export const WeekSpans = feature("studio-week", {
       const down = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
       const right = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (plan && (down || right)) a.nudge({ days: right, time: e.shift ? 0 : down * STEP, length: e.shift ? down * STEP : 0 });
-      else if (e.key === "Enter" || down) a.next({ by: 1 });
       else if (plan && (e.key === "Backspace" || e.key === "Delete")) a.remove();
       else return;
       return true;
@@ -86,10 +89,17 @@ export const WeekSpans = feature("studio-week", {
         <Scroll label="Hours" maxHeight={176} scrollTop={24}>
           <Pad
             id="week"
-            label={plan ? `Plans of the week, ${plan.title}, ${LONG[plan.day]} ${clock(plan.start)}` : "Plans of the week"}
+            label="Plans of the week"
             width={WIDTH}
             height={HEIGHT}
-            shapes={drawWeek(s.plans, s.picked)}
+            shapes={drawWeek(s.plans, s.picked, s.ghost)}
+            parts={[...s.plans].sort((one, other) => one.day - other.day || one.start - other.start).map((each) => ({ id: each.id, label: `${each.title}, ${LONG[each.day]} ${clock(each.start)} to ${clock(each.end)}`, ...boxOf(each, s.plans), radius: "md" }))}
+            partKeys="tab"
+            onPartFocus={(id) => { if (id !== s.picked) a.pick({ id }); }}
+            onHover={(point) => {
+              const at = point && !point.part && point.x > HOURS ? { day: dayAt(point.x), start: Math.min(timeAt(point.y), END - LENGTH.first) } : null;
+              if (at?.day !== s.ghost?.day || at?.start !== s.ghost?.start) a.hover({ at });
+            }}
             onStart={({ x, y }) => a.grab({ x, y })}
             onMove={({ x, y }) => a.drag({ x, y })}
             onEnd={() => a.drop()}

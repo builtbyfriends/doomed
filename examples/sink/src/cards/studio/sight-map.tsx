@@ -1,7 +1,7 @@
 // A map to drag and zoom. It can fit everything, or only what is selected.
-import { feature, flag, type KeyEvent, list, number, Pad, Press, record, Stack, text, Text } from "doomed";
+import { feature, flag, type KeyEvent, list, number, Pad, Press, record, revealView, Stack, text, Text, wheelView, zoomView } from "doomed";
 import { Labeled, Tool } from "../../components/parts";
-import { drawMap, fit, SIGHTS, sightAt, VIEW, ZOOM } from "./sights";
+import { drawMap, fit, SIGHTS, VIEW, ZOOM } from "./sights";
 
 const ALL = fit(SIGHTS.map(({ id }) => id), 50, 1);
 const PANS: Record<string, [number, number]> = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
@@ -24,22 +24,17 @@ export const SightMap = feature("studio-map", {
       },
     },
     /** A press without a drag selects the sight there. */
-    drop: {
-      run: (s) => {
-        const hit = s.moved ? undefined : sightAt(s.at, s.grabX, s.grabY);
-        if (hit) s.selected = s.selected.includes(hit.id) ? s.selected.filter((id) => id !== hit.id) : [...s.selected, hit.id];
-      },
-    },
+    drop: { input: { sight: text() }, run: (s, { sight }) => { if (sight && !s.moved) toggle(s, sight); } },
+    toggle: { input: { sight: text() }, run: (s, { sight }) => toggle(s, sight) },
+    /** A sight that gets the focus from a key comes into sight. */
+    reveal: { input: { sight: text() }, run: (s, { sight }) => { const { x, y } = SIGHTS.find(({ id }) => id === sight)!; s.to = revealView(s.to, { x: x - 16, y: y - 16, width: 32, height: 48 }, VIEW, 48); } },
+    wheel: { input: { x: number(), y: number(), dx: number(), dy: number(), zoom: number() }, run: (s, event) => { s.at = wheelView(s.at, event, ZOOM); s.to = { ...s.at }; } },
     pan: { input: { dx: number(), dy: number() }, run: (s, { dx, dy }) => { s.to.x += dx; s.to.y += dy; } },
     fitAll: { run: (s) => { s.to = { ...ALL }; } },
     fitSelected: { run: (s) => { if (s.selected.length) s.to = fit(s.selected, 88, 1.6); } },
     zoomBy: {
       input: { by: number() },
-      run: (s, { by }) => {
-        const zoom = Math.max(ZOOM.min, Math.min(ZOOM.max, s.to.zoom * by));
-        const [midX, midY] = [VIEW.width / 2, VIEW.height / 2];
-        s.to = { zoom, x: midX - ((midX - s.to.x) / s.to.zoom) * zoom, y: midY - ((midY - s.to.y) / s.to.zoom) * zoom };
-      },
+      run: (s, { by }) => { s.to = zoomView(s.to, by, { x: VIEW.width / 2, y: VIEW.height / 2 }, ZOOM); },
     },
     clear: { run: (s) => { s.selected = []; } },
   },
@@ -87,9 +82,15 @@ export const SightMap = feature("studio-map", {
           framed
           {...VIEW}
           shapes={drawMap(s.at, s.selected)}
+          parts={SIGHTS.map(({ id, name, kind, x, y }) => ({ id, label: `${name}, ${kind}`, x: s.at.x + x * s.at.zoom - 14, y: s.at.y + y * s.at.zoom - 14, width: 28, height: 28, radius: "full", a11y: { checked: s.selected.includes(id) } }))}
+          partKeys="tab"
+          tabStop
+          onPartFocus={(sight, from) => { if (from === "key") a.reveal({ sight }); }}
+          onPartPress={(sight) => a.toggle({ sight })}
+          onWheel={(event) => a.wheel(event)}
           onStart={({ x, y }) => a.grab({ x, y })}
           onMove={({ x, y }) => a.drag({ x, y })}
-          onEnd={() => a.drop()}
+          onEnd={({ part }) => a.drop({ sight: part ?? "" })}
           onKey={onKey}
         />
         <Stack
@@ -108,3 +109,7 @@ export const SightMap = feature("studio-map", {
     );
   },
 });
+
+function toggle(s: { selected: string[] }, sight: string): void {
+  s.selected = s.selected.includes(sight) ? s.selected.filter((id) => id !== sight) : [...s.selected, sight];
+}

@@ -267,6 +267,10 @@ export class AppTest {
   }
   /** The middle of an element with this label or `id`, scrolled into view. */
   private middleOf(name: string): Point {
+    return this.pointOn(name, { x: 0.5, y: 0.5 });
+  }
+  /** A place on an element, as ratios of its size. */
+  private pointOn(name: string, at: Point): Point {
     const window = this.window();
     const element = window.named(name);
     if (!element) throw new Error(`Nothing is labeled "${name}"${this.shown()}`);
@@ -276,7 +280,7 @@ export class AppTest {
     const found = window.targets().find((target) => target.element === window.named(name));
     if (!found) throw new Error(`"${name}" can't be clicked or dragged${this.shown()}`);
     const { x, y, width, height } = found;
-    return { x: x + width / 2, y: y - window.scrolled + height / 2 };
+    return { x: x + width * at.x, y: y - window.scrolled + height * at.y };
   }
   /** Clicks the middle of a control, as a person does with the mouse. */
   click(name: string): void {
@@ -304,6 +308,16 @@ export class AppTest {
     this.window();
     by.hold?.();
     this.window().handle({ type: "up", ...end });
+    this.window();
+  }
+  /** Moves the mouse over an element without a button down: to its middle, or `at` ratios of its size. */
+  hover(name: string, at: { x: number; y: number } = { x: 0.5, y: 0.5 }): void {
+    this.window().handle({ type: "pointer", ...this.pointOn(name, at) });
+    this.window();
+  }
+  /** Turns the wheel over an element, or with `zoom`, pinches there. More than 1 is closer. */
+  wheel(name: string, by: { x?: number; y?: number; zoom?: number; at?: { x: number; y: number } }): void {
+    this.window().handle({ type: "scroll", ...this.pointOn(name, by.at ?? { x: 0.5, y: 0.5 }), by: by.y ?? 0, byX: by.x ?? 0, ...(by.zoom !== undefined && { zoom: by.zoom }) });
     this.window();
   }
   /** Presses a key where the focus is, such as `"ArrowDown"`, `"Tab"` or `"alt+ArrowUp"`. */

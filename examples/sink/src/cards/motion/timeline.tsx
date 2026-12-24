@@ -1,5 +1,5 @@
 // Bookings of three rooms. They can't overlap.
-import { choice, dragSpan, type Drawing, feature, grabSpan, isSpanFree, nextSpan, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, type SpanRules, Stack, text, Text } from "doomed";
+import { choice, dragSpan, type Drawing, feature, grabSpan, isSpanFree, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, type SpanRules, Stack, text, Text } from "doomed";
 import { Action, Ends } from "../../components/parts";
 import { clock } from "../../clock";
 
@@ -27,16 +27,15 @@ export const Timeline = feature("motion-timeline", {
   actions: {
     grab: { input: { id: text(), part: choice(["move", "start", "end"]), track: text(), at: number() }, run: (s, input) => grabSpan(s, input, RULES) },
     drag: { input: { track: text(), at: number() }, run: (s, input) => dragSpan(s, input, RULES) },
-    drop: { run: (s) => { s.held = ""; } },
+    drop: { run: (s, _input, { ui }) => { if (s.held) ui.focus(`bookings-${s.held}`); s.held = ""; } },
     nudge: { input: { along: number(), across: number(), size: number() }, run: (s, input) => nudgeSpan(s, input, RULES) },
-    next: { run: (s) => nextSpan(s) },
-    remove: { run: (s) => removeActiveSpan(s) },
+    focus: { input: { id: text() }, run: (s, { id }) => { s.active = id; } },
+    remove: { run: (s, _input, { ui }) => { removeActiveSpan(s); if (s.active) ui.focus(`bookings-${s.active}`); } },
     addHold: { run: (s) => { const free = freeHour(s.spans); if (free) { free.id = `new-${++s.made}`; s.spans.push(free); s.active = free.id; } } },
   },
   checks: { "no two at once": (s) => s.spans.every((span) => isSpanFree(s.spans, span)) },
   view: (s, a) => {
     const free = freeHour(s.spans);
-    const active = s.spans.find(({ id }) => id === s.active);
     const shapes: Drawing[] = [
       ...Array.from({ length: 9 }, (_, i): Drawing => ({ x: x(OPEN + i * 60), y: 0, text: String(9 + i), size: "xs", mono: true, align: i === 8 ? "end" : i ? "center" : "start", color: "muted" })),
       ...ROOMS.flatMap(([, name], i): Drawing[] => [
@@ -60,9 +59,15 @@ export const Timeline = feature("motion-timeline", {
       <Stack gap="sm">
         <Pad
           id="bookings"
-          label={active ? `${active.title}, ${clock(active.start)} to ${clock(active.end)}. Arrows move it, with Shift they resize it, Enter goes to the next` : "Bookings"}
+          label="Bookings"
           {...VIEW}
           shapes={shapes}
+          parts={[...s.spans].sort((one, other) => one.start - other.start).map(({ id, track, start, end, title }) => {
+            const room = ROOMS.findIndex(([each]) => each === track);
+            return { id, label: `${title}, ${ROOMS[room]![1]}, ${clock(start)} to ${clock(end)}`, x: x(start), y: TOP + room * ROW + 2, width: x(end) - x(start), height: ROW - 10, radius: "md" };
+          })}
+          partKeys="tab"
+          onPartFocus={(id) => { if (id !== s.active) a.focus({ id }); }}
           onStart={(at) => {
             if (at.x < LEFT) return;
             const [track, time] = [roomAt(at.y), timeAt(at.x)];
@@ -74,7 +79,6 @@ export const Timeline = feature("motion-timeline", {
           onKey={(e) => {
             const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
             if (by) a.nudge(e.shift ? { along: 0, across: 0, size: by[0]! } : { along: by[0]!, across: by[1]!, size: 0 });
-            else if (e.key === "Enter") a.next();
             else if (e.key === "Backspace" || e.key === "Delete") a.remove();
             else return;
             return true;

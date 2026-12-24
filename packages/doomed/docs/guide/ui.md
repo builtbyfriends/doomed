@@ -5,7 +5,7 @@
 - `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `palette`: a name from `design.palettes`, for other colors in all of it)
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `palette`: a name from `design.palettes`, for other colors in all of it; `theme`: `light|dark|system` for all of it)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)

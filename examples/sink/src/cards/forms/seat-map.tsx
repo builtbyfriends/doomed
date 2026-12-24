@@ -1,4 +1,4 @@
-// A cabin to choose a seat in, with the pointer or the arrow keys.
+// A cabin to choose a seat in. The arrows choose too, and the pointer shows a seat before the click.
 import { choice, type Drawing, feature, type KeyEvent, number, Pad, Stack, text, Text } from "doomed";
 import { Action, Ends } from "../../components/parts";
 
@@ -17,27 +17,22 @@ function seatInfo(id: string) {
   const legroom = LEGROOM.includes(row);
   return { kind, legroom, price: legroom ? 46 : kind === "Middle" ? 18 : 24 };
 }
-const seatAt = (x: number, y: number) => {
-  const row = 11 + Math.floor((x - CELL.left) / CELL.width);
-  const top = y > 3 * CELL.height ? y - CELL.aisle : y;
-  const letter = LETTERS[Math.floor(top / CELL.height)];
-  return letter && ROWS.includes(row) ? `${row}${letter}` : "";
-};
+const SEATS = ROWS.flatMap((row) => LETTERS.map((letter, line) => ({ id: `${row}${letter}`, ...placeOf(row, line) })));
 
-const draw = (seat: string): Drawing[] => [
+const draw = (seat: string, hovered: string): Drawing[] => [
   ...LETTERS.map((letter, line): Drawing => ({ x: 8, y: placeOf(11, line).y + 2, text: letter, size: "xs", color: "muted", align: "center" })),
   ...ROWS.map((row): Drawing => ({ x: placeOf(row, 0).x + 20, y: 3 * CELL.height + 1, text: String(row), size: "xs", color: "muted", align: "center" })),
   ...ROWS.flatMap((row) =>
     LETTERS.map((letter, line): Drawing => {
       const id = `${row}${letter}`;
       const taken = TAKEN.has(id);
-      return { box: true, ...placeOf(row, line), width: CELL.width - 5, height: CELL.height - 4, radius: 5, color: id === seat ? "accent" : taken ? "control" : "surface", border: id === seat ? "accent" : taken ? "control" : LEGROOM.includes(row) ? "accent" : "borderStrong" };
+      return { box: true, ...placeOf(row, line), width: CELL.width - 5, height: CELL.height - 4, radius: 5, color: id === seat ? "accent" : taken ? "control" : "surface", border: id === seat ? "accent" : taken ? "control" : id === hovered ? "text" : LEGROOM.includes(row) ? "accent" : "borderStrong", borderWidth: id === hovered ? 2 : 1 };
     }),
   ),
 ];
 
 export const SeatMap = feature("forms-seat-map", {
-  state: { seat: text("16C"), held: text(""), phase: choice(["idle", "busy"]) },
+  state: { seat: text("16C"), hovered: text(""), held: text(""), phase: choice(["idle", "busy"]) },
   actions: {
     pick: {
       input: { seat: text() },
@@ -49,10 +44,10 @@ export const SeatMap = feature("forms-seat-map", {
     },
     /** To the next free seat in this direction. */
     move: {
-      input: { rows: number(), lines: number() },
-      run: (s, { rows, lines }) => {
-        let row = s.seat ? Number(s.seat.slice(0, -1)) : 11 - rows;
-        let line = s.seat ? LETTERS.indexOf(s.seat.slice(-1)) : 2;
+      input: { from: text(), rows: number(), lines: number() },
+      run: (s, { from, rows, lines }) => {
+        let row = Number(from.slice(0, -1));
+        let line = LETTERS.indexOf(from.slice(-1));
         do [row, line] = [row + rows, line + lines];
         while (TAKEN.has(`${row}${LETTERS[line]}`));
         if (!ROWS.includes(row) || !LETTERS[line]) return;
@@ -60,25 +55,38 @@ export const SeatMap = feature("forms-seat-map", {
         s.held = "";
       },
     },
+    hover: { input: { seat: text() }, run: (s, { seat }) => { s.hovered = seat; } },
     hold: { run: (s) => { if (s.seat) s.phase = "busy"; } },
   },
   timers: { hold: { every: (s) => (s.phase === "busy" ? 900 : null), run: (s) => { s.phase = "idle"; s.held = s.seat; } } },
   checks: { "a taken seat can't be chosen": (s) => !TAKEN.has(s.seat) },
   view: (s, a) => {
-    const info = s.seat ? seatInfo(s.seat) : undefined;
-    const onKey = (e: KeyEvent) => {
+    const shown = s.hovered || s.seat;
+    const info = shown ? seatInfo(shown) : undefined;
+    const onKey = (e: KeyEvent, from = s.seat) => {
       const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (!step) return;
-      a.move({ rows: step[0]!, lines: step[1]! });
+      if (!step || !from) return;
+      a.move({ from, rows: step[0]!, lines: step[1]! });
       return true;
     };
     return (
       <Stack gap="sm">
-        <Pad id="seats" label={s.seat ? `Seats, rows 11 to 24: ${s.seat}` : "Seats, rows 11 to 24"} {...VIEW} shapes={draw(s.seat)} onStart={({ x, y }) => a.pick({ seat: seatAt(x, y) })} onKey={onKey} />
+        <Pad
+          id="seats"
+          label={s.seat ? `Seats, rows 11 to 24: ${s.seat}` : "Seats, rows 11 to 24"}
+          {...VIEW}
+          shapes={draw(s.seat, s.hovered)}
+          parts={SEATS.map(({ id, x, y }) => ({ id, label: `${id}, ${seatInfo(id).kind}, $${seatInfo(id).price}`, x, y, width: CELL.width - 5, height: CELL.height - 4, disabled: TAKEN.has(id), a11y: { role: "radio", checked: id === s.seat } }))}
+          partsRole="radiogroup"
+          activePart={s.seat}
+          onPartPress={(seat) => a.pick({ seat })}
+          onHover={(at) => { const seat = at?.part ?? ""; if (seat !== s.hovered) a.hover({ seat }); }}
+          onKey={onKey}
+        />
         <Ends
           start={
             <Stack direction="row" gap="sm" align="center">
-              <Text size="lg" serif>{s.seat || "—"}</Text>
+              <Text size="lg" serif>{shown || "—"}</Text>
               <Text size="sm" color="muted">{info ? `${info.kind}${info.legroom ? " · extra legroom" : ""}` : "Pick an open seat"}</Text>
             </Stack>
           }

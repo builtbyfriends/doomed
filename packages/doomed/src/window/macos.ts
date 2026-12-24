@@ -6,7 +6,7 @@ import { Pictures } from "./macos/picture";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
-import { Scrolling } from "./scroll";
+import { Scrolling, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
 import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
@@ -49,7 +49,7 @@ const ACTIVATION_POLICY_REGULAR = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
-const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22 };
+const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22, magnify: 30 };
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
 const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
@@ -430,13 +430,20 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // AppKit beeps for a key that no native control takes.
       return true;
     }
+    if (type === EVENT.magnify) {
+      const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+      viewport.tell({ type: "scroll", by: 0, x, y: size().height - fromBottom, zoom: 1 + getNumber(event, selector("magnification")) });
+      return false;
+    }
     if (type === EVENT.scrollWheel) {
       const by = getNumber(event, selector("scrollingDeltaY"));
       const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
-      if (by !== 0) {
-        if (!viewport.canScroll(size().height)) {
+      const byX = -getNumber(event, selector("scrollingDeltaX"));
+      const isZoom = has(MODIFIER.command);
+      if (by !== 0 || byX !== 0) {
+        if (isZoom || !viewport.canScroll(size().height)) {
           const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
-          viewport.tell({ type: "scroll", by: points, x, y: size().height - fromBottom });
+          viewport.tell({ type: "scroll", by: points, byX, x, y: size().height - fromBottom, ...(isZoom && { zoom: zoomOf(points) }) });
         } else {
           scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
         }

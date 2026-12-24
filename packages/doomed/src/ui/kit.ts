@@ -560,6 +560,7 @@ export type {
   ComboboxProps,
   CommandGroup,
   CommandItem,
+  CommandPage,
   CommandPaletteProps,
   ContextMenuProps,
   DataTableColumn,

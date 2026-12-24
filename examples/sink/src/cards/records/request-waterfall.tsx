@@ -1,5 +1,5 @@
 // The requests of a page, with a bar for the time that each one took.
-import { Canvas, choice, type Drawing, feature, Icon, type KeyEvent, list, optional, Press, SegmentedControl, Stack, text, Text } from "doomed";
+import { Canvas, choice, type Drawing, feature, Icon, type KeyEvent, list, type Node, optional, Press, SegmentedControl, Stack, text, Text } from "doomed";
 import { Ends } from "../../components/parts";
 
 type Kind = "doc" | "css" | "js" | "font" | "api" | "img";
@@ -32,6 +32,15 @@ const ofKind = (kind: string): Request[] =>
     return item.kind === kind || children?.length ? [{ ...item, children }] : [];
   });
 
+/** On a narrow card, the bars get what is left. */
+const Line = ({ name, size, time }: { name: Node; size: string; time: Node }) => (
+  <Stack direction="row" gap="sm" align="center">
+    <Stack maxWidth={130} width="fill">{name}</Stack>
+    <Stack maxWidth={52} width="fill"><Text size="xs" mono color="muted" align="end">{size}</Text></Stack>
+    <Stack width="fill">{time}</Stack>
+  </Stack>
+);
+
 export const RequestWaterfall = feature("collections-request-waterfall", {
   state: { filter: choice(["all", "js", "api", "img"]), open: { ...list(text()), first: ["script", "projects"] }, selected: { ...optional(text()), first: "usage" as string | null } },
   actions: {
@@ -46,10 +55,7 @@ export const RequestWaterfall = feature("collections-request-waterfall", {
     return (
       <Stack gap="xs">
         <Ends start={<Text size="md" weight="bold">Network</Text>} end={<SegmentedControl id="request-kind" label="Request type" value={s.filter} options={[{ value: "all", label: "All" }, { value: "js", label: "JS" }, { value: "api", label: "Fetch" }, { value: "img", label: "Img" }]} onChange={(kind) => a.show({ kind })} />} />
-        <Ends
-          start={<Text size="xs" color="muted">Name</Text>}
-          end={<Canvas plain label="0 to 1,200 ms" width={WIDTH} height={16} shapes={[0, 300, 600, 900].map((ms) => ({ x: x(ms), y: 0, text: `${ms} ms`, size: "xs", color: "muted" }))} />}
-        />
+        <Line name={<Text size="xs" color="muted">Name</Text>} size="" time={<Canvas plain label="0 to 1,200 ms" width={WIDTH} height={16} shapes={[0, 300, 600, 900].map((ms) => ({ x: x(ms), y: 0, text: `${ms} ms`, size: "xs", color: "muted" }))} />} />
         <Stack gap="none" roving="vertical" label="Requests">
           {rows.map(({ item, level }) => {
             const more = Boolean(item.children?.length);
@@ -61,20 +67,16 @@ export const RequestWaterfall = feature("collections-request-waterfall", {
             };
             return (
               <Press key={item.id} id={`request-${item.id}`} label={`${item.label}, ${item.size}, starts at ${item.start} ms, takes ${item.time} ms`} variant="ghost" compact width="fill" selected={item.id === s.selected} a11y={more ? { expanded: open } : undefined} onKey={onKey} onPress={() => { if (more && s.selected === item.id) a.toggle({ id: item.id }); else a.select({ id: item.id }); }}>
-                <Ends
-                  start={
+                <Line
+                  name={
                     <Stack direction="row" gap="xs" align="center">
                       <Canvas plain label="" width={level * 14 + 10} height={10} shapes={[{ box: true, x: level * 14 + 1, y: 1, width: 8, height: 8, radius: 2, color: COLORS[item.kind] }]} />
                       <Text size="xs">{item.label}</Text>
                       {more && <Icon name={open ? "caret-down" : "caret-right"} size={12} color="muted" />}
                     </Stack>
                   }
-                  end={
-                    <Stack direction="row" gap="sm" align="center">
-                      <Text size="xs" mono color="muted">{item.size}</Text>
-                      <Canvas plain label={`${item.time} ms`} width={WIDTH} height={22} shapes={[...MARKS, { box: true, x: x(item.start), y: 6, width: x(item.time), height: 10, radius: 3, color: COLORS[item.kind] }]} />
-                    </Stack>
-                  }
+                  size={item.size}
+                  time={<Canvas plain label={`${item.time} ms`} width={WIDTH} height={22} shapes={[...MARKS, { box: true, x: x(item.start), y: 6, width: x(item.time), height: 10, radius: 3, color: COLORS[item.kind] }]} />}
                 />
               </Press>
             );

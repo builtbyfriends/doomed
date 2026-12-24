@@ -24,9 +24,7 @@ export function monthShapes({ month, locale, first, x, y, cell, row, six, rtl }:
     }),
   ];
 }
-export function dayAt({ month, first, x, y, cell, row, six }: MonthPlace, px: number, py: number): string | undefined {
-  const [column, line] = [Math.floor((px - x) / cell), Math.floor((py - y - 20) / row)];
-  if (column < 0 || column > 6 || line < 0) return;
-  const iso = monthGrid(month, first, six)[line * 7 + column];
-  return iso?.slice(0, 7) === month.slice(0, 7) ? iso : undefined;
+/** The days of the month as parts of the drawing. */
+export function dayParts({ month, first, x, y, cell, row, six, rtl }: MonthPlace) {
+  return monthGrid(month, first, six).flatMap((iso, i) => (iso.slice(0, 7) === month.slice(0, 7) ? [{ id: iso, x: x + (rtl ? 6 - (i % 7) : i % 7) * cell, y: y + 20 + Math.floor(i / 7) * row, width: cell, height: row, radius: "full" as const }] : []));
 }

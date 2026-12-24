@@ -4,6 +4,8 @@ import { defineConfig } from "doomed";
 const both = (rgb: number) => ({ light: rgb, dark: rgb });
 const palette = <Name extends string>(colors: Record<Name, number>) =>
   Object.fromEntries(Object.entries<number>(colors).map(([name, rgb]) => [name, both(rgb)])) as Record<Name, { light: number; dark: number }>;
+/** One look in the light theme and one in the dark theme, for a panel that chooses its theme. */
+const pair = (day: Record<string, number>, night: Record<string, number>) => Object.fromEntries(Object.keys(night).map((name) => [name, { light: day[name] ?? night[name]!, dark: night[name]! }]));
 
 /** Warm paper with dark ink. */
 const DAY = {
@@ -20,6 +22,8 @@ const DAY = {
   contrast: 0x201914,
   success: 0x19753c,
   danger: 0xb3261e,
+  info: 0x1f68bc,
+  warning: 0x8a5a00,
 };
 
 /** The same card at night. */
@@ -57,6 +61,8 @@ export default defineConfig({
     palettes: {
       /** White, also for a panel on a card with another color. */
       white: palette(DAY),
+      /** White, or the ink of the night cards. */
+      ticket: pair(DAY, NIGHT),
       paper: palette({ ...DAY, surfaceLow: 0xf0ece4, surface: 0xfefdfb, surfaceHigh: 0xeae6dd, control: 0xe6e1d7 }),
       ink: palette(NIGHT),
       blueprint: palette({
@@ -98,10 +104,7 @@ export default defineConfig({
       sky: palette({ ...DAY, background: 0xc9e6f9, surfaceLow: 0xc9e6f9, surface: 0xf6fdff, surfaceHigh: 0xe2f3fd, control: 0xb9daee, border: 0xa7cae1, borderStrong: 0x86b0cb, text: 0x0f253b, muted: 0x34536f, accent: 0x1f68bc, contrast: 0x0f253b }),
       butter: palette({ ...DAY, background: 0xf9e7b3, surfaceLow: 0xf9e7b3, surface: 0xfffced, surfaceHigh: 0xfdf3cf, control: 0xefd99e, border: 0xe1cc99, borderStrong: 0xc9b078, text: 0x362512, muted: 0x675136, accent: 0x3b2a17, contrast: 0x362512 }),
       ...Object.fromEntries(
-        Object.entries(ACCENTS).flatMap(([name, [day, night]]) => [
-          [`${name}-light`, palette({ ...DAY, accent: day })],
-          [`${name}-dark`, palette({ ...NIGHT, accent: night })],
-        ]),
+        Object.entries(ACCENTS).map(([name, [day, night]]) => [name, pair({ ...DAY, accent: day }, { ...NIGHT, accent: night })]),
       ),
     },
   },

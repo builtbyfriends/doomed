@@ -17,15 +17,28 @@ const jack = (port: string): Point => (SOURCES.includes(port) ? { x: 98, y: 56 +
 const near = (ports: string[], x: number, y: number) => ports.find((port) => Math.hypot(jack(port).x - x, jack(port).y - y) < 30 || (Math.abs(jack(port).y - y) < 16 && (SOURCES.includes(port) ? x < 98 : x > 182)));
 
 export const PatchDemo = feature("drag-patch", {
-  state: { cables: { ...list(record({ from: text(), to: text() })), first: [{ from: "mic", to: "ch2" }] }, from: text(""), x: number(0), y: number(0), active: text("mic"), said: text("") },
+  state: { cables: { ...list(record({ from: text(), to: text() })), first: [{ from: "mic", to: "ch2" }] }, from: text(""), x: number(0), y: number(0), said: text("") },
   actions: {
-    grab: { input: { x: number(), y: number() }, run: (s, { x, y }) => { const port = near(SOURCES, x, y); if (port) Object.assign(s, { from: port, active: port, x, y }); } },
+    grab: { input: { x: number(), y: number() }, run: (s, { x, y }) => { const port = near(SOURCES, x, y); if (port) Object.assign(s, { from: port, x, y }); } },
     drag: { input: { x: number(), y: number() }, run: (s, { x, y }) => { Object.assign(s, { x, y }); } },
     drop: { run: (s) => { const to = near(CHANNELS, s.x, s.y); if (s.from && to) plug(s, s.from, to); s.from = ""; } },
-    cancel: { run: (s) => { s.from = ""; if (CHANNELS.includes(s.active)) s.active = "mic"; } },
-    step: { input: { by: number() }, run: (s, { by }) => { const ports = s.from ? CHANNELS : SOURCES; s.active = ports[(ports.indexOf(s.active) + by + 3) % 3]!; aim(s); } },
+    cancel: { run: (s) => { s.from = ""; } },
+    /** With keys, the cable goes to the port with the focus. */
+    aim: { input: { port: text() }, run: (s, { port }) => { if (s.from) Object.assign(s, jack(port)); } },
     /** The first press takes a cable from the source, and the second plugs it in. */
-    choose: { run: (s) => { if (s.from) { plug(s, s.from, s.active); s.active = s.from; s.from = ""; } else { s.from = s.active; s.active = "ch1"; aim(s); } } },
+    choose: {
+      input: { port: text() },
+      run: (s, { port }, { ui }) => {
+        if (s.from) {
+          if (CHANNELS.includes(port)) plug(s, s.from, port);
+          ui.focus(`patch-bay-${s.from}`);
+          s.from = "";
+        } else if (SOURCES.includes(port)) {
+          Object.assign(s, { from: port }, jack("ch1"));
+          ui.focus("patch-bay-ch1");
+        }
+      },
+    },
   },
   checks: { "a channel has one cable": (s) => new Set(s.cables.map(({ to }) => to)).size === s.cables.length },
   view: (s, a) => {
@@ -42,7 +55,6 @@ export const PatchDemo = feature("drag-patch", {
         const source = SOURCES.includes(port);
         const lit = s.cables.find(({ to }) => to === port);
         return [
-          ...(port === s.active ? [{ box: true as const, x: source ? 18 : 170, y: y - 16, width: 92, height: 32, radius: 8, color: 0x453e37 }] : []),
           { circle: true, x: source ? 28 : VIEW.width - 28, y, radius: 4, color: source ? PORTS[port]!.color : lit ? PORTS[lit.from]!.color : 0x5b534a },
           { x: source ? 40 : VIEW.width - 40, y: y - 8, text: PORTS[port]!.label, size: "xs", mono: true, align: source ? "start" : "end", color: 0xf4eadc },
           { circle: true, x, y, radius: 10, color: 0x14110f, border: port === over ? 0xf4eadc : 0x7c7267, borderWidth: 2 },
@@ -54,18 +66,23 @@ export const PatchDemo = feature("drag-patch", {
     return (
       <Pad
         id="patch-bay"
-        label={`Patch bay, ${PORTS[s.active]!.name}. ${s.said || "Enter takes a cable"}`}
+        label={`Patch bay. ${s.said || "Enter takes a cable"}`}
         framed
         {...VIEW}
         shapes={shapes}
+        parts={[...SOURCES, ...CHANNELS].map((port) => {
+          const source = SOURCES.includes(port);
+          const plugged = s.cables.filter(({ from, to }) => port === from || port === to).map(({ from, to }) => PORTS[port === from ? to : from]!.name);
+          return { id: port, label: `${PORTS[port]!.name}${plugged.length ? `, plugged into ${plugged.join(" and ")}` : ""}`, x: source ? 16 : 168, y: jack(port).y - 16, width: 96, height: 32, radius: "md" };
+        })}
+        onPartFocus={(port, from) => { if (from === "key") a.aim({ port }); }}
+        onPartPress={(port) => a.choose({ port })}
         onStart={({ x, y }) => a.grab({ x, y })}
         onMove={({ x, y }) => { if (s.from) a.drag({ x, y }); }}
         onEnd={(_at, cancelled) => { if (cancelled) a.cancel(); else a.drop(); }}
         onKey={(e) => {
-          if (e.key === "ArrowUp" || e.key === "ArrowDown") a.step({ by: e.key === "ArrowUp" ? -1 : 1 });
-          else if (e.key === "Enter" || e.key === " ") a.choose();
-          else if (e.key === "Escape" && s.from) a.cancel();
-          else return;
+          if (e.key !== "Escape" || !s.from) return;
+          a.cancel();
           return true;
         }}
       />
@@ -73,9 +90,6 @@ export const PatchDemo = feature("drag-patch", {
   },
 });
 
-function aim(s: { from: string; active: string; x: number; y: number }): void {
-  if (s.from) Object.assign(s, jack(s.active));
-}
 /** The same pair again unplugs it. A channel takes one cable. */
 function plug(s: { cables: { from: string; to: string }[]; said: string }, from: string, to: string): void {
   const known = s.cables.some((cable) => cable.from === from && cable.to === to);

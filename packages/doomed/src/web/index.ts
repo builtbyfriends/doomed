@@ -21,10 +21,12 @@ import { canvasScale, computeAnchoredPosition } from "../ui/kit/positioning";
 import type { RouterFeature } from "../ui/router";
 import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
 import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
+import { isPart, partAt, placeOf } from "../ui/parts";
+import { zoomOf } from "../window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
-import { codeColorNames, lookOf, paletteLook, type Design, type Look } from "../ui/tokens";
+import { codeColorNames, lookOf, scopedLook, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -46,6 +48,9 @@ interface DomEvent {
   clientX?: number;
   clientY?: number;
   buttons?: number;
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
   pointerId?: number;
   button?: number;
   /** The dragged element's own listener had it already. */
@@ -95,6 +100,7 @@ interface DomElement extends DomNode {
   insertBefore(child: DomNode, ref: DomNode | null): DomNode;
   removeChild(child: DomNode): DomNode;
   replaceChild(next: DomNode, prev: DomNode): DomNode;
+  matches?(selector: string): boolean;
   addEventListener(type: string, listener: (event: DomEvent) => void): void;
   removeEventListener?(type: string, listener: (event: DomEvent) => void): void;
   getBoundingClientRect(): { left: number; top: number; width: number; height: number };
@@ -111,8 +117,13 @@ interface DomElement extends DomNode {
   __dmGlides?: boolean;
   /** What the app shows with this. */
   __dmElement?: Element;
+  __dmIsPart?: boolean;
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
+  /** Paints a canvas again, with what it shows now. */
+  __dmPaint?: () => void;
+  /** The colors that a surface with its own theme brought. */
+  __dmLook?: Look;
   __dmScroll?: { value?: number; told: number[] };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
@@ -139,7 +150,7 @@ declare const IntersectionObserver:
   | { new (seen: (entries: { isIntersecting: boolean }[]) => void): { observe(node: DomElement): void; disconnect(): void } }
   | undefined;
 declare const getComputedStyle: (node: DomElement) => { paddingBottom: string };
-declare const ResizeObserver: { new (changed: () => void): DomResizeObserver } | undefined;
+declare const ResizeObserver: { new (changed: (entries: { target: DomElement }[]) => void): DomResizeObserver } | undefined;
 interface DomCanvas extends DomElement {
   width: number;
   height: number;
@@ -304,6 +315,8 @@ function tokenVars(look: Look, colorsOnly = false): string {
   ].join("\n");
 }
 
+const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
+
 /** Generates the standalone token-only stylesheet for a Doomed web build. */
 export function designCss(design?: Design): string {
   const light = lookOf(design, false);
@@ -318,7 +331,7 @@ export function designCss(design?: Design): string {
 
   const paletteCss = (look: Look) =>
     Object.keys(design?.palettes ?? {})
-      .map((name) => `.dm-palette-${name} {\n${tokenVars(paletteLook(look, name), true)}\n  color: var(--text);\n}`)
+      .map((name) => `.dm-palette-${name} {\n${tokenVars(scopedLook(look, { palette: name }), true)}\n  color: var(--text);\n}`)
       .join("\n");
   const palettes =
     mode === "system" ? `${paletteCss(light)}\n@media (prefers-color-scheme: dark) {\n${paletteCss(dark)}\n}` : paletteCss(mode === "dark" ? dark : light);
@@ -533,6 +546,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-solid.dm-color-success { background: var(--success); color: var(--on-accent); }
 .dm-btn.dm-compact { padding: 4px 8px; }
 .dm-btn.dm-flush { padding: 0; border: 0; min-height: 0; }
+.dm-parts { position: relative; }
+.dm-parts > .dm-btn.dm-part { position: absolute; pointer-events: none; background: none; min-width: 0; }
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
@@ -639,6 +654,20 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
     paintDrawings(ctx, shapes, look);
     ctx.restore();
   };
+}
+
+let canvasSizes: DomResizeObserver | undefined;
+/** Paints a canvas again when it gets another size without a new render, such as after a font loaded. */
+function watchSize(canvas: DomElement): void {
+  if (typeof ResizeObserver === "undefined") return;
+  canvasSizes ??= new ResizeObserver((entries) => {
+    const dpr = Math.max(1, (globalThis as unknown as DomWindow).devicePixelRatio ?? 1);
+    for (const { target } of entries) {
+      const width = Math.round(target.getBoundingClientRect().width * dpr);
+      if (width > 0 && Math.abs(width - (target as DomCanvas).width) > 1) target.__dmPaint?.();
+    }
+  });
+  canvasSizes.observe(canvas);
 }
 
 function clearedContext(canvas: DomCanvas, width: number, height: number): DomCtx2D | null | undefined {
@@ -868,6 +897,7 @@ function setHandler(el: DomElement, event: string, fn: ((e: DomEvent) => void) |
 const ARIA_PAIRS: readonly [string, string][] = [
   ["expanded", "aria-expanded"],
   ["checked", "aria-checked"],
+  ["selected", "aria-selected"],
   ["level", "aria-level"],
   ["valueMin", "aria-valuemin"],
   ["valueMax", "aria-valuemax"],
@@ -971,6 +1001,34 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
     node.__dmHandlers.pointerenter = undefined;
     node.__dmHandlers.pointerleave = undefined;
   }
+
+  const ratiosAt = (e: DomEvent) => {
+    const rect = node.getBoundingClientRect();
+    const ratio = (distance: number, size: number) => Math.max(0, Math.min(1, distance / Math.max(1, size)));
+    return { ratioX: ratio((e.clientX ?? 0) - rect.left, rect.width), ratioY: ratio((e.clientY ?? 0) - rect.top, rect.height) };
+  };
+  // Not `pointermove`, because dragging uses that. A finger doesn't hover.
+  if (props.onHoverMove && !props.disabled) {
+    setHandler(node, "mousemove", (e) => void (e.buttons || props.onHoverMove(ratiosAt(e))));
+    setHandler(node, "mouseleave", () => props.onHoverMove(null));
+  } else if (node.__dmHandlers) node.__dmHandlers.mousemove = node.__dmHandlers.mouseleave = undefined;
+
+  if (props.onWheel && !props.disabled) {
+    setHandler(node, "wheel", (e) => {
+      const isZoom = Boolean(e.ctrlKey || e.metaKey);
+      const group = node.__dmElement && node.parentNode;
+      const focused = doc.activeElement;
+      const hasFocus = focused === node || Boolean(focused && focused.parentNode === group && focused.__dmElement && isPart(focused.__dmElement));
+      if (!isZoom && !hasFocus) return;
+      e.preventDefault?.();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (node.clientHeight ?? 1) : 1;
+      const [dx, dy] = [(e.deltaX ?? 0) * unit, (e.deltaY ?? 0) * unit];
+      props.onWheel({ ...ratiosAt(e), dx: isZoom ? 0 : 0 - dx, dy: isZoom ? 0 : 0 - dy, zoom: isZoom ? zoomOf(dy) : 1 });
+    });
+  } else if (node.__dmHandlers) node.__dmHandlers.wheel = undefined;
+
+  if (props.onFocus) setHandler(node, "focus", () => props.onFocus(isPartPress || node.matches?.(":focus-visible") === false ? "pointer" : "key"));
+  else if (node.__dmHandlers?.focus) node.__dmHandlers.focus = undefined;
 
   if (props.onContextMenu) {
     setHandler(node, "contextmenu", (e) => {
@@ -1159,6 +1217,8 @@ function tagFor(element: Element): string {
 
 /** What each element would do if the page skipped it. The same element object always gives the same answer. */
 let pageWidth: number | undefined;
+/** While a press on a drawing gives the focus to one of its parts. */
+let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
 
 /**
@@ -1298,6 +1358,10 @@ function syncElement(
       return;
     }
     case "Press": {
+      const at = props.at && placeOf(props.at);
+      const place = at ? [at.x, at.y, at.width, at.height].map((ratio: number) => `${ratio * 100}%`) : ["", "", "", ""];
+      if (at || node.__dmIsPart) [node.style.left, node.style.top, node.style.width, node.style.height] = place as [string, string, string, string];
+      node.__dmIsPart = Boolean(at);
       const isRichButton = props.children.length > 0 && !props.children.every((c: Element) => c.type === "text");
       const classes = ["dm-btn"];
       if (isRichButton || props.width === "fill") classes.push("dm-btn-block");
@@ -1307,6 +1371,7 @@ function syncElement(
       else if (props.variant === "outline") classes.push("dm-outline");
       if (props.compact) classes.push("dm-compact");
       if (props.flush) classes.push("dm-flush");
+      if (at) classes.push("dm-part");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
       if (props.color) classes.push(`dm-color-${props.color}`);
@@ -1332,7 +1397,24 @@ function syncElement(
         }
       });
       syncInteractiveAttrs(node, props, doc);
-      if (props.children.length === 0) {
+      if (props.skipTab || props.keepFocus) node.setAttribute("tabindex", "-1");
+      else if (node.getAttribute("tabindex") === "-1") node.removeAttribute("tabindex");
+      // A press on a drawing gives the focus to the part that is there.
+      setHandler(node, "mousedown", (e) => {
+        if (props.keepFocus) return e.preventDefault?.();
+        const siblings = Array.from((node.parentNode as DomElement).children);
+        const elements = siblings.map((other) => other.__dmElement!);
+        if (at || !elements.some((other) => other && isPart(other))) return;
+        const rect = node.getBoundingClientRect();
+        const part = partAt(elements, ((e.clientX ?? 0) - rect.left) / Math.max(1, rect.width), ((e.clientY ?? 0) - rect.top) / Math.max(1, rect.height));
+        e.preventDefault?.();
+        isPartPress = true;
+        (part ? siblings[elements.indexOf(part)]! : node).focus?.({ preventScroll: true });
+        isPartPress = false;
+      });
+      if (at) {
+        if (node.textContent) node.textContent = "";
+      } else if (props.children.length === 0) {
         if (node.childNodes.length !== 1 || node.firstChild?.nodeType !== 3 || node.textContent !== props.label) {
           node.textContent = props.label;
         }
@@ -1573,6 +1655,8 @@ function syncElement(
       node.style.height = "auto";
       node.style.aspectRatio = `${props.width} / ${props.height}`;
       measures.push(() => paintCanvas(node as DomCanvas, element, look, dpr));
+      if (!node.__dmPaint) watchSize(node);
+      node.__dmPaint = () => paintCanvas(node as DomCanvas, element, look, dpr)();
       return;
     }
     case "Surface": {
@@ -1597,7 +1681,15 @@ function syncElement(
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      patchChildren(doc, node, props.children, paletteLook(look, props.palette), dpr, -1, false);
+      const scoped = scopedLook(look, props);
+      // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
+      const own = props.theme === undefined ? undefined : scoped;
+      if (node.__dmLook !== own) {
+        node.__dmLook = own;
+        for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
+        node.style.color = own ? "var(--text)" : "";
+      }
+      patchChildren(doc, node, props.children, scoped, dpr, -1, false);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
@@ -1607,6 +1699,7 @@ function syncElement(
       const gap = props.gap ?? (hasSidebar ? "none" : "sm");
       const divided = props.divided !== undefined ? props.divided : hasSidebar;
       const classes = ["dm-stack", `dm-gap-${gap}`];
+      if (props.children.some(isPart)) classes.push("dm-parts");
       if (isRow) {
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
@@ -1701,6 +1794,15 @@ function domOf(root: DomElement, element: Element): DomElement | undefined {
   return undefined;
 }
 
+function tabStopIn(node: DomElement): DomElement | undefined {
+  if (node.tagName === "BUTTON" && !node.disabled && node.getAttribute("tabindex") === "0") return node;
+  for (let i = 0; i < node.children.length; i++) {
+    const found = tabStopIn(node.children[i]!);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: string | null): void {
   const focusables: DomElement[] = [];
   const collect = (n: DomElement) => {
@@ -1726,6 +1828,7 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
     focusables.find((c) => !c.disabled && (c.getAttribute("aria-pressed") === "true" || c.className.includes("dm-selected"))) ??
     focusables.find((c) => !c.disabled);
   for (const c of focusables) {
+    if (c.__dmElement?.props.skipTab || c.__dmElement?.props.keepFocus) continue;
     c.setAttribute("tabindex", c === active ? "0" : "-1");
   }
 }
@@ -1869,7 +1972,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let userToggledTheme = false;
   const resolvedDark = () => (themeOverride === "system" ? Boolean(media?.matches) : themeOverride === "dark");
   const resolvedDesign = () => (currentDesign || themeOverride !== "system" ? { ...currentDesign, theme: themeOverride } : undefined);
-  let look = lookOf(resolvedDesign(), resolvedDark());
+  let look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
   let elements: Element[] = [];
   let renderQueued = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1906,7 +2009,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       if (themeOverride === theme) return;
       userToggledTheme = true;
       themeOverride = theme;
-      look = lookOf(resolvedDesign(), resolvedDark());
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
       scheduleRender();
       paintCursorOverlay();
     },
@@ -2036,6 +2139,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const focusedId = focusedBefore?.getAttribute?.("id");
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     nextFocus = undefined;
+    let group = focusedBefore as DomNode | null;
+    while (group && group !== options.root && (group as DomElement).__dmActive === undefined) group = group.parentNode;
     const patch = () => {
       // In another width, canvases can get another size.
       pageWidth = win.innerWidth;
@@ -2052,6 +2157,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (hasNoFocus() && focusedBefore?.isConnected === false && focusedId) doc.getElementById(focusedId)?.focus?.({ preventScroll: true });
     (nextFocus as DomElement | undefined)?.focus?.();
     nextFocus = undefined;
+    // It went away, such as a removed row. The Tab stop of its group gets the focus.
+    if (group && group !== options.root && hasNoFocus() && focusedBefore?.isConnected === false) tabStopIn(group as DomElement)?.focus?.();
     if (askedFocus !== undefined) findDomByLabel(options.root, askedFocus)?.focus?.();
     askedFocus = undefined;
     followOverlays(focusedBefore);
@@ -2344,7 +2451,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   syncCursorListeners();
 
   const onTheme = () => {
-    look = lookOf(resolvedDesign(), resolvedDark());
+    look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
     scheduleRender();
     paintCursorOverlay();
   };
@@ -2473,7 +2580,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (nextDesign !== undefined) {
       currentDesign = nextDesign;
       if (!userToggledTheme) themeOverride = nextDesign.theme ?? "system";
-      look = lookOf(resolvedDesign(), resolvedDark());
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
     }
     hasSync = Boolean(engine.syncSchema);
     hasCursors = Boolean(engine.syncSchema?.presence.cursors);
