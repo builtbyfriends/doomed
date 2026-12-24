@@ -1,5 +1,5 @@
 /** @jsxImportSource doomed */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -234,6 +234,65 @@ describe("web bundle target", () => {
     } finally {
       unmount();
       (globalThis as any).document = before;
+    }
+  });
+
+  test("a drawing has a box, and a plain one doesn't", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Stack><Canvas label="Box" width={10} height={10} shapes={[]} /><Canvas plain label="Plain" width={10} height={10} shapes={[]} /></Stack> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.tagName === "CANVAS").map((n) => n.className.split(" ").includes("dm-box"))).toEqual([true, false]);
+      expect(designCss()).toContain(".dm-box { background: var(--surface); outline: 1px solid var(--border);");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("options, the focus ring in a scroll area and a wide message box look as on the desktop", () => {
+    const css = designCss();
+    const rule = (start: string) => css.slice(css.indexOf(start)).split("}")[0];
+    expect(rule(".dm-option {")).toContain("font: inherit");
+    expect(rule(".dm-scroll :focus-visible")).toContain("outline-offset: -2px");
+    expect(css).toContain(".dm-surface.dm-pad-xs.dm-rad-full:not(:has(> .dm-stack > .dm-w-fill)) { align-self: flex-start;");
+  });
+
+  test("a disabled button doesn't keep the color of an enabled one", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const buttons = () => <Stack>{[false, true].map((disabled) => <Press key={String(disabled)} label="Add" color="accent" disabled={disabled} onPress={() => {}} />)}</Stack>;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: buttons }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.tagName === "BUTTON").map((n) => n.className.includes("dm-color-accent"))).toEqual([true, false]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a clipboard that refuses isn't an error", async () => {
+    const dom = createMockDom();
+    const globals = globalThis as any;
+    const before = globals.document;
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const refused = Promise.reject(new Error("Document is not focused"));
+    const caught = spyOn(refused, "catch");
+    globals.document = dom.document;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => refused } });
+    const Demo = feature("demo", { state: {}, actions: { copy: { run: (_s, _i, { ui }) => ui.copy("text") } }, view: (_s, a) => <Press label="Copy" onPress={() => a.copy()} /> });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      expect(caught).toHaveBeenCalled();
+    } finally {
+      unmount();
+      globals.document = before;
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete globals.navigator.clipboard;
+      refused.catch(() => {});
     }
   });
 

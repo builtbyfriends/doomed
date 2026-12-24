@@ -304,7 +304,7 @@ export class Engine {
     /** Whether each step describes its changes. Only tests, commands and agents read them. */
     private readonly describes = keepsLog,
     /** Optional durable data loaded from SQLite/IndexedDB on cold startup. */
-    persistedSync?: PersistedSyncData,
+    persistedSync?: PersistedSyncData | Pick<PersistedSyncData, "clientGroupId" | "clientId">,
   ) {
     for (const feature of app.features) {
       if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);

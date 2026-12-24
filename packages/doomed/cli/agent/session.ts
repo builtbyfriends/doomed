@@ -9,6 +9,9 @@ import { Simulation, START } from "../../src/ui/inspect/simulation";
 import { outputPath, type Project } from "../project";
 import type { LoadedApp } from "./load";
 
+/** Each command builds the app again from its steps. The server's answers in them are for this client. */
+const DEVICE = { clientGroupId: "cg_session", clientId: "cl_session" };
+
 export interface RecordedStep {
   entryCount: number;
   code: string;
@@ -54,7 +57,7 @@ export class Session {
 
   /** The app as it was after this many entries. */
   replay(count = this.count): Engine {
-    const engine = new Engine(this.loaded.app, this.saved.from);
+    const engine = new Engine(this.loaded.app, this.saved.from, true, true, DEVICE);
     for (const entry of this.saved.entries.slice(0, count)) engine.apply(structuredClone(entry));
     return engine;
   }
@@ -81,7 +84,7 @@ export class Session {
       server,
       { seed: () => Math.floor(Math.random() * 2 ** 31), onEntry: (entry) => void (recording && entries.push(entry)) },
       this.saved.from,
-      { online: this.saved.online, paused: this.saved.paused },
+      { online: this.saved.online, paused: this.saved.paused, device: DEVICE },
     );
     for (const entry of this.saved.entries) simulation.engine.apply(structuredClone(entry));
     simulation.now = this.saved.now;
@@ -109,10 +112,13 @@ export class Session {
       now: simulation.now,
       due: Object.fromEntries(simulation.due),
     };
+    // The server goes away with this command. The app in the session didn't lose its connection.
+    const happened = describeAll(simulation.engine.log.slice(before));
+    recording = false;
     simulation.disconnect();
     await this.save();
     if (quiet) return;
-    console.log(describeAll(simulation.engine.log.slice(before)) || "Nothing happened");
+    console.log(happened || "Nothing happened");
     if (this.pendingCount > 0) console.log(`Pending outbox mutations: ${this.pendingCount}`);
   }
 

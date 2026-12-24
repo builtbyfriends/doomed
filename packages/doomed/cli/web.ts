@@ -28,7 +28,7 @@ export const webShmStubPlugin: Bun.BunPlugin = {
       contents: "export const getShmWriter = () => undefined;\n",
       loader: "ts",
     }));
-    build.onLoad({ filter: /[/\\]window[/\\](macos([/\\][^/\\]+)?|linux|windows|objc|appearance)\.ts$/ }, () => ({
+    build.onLoad({ filter: /[/\\]window[/\\](macos([/\\][^/\\]+)?|cairo[/\\]text|linux|windows([/\\]text)?|objc|appearance)\.ts$/ }, () => ({
       contents: "export const openWindow = () => { throw new Error('Native window unavailable in browser'); }; export const macosIsDark = () => false; export const macosReduceMotion = () => false; export const useFonts = () => false; export const textWidth = () => 0; export const textHeight = () => 0; export const textAscent = () => 0; export const widthBefore = () => 0;\n",
       loader: "ts",
     }));

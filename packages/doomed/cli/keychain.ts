@@ -9,7 +9,7 @@ import {
   type MacCodeSignatureInfo,
   type MacKeychainPlan,
 } from "../src/sync/keychain-macos";
-import { outputPath, type Project } from "./project";
+import { fileNameOf, outputPath, type Project } from "./project";
 import {
   inspectBinaryCodeSignature,
   provisioningProfilePath,
@@ -81,8 +81,8 @@ export async function auditMacKeychain(project: Project, env: Record<string, str
 
   // Inspect built executable or `.app` if present in dist/.
   const candidates = [
-    outputPath(project, `${config.name}.app`),
-    outputPath(project, config.name),
+    outputPath(project, `${fileNameOf(config)}.app`),
+    outputPath(project, fileNameOf(config)),
     outputPath(project, "compiled"),
   ];
   const existing = candidates.find((p) => existsSync(p));

@@ -3,6 +3,7 @@
 import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { decodeBatch, X11_KEYSYMS } from "./batch";
 import { loadCairo, paintCairo } from "./cairo";
+import { exactText, useFonts } from "./cairo/text";
 import { ATK_ROLE_NAME, X11_CURSOR_SHAPE } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
@@ -150,6 +151,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const cairo = loadCairo();
   const cairoSurface = cairo?.cairo_xlib_surface_create(display as Pointer, window, visual, width, height) ?? null;
   const cairoCtx = cairo && cairoSurface ? cairo.cairo_create(cairoSurface) : null;
+  if (cairo && cairoCtx) exactText(cairo, cairoCtx as Pointer);
 
   function setTitle(text: string): void {
     const title = Buffer.from(text);
@@ -315,6 +317,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       }
     },
 
+    setFonts: (fonts) => void useFonts(fonts),
     size: () => ({ width, height }),
     copy() {},
     post(event) {

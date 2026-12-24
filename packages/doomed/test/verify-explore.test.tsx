@@ -388,3 +388,67 @@ test("Layer 3 (Frontier-launched swarm DST): catches deep fault past BFS depth/s
   const replayed = replayExplore(loaded, report.found!.token);
   expect(replayed.result.problem).toContain("no bad rejection at high count");
 });
+
+test("Layer 1b (Thimbleby UI graph): opening a link, copying and changing the theme are effects", async () => {
+  const Main = feature("main", {
+    state: {},
+    actions: {
+      source: { run: (_s, _i, { ui }) => ui.openUrl("https://example.com") },
+      copy: { run: (_s, _i, { ui }) => ui.copy("text") },
+      theme: { run: (_s, _i, { ui }) => ui.setTheme(ui.theme === "dark" ? "light" : "dark") },
+    },
+    view: (_s, a) => (
+      <Stack>
+        <Press label="Source" onPress={() => a.source()} />
+        <Press label="Copy" onPress={() => a.copy()} />
+        <Press label="Theme" onPress={() => a.theme()} />
+      </Stack>
+    ),
+  });
+  const report = await exploreDetailed(loadedOf(app({ title: "Outside", features: [Main], view: () => <Main /> })), { maxStates: 40, runs: 0 });
+  expect(report.ok).toBe(true);
+});
+
+test("Layer 1b (Thimbleby UI graph): a look that the state decides isn't an effect of a button", async () => {
+  const Main = feature("main", {
+    state: { count: number(0) },
+    actions: { inc: { run: (s) => { s.count += 1; } }, noop: { run: () => {} } },
+    view: (_s, a) => (
+      <Stack>
+        <Press label="Inc" onPress={() => a.inc()} />
+        <Press label="Dead" onPress={() => a.noop()} />
+      </Stack>
+    ),
+  });
+  const report = await exploreDetailed(loadedOf(app({ title: "Look", features: [Main], look: () => ({ theme: "dark" }), view: () => <Main /> })), { maxStates: 40, runs: 0 });
+  expect(report.found?.found.problem).toContain('"Dead"');
+});
+
+test("Layer 1b (Thimbleby UI graph): Reset may do nothing at first, also when the limit is reached on the first screen", async () => {
+  const views = (works: boolean) => {
+    const Main = feature("main", {
+      state: { count: number(0) },
+      actions: { set: { input: { count: number() }, run: (s, { count }) => { s.count = count; } }, reset: { run: (s) => { if (works) s.count = 0; } } },
+      view: (_s, a) => (
+        <Stack>
+          <Press label="Reset" onPress={() => a.reset()} />
+          {[1, 2, 3, 4, 5, 6].map((count) => <Press key={count} label={`Set ${count}`} onPress={() => a.set({ count })} />)}
+        </Stack>
+      ),
+    });
+    return loadedOf(app({ title: "Reset", features: [Main], view: () => <Main /> }));
+  };
+  expect((await exploreDetailed(views(true), { maxStates: 5, runs: 0 })).ok).toBe(true);
+  expect((await exploreDetailed(views(false), { maxStates: 5, runs: 0 })).found?.found.problem).toContain('"Reset"');
+});
+
+test("Layer 1b (Thimbleby UI graph): a press may do nothing on what people use with keys", async () => {
+  const Main = feature("main", {
+    state: { value: number(0) },
+    actions: { set: { input: { value: number() }, run: (s, { value }) => { s.value = value; } } },
+    view: (s, a) => (
+      <Press label="Volume" onPress={() => {}} onKey={() => { a.set({ value: s.value + 1 }); return true; }} />
+    ),
+  });
+  expect((await exploreDetailed(loadedOf(app({ title: "Slider", features: [Main], view: () => <Main /> })), { maxStates: 5, runs: 0 })).ok).toBe(true);
+});

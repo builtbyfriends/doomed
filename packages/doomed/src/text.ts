@@ -36,9 +36,21 @@ export function remembered(measure: TextMetrics["width"]): TextMetrics["width"] 
   };
 }
 
+/** The module that measures text with what draws it on this computer. */
+function loadMeasuring() {
+  if (process.platform === "darwin") return import("./window/macos/text");
+  if (process.platform === "win32") return import("./window/windows/text");
+  return import("./window/cairo/text");
+}
+
 export async function loadTextMetrics(fonts?: Fonts): Promise<TextMetrics> {
-  if (process.platform !== "darwin") return estimatedMetrics;
-  const { textAscent, textHeight, textWidth, useFonts, widthBefore } = await import("./window/macos/text");
+  const { textAscent, textHeight, textWidth, useFonts, widthBefore } = await loadMeasuring();
+  try {
+    textHeight(14, false);
+  } catch {
+    // Without Cairo or DirectWrite, the window draws in a simpler way too.
+    return { ...estimatedMetrics };
+  }
   const metrics: TextMetrics = {
     width: remembered(textWidth),
     widthBefore,

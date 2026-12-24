@@ -1,8 +1,9 @@
 // Draws shapes with Cairo: in the window on Linux, and for a picture without a window.
 import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { decodeBatch, rgbFloat } from "./batch";
+import { eachRun, textAscent } from "./cairo/text";
 import type { ShmHost } from "./shm";
-import { isBox, type Box, type BoxGradient, type Clip, type Shape, type ShadowSize, type TextLine } from ".";
+import { isBox, type Box, type BoxGradient, type Clip, type Shape, type ShadowSize } from ".";
 
 const SYMBOLS = {
   cairo_xlib_surface_create: { args: ["ptr", FFIType.u64_fast, "ptr", "i32", "i32"], returns: "ptr" },
@@ -30,6 +31,8 @@ const SYMBOLS = {
   cairo_stroke: { args: ["ptr"], returns: "void" },
   cairo_select_font_face: { args: ["ptr", "ptr", "i32", "i32"], returns: "void" },
   cairo_set_font_size: { args: ["ptr", "f64"], returns: "void" },
+  cairo_set_font_face: { args: ["ptr", "ptr"], returns: "void" },
+  cairo_set_font_matrix: { args: ["ptr", "ptr"], returns: "void" },
   cairo_show_text: { args: ["ptr", "ptr"], returns: "void" },
   cairo_image_surface_create: { args: ["i32", "i32", "i32"], returns: "ptr" },
   cairo_image_surface_create_from_png: { args: ["ptr"], returns: "ptr" },
@@ -66,25 +69,7 @@ export function loadCairo(): Cairo | undefined {
   }
 }
 
-const cstring = (text: string) => Buffer.from(`${text}\0`);
-const [SANS, MONO, SERIF, SYMBOL] = ["sans-serif", "monospace", "serif", "DejaVu Sans"].map(cstring) as [Buffer, Buffer, Buffer, Buffer];
 const ROUND = 1;
-
-type Font = Pick<TextLine, "size" | "bold" | "mono" | "serif" | "italic">;
-
-/** Arrows, key names and other signs. Cairo doesn't look for them in another font by itself. */
-const SIGNS = /([\u2190-\u2bff]+)/;
-
-/** The parts of a text that need another font, with the font set for each of them. */
-export function eachRun(cairo: Cairo, cr: Pointer, text: string, { size, bold, mono, serif, italic }: Font, use: (run: Buffer) => void): void {
-  const own = mono ? MONO : serif ? SERIF : SANS;
-  for (const [index, run] of (SIGNS.test(text) ? text.split(SIGNS) : [text]).entries()) {
-    if (!run) continue;
-    cairo.cairo_select_font_face(cr, index % 2 ? SYMBOL : own, italic ? 1 : 0, bold ? 1 : 0);
-    cairo.cairo_set_font_size(cr, size);
-    use(cstring(run));
-  }
-}
 
 function roundedRectPath(cairo: Cairo, cr: Pointer, x: number, y: number, w: number, h: number, r: number): void {
   const rad = Math.min(r, w / 2, h / 2);
@@ -135,14 +120,12 @@ function fillGradient(cairo: Cairo, cr: Pointer, { x, y, width, height, color, a
 
 export interface PaintOptions {
   shm?: ShmHost;
-  /** From the top of a line of text to the line that its letters stand on. */
-  ascent?: (font: Font) => number;
   /** The images that are already loaded, by where they come from. */
   images?: Map<string, Pointer>;
 }
 
 /** Draws everything at once, so that nobody sees half of it. */
-export function paintCairo(cairo: Cairo, cr: Pointer, shapes: Shape[], background: number, { shm, ascent = ({ size }) => Math.round(size * 0.92), images }: PaintOptions = {}): void {
+export function paintCairo(cairo: Cairo, cr: Pointer, shapes: Shape[], background: number, { shm, images }: PaintOptions = {}): void {
   const setColor = (color: number, alpha = 1) => cairo.cairo_set_source_rgba(cr, ...rgbFloat(color), alpha);
   const withClip = (clip: Clip | undefined, draw: () => void) => {
     if (clip) {
@@ -215,7 +198,7 @@ export function paintCairo(cairo: Cairo, cr: Pointer, shapes: Shape[], backgroun
       withClip(shape.clip, () => {
         setColor(shape.color, shape.alpha);
         // After a text, Cairo stands where the next one goes.
-        cairo.cairo_move_to(cr, shape.x, shape.y + ascent(shape));
+        cairo.cairo_move_to(cr, shape.x, shape.y + textAscent(shape.size, shape.bold, shape.mono, shape.serif, shape.italic));
         eachRun(cairo, cr, shape.text, shape, (run) => cairo.cairo_show_text(cr, run));
       });
     } else if ("points" in shape) {

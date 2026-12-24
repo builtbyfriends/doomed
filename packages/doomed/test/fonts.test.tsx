@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { app, Canvas, feature, Stack, Text, type DoomedConfig, type Drawing } from "../src";
 import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
+import { estimatedMetrics, loadTextMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface } from "../src/ui/surface";
 import { contrast, lookOf, unreadable } from "../src/ui/tokens";
@@ -11,6 +11,7 @@ import { designCss, withoutFonts } from "../src/web";
 import type { Shape } from "../src/window";
 import { changedAreas } from "../src/window/changes";
 import { loadProject } from "../cli/project";
+import { openPictures } from "../cli/agent/picture";
 import { withFontData } from "../cli/fonts";
 
 const SINK = resolve(import.meta.dir, "../../../examples/sink");
@@ -64,6 +65,41 @@ test.if(process.platform === "darwin")("the window draws and measures with the a
   expect(image()).not.toBe(systemImage);
   useFonts();
   expect(image()).toBe(systemImage);
+});
+
+test.if(process.platform !== "darwin")("the layout has the real width of each letter", async () => {
+  const metrics = await loadTextMetrics();
+  expect(metrics.width("WWWW", 14, false)).toBeGreaterThan(1.5 * metrics.width("iiii", 14, false));
+  expect(metrics.width("iiii", 14, false, true)).toBeCloseTo(metrics.width("WWWW", 14, false, true), 1);
+  expect(metrics.widthBefore("Wi", 1, 14, false)).toBeCloseTo(metrics.width("W", 14, false), 1);
+  expect(metrics.widthBefore("AVA", 3, 14, false)).toBeCloseTo(metrics.width("AVA", 14, false), 1);
+  const [height, ascent] = [metrics.height(14, false), metrics.ascent(14, false)];
+  expect(ascent).toBe(Math.round(ascent));
+  expect(ascent).toBeGreaterThan(height / 2);
+  expect(ascent).toBeLessThan(height);
+});
+
+test.if(process.platform !== "darwin")("the layout measures with the app's own fonts", async () => {
+  const { config } = await loadProject(SINK);
+  const metrics = await loadTextMetrics();
+  const system = metrics.width("Hamburg", 30, false);
+  metrics.useFonts!(config.design!.fonts);
+  expect(metrics.width("Hamburg", 30, false)).not.toBe(system);
+  // Geist Mono: 600 of 1000 units for each letter.
+  expect(metrics.width("iiii", 10, false, true)).toBeCloseTo(24, 1);
+  // The serif has no italic file, so its letters lean and keep their width.
+  expect(metrics.width("Hamburg", 30, false, false, true, true)).toBeCloseTo(metrics.width("Hamburg", 30, false, false, true), 1);
+  metrics.useFonts!(undefined);
+  expect(metrics.width("Hamburg", 30, false)).toBe(system);
+});
+
+test.if(process.platform === "linux")("a picture has the app's own fonts", async () => {
+  const { config } = await loadProject(SINK);
+  const text = { x: 10, y: 10, text: "Hamburg 123", size: 30, bold: false, color: 0 };
+  const image = async (design?: any) => Buffer.from(await (await openPictures(design)).shapesToImage([text], { width: 200, height: 60 }, 0xffffff)).toString("base64");
+  const system = await image();
+  expect(await image(config.design)).not.toBe(system);
+  expect(await image()).toBe(system);
 });
 
 test("italic text is italic in a sentence, in a drawing and in the window's shapes", () => {

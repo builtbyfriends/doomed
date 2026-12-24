@@ -1,10 +1,11 @@
 // Windows desktop window with hardware-accelerated Direct2D/DirectWrite (DirectX) rendering,
 // double-buffered GDI fallback, and full Win32 mouse, wheel, keyboard, clipboard, resize, and theme input.
-import { CFunction, dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
+import { dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
 import { decodeBatch, rgbFloat, WIN32_KEYS, win32Point, win32WheelDelta } from "./batch";
 import { UIA_CONTROL_TYPE, WIN32_CURSOR_ID } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
+import { advancesOf, comMethod, faceOf, textAscent, useFonts, wideString } from "./windows/text";
 import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
@@ -54,6 +55,7 @@ const { symbols: gdi32 } = dlopen("gdi32.dll", {
     args: ["i32", "i32", "i32", "i32", "i32", "u32", "u32", "u32", "u32", "u32", "u32", "u32", "u32", "ptr"],
     returns: "ptr",
   },
+  AddFontResourceExW: { args: ["ptr", "u32", "ptr"], returns: "i32" },
   GetStockObject: { args: ["i32"], returns: "ptr" },
   DeleteObject: { args: ["ptr"], returns: "i32" },
   RoundRect: { args: ["ptr", "i32", "i32", "i32", "i32", "i32", "i32"], returns: "i32" },
@@ -63,7 +65,8 @@ const { symbols: gdi32 } = dlopen("gdi32.dll", {
   Polygon: { args: ["ptr", "ptr", "i32"], returns: "i32" },
   SetBkMode: { args: ["ptr", "i32"], returns: "i32" },
   SetTextColor: { args: ["ptr", "u32"], returns: "u32" },
-  TextOutW: { args: ["ptr", "i32", "i32", "ptr", "i32"], returns: "i32" },
+  ExtTextOutW: { args: ["ptr", "i32", "i32", "u32", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
+  SetTextAlign: { args: ["ptr", "u32"], returns: "u32" },
   SaveDC: { args: ["ptr"], returns: "i32" },
   RestoreDC: { args: ["ptr", "i32"], returns: "i32" },
   IntersectClipRect: { args: ["ptr", "i32", "i32", "i32", "i32"], returns: "i32" },
@@ -102,6 +105,11 @@ const FW_BOLD = 700;
 const DEFAULT_CHARSET = 1;
 const CLEARTYPE_QUALITY = 5;
 const IDC_ARROW = 32512 as Pointer;
+const TA_BASELINE = 24;
+/** Only this process sees the font. */
+const FR_PRIVATE = 0x10;
+/** The files of the app's own fonts that GDI knows already. */
+const gdiFonts = new Set<string>();
 const WNDCLASSEXW_BYTES = 80;
 const PAINTSTRUCT_BYTES = 72;
 const MSG_BYTES = 48;
@@ -114,24 +122,10 @@ const IID_ID2D1Factory = new Uint8Array([0xbb, 0x52, 0x15, 0x06, 0x5d, 0x9f, 0x4
 const IID_IDWriteFactory = new Uint8Array([0x5a, 0xee, 0x59, 0xb8, 0x38, 0xd8, 0x5b, 0x4b, 0xa5, 0xe8, 0xda, 0x1d, 0x5c, 0x5c, 0x05, 0x65]);
 const D2DERR_RECREATE_TARGET = 0x8899000c;
 
-const wideString = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 /** Windows COLORREF is 0x00BBGGRR. */
 const bgr = (rgb: number): number => ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
 const createBrush = (rgb: number): Pointer | bigint => gdi32.CreateSolidBrush(bgr(rgb))!;
 const keyDown = (vk: number): boolean => (user32.GetKeyState(vk) & 0x8000) !== 0;
-
-/** Reads a COM vtable function pointer at index `slot` on `comObject` and returns an invoker taking `(thisPtr, ...args)`. */
-function comMethod<Ret extends "void" | "u32" | "i32">(
-  comObject: Pointer,
-  slot: number,
-  args: readonly ("ptr" | "u32" | "i32" | "u64" | "f32")[],
-  returns: Ret,
-): { call: (...params: any[]) => Ret extends "void" ? void : number } {
-  const vtable = read.ptr(comObject, 0) as Pointer;
-  const fnPtr = read.ptr(vtable, slot * 8) as Pointer;
-  const fn = CFunction({ ptr: fnPtr, args: ["ptr", ...args] as any, returns }) as unknown as (...params: any[]) => any;
-  return { call: (...params: any[]) => fn(...params) };
-}
 
 /** Hardware-accelerated Direct2D + DirectWrite renderer backed by DirectX on Windows. */
 class Direct2DRenderer {
@@ -533,13 +527,18 @@ function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, 
     } else if ("text" in shape) {
       const line = shape as TextLine;
       withClip(line.clip, () => {
+        const face = faceOf(line.bold, line.mono, line.serif, line.italic);
+        if (face.path && !gdiFonts.has(face.path)) {
+          gdi32.AddFontResourceExW(wideString(face.path), FR_PRIVATE, null);
+          gdiFonts.add(face.path);
+        }
         const font = gdi32.CreateFontW(
           -Math.round(line.size),
           0,
           0,
           0,
-          line.bold ? FW_BOLD : FW_NORMAL,
-          0,
+          face.gdiWeight,
+          line.italic ? 1 : 0,
           0,
           0,
           DEFAULT_CHARSET,
@@ -547,12 +546,16 @@ function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, 
           0,
           CLEARTYPE_QUALITY,
           0,
-          wideString("Segoe UI"),
+          wideString(face.name),
         );
         const oldFont = gdi32.SelectObject(memDc, font);
         gdi32.SetTextColor(memDc, bgr(line.color));
         const utf16 = Buffer.from(line.text, "utf16le");
-        gdi32.TextOutW(memDc, Math.round(line.x), Math.round(line.y), utf16, line.text.length);
+        // Each letter goes where the layout measured it.
+        const advances = advancesOf(line.text, line.size, line.bold, line.mono, line.serif, line.italic);
+        const baseline = Math.round(line.y) + textAscent(line.size, line.bold, line.mono, line.serif, line.italic);
+        gdi32.SetTextAlign(memDc, TA_BASELINE);
+        gdi32.ExtTextOutW(memDc, Math.round(line.x), baseline, 0, null, utf16, line.text.length, advances);
         gdi32.SelectObject(memDc, oldFont);
         gdi32.DeleteObject(font);
       });
@@ -847,6 +850,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (handle) user32.SetCursor(handle);
     },
 
+    setFonts: (fonts) => void useFonts(fonts),
     size: () => ({ width, height }),
     copy(text) {
       writeClipboardText(hwnd, text);

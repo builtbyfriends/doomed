@@ -278,10 +278,6 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `reset` | Starts the app again |
 | `set` | Puts values into state |
 | `data` | Shows or changes server data |
-| `hold` | Keeps server replies waiting |
-| `release` | Lets a held reply arrive |
-| `fail` | Makes server replies fail |
-| `succeed` | Ends holds and failures |
 | `open` | Replays the app's last run |
 | `shot` | Saves a PNG or JPEG snapshot at any tick |
 | `clip` | Saves an animated GIF across recorded ticks (macOS) |

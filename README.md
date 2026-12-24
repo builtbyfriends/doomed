@@ -30,6 +30,15 @@ Blood was captured in a separate run, and single-digit millisecond differences a
 
 ## Getting started
 
+Install Doomed from a clone of this repository, next to your app's folder. The npm package named `doomed` is a different project.
+
+```sh
+git clone https://github.com/builtbyfriends/doomed
+mkdir my-app && cd my-app
+bun init -y
+bun add ../doomed/packages/doomed
+```
+
 An app consists of a `doomed.config.ts` file and an entry module exporting a default `app(...)`. See `examples/shop` for a full CRUD app with a backend, `examples/board` for a long list and interactive canvas, and [AGENTS.md](packages/doomed/AGENTS.md) for the programming model.
 
 ```ts
@@ -74,7 +83,7 @@ Humans, agents, and screen readers interact with the same semantic labels:
   <img src="docs/images/views-light.svg" alt="Shared semantic representation across the rendered UI, agent output, and screen reader labels.">
 </picture>
 
-Configure `tsconfig.json` with `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`.
+Configure `tsconfig.json` with `"jsx": "react-jsx"` and `"jsxImportSource": "doomed"`. Run the commands with `bunx` in the app's folder, such as `bunx doomed start`.
 
 ```sh
 doomed start    # compile and launch the app
@@ -106,7 +115,7 @@ bun run publish-update   # push a live update after editing src/
 Other examples:
 
 - `examples/growing-shop`: ten sequential versions of a shop app; `bun run record` launches v1, streams all updates to it, and captures screenshots on macOS.
-- `examples/square`: minimal canvas app (`bun run dmg` builds a `.dmg`).
+- `examples/square`: minimal `Canvas` app (`bun run dmg` builds a `.dmg`).
 
 Testing & benchmarks:
 

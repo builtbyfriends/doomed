@@ -36,3 +36,26 @@ test("See the empty states opens Pixel's options and composer sends a follow-up"
   app.press("Send message");
   app.sees("Ship option 2 today");
 });
+
+test("search and the bot filter narrow the cards", (app) => {
+  app.press("Search cards");
+  app.type("Find a card", "csv");
+  app.sees("LP-7 Import habits from a CSV");
+  app.sees("Needs you (0)");
+  app.press("Search cards");
+  app.sees("Needs you (2)");
+  app.sees("LP-16 Weekly streak summary email");
+  app.press("Only cards with a bot");
+  app.seesNo("LP-16 Weekly streak summary email");
+  app.sees("LP-15 Streak reminder at 8 PM");
+});
+
+test("Invite copies a link, and the board can go away and come back", (app) => {
+  app.press("Invite");
+  app.sees("Invite link copied");
+  app.press("Toggle board pane");
+  app.seesNo("Needs you (2)");
+  app.press("Chat options");
+  app.press("Show the board");
+  app.sees("Needs you (2)");
+});

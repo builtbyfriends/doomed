@@ -1,7 +1,7 @@
 import { rename } from "node:fs/promises";
 import { DRIVE } from "../src/messages";
 import { compile } from "./compile";
-import { outputPath, type Project } from "./project";
+import { fileNameOf, outputPath, type Project } from "./project";
 import { addLatest, latestVersions, readLatest } from "./releases";
 import { recordState } from "./saved-shape";
 
@@ -21,7 +21,8 @@ async function compileCurrent(project: Project, stripChecks = true): Promise<str
 
 /** Without `stripChecks`, agents can use the app. */
 export async function buildExecutable(project: Project, stripChecks = true): Promise<string> {
-  const outfile = outputPath(project, process.platform === "win32" ? `${project.config.name}.exe` : project.config.name);
+  const name = fileNameOf(project.config);
+  const outfile = outputPath(project, process.platform === "win32" ? `${name}.exe` : name);
   await rename(await compileCurrent(project, stripChecks), outfile);
   return outfile;
 }

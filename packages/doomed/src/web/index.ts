@@ -593,7 +593,7 @@ html, body {
 }
 .dm-surface.dm-pad-none { padding: 0; }
 .dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
-.dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
+.dm-surface.dm-pad-xs.dm-rad-full:not(:has(> .dm-stack > .dm-w-fill)) { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
 .dm-surface.dm-pad-xs.dm-rad-full .dm-text { font-weight: 500; }
 .dm-stack:not(.dm-row).dm-align-center > .dm-surface.dm-pad-xs.dm-rad-full { align-self: center; }
 .dm-stack:not(.dm-row).dm-align-end > .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-end; }
@@ -768,6 +768,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-solid.dm-selected.dm-color-accent { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
+.dm-scroll :focus-visible { outline-offset: -2px; }
+.dm-scroll .dm-btn:is(.dm-solid, .dm-color-accent):focus-visible { box-shadow: inset 0 0 0 3px var(--surface); }
 .dm-input {
   width: var(--input-width, 220px);
   max-width: 100%;
@@ -797,17 +799,17 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   gap: var(--choice-inset, 2px);
 }
 .dm-option {
-  padding: var(--choice-pad-y, 4px) var(--choice-pad-x, 8px);
+  padding: max(0px, calc(var(--choice-pad-y, 7px) - var(--choice-inset, 2px) - 1px)) calc(var(--choice-pad-x, 13px) - var(--choice-inset, 2px) / 2);
   border-radius: max(0px, calc(var(--choice-radius, var(--radius-sm)) - var(--choice-inset, 2px)));
   border: 0;
   background: transparent;
-  color: var(--text);
-  font-size: var(--text-xs);
-  font-family: inherit;
+  color: var(--muted);
+  font: inherit;
   cursor: pointer;
 }
-.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
+.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
 .dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
+.dm-box { background: var(--surface); outline: 1px solid var(--border); outline-offset: -1px; }
 .dm-canvas.dm-canvas-plain { border-radius: 0; pointer-events: none; }
 .dm-has-backdrop { position: relative; isolation: isolate; }
 /* A popover or toast can't come out above what follows, unless all of this does. */
@@ -1743,12 +1745,14 @@ function syncElement(
       if (at) classes.push("dm-part");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
-      if (isColorToken(props.color)) {
-        classes.push("dm-own", `dm-own-${props.color.name}`);
-        syncOwnColorVars(node, look, props.color);
+      // A disabled button is gray, unless its color says more than what to press.
+      const color = props.disabled && !props.selected && props.variant !== "ghost" && props.variant !== "outline" ? undefined : props.color;
+      if (isColorToken(color)) {
+        classes.push("dm-own", `dm-own-${color.name}`);
+        syncOwnColorVars(node, look, color);
       } else {
         clearOwnColorVars(node);
-        if (props.color) classes.push(`dm-color-${props.color}`);
+        if (color) classes.push(`dm-color-${color}`);
       }
       if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
@@ -1994,6 +1998,7 @@ function syncElement(
       const decorative = Boolean(props.plain && !props.onStart && !props.onMove);
       const classes = ["dm-canvas"];
       if (decorative) classes.push("dm-canvas-plain");
+      if (!props.plain) classes.push("dm-box");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       if (decorative) {
@@ -2484,7 +2489,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const uiControls = {
     copy: (text: string) => {
       try {
-        (win as any).navigator?.clipboard?.writeText?.(text);
+        // The browser can refuse, for example while the page doesn't have the focus.
+        (win as any).navigator?.clipboard?.writeText?.(text)?.catch?.(() => {});
       } catch {}
     },
     openUrl: (url: string) => {
