@@ -1,7 +1,7 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `lineHeight` in pixels; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, font, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
 - `Stack` (`direction`, `gap`, `padding`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
