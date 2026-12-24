@@ -13,6 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "../ui/positioning";
@@ -336,6 +337,8 @@ html, body {
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
 .dm-stack.dm-row > .dm-h-fill { align-self: stretch; height: auto; }
+.dm-surface.dm-h-fill > .dm-stack:only-child { flex: 1 1 0%; min-height: 0; }
+.dm-full-bleed .dm-surface.dm-h-fill, .dm-full-bleed .dm-flex-row > .dm-surface.dm-w-fill { overflow-y: auto; }
 .dm-w-sidebar, .dm-stack.dm-row > .dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
 .dm-gap-none { gap: 0; }
 .dm-gap-xs { gap: var(--space-xs); }
@@ -1805,10 +1808,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       && (root.props.children as Element[]).some((c) => c.props?.width === "sidebar");
   }
 
+  const fold = new SidebarFold(scheduleRender);
+
   function renderNow(): void {
     renderQueued = false;
     if (disposed) return;
-    elements = engine.render(act, widgetAct);
+    elements = fold.fit(engine.render(act, widgetAct), win.innerWidth ?? 1024, look.layout.sidebar);
     const fullBleed = isRootFullBleed(elements);
     const rootClasses = (options.root.className || "").split(/\s+/).filter((c) => c && c !== "dm-full-bleed");
     if (fullBleed) rootClasses.push("dm-full-bleed");

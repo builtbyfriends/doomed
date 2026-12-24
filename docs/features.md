@@ -139,6 +139,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Unreadable colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
+- Sidebar folds in narrow windows
 - Rows with `spread` or `start`/`end` slots
 - Cross-axis alignment (`start`, `center`, `end`)
 - One button for the main action

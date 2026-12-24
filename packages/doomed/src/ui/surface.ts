@@ -8,6 +8,7 @@ import { captureCursorPoint, CursorOverlay } from "./cursors";
 import { normalizeShortcut } from "./engine";
 import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
 import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
+import { SidebarFold } from "./fold";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "./gesture";
 import { isFullBleedShell, Layout, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
@@ -399,6 +400,8 @@ export class Surface {
     return isFullBleedShell(this.elements) ? 0 : this.look.page;
   }
 
+  private readonly fold = new SidebarFold(() => this.changed());
+
   /** Where the screen starts in the window. Before a click, the window tells which position it really shows. */
   private get top(): number {
     return this.pagePadding() - this.scroll;
@@ -427,7 +430,7 @@ export class Surface {
     }
     let rendered: Element[];
     try {
-      rendered = this.options.render();
+      rendered = this.fold.fit(this.options.render(), this.width, this.look.layout.sidebar);
     } finally {
       shm?.endFrame();
     }
