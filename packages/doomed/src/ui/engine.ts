@@ -90,6 +90,13 @@ interface View {
   components: Components;
 }
 
+/** Timers of interactions are named `widget:<id>#<timer>`. */
+const WIDGET_TIMER = "widget:";
+const splitWidgetTimer = (name: string): [id: string, timer: string] => {
+  const at = name.lastIndexOf("#");
+  return [name.slice(WIDGET_TIMER.length, at), name.slice(at + 1)];
+};
+
 /** Simulated step for a `"frame"` timer when there is no display. */
 export const FRAME_MS = 16;
 
@@ -541,6 +548,16 @@ export class Engine {
       }
       case "timer": {
         outcome.label = `timer ${entry.name}`;
+        if (entry.name.startsWith(WIDGET_TIMER)) {
+          const [id, part] = splitWidgetTimer(entry.name);
+          const transition = this.widgetDefs.get(id)?.timers?.[part]?.send;
+          if (!transition) outcome.ignored = "this version has no such timer";
+          else {
+            const inner = this.apply({ type: "widget", id, transition: String(transition), input: {}, at: entry.at, seed: entry.seed });
+            return { ...inner, entry, label: outcome.label };
+          }
+          break;
+        }
         const [name, part] = entry.name.split(".") as [string, string];
         const feature = this.features.get(name);
         const timer = feature?.definition.timers?.[part];
@@ -700,7 +717,15 @@ export class Engine {
 
   /** The timers that run now. */
   timers(): { name: string; every: number | "frame"; key: string }[] {
-    return [...this.features.values()].flatMap((feature) =>
+    const inWidgets = [...this.widgetDefs].flatMap(([id, definition]) =>
+      Object.entries(definition.timers ?? {}).flatMap(([timer, { every: due }]) => {
+        const state = this.widgets[id];
+        const every = state && due(readOnly(state, "WidgetState", this.readable) as any);
+        const name = `${WIDGET_TIMER}${id}#${timer}`;
+        return typeof every === "number" ? [{ name, every, key: name }] : [];
+      }),
+    );
+    const inFeatures = [...this.features.values()].flatMap((feature) =>
       Object.entries<any>(feature.definition.timers ?? {}).flatMap(([timer, definition]) => {
         const db = feature.definition.sync ? this.db() : {};
         const every = definition.every(this.readableState(feature), db);
@@ -708,6 +733,7 @@ export class Engine {
         return every === null || every === undefined ? [] : [{ name, every: every as number | "frame", key: name }];
       }),
     );
+    return inWidgets.length > 0 ? [...inFeatures, ...inWidgets] : inFeatures;
   }
 
   /** Everything that a view of this feature can show. Identity/version stamps avoid unnecessary re-renders. */

@@ -830,7 +830,6 @@ describe("Layer 2: defineInteraction — composable UI-SDK-style primitives with
     expect(h.shapes.some((s) => "text" in s && s.text === "Cherry")).toBe(true);
 
     // 2. Focus listbox item, press "c" -> typeahead jumps activeId to "cherry", Enter commits & closes!
-    h.surface.handle({ type: "key", key: "Tab", text: "", shift: false, option: false, command: false });
     h.surface.handle({ type: "key", key: "c", text: "c", shift: false, option: false, command: false });
     expect(h.engine.widgetState("combo-picker:fruit-select")?.activeId).toBe("cherry");
 

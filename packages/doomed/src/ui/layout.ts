@@ -49,7 +49,7 @@ function applyA11yProps(node: A11yNode, props: any): A11yNode {
 const isInteractiveContainer = (element: Element | undefined): boolean =>
   element !== undefined &&
   (element.type === "Surface" || element.type === "Stack" || element.type === "Scroll" || element.type === "Grid") &&
-  Boolean(element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
+  Boolean(element.props.drag || element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
 
 /** Active scrollable container region recorded in page coordinates during draw. */
 export interface ScrollRegion {
@@ -111,6 +111,8 @@ export interface Attention {
   typing?: Element;
   /** Persistent per-`<Scroll>` vertical scroll offsets keyed by container ID. */
   scrollOffsets?: Map<string, number>;
+  /** What `scrollTop` of each `<Scroll>` was, and the positions its `onScroll` told since. */
+  scrollGiven?: Map<string, { value?: number; told: number[] }>;
   /** Tracks whether a `stickToBottom` `<Scroll>` is currently pinned to the bottom edge. */
   scrollAtBottom?: Map<string, boolean>;
 }
@@ -190,7 +192,7 @@ const isTextBold = (props: any): boolean =>
 
 const isMultilineInput = (element: Element): boolean => element.type === "TextArea" || Boolean(element.props.multiline);
 
-const scrollIdOf = (element: Element, group: string): string =>
+export const scrollIdOf = (element: Element, group: string): string =>
   element.props.key !== undefined
     ? `sk:${String(element.props.key)}`
     : element.props.label
@@ -310,15 +312,17 @@ export class Layout {
     let choiceSeg: AnimatedSegment | undefined;
 
     if (segments && el) {
-      const motion = el.props?.motion as MotionPreset | undefined;
-      const hasMotion = motion !== undefined && motion !== "none";
+      const drag = el.props?.drag !== undefined;
+      const motion = (el.props?.motion ?? (drag ? "spatial" : undefined)) as MotionPreset | undefined;
+      const hasMotion = drag || (motion !== undefined && motion !== "none");
       if (hasMotion) {
-        const keyVal = el.props.key ?? el.props.label;
+        const keyVal = el.props.key ?? (drag ? el.props.id : undefined) ?? el.props.label;
         const id = keyVal !== undefined ? uniqueId(`k:${String(keyVal)}`) : uniqueId(`m:${group}:${el.type}`);
         elementSeg = {
           id,
           kind: "element",
-          preset: motion as ActivePreset,
+          preset: (motion === "none" ? "spatial" : motion) as ActivePreset,
+          ...(drag && { element: el }),
           start: startIdx,
           end: startIdx,
           area: { x, y, width: this.ownWidth(block), height: block.height },
@@ -394,6 +398,7 @@ export class Layout {
       const sid = scrollIdOf(el, group);
       const offsets = this.attention.scrollOffsets;
       const atBottomMap = this.attention.scrollAtBottom;
+      this.takeGivenScroll(el, sid);
       let scrollTop = offsets?.get(sid);
       if (el.props.stickToBottom) {
         const wasAtBottom = scrollTop === undefined || atBottomMap?.get(sid) !== false;
@@ -468,15 +473,32 @@ export class Layout {
     const blocks = content.inside;
     if (!blocks) return undefined;
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const scrollShift =
-      el?.type === "Scroll"
-        ? this.scrollOffsetFor(el, scrollPath, content.scrollContentHeight ?? block.height, block.height)
-        : 0;
+    const scrollShift = el?.type === "Scroll" ? this.scrollShift(el, scrollPath, content, block) : 0;
     for (const placed of blocks) {
       const found = this.findAreaById(id, placed.block, x + placed.x, y - scrollShift + placed.y, nextPath);
       if (found) return found;
     }
     return undefined;
+  }
+
+  /** The elements with an `id` at a point, innermost first, without `except` and what is in it. */
+  idsAt(point: { x: number; y: number }, block: Block, x: number, y: number, except?: Element, scrollPath = ""): { id: string; area: Area }[] {
+    const el = block.element;
+    if (el?.type === "Overlay" || el === except) return [];
+    if (point.y < y || point.y >= y + block.height || point.x < x || point.x >= x + block.width) return [];
+    const content = this.contentOf(block);
+    const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
+    const top = el?.type === "Scroll" ? y - this.scrollShift(el, scrollPath, content, block) : y;
+    const blocks = content.inside ?? [];
+    const found: { id: string; area: Area }[] = [];
+    const start = content.ordered && blocks.length > 32 ? firstVisible(blocks, top, point.y) : 0;
+    for (let i = start; i < blocks.length; i++) {
+      const placed = blocks[i]!;
+      if (content.ordered && top + placed.y > point.y) break;
+      found.push(...this.idsAt(point, placed.block, x + placed.x, top + placed.y, except, nextPath));
+    }
+    if (el?.props?.id !== undefined) found.push({ id: String(el.props.id), area: { x, y, width: this.ownWidth(block), height: block.height } });
+    return found;
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
@@ -488,6 +510,7 @@ export class Layout {
     scrollRegions?: ScrollRegion[],
     rootBlock?: Block,
     pagePadding = this.look.page,
+    segments?: AnimatedSegment[],
   ): OverlayLayer {
     const kind: "modal" | "popover" | "toast" = overlay.props.kind ?? "modal";
     const side: "left" | "right" | "bottom" | undefined = kind === "modal" ? overlay.props.side : undefined;
@@ -552,9 +575,26 @@ export class Layout {
       shapes.push({ x: 0, y: scroll, width: viewportWidth, height: viewportHeight, color: 0x000000, alpha: 0.45 });
     }
     const overlayPath = overlay.props.label ? `/${overlay.props.label}` : "";
-    this.draw(block, cardX, cardY, scroll, scroll + viewportHeight, shapes, undefined, overlayPath, undefined, scrollRegions);
+    this.draw(block, cardX, cardY, scroll, scroll + viewportHeight, shapes, segments, overlayPath, undefined, scrollRegions);
     const a11y = this.a11y(block, cardX, cardY, scroll, scroll + viewportHeight, [], overlay.props.label, overlayPath);
     return { overlay, kind, cardArea, block, x: cardX, y: cardY, shapes, a11y };
+  }
+
+  /** Scrolls to the `scrollTop` that the app gives, unless it only gives back what `onScroll` told it. */
+  private takeGivenScroll(el: Element, sid: string): void {
+    const value = el.props.scrollTop as number | undefined;
+    const given = (this.attention.scrollGiven ??= new Map());
+    const last = given.get(sid);
+    if (last ? last.value === value : value === undefined) return;
+    if (value !== undefined && !last?.told.includes(value)) this.attention.scrollOffsets?.set(sid, value);
+    given.set(sid, { value, told: last?.told ?? [] });
+  }
+
+  /** How far what is in a `<Scroll>` is above where it would be without scrolling. */
+  private scrollShift(el: Element, scrollPath: string, content: Content, block: Block): number {
+    const offsetTop = el.props.contentOffset ?? 0;
+    const height = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
+    return this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop;
   }
 
   private scrollOffsetFor(el: Element, scrollPath: string, contentHeight: number, viewHeight: number): number {
@@ -577,15 +617,14 @@ export class Layout {
   }
 
   /** Where an element is. `path` has everything that it's in. */
-  areaOf(path: Element[], block: Block, x: number, y: number): Area {
-    let scrollPath = "";
+  areaOf(path: Element[], block: Block, x: number, y: number, scrollPath = ""): Area {
     for (const element of path) {
       const content = this.contentOf(block);
       const next = content.inside?.find((placed) => placed.block.element === element);
       if (!next) break;
       const scrollShift =
         block.element?.type === "Scroll"
-          ? this.scrollOffsetFor(block.element, scrollPath, content.scrollContentHeight ?? block.height, block.height)
+          ? this.scrollShift(block.element, scrollPath, content, block)
           : 0;
       if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
       ({ block, x, y } = { block: next.block, x: x + next.x, y: y - scrollShift + next.y });
@@ -604,8 +643,7 @@ export class Layout {
     let innerTop = top;
     let innerBottom = bottom;
     if (el?.type === "Scroll") {
-      const scrollTop = this.scrollOffsetFor(el, scrollPath, content.scrollContentHeight ?? block.height, block.height);
-      baseY = y - scrollTop;
+      baseY = y - this.scrollShift(el, scrollPath, content, block);
       innerTop = Math.max(top, y);
       innerBottom = Math.min(bottom, y + block.height);
     }

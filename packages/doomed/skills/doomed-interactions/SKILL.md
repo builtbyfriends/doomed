@@ -21,14 +21,17 @@ Use this workflow when creating custom interactive UI widgets, composing Compone
    - Stable `id` on anchors, listboxes, panels, and active descendants.
    - `a11y={{ role, expanded, checked, level, valueMin, valueMax, valueNow, controls, activeDescendant }}` following WAI-ARIA parent/child roles (`tablist > tab`, `listbox > option`, `menu > menuitem`, `tree > treeitem`, `grid > gridcell`).
    - `roving="horizontal" | "vertical"` for single-Tab-stop groups and bottom-up `onKey` returning `true` when consumed.
+   - `active="member-id"` with `roving`, so that the focus follows the active member.
+   - `drag="x" | "y" | "both"` to make an element follow the pointer, with `reorderByDrag` for lists and `projectDistance` for flicks.
    - `dragSlop` (`0` for sliders/splitters, `4` for draggable items) with `onDragStart` / `onDragMove` / `onDragEnd`.
    - Anchored `<Overlay kind="popover" anchor="..." placement="bottom-start" onDismiss={...}>`.
 
 ## 3. Verify Behavior & Accessibility
 1. Write deterministic tests in `*.test.ts` using `AppTest` (`t.press`, `t.type`, `t.interact`, `t.do`, `t.sees`, `t.audit()`, `t.checkPattern(pattern)`).
-2. Inspect and drive headlessly via CLI or compact MCP:
+2. Test each gesture and key with real input: `t.click(name)`, `t.drag(name, { x, y, to, ms })`, `t.key("ArrowDown")` and `t.focused`. `t.press` and `t.interact` call the handler, so they pass even if a person can't reach it.
+3. Inspect and drive headlessly via CLI or compact MCP:
    - `doomed query --json` — search controls, roles, options, and active interaction widgets.
    - `doomed interact <widgetId> <transition> '{}'` — test widget transitions directly.
    - `doomed navigate "/path"` — test route params, query strings, and guards.
    - `doomed audit --json` — confirm zero overlaps, contrast issues, or `aria-*` pattern errors.
-3. Run full verification: `doomed check --json`.
+4. Run full verification: `doomed check --json`.

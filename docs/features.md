@@ -149,6 +149,11 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Keyboard focus with Tab
 - Enter or Space presses buttons
 - Arrow keys change choices
+- Elements follow the pointer (`drag`)
+- Flicks have a speed
+- Lists and tabs reorder live
+- Dialogs keep and return focus
+- Press twice to confirm (`ConfirmPress`)
 - Select, copy, cut and paste
 - Double click selects a word
 - Word and line cursor shortcuts
@@ -251,6 +256,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 
 - Tests use labels like people
 - Tests run in milliseconds
+- Tests click, drag and type
 - Recorded agent sessions export straight to `.test.ts`
 - Tests simulate slow, failed replies
 - Failed checks fail the test

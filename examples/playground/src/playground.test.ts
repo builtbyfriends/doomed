@@ -182,3 +182,27 @@ test("Layer 4 & 5 Architecture Story: route params, reactive guard, 404 fallback
   t.equal(agent.snapshot().route?.screen, "not-found");
   t.equal(agent.query({ text: "Return Home" }).length > 0, true);
 });
+
+test("Kitchen Sink cards respond to a real pointer and keys", (t) => {
+  t.drag("sink-throw", { x: 20, ms: 900 });
+  t.sees("0 thrown");
+  t.drag("sink-throw", { x: 90, ms: 60 });
+  t.sees("1 thrown");
+
+  t.click("sink-trash");
+  t.click("sink-trash");
+  t.sees("Trash is empty");
+  t.click("sink-put-back");
+  t.sees("38 items");
+
+  t.drag("sink-cell-0", { to: "sink-cell-5" });
+  t.sees("Sum 395 · Count 4");
+  t.key("Backspace");
+  t.sees("Sum 0 · Count 0");
+  t.click("sink-cells-undo");
+  t.sees("Sum 395 · Count 4");
+
+  t.click("sink-track-album-gull");
+  t.wait(3);
+  t.sees("0:03 / 3:07");
+});

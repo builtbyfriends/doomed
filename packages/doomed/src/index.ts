@@ -74,6 +74,7 @@ export {
   rangeFromRatio,
   rangeKey,
   ratioFromRange,
+  reorderByDrag,
   reorderKey,
   reorderList,
   resizeByDelta,
@@ -145,6 +146,7 @@ export {
   ColorPicker,
   Combobox,
   CommandPalette,
+  ConfirmPress,
   ContextMenu,
   DataTable,
   DateInput,
@@ -208,6 +210,7 @@ export type {
   CollapsibleProps,
   ColorPickerProps,
   ComboboxProps,
+  ConfirmPressProps,
   CommandGroup,
   CommandItem,
   CommandPaletteProps,
@@ -282,6 +285,8 @@ export type {
   WebMcpToolRegistration,
 } from "./ui/agent-bridge";
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
+export { createVelocityTracker, projectDistance, rubberBand } from "./ui/gesture";
+export type { DragAxis, VelocityTracker } from "./ui/gesture";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/pointer";
 export type { PlannedPointerPath } from "./ui/pointer";
 export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";

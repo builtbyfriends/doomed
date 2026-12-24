@@ -3,6 +3,11 @@ import { app, CommandPalette, createRouter, feature, type Signal } from "doomed"
 import { StorybookShell } from "./components/StorybookShell";
 import { Architecture, AuthPrompt } from "./features/architecture";
 import { Behaviors } from "./features/behaviors";
+import { SinkCells } from "./features/sink-cells";
+import { SinkFlow } from "./features/sink-flow";
+import { SinkForms } from "./features/sink-forms";
+import { SinkPlay } from "./features/sink-play";
+import { SinkPlayer } from "./features/sink-player";
 import { SinkState } from "./features/sink-state";
 import { StoryState } from "./features/story-state";
 import { Workbench } from "./features/workbench";
@@ -149,6 +154,6 @@ const Chrome = feature("chrome", {
 
 export default app({
   title: "Doomed Storybook",
-  features: [Workbench, StoryState, SinkState, Behaviors, Architecture, AuthPrompt, Router, Chrome],
+  features: [Workbench, StoryState, SinkState, SinkPlayer, SinkFlow, SinkCells, SinkPlay, SinkForms, Behaviors, Architecture, AuthPrompt, Router, Chrome],
   view: () => <Chrome />,
 });

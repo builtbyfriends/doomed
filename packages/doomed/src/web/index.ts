@@ -17,7 +17,10 @@ import { toMarkdown } from "../ui/inspect";
 import { computeAnchoredPosition } from "../ui/positioning";
 import type { RouterFeature } from "../ui/router";
 import { optionsOf, textOf } from "../ui/screen";
+import { moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
+import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/gesture";
 import { isSafeUrl } from "../ui/surface";
+import { createGlide, type Glide } from "./glide";
 import { lookOf, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
@@ -41,11 +44,28 @@ interface DomEvent {
   clientY?: number;
   buttons?: number;
   pointerId?: number;
+  button?: number;
+  /** The dragged element's own listener had it already. */
+  __dmSeen?: boolean;
   preventDefault?(): void;
   stopPropagation?(): void;
 }
-interface DomStyle {
-  [key: string]: string;
+type DomStyle = { [key: string]: string } & { setProperty?(name: string, value: string): void };
+interface DragState {
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  slop: number;
+  active: boolean;
+  pointerId?: number;
+  shift: boolean;
+  mod: boolean;
+  alt: boolean;
+  velocity: VelocityTracker;
+  /** Where the page had the element when the drag started. */
+  from?: { x: number; y: number };
+  stopListening?(): void;
 }
 interface DomElement extends DomNode {
   tagName: string;
@@ -56,7 +76,8 @@ interface DomElement extends DomNode {
   type?: string;
   scrollTop?: number;
   scrollHeight?: number;
-  focus?(): void;
+  isConnected?: boolean;
+  focus?(options?: { preventScroll?: boolean }): void;
   children: ArrayLike<DomElement>;
   childNodes: ArrayLike<DomNode>;
   firstChild: DomNode | null;
@@ -77,18 +98,16 @@ interface DomElement extends DomNode {
   __dmKey?: string | number;
   __dmCtx?: DomCtx2D | null;
   __dmDrawing?: boolean;
-  __dmDrag?: {
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    slop: number;
-    active: boolean;
-    pointerId?: number;
-    shift: boolean;
-    mod: boolean;
-    alt: boolean;
-  };
+  __dmDrag?: DragState;
+  __dmCancelDrag?(): void;
+  /** Puts what is dragged under the pointer again after the page changed. */
+  __dmFollow?(): void;
+  __dmGlides?: boolean;
+  /** What the app shows with this. */
+  __dmElement?: Element;
+  /** The `active` of a `roving` group. */
+  __dmActive?: string | null;
+  __dmScroll?: { value?: number; told: number[] };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
 }
@@ -132,6 +151,10 @@ interface DomDocument {
   createElement(tag: string): DomElement;
   createTextNode(text: string): DomNode;
   getElementById(id: string): DomElement | null;
+  elementsFromPoint?(x: number, y: number): DomElement[];
+  /** All apps in a page share it. */
+  __dmGlide?: Glide;
+  __dmDragged?: DomElement;
 }
 interface DomWindow {
   document: DomDocument;
@@ -378,6 +401,9 @@ html, body {
 .dm-color-danger { color: var(--tint-danger-ink); }
 .dm-color-success { color: var(--tint-success-ink); }
 .dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.dm-scroll > * { flex-shrink: 0; }
+.dm-scroll.dm-virtual { position: relative; gap: 0; }
+.dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
 .dm-image { display: block; flex-shrink: 0; }
 .dm-image.dm-rad-sm { border-radius: var(--radius-sm); }
@@ -422,6 +448,7 @@ html, body {
   transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 .dm-btn-block { width: 100%; align-self: stretch; }
+.dm-stack.dm-row > .dm-btn-block:not(.dm-w-fill) { width: auto; align-self: auto; }
 .dm-btn-block > .dm-stack { width: 100%; }
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
@@ -684,8 +711,37 @@ const ARIA_PAIRS: readonly [string, string][] = [
   ["controls", "aria-controls"],
 ];
 
-function buildDomDragEvent(node: DomElement, state: NonNullable<DomElement["__dmDrag"]>): DragEvent {
-  const rect = node.getBoundingClientRect();
+const isInside = (node: DomNode | null, root: DomNode): boolean => {
+  for (let at = node; at; at = at.parentNode) if (at === root) return true;
+  return false;
+};
+
+/** The elements with an `id` under the pointer, innermost first, without what is dragged. */
+function idsUnder(node: DomElement, x: number, y: number, doc: DomDocument): DragEvent["over"] {
+  const found: DragEvent["over"] = [];
+  // Along one axis, only the distance on that axis says what it's over.
+  const drag = node.__dmElement?.props.drag;
+  if (drag === "x" || drag === "y") {
+    const size = node.getBoundingClientRect();
+    const place = doc.__dmGlide?.placeOf(node) ?? { x: size.left, y: size.top };
+    if (drag === "x") y = place.y + size.height / 2;
+    else x = place.x + size.width / 2;
+  }
+  const first = doc.elementsFromPoint?.(x, y).find((other) => !isInside(other, node));
+  for (let at = first as DomElement | null | undefined; at?.getAttribute; at = at.parentNode as DomElement | null) {
+    const id = at.__dmElement?.props.id;
+    if (id === undefined || at === node) continue;
+    const { width, height } = at.getBoundingClientRect();
+    const place = doc.__dmGlide?.placeOf(at) ?? { x: at.getBoundingClientRect().left, y: at.getBoundingClientRect().top };
+    const ratio = (distance: number, size: number) => (size > 0 ? Math.max(0, Math.min(1, distance / size)) : 0);
+    found.push({ id: String(id), ratioX: ratio(x - place.x, width), ratioY: ratio(y - place.y, height) });
+  }
+  return found;
+}
+
+function buildDomDragEvent(node: DomElement, state: DragState, doc: DomDocument): DragEvent {
+  const track = node.__dmElement?.props.dragTrack;
+  const rect = ((track && doc.getElementById(String(track))) || node).getBoundingClientRect();
   const lx = state.lastX - rect.left;
   const ly = state.lastY - rect.top;
   return {
@@ -699,13 +755,15 @@ function buildDomDragEvent(node: DomElement, state: NonNullable<DomElement["__dm
     height: rect.height,
     ratioX: rect.width > 0 ? Math.max(0, Math.min(1, lx / rect.width)) : 0,
     ratioY: rect.height > 0 ? Math.max(0, Math.min(1, ly / rect.height)) : 0,
+    ...state.velocity.at(performance.now()),
+    over: idsUnder(node, state.lastX, state.lastY, doc),
     shift: state.shift,
     mod: state.mod,
     alt: state.alt,
   };
 }
 
-function syncInteractiveAttrs(node: DomElement, props: any): void {
+function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): void {
   if (props.id !== undefined) node.setAttribute("id", String(props.id));
   else node.removeAttribute("id");
 
@@ -758,70 +816,141 @@ function syncInteractiveAttrs(node: DomElement, props: any): void {
     node.__dmHandlers.contextmenu = undefined;
   }
 
-  const draggable = Boolean(props.onDragStart || props.onDragMove || props.onDragEnd);
+  syncDrag(node, props, doc);
+}
+
+/** Dragging. The listeners are on the window during a drag, because moving an element in the page ends its pointer capture. */
+function syncDrag(node: DomElement, props: any, doc: DomDocument): void {
+  const draggable = Boolean(props.drag || props.onDragStart || props.onDragMove || props.onDragEnd);
+  const glide = doc.__dmGlide;
+  if (props.drag || (props.motion && props.motion !== "none" && props.motion !== "effects" && props.key !== undefined)) glide?.add(node);
+  else if (node.__dmGlides) glide?.remove(node);
+  node.__dmGlides = Boolean(props.drag || props.motion);
+  node.style.touchAction = !draggable ? "" : props.drag === "x" ? "pan-y" : props.drag === "y" ? "pan-x" : "none";
+  node.style.userSelect = props.drag ? "none" : "";
+  node.style.webkitUserSelect = node.style.userSelect;
+
   if (!draggable && node.__dmDrag?.active) {
     const prev = node.__dmDrag;
     node.__dmDrag = undefined;
-    node.__dmDragEnd?.({ ...buildDomDragEvent(node, prev), cancelled: true });
+    prev.stopListening?.();
+    glide?.release(node, 0, 0);
+    node.__dmDragEnd?.({ ...buildDomDragEvent(node, prev, doc), cancelled: true });
   }
   node.__dmDragEnd = props.onDragEnd;
-  if (draggable) {
-    setHandler(node, "pointerdown", (e) => {
-      if (props.disabled) return;
-      const slop = props.dragSlop ?? 4;
-      const sx = e.clientX ?? 0;
-      const sy = e.clientY ?? 0;
-      const state: NonNullable<DomElement["__dmDrag"]> = {
-        startX: sx,
-        startY: sy,
-        lastX: sx,
-        lastY: sy,
-        slop,
-        active: slop <= 0,
-        pointerId: e.pointerId,
-        shift: Boolean(e.shiftKey),
-        mod: Boolean(e.metaKey || e.ctrlKey),
-        alt: Boolean(e.altKey),
-      };
-      node.__dmDrag = state;
-      node.__dmSuppressClick = state.active;
-      if (e.pointerId !== undefined) node.setPointerCapture?.(e.pointerId);
-      if (state.active) {
-        if (props.cursor === "grab") node.style.cursor = "grabbing";
-        props.onDragStart?.(buildDomDragEvent(node, state));
-      }
-    });
-    setHandler(node, "pointermove", (e) => {
-      const state = node.__dmDrag;
-      if (!state || props.disabled) return;
-      state.lastX = e.clientX ?? state.lastX;
-      state.lastY = e.clientY ?? state.lastY;
-      if (!state.active) {
-        if (Math.hypot(state.lastX - state.startX, state.lastY - state.startY) < state.slop) return;
-        state.active = true;
-        node.__dmSuppressClick = true;
-        if (props.cursor === "grab") node.style.cursor = "grabbing";
-        props.onDragStart?.(buildDomDragEvent(node, state));
-      }
-      props.onDragMove?.(buildDomDragEvent(node, state));
-    });
-    const finishDrag = (e: DomEvent, cancelled: boolean) => {
-      const state = node.__dmDrag;
-      if (!state) return;
-      node.__dmDrag = undefined;
-      if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
-      node.style.cursor = props.cursor ? String(props.cursor) : node.style.cursor === "grabbing" ? "" : (node.style.cursor ?? "");
-      if (state.active) {
-        state.lastX = e.clientX ?? state.lastX;
-        state.lastY = e.clientY ?? state.lastY;
-        props.onDragEnd?.({ ...buildDomDragEvent(node, state), cancelled });
-      }
-    };
-    setHandler(node, "pointerup", (e) => finishDrag(e, false));
-    setHandler(node, "pointercancel", (e) => finishDrag(e, true));
-  } else if (node.__dmHandlers && node.tagName !== "CANVAS") {
-    node.__dmHandlers.pointerdown = node.__dmHandlers.pointermove = node.__dmHandlers.pointerup = node.__dmHandlers.pointercancel = undefined;
+  if (!draggable) {
+    if (node.__dmHandlers && node.tagName !== "CANVAS") {
+      node.__dmHandlers.pointerdown = node.__dmHandlers.pointermove = node.__dmHandlers.pointerup = node.__dmHandlers.pointercancel = undefined;
+    }
+    return;
   }
+
+  const begin = (state: DragState) => {
+    state.active = true;
+    node.__dmSuppressClick = true;
+    if (props.cursor === "grab") node.style.cursor = "grabbing";
+    if (glide) state.from = glide.placeOf(node);
+    doc.__dmDragged = node;
+    props.onDragStart?.(buildDomDragEvent(node, state, doc));
+  };
+  const follow = (state: DragState) => {
+    if (!props.drag || !glide || !state.from) return;
+    const place = glide.placeOf(node);
+    const moved = alongAxis(props.drag, state.lastX - state.startX, state.lastY - state.startY);
+    glide.hold(node, state.from.x + moved.x - place.x, state.from.y + moved.y - place.y);
+  };
+  const finish = (e: DomEvent | undefined, cancelled: boolean) => {
+    const state = node.__dmDrag;
+    if (!state) return;
+    node.__dmDrag = undefined;
+    if (doc.__dmDragged === node) doc.__dmDragged = undefined;
+    state.stopListening?.();
+    if (state.pointerId !== undefined) {
+      try {
+        node.releasePointerCapture?.(state.pointerId);
+      } catch {}
+    }
+    node.style.cursor = props.cursor ? String(props.cursor) : node.style.cursor === "grabbing" ? "" : (node.style.cursor ?? "");
+    if (!state.active) return;
+    state.lastX = e?.clientX ?? state.lastX;
+    state.lastY = e?.clientY ?? state.lastY;
+    const event = buildDomDragEvent(node, state, doc);
+    const speed = alongAxis(props.drag, event.vx * 1000, event.vy * 1000);
+    glide?.release(node, cancelled ? 0 : speed.x, cancelled ? 0 : speed.y);
+    props.onDragEnd?.({ ...event, cancelled });
+    // The click of this release comes right after it. A later one is for real.
+    setTimeout(() => (node.__dmSuppressClick = false));
+  };
+  node.__dmFollow = () => node.__dmDrag?.active && follow(node.__dmDrag);
+  node.__dmCancelDrag = () => finish(undefined, true);
+
+  setHandler(node, "pointerdown", (e) => {
+    if (props.disabled || (e.button ?? 0) !== 0) return;
+    node.__dmCancelDrag?.();
+    const slop = props.dragSlop ?? 4;
+    const [x, y] = [e.clientX ?? 0, e.clientY ?? 0];
+    const state: DragState = {
+      startX: x,
+      startY: y,
+      lastX: x,
+      lastY: y,
+      slop,
+      active: false,
+      pointerId: e.pointerId,
+      shift: Boolean(e.shiftKey),
+      mod: Boolean(e.metaKey || e.ctrlKey),
+      alt: Boolean(e.altKey),
+      velocity: createVelocityTracker(),
+    };
+    state.velocity.add(performance.now(), x, y);
+    node.__dmDrag = state;
+    node.__dmSuppressClick = false;
+    if (e.pointerId !== undefined) {
+      try {
+        node.setPointerCapture?.(e.pointerId);
+      } catch {}
+    }
+    const win = globalThis as unknown as DomWindow;
+    // The element's own listeners handle what still reaches it.
+    const reaches = (event: DomEvent) => event.__dmSeen === true || event.pointerId !== state.pointerId;
+    const onMove = (event: DomEvent) => void (reaches(event) || node.__dmHandlers?.pointermove?.(event));
+    const onUp = (event: DomEvent) => void (reaches(event) || node.__dmHandlers?.pointerup?.(event));
+    const onCancel = (event: DomEvent) => void (reaches(event) || node.__dmHandlers?.pointercancel?.(event));
+    const onBlur = () => node.__dmCancelDrag?.();
+    win.addEventListener?.("pointermove", onMove);
+    win.addEventListener?.("pointerup", onUp);
+    win.addEventListener?.("pointercancel", onCancel);
+    win.addEventListener?.("blur", onBlur);
+    state.stopListening = () => {
+      win.removeEventListener?.("pointermove", onMove);
+      win.removeEventListener?.("pointerup", onUp);
+      win.removeEventListener?.("pointercancel", onCancel);
+      win.removeEventListener?.("blur", onBlur);
+    };
+    if (slop <= 0) begin(state);
+  });
+  setHandler(node, "pointermove", (e) => {
+    const state = node.__dmDrag;
+    e.__dmSeen = true;
+    if (!state || props.disabled) return;
+    state.lastX = e.clientX ?? state.lastX;
+    state.lastY = e.clientY ?? state.lastY;
+    state.velocity.add(performance.now(), state.lastX, state.lastY);
+    if (!state.active) {
+      if (Math.hypot(state.lastX - state.startX, state.lastY - state.startY) < state.slop) return;
+      begin(state);
+    }
+    follow(state);
+    props.onDragMove?.(buildDomDragEvent(node, state, doc));
+  });
+  setHandler(node, "pointerup", (e) => {
+    e.__dmSeen = true;
+    finish(e, false);
+  });
+  setHandler(node, "pointercancel", (e) => {
+    e.__dmSeen = true;
+    finish(e, true);
+  });
 }
 
 function tagFor(element: Element): string {
@@ -872,6 +1001,7 @@ function syncElement(
   endClass: "" | "dm-end-first" | "dm-end-col",
 ): void {
   const { type, props } = element;
+  node.__dmElement = element;
   switch (type) {
     case "text":
       node.className = endClass;
@@ -1011,7 +1141,7 @@ function syncElement(
           });
         }
       });
-      syncInteractiveAttrs(node, props);
+      syncInteractiveAttrs(node, props, doc);
       if (props.children.length === 0) {
         if (node.childNodes.length !== 1 || node.firstChild?.nodeType !== 3 || node.textContent !== props.label) {
           node.textContent = props.label;
@@ -1065,7 +1195,7 @@ function syncElement(
         }
       });
       // Apply ARIA/id attributes after base input setup (without clobbering input keydown handler)
-      syncInteractiveAttrs(node, { ...props, onKey: undefined });
+      syncInteractiveAttrs(node, { ...props, onKey: undefined }, doc);
       return;
     }
     case "Scroll": {
@@ -1078,16 +1208,31 @@ function syncElement(
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
       node.style.paddingTop = props.contentOffset ? `${props.contentOffset}px` : "";
+      if (props.contentHeight !== undefined) {
+        classes.push("dm-virtual");
+        node.className = classes.join(" ");
+        node.style.setProperty?.("--content-height", `${props.contentHeight}px`);
+      }
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
-      syncInteractiveAttrs(node, props);
+      syncInteractiveAttrs(node, props, doc);
       if (props.onScroll) {
-        setHandler(node, "scroll", () => props.onScroll(node.scrollTop ?? 0));
+        setHandler(node, "scroll", () => {
+          const top = node.scrollTop ?? 0;
+          if (node.__dmScroll) node.__dmScroll.told = [...node.__dmScroll.told.slice(-30), top];
+          props.onScroll(top);
+        });
       } else if (node.__dmHandlers) {
         node.__dmHandlers.scroll = undefined;
       }
       patchChildren(doc, node, props.children, look, dpr, -1, false);
-      if (props.roving) syncRovingTabIndex(node, doc);
+      if (props.roving) syncRovingTabIndex(node, doc, props.active);
+      // Only when the app changes it, so that giving back what `onScroll` said doesn't stop the scrolling.
+      if (node.__dmScroll ? node.__dmScroll.value !== props.scrollTop : props.scrollTop !== undefined) {
+        const told = node.__dmScroll?.told ?? [];
+        node.__dmScroll = { value: props.scrollTop, told };
+        if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) node.scrollTop = props.scrollTop;
+      }
       if (props.stickToBottom && node.scrollHeight !== undefined) {
         node.scrollTop = node.scrollHeight;
       }
@@ -1105,9 +1250,9 @@ function syncElement(
           : `repeat(${Math.max(1, Math.floor(props.columns ?? 2))}, minmax(0, 1fr))`;
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
-      syncInteractiveAttrs(node, props);
+      syncInteractiveAttrs(node, props, doc);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
-      if (props.roving) syncRovingTabIndex(node, doc);
+      if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
     case "Overlay": {
@@ -1132,7 +1277,7 @@ function syncElement(
       } else if (kind === "popover") {
         node.setAttribute("role", "dialog");
         if (props.label) node.setAttribute("aria-label", props.label);
-        syncInteractiveAttrs(node, props);
+        syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
         const win = globalThis as unknown as DomWindow;
         let anchorRect: { x: number; y: number; width: number; height: number } | undefined;
@@ -1160,7 +1305,7 @@ function syncElement(
         node.setAttribute("role", "status");
         node.setAttribute("aria-live", "polite");
         if (props.label) node.setAttribute("aria-label", props.label);
-        syncInteractiveAttrs(node, props);
+        syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
       }
       return;
@@ -1184,10 +1329,20 @@ function syncElement(
         btn.setAttribute("aria-checked", String(opt.value === props.value));
         btn.disabled = Boolean(props.disabled);
         if (btn.textContent !== opt.label) btn.textContent = opt.label;
+        btn.setAttribute("tabindex", opt.value === props.value || (i === 0 && !opts.some(({ value }) => value === props.value)) ? "0" : "-1");
         setHandler(btn, "click", () => {
           if (!props.disabled && opt.value !== props.value) props.onChange(opt.value);
         });
       }
+      setHandler(node, "keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        const at = opts.findIndex(({ value }) => value === props.value) + (e.key === "ArrowLeft" ? -1 : 1);
+        if (props.disabled || !opts[at]) return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        props.onChange(opts[at]!.value);
+        node.children[at]?.focus?.();
+      });
       return;
     }
     case "Canvas": {
@@ -1222,11 +1377,14 @@ function syncElement(
         if (!node.__dmDrawing || props.disabled) return;
         props.onMove?.(pointOf(e));
       });
+      if (props.id !== undefined) node.setAttribute("id", String(props.id));
       setHandler(node, "pointerup", (e) => {
+        if (node.__dmDrawing) props.onEnd?.();
         node.__dmDrawing = false;
         if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
       });
       setHandler(node, "pointercancel", (e) => {
+        if (node.__dmDrawing) props.onEnd?.();
         node.__dmDrawing = false;
         if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
       });
@@ -1253,9 +1411,9 @@ function syncElement(
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
-      syncInteractiveAttrs(node, props);
+      syncInteractiveAttrs(node, props, doc);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
-      if (props.roving) syncRovingTabIndex(node, doc);
+      if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
     default: {
@@ -1281,7 +1439,7 @@ function syncElement(
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
-      syncInteractiveAttrs(node, props);
+      syncInteractiveAttrs(node, props, doc);
       const endStart = isRow
         ? props.endCount > 0
           ? props.children.length - props.endCount
@@ -1292,12 +1450,25 @@ function syncElement(
           ? props.children.length - props.endCount
           : -1;
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
-      if (props.roving) syncRovingTabIndex(node, doc);
+      if (props.roving) syncRovingTabIndex(node, doc, props.active);
     }
   }
 }
 
-function syncRovingTabIndex(container: DomElement, doc: DomDocument): void {
+/** What gets the focus once the page has the new elements. */
+let nextFocus: DomElement | undefined;
+
+/** The page's element for what the app shows. */
+function domOf(root: DomElement, element: Element): DomElement | undefined {
+  if (root.__dmElement === element) return root;
+  for (let i = 0; i < root.children.length; i++) {
+    const found = domOf(root.children[i]!, element);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: string | null): void {
   const focusables: DomElement[] = [];
   const collect = (n: DomElement) => {
     for (let i = 0; i < n.children.length; i++) {
@@ -1311,8 +1482,14 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument): void {
   };
   collect(container);
   if (focusables.length === 0) return;
+  const wanted = typeof activeId === "string" ? focusables.find((c) => !c.disabled && c.getAttribute("id") === activeId) : undefined;
+  const current = focusables.find((c) => !c.disabled && c === doc.activeElement);
+  if (wanted && current && wanted !== current && container.__dmActive !== undefined && container.__dmActive !== activeId) nextFocus = wanted;
+  container.__dmActive = activeId;
   const active =
-    focusables.find((c) => !c.disabled && c === doc.activeElement) ??
+    (nextFocus === wanted ? wanted : undefined) ??
+    current ??
+    wanted ??
     focusables.find((c) => !c.disabled && (c.getAttribute("aria-pressed") === "true" || c.className.includes("dm-selected"))) ??
     focusables.find((c) => !c.disabled);
   for (const c of focusables) {
@@ -1385,7 +1562,8 @@ function patchChildren(
       if (old.__dmDrag?.active) {
         const s = old.__dmDrag;
         old.__dmDrag = undefined;
-        old.__dmDragEnd?.({ ...buildDomDragEvent(old, s), cancelled: true });
+        s.stopListening?.();
+        old.__dmDragEnd?.({ ...buildDomDragEvent(old, s, doc), cancelled: true });
       }
       parent.removeChild(old);
     }
@@ -1395,6 +1573,15 @@ function patchChildren(
     const at = parent.children[i];
     if (at !== want) parent.insertBefore(want, at ?? null);
   }
+}
+
+/** The open modals and popovers. The last one is on top. */
+function blockingOverlays(elements: Element[], found: Element[] = []): Element[] {
+  for (const element of elements) {
+    if (element.type === "Overlay" && element.props.open !== false && (element.props.kind ?? "modal") !== "toast") found.push(element);
+    if (Array.isArray(element.props?.children)) blockingOverlays(element.props.children, found);
+  }
+  return found;
 }
 
 function resolveSyncUrl(options: WebMountOptions): string | undefined {
@@ -1495,8 +1682,36 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }, 150);
   }
 
-  let hadBlockingOverlay = false;
-  let savedFocusBeforeOverlay: DomElement | null = null;
+  doc.__dmGlide ??= createGlide({
+    look: () => look,
+    reduced: () => look.reducedMotion || Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+    frame: (run) => win.requestAnimationFrame(run),
+    cancel: (id) => win.cancelAnimationFrame(id),
+    now: () => performance.now(),
+  });
+
+  /** The open modals and popovers, and what had the focus before each. */
+  let openOverlays: { key: string; before: DomElement | null }[] = [];
+  const isTyping = () => doc.activeElement?.tagName === "INPUT" || doc.activeElement?.tagName === "TEXTAREA";
+  const hasNoFocus = () => !doc.activeElement || doc.activeElement === doc.body || doc.activeElement.isConnected === false;
+
+  /** An opened modal or menu gets the focus, and what had it before gets it back. */
+  function followOverlays(focusedBefore: DomElement | null): void {
+    const open = blockingOverlays(elements);
+    const keys = open.map(overlayKey);
+    const closed = openOverlays.find(({ key }) => !keys.includes(key));
+    openOverlays = openOverlays.filter(({ key }) => keys.includes(key));
+    if (closed && (hasNoFocus() || !isInside(doc.activeElement, options.root))) closed.before?.focus?.();
+    for (const overlay of open) {
+      const key = overlayKey(overlay);
+      if (openOverlays.some((known) => known.key === key)) continue;
+      openOverlays.push({ key, before: focusedBefore });
+      const node = domOf(options.root, overlay);
+      if (!node || isInside(doc.activeElement, node)) continue;
+      const target = overlayFocus(overlay, isTyping());
+      if (target) domOf(node, target)?.focus?.();
+    }
+  }
   const routerFeat = (): RouterFeature | undefined =>
     currentDefinition.features.find((f): f is RouterFeature => Boolean((f as any).router));
   const locationPath = (): string => `${win.location?.pathname ?? "/"}${win.location?.search ?? ""}`;
@@ -1534,15 +1749,18 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const rootClasses = (options.root.className || "").split(/\s+/).filter((c) => c && c !== "dm-full-bleed");
     if (fullBleed) rootClasses.push("dm-full-bleed");
     options.root.className = rootClasses.join(" ");
-    const hasBlocking = Boolean(findTopDismissOverlay(elements));
-    if (!hadBlockingOverlay && hasBlocking) savedFocusBeforeOverlay = doc.activeElement;
+    const focusedBefore = doc.activeElement;
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
-    patchChildren(doc, options.root, elements, look, dpr, -1, false);
-    if (hadBlockingOverlay && !hasBlocking) {
-      savedFocusBeforeOverlay?.focus?.();
-      savedFocusBeforeOverlay = null;
-    }
-    hadBlockingOverlay = hasBlocking;
+    nextFocus = undefined;
+    const patch = () => patchChildren(doc, options.root, elements, look, dpr, -1, false);
+    if (doc.__dmGlide) doc.__dmGlide.around(patch);
+    else patch();
+    doc.__dmDragged?.__dmFollow?.();
+    // An element that changed place loses the focus.
+    if (hasNoFocus() && focusedBefore && focusedBefore !== doc.body && isInside(focusedBefore, options.root)) focusedBefore.focus?.({ preventScroll: true });
+    (nextFocus as DomElement | undefined)?.focus?.();
+    nextFocus = undefined;
+    followOverlays(focusedBefore);
     const rf = routerFeat();
     if (rf) {
       const curPath = String(engine.state[rf.router.name]?.path ?? rf.router.initial);
@@ -1837,24 +2055,35 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   };
   media?.addEventListener?.("change", onTheme);
 
-  const findTopDismissOverlay = (list: Element[]): Element | undefined => {
-    let found: Element | undefined;
-    for (const el of list) {
-      if (el.type === "Overlay" && el.props.open !== false && (el.props.kind ?? "modal") !== "toast") {
-        found = el;
-      }
-      if (Array.isArray(el.props?.children)) {
-        const deeper = findTopDismissOverlay(el.props.children);
-        if (deeper) found = deeper;
-      }
-    }
-    return found;
+  /** Tab stays in an open modal. */
+  const trapTab = (e: DomEvent): void => {
+    const modal = blockingOverlays(elements).findLast(({ props }) => (props.kind ?? "modal") === "modal");
+    const node = modal && domOf(options.root, modal);
+    if (!node) return;
+    const stops: DomElement[] = [];
+    const collect = (at: DomElement) => {
+      if (["BUTTON", "INPUT", "TEXTAREA", "A"].includes(at.tagName)) {
+        if (!at.disabled && at.getAttribute("tabindex") !== "-1") stops.push(at);
+      } else for (let i = 0; i < at.children.length; i++) collect(at.children[i]!);
+    };
+    collect(node);
+    const at = stops.indexOf(doc.activeElement!);
+    if (at > 0 && at < stops.length - 1) return;
+    if (at === 0 && !e.shiftKey && stops.length > 1) return;
+    if (at === stops.length - 1 && at > 0 && e.shiftKey) return;
+    e.preventDefault?.();
+    (e.shiftKey ? stops.at(-1) : stops[0])?.focus?.();
   };
 
   const onKeyDown = (e: DomEvent) => {
     if (!e?.key) return;
+    if (e.key === "Tab") return trapTab(e);
+    if (e.key === "Escape" && doc.__dmDragged) {
+      e.preventDefault?.();
+      return doc.__dmDragged.__dmCancelDrag?.();
+    }
     if (e.key === "Escape") {
-      const ov = findTopDismissOverlay(elements);
+      const ov = blockingOverlays(elements).at(-1);
       if (ov) {
         e.preventDefault?.();
         if (ov.props.dismissOnEscape !== false) ov.props.onDismiss?.();
@@ -1865,6 +2094,13 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const inField = activeTag === "INPUT" || activeTag === "TEXTAREA";
     const hasMod = Boolean(e.metaKey || e.ctrlKey || e.altKey);
     if (inField && !hasMod) return;
+    const control = doc.activeElement?.__dmElement;
+    const member = control && !hasMod && moveInGroup(elements, control, e.key);
+    if (member) {
+      e.preventDefault?.();
+      domOf(options.root, member)?.focus?.();
+      return;
+    }
     const parts: string[] = [];
     if (e.metaKey || e.ctrlKey) parts.push("mod");
     if (e.altKey) parts.push("alt");
@@ -2030,6 +2266,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    if (doc.__dmDragged && isInside(doc.__dmDragged, options.root)) doc.__dmDragged.__dmCancelDrag?.();
+    doc.__dmGlide?.forget(options.root);
     disposeWebMcp();
     media?.removeEventListener?.("change", onTheme);
     win.removeEventListener?.("keydown", onKeyDown);

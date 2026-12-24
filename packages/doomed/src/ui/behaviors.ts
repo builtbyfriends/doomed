@@ -481,6 +481,23 @@ export function reorderKey<T>(
   return null;
 }
 
+/**
+ * The order after dragging `id` to where `DragEvent.over` says it is: before or after the item under the pointer.
+ * `prefix` is what the element ids have in front of the item ids.
+ */
+export function reorderByDrag(
+  ids: readonly string[],
+  id: string,
+  over: readonly { id: string; ratioX: number; ratioY: number }[],
+  { prefix = "", axis }: { prefix?: string; axis: "x" | "y" },
+): string[] {
+  const from = ids.indexOf(id);
+  const hit = over.find((each) => each.id.startsWith(prefix) && ids.includes(each.id.slice(prefix.length)));
+  if (from < 0 || !hit) return [...ids];
+  const at = ids.indexOf(hit.id.slice(prefix.length)) + ((axis === "x" ? hit.ratioX : hit.ratioY) >= 0.5 ? 1 : 0);
+  return reorderList(ids, from, at > from ? at - 1 : at);
+}
+
 export function transferItem<T>(
   lists: Record<string, readonly T[]>,
   fromList: string,
@@ -668,6 +685,8 @@ export interface InteractionDefinition<
   transitions: Transitions;
   /** Optional semantic description exposed in `⟨S, T, M⟩` agent inspection. */
   description?: string;
+  /** Sends a transition after `every` milliseconds, and again while `every` gives a number. Null stops the timer. */
+  timers?: Record<string, { every: (state: Infer<State>) => number | null; send: keyof Transitions & string }>;
   view: (state: Infer<State>, send: InteractionSenders<Transitions>, props: Props) => Node;
 }
 

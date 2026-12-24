@@ -26,6 +26,7 @@ import {
   type KeyEvent,
   type Node,
   type Placement,
+  type Point,
 } from "./feature";
 import type { IconName } from "./icons";
 import { flag, list, number, optional, record, text } from "./fields";
@@ -689,6 +690,7 @@ export const RadioGroup = /* @__PURE__ */ (() =>
         direction: orientation === "horizontal" ? "row" : "column",
         gap: isCards ? "sm" : "xs",
         roving: orientation,
+        active: `${props.id}-opt-${current}`,
         a11y: { role: "radiogroup" },
         onKey: (e: KeyEvent) => {
           const moved = rovingKey({ activeId: current }, e.key, rovingItems, { orientation, loop: true });
@@ -872,6 +874,7 @@ export const Rating = /* @__PURE__ */ (() =>
         gap: "xs",
         align: "center",
         roving: "horizontal",
+        active: `${props.id}-star-${Math.max(1, current)}`,
         children: Array.from({ length: max }, (_, idx) => {
           const n = idx + 1;
           const filled = n <= current;
@@ -1213,6 +1216,7 @@ export const Menubar = /* @__PURE__ */ (() =>
             direction: "row",
             gap: "xs",
             roving: "horizontal",
+            active: currentMenuId && `${props.id}-trigger-${currentMenuId}`,
             a11y: { role: "menubar" },
             onKey: (e: KeyEvent) => switchHorizontal(e.key),
             children: props.menus.map((menu) => {
@@ -1237,7 +1241,7 @@ export const Menubar = /* @__PURE__ */ (() =>
           }),
           openMenu
             ? jsx(Overlay, {
-                id: `${props.id}-overlay`,
+                id: `${props.id}-overlay-${openMenu.id}`,
                 label: openMenu.label,
                 kind: "popover",
                 open: true,
@@ -1253,6 +1257,7 @@ export const Menubar = /* @__PURE__ */ (() =>
                   padding: "xs",
                   shadow: "lg",
                   roving: "vertical",
+                  active: s.activeItemId && `${props.id}-item-${s.activeItemId}`,
                   a11y: { role: "menu" },
                   onKey: (e: KeyEvent) => {
                     if (switchHorizontal(e.key)) return true;
@@ -1422,6 +1427,59 @@ export function Toolbar({ id, label, orientation = "horizontal", children }: Too
     children,
   });
 }
+
+// ============================================================================
+// ConfirmPress (press twice: the first press arms it, and it disarms itself)
+// ============================================================================
+
+export interface ConfirmPressProps {
+  id: string;
+  key?: string | number;
+  label: string;
+  /** What it says while it waits for the second press. */
+  confirmLabel?: string;
+  /** How long it waits, in milliseconds. */
+  timeout?: number;
+  color?: Signal;
+  width?: "fill";
+  disabled?: boolean;
+  onConfirm: () => void;
+}
+
+export const ConfirmPress = /* @__PURE__ */ (() =>
+  defineInteraction("confirm-press", {
+    description: "Button for something that can't be undone: press it twice.",
+    state: { armed: flag(false), waits: number(3000) },
+    transitions: {
+      arm: (s, input: { waits: number }) => {
+        s.armed = true;
+        s.waits = input.waits;
+      },
+      disarm: (s) => {
+        s.armed = false;
+      },
+    },
+    timers: { disarm: { every: (s) => (s.armed ? s.waits : null), send: "disarm" } },
+    view: (s, send, props: ConfirmPressProps) =>
+      jsx(Press, {
+        id: props.id,
+        label: s.armed ? (props.confirmLabel ?? `Press again to ${props.label.toLowerCase()}`) : props.label,
+        color: props.color ?? "danger",
+        variant: s.armed ? "solid" : "default",
+        width: props.width,
+        disabled: props.disabled,
+        onKey: (e: KeyEvent) => {
+          if (e.key !== "Escape" || !s.armed) return;
+          send.disarm({});
+          return true;
+        },
+        onPress: () => {
+          if (!s.armed) return send.arm({ waits: props.timeout ?? 3000 });
+          send.disarm({});
+          props.onConfirm();
+        },
+      }),
+  }))();
 
 // ============================================================================
 // 15. ToggleGroup (single or multiple pressed toggle button group)
@@ -2245,8 +2303,14 @@ export const ImageCropper = /* @__PURE__ */ (() =>
       panX: number(0),
       panY: number(0),
       zoom: number(1),
+      grabX: number(0),
+      grabY: number(0),
     },
     transitions: {
+      grab: (s, input: { x: number; y: number }) => {
+        s.grabX = input.x;
+        s.grabY = input.y;
+      },
       setCrop: (s, input: { panX: number; panY: number; zoom: number }) => {
         s.panX = input.panX;
         s.panY = input.panY;
@@ -2306,12 +2370,10 @@ export const ImageCropper = /* @__PURE__ */ (() =>
               width: w,
               height: h,
               shapes: [bgRects, guides],
-              onDraw: (pts: readonly number[]) => {
-                if (pts.length >= 4) {
-                  const dx = pts[pts.length - 2]! - pts[0]!;
-                  const dy = pts[pts.length - 1]! - pts[1]!;
-                  emit(s.panX + dx * 0.25, s.panY + dy * 0.25, zoom);
-                }
+              onStart: (at: Point) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
+              onMove: (at: Point) => {
+                const within = (pan: number, room: number) => Math.max(-room / 2, Math.min(room / 2, pan));
+                emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom);
               },
             }),
             jsx(Stack, {

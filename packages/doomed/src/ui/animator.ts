@@ -2,6 +2,7 @@
 // OKLab hover/selection color glides, non-interactive exit ghosts, and WCAG 2.3.3 reduced-motion support.
 // Runs strictly after Layout on cached Shape[] with zero JSX/layout re-runs and auto-sleeps at 0% idle CPU.
 import type { Area, Box, ImageShape, Line, Shape, TextLine } from "../window";
+import type { Element } from "./feature";
 import { clamp, lerpColor, stepSpring, type MotionPreset } from "./motion";
 import type { Look } from "./tokens";
 
@@ -21,6 +22,8 @@ export interface AnimatedSegment {
   boxIndex?: number;
   /** Whether unmounting this segment should leave a brief non-interactive fading ghost. */
   exitable: boolean;
+  /** The element, so that a drag can find its own segment. Only for `drag`. */
+  element?: Element;
   /** When true, clip descendant shapes to the animated bounding box during height/width transitions. */
   clipOnResize?: boolean;
 }
@@ -184,6 +187,19 @@ function applyShapeTransform(
   return out;
 }
 
+/** What is dragged now: its segment, and how far it is from where the layout has it. */
+export interface Pinned {
+  id: string;
+  dx: number;
+  dy: number;
+}
+
+/** The shapes with one segment moved and on top of the others. */
+export function pinShapes(shapes: Shape[], { start, end }: Pick<AnimatedSegment, "start" | "end">, { dx, dy }: Pick<Pinned, "dx" | "dy">): Shape[] {
+  const moved = shapes.slice(start, end).map((shape) => applyShapeTransform(shape, dx, dy, 1));
+  return [...shapes.slice(0, start), ...shapes.slice(end), ...moved];
+}
+
 /**
  * Post-layout spring animator. Tracks keyed elements, `Press` hover/selection colors, and `Choice` active pills.
  * Produces animated `Shape[]` directly from cached post-layout shapes in O(active) time and reports `isAnimating`
@@ -198,6 +214,7 @@ export class Animator {
   private initialized = false;
   private lastTimeMs = 0;
   private active = false;
+  private pinned: Pinned | undefined;
 
   constructor(private reducedMotion = false) {}
 
@@ -298,6 +315,34 @@ export class Animator {
       node.dh.value = node.dh.velocity = 0;
     }
     this.ghosts = [];
+  }
+
+  /** Holds a segment at a distance from its place, until `release`. */
+  pin(pinned: Pinned): void {
+    this.pinned = pinned;
+  }
+
+  /** Lets go of the pinned segment. It springs to its place, and starts at this speed (pixels per second). */
+  release(vx: number, vy: number): void {
+    const node = this.pinned && this.nodes.get(this.pinned.id);
+    this.pinned = undefined;
+    if (!node) return;
+    if (this.reducedMotion || this.look?.reducedMotion) {
+      node.dx = zero();
+      node.dy = zero();
+      return;
+    }
+    node.dx.velocity = vx;
+    node.dy.velocity = vy;
+    this.active = true;
+  }
+
+  private holdPinned(): void {
+    const node = this.pinned && this.nodes.get(this.pinned.id);
+    if (!node) return;
+    node.dx = zero(this.pinned!.dx);
+    node.dy = zero(this.pinned!.dy);
+    node.alpha = zero(1);
   }
 
   /** Commits a new layout pass's shapes & segments, retargeting existing springs with velocity preserved. */
@@ -417,6 +462,7 @@ export class Animator {
     }
 
     this.initialized = true;
+    this.holdPinned();
     return this.compose();
   }
 
@@ -480,6 +526,7 @@ export class Animator {
       }
       if (node.entering && !this.isNodeMoving(node)) node.entering = false;
     }
+    this.holdPinned();
 
     if (this.ghosts.length > 0) {
       // Asymmetric fast exit (Emil Kowalski / Sam Selikoff): exit opacity completes ~2.5x faster than layout contraction
@@ -554,6 +601,7 @@ export class Animator {
     const alphaArr = new Float64Array(n).fill(1);
     const clipArr: (Area | undefined)[] = new Array(n);
     const boxOverrides = new Map<number, { dw?: number; dh?: number; color?: number; border?: number }>();
+    const onTop = new Set<number>();
 
     for (const seg of this.segments) {
       const node = this.nodes.get(seg.id);
@@ -616,6 +664,16 @@ export class Animator {
       }
     }
 
+    // What is dragged moves as a whole, also with elements inside that have their own motion.
+    const pinnedSeg = this.pinned && this.segments.find(({ id }) => id === this.pinned!.id);
+    if (pinnedSeg) {
+      for (let i = pinnedSeg.start; i < pinnedSeg.end && i < n; i++) {
+        dxArr[i] = this.pinned!.dx;
+        dyArr[i] = this.pinned!.dy;
+        if (pinnedSeg.boxIndex !== undefined) onTop.add(i);
+      }
+    }
+
     const out: Shape[] = [];
     const elevated: { seg: AnimatedSegment; node: TrackedNode; dist: number }[] = [];
     const elevatedIndices = new Set<number>();
@@ -626,7 +684,7 @@ export class Animator {
       const node = this.nodes.get(seg.id);
       if (!node || seg.kind !== "element" || seg.boxIndex !== undefined) continue;
       const dist = Math.hypot(node.dx.value, node.dy.value);
-      if (dist > 40 && this.look) {
+      if ((dist > 40 || seg.id === this.pinned?.id) && this.look) {
         elevated.push({ seg, node, dist });
         for (let i = seg.start; i < seg.end && i < n; i++) elevatedIndices.add(i);
       }
@@ -659,7 +717,7 @@ export class Animator {
           }
         }
       }
-      if (elevatedIndices.has(i)) continue;
+      if (elevatedIndices.has(i) || onTop.has(i)) continue;
       out.push(applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i)));
     }
 
@@ -684,10 +742,12 @@ export class Animator {
       }
     }
 
+    for (const i of onTop) out.push(applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i)));
+
     // Paint elevated cross-group flying rows on top with a subtle landing-dissolve surface card
     if (elevated.length > 0 && this.look) {
       for (const { seg, node, dist } of elevated) {
-        const liftAlpha = clamp((dist - 40) / 50, 0, 1) * node.alpha.value;
+        const liftAlpha = (seg.id === this.pinned?.id ? 1 : clamp((dist - 40) / 50, 0, 1)) * node.alpha.value;
         out.push({
           x: seg.area.x + node.dx.value,
           y: seg.area.y + node.dy.value,
