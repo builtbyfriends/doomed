@@ -10,6 +10,7 @@ import type {
 } from "../sync/schema";
 import type { A11yRole, CursorKind, ShadowSize } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
+import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./gesture";
 import type { IconName } from "./icons";
@@ -549,6 +550,10 @@ export const Stack = foundation<
     maxWidth?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;
+    /** Where the children of a column go when it's taller than they are. */
+    justify?: Align;
+    /** How much of a `bento` grid it takes. */
+    tile?: TileSize;
     /** Left indentation token for nested tree items (`sm` = 16px, `md` = 28px). */
     indent?: "sm" | "md";
     /** Draws a subtle 1px vertical tree connector along the left of an indented column. */
@@ -591,6 +596,8 @@ export const Surface = foundation<
     maxWidth?: number;
     /** Stretches the surface to fill available vertical height. */
     height?: HeightRole;
+    /** How much of a `bento` grid it takes. */
+    tile?: TileSize;
     /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
     padding?: "none" | "xs" | "sm" | "md";
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
@@ -692,12 +699,16 @@ export const Scroll = foundation<
       onScroll?: (scrollTop: number) => void;
     }
 >("Scroll");
-/** Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). */
+/**
+ * Equal-track multi-column grid layout (fixed column count or responsive `"auto"`). With `layout="bento"`, children
+ * take the size in their `tile`, fill all gaps, and get fewer columns in a narrow window. `Bento` has the usual settings.
+ */
 export const Grid = foundation<
   WithChildren &
     InteractiveProps & {
       columns?: number | "auto";
-      /** Minimum track width in logical pixels when `columns="auto"` (default 220). */
+      layout?: "rows" | "bento";
+      /** Minimum track width in logical pixels when `columns="auto"` (default 220) or `layout="bento"` (default 240). */
       minColumnWidth?: number;
       gap?: "none" | Space;
       width?: WidthRole;

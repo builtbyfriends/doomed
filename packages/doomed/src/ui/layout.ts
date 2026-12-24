@@ -2,6 +2,7 @@
 import type { TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
 import type { ActivePreset, AnimatedSegment } from "./animator";
+import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
 import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./icons";
 import type { MotionPreset } from "./motion";
@@ -247,6 +248,8 @@ export class Layout {
   /** What the last screen was made of. */
   private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
+  /** How high each card of a bento is on its own, before it's as high as its row. */
+  private readonly cardHeights = new WeakMap<Element, { width: number; ink: number; height: number }>();
   private readonly estimates = new WeakMap<Element, Size>();
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
@@ -1011,7 +1014,7 @@ export class Layout {
   private labelWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => lineHeight(this.look.textSize.md) + 2 * CONTROL_PADDING_Y;
 
-  private place(element: Element, room: number, ink = this.look.color.text, minHeight = 0, fullBleedPane = false): Block {
+  private place(element: Element, room: number, ink = this.look.color.text, minHeight = 0, fullBleedPane = false, isStretched = false): Block {
     const clampedRoom = element.props?.maxWidth !== undefined ? Math.min(room, element.props.maxWidth) : room;
     // Canvas & Image positions are in pixels, so they don't stretch wider than their declared width.
     const width = element.type === "Canvas" || element.type === "Image" ? Math.min(clampedRoom, element.props.width) : clampedRoom;
@@ -1019,6 +1022,7 @@ export class Layout {
       element.props?.height === "fill" ||
       element.props?.width === "sidebar" ||
       element.props?.width === "fill" ||
+      isStretched ||
       (element.type === "Scroll" && element.props?.maxHeight === undefined) ||
       isSidebarRow(element) ||
       (element.type === "Stack" && minHeight > 0);
@@ -1141,6 +1145,7 @@ export class Layout {
       align?: "start" | "center" | "end",
       endCount = 0,
       targetMinHeight = 0,
+      justify?: "start" | "center" | "end",
     ) => {
       const children = rawChildren.filter((c) => c.type !== "Overlay");
       const between = gapOf(gap, isDivided);
@@ -1150,7 +1155,7 @@ export class Layout {
         const isFillChild = (c: Element): boolean =>
           c.props?.height === "fill" ||
           (c.type === "Scroll" && c.props?.maxHeight === undefined) ||
-          (c.type === "Stack" && children.length === 1);
+          (c.type === "Stack" && children.length === 1 && justify === undefined);
         for (let i = 0; i < children.length; i++) {
           if (isFillChild(children[i]!)) fillIndices.push(i);
         }
@@ -1197,6 +1202,14 @@ export class Layout {
       const used = Math.max(0, cursor - between - y);
       const height = Math.max(used, targetMinHeight);
       const free = height - used;
+      if (free > 0 && (justify === "center" || justify === "end")) {
+        const pinned = Math.min(endCount, inside.length);
+        const down = justify === "center" ? Math.floor(free / 2) : free;
+        for (let i = 0; i < inside.length - pinned; i++) {
+          const placed = inside[i]!;
+          inside[i] = { ...placed, y: placed.y + down, line: placed.line === undefined ? undefined : placed.line + down };
+        }
+      }
       if (free > 0 && endCount > 0 && endCount <= inside.length) {
         for (let i = inside.length - endCount; i < inside.length; i++) {
           inside[i] = { ...inside[i]!, y: inside[i]!.y + free };
@@ -1287,6 +1300,7 @@ export class Layout {
       case "Grid": {
         const gap = this.gapPx(props.gap);
         const items = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        if (props.layout === "bento") return this.bento(props, items, width, gap, ink);
         const cols =
           props.columns === "auto"
             ? Math.max(1, Math.floor((width + gap) / ((props.minColumnWidth ?? 220) + gap)))
@@ -1350,7 +1364,7 @@ export class Layout {
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
         }
         const indent = this.indentPx(props.indent);
-        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight);
+        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
         if (props.guide && indent > 0 && res.inside.length > 0) {
           const gx = Math.min(16, Math.floor(indent * 0.6));
           const last = res.inside[res.inside.length - 1]!;
@@ -1366,6 +1380,44 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  private bento(props: any, items: Element[], width: number, gap: number, ink: number): Content {
+    const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
+    const columns = columnsThatFit(width, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most);
+    const { cells, evenRows } = packBento(
+      items.map((item) => item.props.tile),
+      columns,
+    );
+    const left = (column: number) => Math.round((column * (width + gap)) / columns);
+    const widths = cells.map((cell) => left(cell.column + cell.columns) - gap - left(cell.column));
+    const heights = new Array<number>(evenRows.length).fill(0);
+    let even = 0;
+    cells.forEach((cell, index) => {
+      const own = this.cardHeight(items[index]!, widths[index]!, ink);
+      if (evenRows[cell.row]) even = Math.max(even, Math.ceil((own - gap * (cell.rows - 1)) / cell.rows));
+      else heights[cell.row] = own;
+    });
+    const tops: number[] = [];
+    let y = 0;
+    for (const [row, isEven] of evenRows.entries()) {
+      tops.push(y);
+      y += (isEven ? even : heights[row]!) + gap;
+    }
+    tops.push(y);
+    const inside = cells.map((cell, index): Placed => {
+      const top = tops[cell.row]!;
+      return { block: this.place(items[index]!, widths[index]!, ink, tops[cell.row + cell.rows]! - gap - top, false, true), x: left(cell.column), y: top };
+    });
+    return { inside, height: Math.max(0, y - gap) };
+  }
+
+  private cardHeight(element: Element, width: number, ink: number): number {
+    const known = this.cardHeights.get(element);
+    if (known && known.width === width && known.ink === ink) return known.height;
+    const { height } = this.place(element, width, ink);
+    this.cardHeights.set(element, { width, ink, height });
+    return height;
   }
 
   /** Next to each other, and on another line when there is no more room (or flex panes when children declare `width`). */

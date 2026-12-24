@@ -1,0 +1,125 @@
+// Where the cards of a bento go. The window and the web page both use this, so that they show the same layout.
+
+/** How much of a bento a card takes: `small` 1×1, `wide` 2×1, `tall` 1×2, `large` 2×2 (columns × rows), `full` the whole width. */
+export type TileSize = "small" | "wide" | "tall" | "large" | "full";
+
+export interface Cell {
+  column: number;
+  row: number;
+  columns: number;
+  rows: number;
+}
+
+export interface Packed {
+  /** One for each card, in the order of the cards. */
+  cells: Cell[];
+  /** For each row, if it has the same height as the others. A row with only one card is as high as that card. */
+  evenRows: boolean[];
+}
+
+export const BENTO_COLUMNS = 4;
+export const BENTO_MIN_COLUMN = 240;
+
+/** How many columns fit, but not more than `most`. */
+export const columnsThatFit = (width: number, gap: number, narrowest: number, most = Infinity): number =>
+  Math.max(1, Math.min(Math.max(1, Math.floor(most)), Math.floor((width + gap) / (narrowest + gap))));
+
+const SPANS: Record<TileSize, [columns: number, rows: number]> = {
+  small: [1, 1],
+  wide: [2, 1],
+  tall: [1, 2],
+  large: [2, 2],
+  full: [Infinity, 1],
+};
+
+/** Puts each card in the first place where it fits, then makes cards larger until there are no gaps. */
+export function packBento(sizes: readonly (TileSize | undefined)[], columns: number): Packed {
+  const grid: (Cell | undefined)[][] = [];
+  const at = (row: number, column: number) => (grid[row] ??= new Array<Cell | undefined>(columns).fill(undefined))[column];
+  const occupy = (cell: Cell, owner: Cell | undefined) => {
+    for (let r = cell.row; r < cell.row + cell.rows; r++) {
+      for (let c = cell.column; c < cell.column + cell.columns; c++) {
+        at(r, c);
+        grid[r]![c] = owner;
+      }
+    }
+  };
+  const isFree = ({ row, column, columns: width, rows }: Cell) => {
+    if (column < 0 || column + width > columns) return false;
+    for (let r = row; r < row + rows; r++) for (let c = column; c < column + width; c++) if (at(r, c)) return false;
+    return true;
+  };
+
+  let firstOpen = 0;
+  const cells = sizes.map((size) => {
+    const [wanted, high] = SPANS[size ?? "small"];
+    const width = Math.min(wanted, columns);
+    const cell: Cell = { column: 0, row: firstOpen, columns: width, rows: width === columns ? 1 : high };
+    while (!isFree(cell)) {
+      if (++cell.column + width > columns) {
+        cell.column = 0;
+        cell.row++;
+      }
+    }
+    occupy(cell, cell);
+    while (grid[firstOpen]?.every(Boolean)) firstOpen++;
+    return cell;
+  });
+
+  const height = cells.reduce((most, { row, rows }) => Math.max(most, row + rows), 0);
+  for (let row = 0; row < height; row++) {
+    for (let start = 0; start < columns; start++) {
+      if ((at(row, start)?.rows ?? 1) > 1) continue;
+      let end = start;
+      while (end < columns && (at(row, end)?.rows ?? 1) === 1) end++;
+      widen(row, start, end);
+      start = end;
+    }
+  }
+  // What is still free is next to a card that is more than one row high.
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const cell of cells) {
+      for (const column of [cell.column + cell.columns, cell.column - 1]) {
+        if (!isFree({ ...cell, column, columns: 1 }) || cell.row + cell.rows > height) continue;
+        cell.column = Math.min(cell.column, column);
+        cell.columns++;
+        occupy(cell, cell);
+        changed = true;
+      }
+    }
+  }
+
+  /** Shares the free room between `start` and `end` over the cards there, or gives it to the cards above. */
+  function widen(row: number, start: number, end: number): void {
+    const inside = [...new Set(grid[row]!.slice(start, end).filter((cell) => cell !== undefined))];
+    let free = end - start - inside.reduce((sum, cell) => sum + cell.columns, 0);
+    if (free === 0) return;
+    if (inside.length === 0) {
+      for (const above of new Set(row > 0 ? grid[row - 1]!.slice(start, end) : [])) {
+        if (!above || above.column < start || above.column + above.columns > end) continue;
+        above.rows++;
+        occupy(above, above);
+      }
+      return;
+    }
+    for (; free > 0; free--) inside.reduce((least, cell) => (cell.columns < least.columns ? cell : least)).columns++;
+    let column = start;
+    for (const cell of inside) {
+      cell.column = column;
+      column += cell.columns;
+      occupy(cell, cell);
+    }
+  }
+
+  // A few orders leave a gap that no card can grow into. A flatter card next to it always solves that.
+  for (let row = 0; row < height; row++) {
+    const gap = grid[row]!.indexOf(undefined);
+    if (gap < 0) continue;
+    const beside = cells.findIndex((cell, index) => cell.row <= row && row < cell.row + cell.rows && SPANS[sizes[index] ?? "small"][1] > 1);
+    return packBento(sizes.map((size, index) => (index === beside ? "wide" : size)), columns);
+  }
+
+  const evenRows = Array.from({ length: height }, (_, row) => at(row, 0)?.columns !== columns);
+  return { cells, evenRows };
+}
