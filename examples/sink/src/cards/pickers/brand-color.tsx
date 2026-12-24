@@ -20,9 +20,9 @@ function page(brand: number): Drawing[] {
     { x: 22, y: 92, text: "Notes your whole", size: "lg", serif: true, color: colors.ink },
     { x: 22, y: 121, text: "team can find.", size: "lg", serif: true, color: colors.ink },
     { box: true, x: 22, y: 166, width: 86, height: 32, radius: 9, color: brand },
-    { x: 65, y: 173, text: "Start free", size: "sm", bold: true, color: ink, align: "center" },
+    { x: 65, y: 173, text: "Start free", size: "sm", bold: "medium", color: ink, align: "center" },
     { box: true, x: 116, y: 166, width: 106, height: 32, radius: 9, color: 0xffffff, border: "border" },
-    { x: 169, y: 173, text: "Book a demo", size: "sm", bold: true, color: colors.ink, align: "center" },
+    { x: 169, y: 173, text: "Book a demo", size: "sm", bold: "medium", color: colors.ink, align: "center" },
   ];
 }
 

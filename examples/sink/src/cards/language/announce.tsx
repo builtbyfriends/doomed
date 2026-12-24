@@ -25,7 +25,7 @@ export const Announce = feature("language-announce", {
         </Stack>
         <Stack>
           <Stack gap="xs">
-            <Ends start={<Text size="xs" color="muted">Screen reader hears</Text>} end={s.said.length ? <Action compact variant="ghost" label="Clear" onPress={() => a.clear()} /> : undefined} />
+            <Ends start={<Text size="xs" weight="bold" color="muted">Screen reader hears</Text>} end={s.said.length ? <Action compact variant="ghost" label="Clear" onPress={() => a.clear()} /> : undefined} />
             {s.said.map(({ id, text }, i) => <Stack key={id} motion="gentle"><Text size="xs" role={i === s.said.length - 1 ? "status" : undefined}>{text}</Text></Stack>)}
             {!s.said.length && <Text size="xs" color="muted">Press an amount to hear it</Text>}
           </Stack>

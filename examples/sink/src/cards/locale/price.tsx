@@ -31,7 +31,7 @@ export const Price = feature("language-price", {
               <Text size="sm" color="muted">{"\u00a0/ night"}</Text>
             </Stack>
             <Divider />
-            <Text size="xs" color="muted">{"Other rooms "}<Text weight="medium" color="text">{range}</Text></Text>
+            <Text size="xs" color="muted">{"Other rooms "}<Text weight="bold" color="text">{range}</Text></Text>
           </Stack>
         </Surface>
       </Column>

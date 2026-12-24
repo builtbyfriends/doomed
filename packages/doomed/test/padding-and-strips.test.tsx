@@ -39,6 +39,16 @@ describe("padding", () => {
     expect(at("After").y).toBe(column.y + column.height);
   });
 
+  test("of a divided row is on both sides of the line", () => {
+    const at = open(() => (
+      <Stack direction="row" gap="lg" divided>
+        <Stack width="fill"><Part name="A" /></Stack>
+        <Stack width="fill"><Part name="B" /></Stack>
+      </Stack>
+    ));
+    expect(at("B").x - at("A").width).toBe(24 + 1 + 24);
+  });
+
   test("is a part of `minHeight`, and of a height that fills", () => {
     const at = open(() => (
       <Stack height="fill" gap="none" padding="lg">

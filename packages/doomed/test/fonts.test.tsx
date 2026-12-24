@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { app, Canvas, feature, Stack, Text, type DoomedConfig, type Drawing } from "../src";
 import { AppTest } from "../src/test";
-import { estimatedMetrics, loadTextMetrics } from "../src/text";
+import { estimatedMetrics, fontFile, loadTextMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface } from "../src/ui/surface";
 import { contrast, lookOf, unreadable } from "../src/ui/tokens";
@@ -31,6 +31,36 @@ test("the files of design.fonts become a part of the app", async () => {
   expect(design!.fonts!.mono!.regular).toStartWith("data:font/ttf;base64,AAEAAAA");
   expect(withFontData(config({ mono: { regular: "fonts/nope.ttf" } }), SINK)).rejects.toThrow("design.fonts.mono.regular: there is no");
   expect(withFontData(config({ sans: { regular: "fonts/Geist-Regular.ttf", bold: "fonts/a.woff2" } }), SINK)).rejects.toThrow("Use a .ttf or .otf file");
+});
+
+test("medium text has its own file, and uses the bold one without it", () => {
+  const files = { regular: "R", bold: "B", italic: "I", boldItalic: "BI" };
+  const uprights = ([false, "medium", true] as const).map((bold) => fontFile({ ...files, medium: "M" }, bold));
+  expect(uprights).toEqual([{ file: "R", leans: false }, { file: "M", leans: false }, { file: "B", leans: false }]);
+  expect(fontFile(files, "medium")).toEqual({ file: "B", leans: false });
+  expect(fontFile(files, "medium", true)).toEqual({ file: "BI", leans: false });
+  expect(fontFile({ regular: "R" }, true, true)).toEqual({ file: "R", leans: true });
+
+  const css = designCss({ fonts: { sans: { regular: "data:R", medium: "data:M", bold: "data:B" } } });
+  expect(css).toContain('font-weight: 1 500; font-style: normal; src: url("data:R")');
+  expect(css).toContain('font-weight: 501 600; font-style: normal; src: url("data:M")');
+  expect(css).toContain('font-weight: 601 1000; font-style: normal; src: url("data:B")');
+
+  const lines = shapesOf(() => <Stack><Text>a</Text><Text weight="medium">b</Text><Text weight="bold">c</Text><Canvas plain label="" width={50} height={20} shapes={[{ x: 0, y: 0, text: "d", bold: "medium" }]} /></Stack>);
+  expect(lines.flatMap((shape) => ("text" in shape ? [[shape.text, shape.bold]] : []))).toEqual([["a", false], ["b", "medium"], ["c", true], ["d", "medium"]]);
+});
+
+test("medium letters have their own width", async () => {
+  const { config } = await loadProject(SINK);
+  const metrics = await loadTextMetrics();
+  metrics.useFonts?.(config.design!.fonts);
+  try {
+    const [regular, medium, bold] = ([false, "medium", true] as const).map((weight) => metrics.width("Hamburg", 30, weight));
+    expect(medium).toBeGreaterThan(regular!);
+    expect(bold).toBeGreaterThan(medium!);
+  } finally {
+    metrics.useFonts?.(undefined);
+  }
 });
 
 test("a web page has the fonts once, in its stylesheet", () => {

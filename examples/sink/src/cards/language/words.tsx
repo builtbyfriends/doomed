@@ -10,7 +10,7 @@ export const Words = feature("language-words", {
   view: (s, a) => {
     const column = (title: string, words: string[]) => (
       <Surface width="fill" padding="sm" border="none" shadow="sm" label={title}>
-        <Stack gap="xs">
+        <Stack gap="none">
           <Ends start={<Text size="xs" color="muted">{title}</Text>} end={<Text size="xs" color="muted">{String(words.length)}</Text>} />
           {words.map((word) => <Press key={word} label={word} compact variant="ghost" width="fill" onPress={() => a.move({ word })}><TwoLines title={word} detail={WORDS[word]!} /></Press>)}
         </Stack>

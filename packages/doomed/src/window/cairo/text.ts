@@ -1,5 +1,6 @@
 // Measures text with Cairo and sets its fonts, in the app's process, in the Linux window and for pictures.
 import { dlopen, type Pointer } from "bun:ffi";
+import { fontFile, type Bold } from "../../text";
 import type { Fonts } from "../../ui/tokens";
 import { loadCairo, type Cairo } from "../cairo";
 import type { TextLine } from "..";
@@ -76,8 +77,8 @@ function faceOf(url: string): Face {
 function appFace({ bold, mono, serif, italic }: Font): { face: Face; leans: boolean } | undefined {
   const files = appFonts[serif ? "serif" : mono ? "mono" : "sans"];
   if (!files) return undefined;
-  const own = italic ? (bold ? files.boldItalic : files.italic) : undefined;
-  return { face: faceOf(own ?? (bold && files.bold ? files.bold : files.regular)), leans: Boolean(italic) && !own };
+  const { file, leans } = fontFile(files, bold, italic);
+  return { face: faceOf(file), leans };
 }
 
 type Source = "own" | "system" | "symbol";
@@ -134,7 +135,7 @@ export function readyCairo(): { cairo: Cairo; cr: Pointer } {
 
 const [extents, fontExtents] = [new Float64Array(6), new Float64Array(5)];
 
-export function textWidth(text: string, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+export function textWidth(text: string, size: number, bold: Bold, mono = false, serif = false, italic = false): number {
   const { cairo, cr } = readyCairo();
   let width = 0;
   eachRun(cairo, cr, text, { size, bold, mono, serif, italic }, (run) => {
@@ -145,12 +146,12 @@ export function textWidth(text: string, size: number, bold: boolean, mono = fals
 }
 
 /** Cairo puts each letter after the one before, so this is the width of the part before it. */
-export const widthBefore = (text: string, index: number, ...style: [number, boolean, boolean?, boolean?, boolean?]): number =>
+export const widthBefore = (text: string, index: number, ...style: [number, Bold, boolean?, boolean?, boolean?]): number =>
   index <= 0 ? 0 : textWidth(text.slice(0, index), ...style);
 
 const lines = new Map<string, { ascent: number; height: number }>();
 
-function lineOf(size: number, bold: boolean, mono = false, serif = false, italic = false) {
+function lineOf(size: number, bold: Bold, mono = false, serif = false, italic = false) {
   const key = `${size} ${bold} ${mono} ${serif} ${italic}`;
   let line = lines.get(key);
   if (!line) {
@@ -161,6 +162,6 @@ function lineOf(size: number, bold: boolean, mono = false, serif = false, italic
   return line;
 }
 
-export const textHeight = (...style: [number, boolean, boolean?, boolean?, boolean?]): number => lineOf(...style).height;
+export const textHeight = (...style: [number, Bold, boolean?, boolean?, boolean?]): number => lineOf(...style).height;
 /** From the top of a text to the line that its letters stand on, in whole pixels. */
-export const textAscent = (...style: [number, boolean, boolean?, boolean?, boolean?]): number => lineOf(...style).ascent;
+export const textAscent = (...style: [number, Bold, boolean?, boolean?, boolean?]): number => lineOf(...style).ascent;

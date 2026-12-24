@@ -46,7 +46,7 @@ export const SidebarDemo = feature("drag-sidebar", {
       { x: 46, y: 18, text: "Cove survey", size: "sm", bold: true, color: "text" },
       ...PLACES.flatMap(({ label, icon, count }, i): Drawing[] => {
         const y = 58 + i * 34;
-        return [...(i === 1 ? [{ box: true as const, x: 8, y, width: right - 16, height: 30, radius: 8, color: "surface" as const, border: "border" as const }] : []), ...glyph(icon, 17, y + 7, 16, i === 1 ? TEAL : "muted"), { x: 42, y: y + 6, text: label, size: "sm", bold: i === 1, color: "text" }, { x: right - 18, y: y + 7, text: String(count), size: "xs", align: "end", color: "muted" }];
+        return [...(i === 1 ? [{ box: true as const, x: 8, y, width: right - 16, height: 30, radius: 8, color: "surface" as const, border: "border" as const }] : []), ...glyph(icon, 17, y + 7, 16, i === 1 ? TEAL : "muted"), { x: 42, y: y + 6, text: label, size: "sm", bold: i === 1 && "medium", color: "text" }, { x: right - 18, y: y + 7, text: String(count), size: "xs", align: "end", color: "muted" }];
       }),
     ];
     return (
@@ -72,7 +72,7 @@ export const SidebarDemo = feature("drag-sidebar", {
               return true;
             }}
           >
-            <Canvas plain label="" width={24} height={HEIGHT} shapes={[{ box: true, x: 10, y: HEIGHT / 2 - 20, width: 4, height: 40, radius: 2, color: s.draft >= 0 ? "accent" : "borderStrong" }]} />
+            <Canvas plain label="" width={16} height={HEIGHT} shapes={[...(shown ? [{ box: true as const, x: 0, y: 0, width: 1, height: HEIGHT, color: "border" as const }] : []), { box: true, x: 5, y: HEIGHT / 2 - 20, width: 4, height: 40, radius: 2, color: s.draft >= 0 ? "accent" : "borderStrong" }]} />
           </Press>
           <Stack width="fill">
             <Surface padding="md" radius="none" border="none" color="surface">

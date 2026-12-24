@@ -33,7 +33,7 @@ export const Stack = feature("overlays-stack", {
       <Row direction="row" gap="lg" align="center">
         <Surface width="fill" padding="sm" border="none" shadow="md">
           <Ends
-            start={<Row direction="row" gap="sm" align="center"><IconTile name="file-pdf-fill" size={40} fill={0xfbdcdc} color={0xb3261e} /><TwoLines title="Q3 report.pdf" detail={`Shared with ${s.people.length} ${s.people.length === 1 ? "person" : "people"}`} /></Row>}
+            start={<Row direction="row" gap="sm" align="center"><IconTile name="file-pdf-fill" size={40} fill={0xfbdcdc} color={0xb3261e} /><TwoLines title="Q3 report.pdf" weight="bold" detail={`Shared with ${s.people.length} ${s.people.length === 1 ? "person" : "people"}`} /></Row>}
             end={<Action id="report-share" label="Share" onPress={() => a.share({ open: !s.sharing })} />}
           />
         </Surface>

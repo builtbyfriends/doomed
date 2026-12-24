@@ -32,7 +32,7 @@ export const Assignee = feature("overlays-assignee", {
       <Panel maxWidth={270} padding="md">
         <Stack gap="sm">
           <Text size="xs" mono color="muted"><Text color="danger">●</Text>{"  ENG-482 · Urgent"}</Text>
-          <Text size="md" weight="bold">Webhook retries drop payloads</Text>
+          <Text size="md" weight="medium">Webhook retries drop payloads</Text>
           <Stack direction="row"><Press id="assignee-open" label={`Assignee: ${person.name}`} variant="default" compact radius="full" a11y={{ expanded: s.open }} onPress={() => a.setOpen({ open: !s.open })}>
             <Stack direction="row" gap="xs" align="center"><Avatar color="control" name={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text><Icon name="caret-down" size={12} color="muted" /></Stack>
           </Press></Stack>

@@ -15,7 +15,7 @@ export const BookContents = feature("collections-book-contents", {
   view: (s, a) => (
     <Column maxWidth={262}>
       <Stack gap="none"><Text size="lg" serif>The Cartographer’s Daughter</Text><Text size="xs" color="muted">Ines Varga · 204 pages</Text></Stack>
-      <Scroll label="Pages" maxHeight={104}>
+      <Scroll label="Pages" maxHeight={96}>
         <TreeView id="book" label="Contents" nodes={CONTENTS} defaultExpanded={["part-1"]} selectedId={s.at} onSelect={(id) => a.open({ id })} />
       </Scroll>
     </Column>

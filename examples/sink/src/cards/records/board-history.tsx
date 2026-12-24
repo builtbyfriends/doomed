@@ -67,17 +67,17 @@ export const BoardHistory = feature("collections-board-history", {
         <Panel maxWidth={661} padding="sm">
           <Stack gap="sm">
             <Ends
-              start={<Stack direction="row" gap="xs" align="center"><Text size="sm" weight="medium">History</Text><Kbd>⌘Z</Kbd></Stack>}
+              start={<Stack direction="row" gap="xs" align="center"><Text size="sm" weight="bold">History</Text><Kbd>⌘Z</Kbd></Stack>}
               end={<Stack direction="row" gap="xs"><IconButton id="card-undo" icon="arrow-counter-clockwise" label="Undo the card" disabled={s.at === 0} onPress={() => a.seek({ to: s.at - 1 })} /><IconButton id="card-redo" icon="arrow-clockwise" label="Redo the card" disabled={s.at === s.steps.length - 1} onPress={() => a.seek({ to: s.at + 1 })} /></Stack>}
             />
-            <Scroll label="Changes" maxHeight={170} gap="none" stickToBottom roving="vertical">
+            <Stack minHeight={170} gap="none"><Scroll label="Changes" maxHeight={170} gap="none" stickToBottom roving="vertical">
               {s.steps.map(({ says, agent }, i) => (
                 <Press key={i} id={`change-${i}`} label={says} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.seek({ to: i })}>
                   <Ends start={<Text size="xs" color={i > s.at ? "muted" : "text"} line={i > s.at ? "through" : undefined}>{says}</Text>} end={agent ? <Text size="xs" color="accent">Agent</Text> : undefined} />
                 </Press>
               ))}
               {s.steps.length === 1 && <Text size="xs" color="muted">Change the card, then press ⌘Z.</Text>}
-            </Scroll>
+            </Scroll></Stack>
             <Surface color="surfaceHigh" border="none" radius="sm" padding="sm">
               {s.staged === null ? (
                 <Ends start={<Labeled icon="sparkle">Looks shipped. Close it out?</Labeled>} end={<Action compact variant="outline" label="Preview" disabled={status === "Done" && priority === "High"} onPress={() => a.suggest()} />} />

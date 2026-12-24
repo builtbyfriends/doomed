@@ -1541,37 +1541,43 @@ export const SplitPane = /* @__PURE__ */ (() =>
           // Keeps the pane as wide as its size when what is in it is narrower.
           children: isHoriz ? [props.first, jsx(Canvas, { plain: true, label: "", width: current, height: 1, shapes: [] })] : props.first,
         }),
-        jsx(Press, {
-          id: `${props.id}-handle`,
-          label: props.label,
-          flush: true,
-          variant: "ghost",
-          cursor: isHoriz ? "ew-resize" : "ns-resize",
-          dragSlop: 0,
-          a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: current },
-          onPress: () => {},
-          onDragStart: () => send.beginDrag({ origin: current }),
-          onDragMove: (e: DragEvent) => {
-            const base = s.dragging ? s.dragOrigin : current;
-            const next = resizeByDelta(base, isHoriz ? e.dx : e.dy, { min, max });
-            send.set({ size: next });
-            props.onResize?.(next);
-          },
-          onDragEnd: () => send.endDrag({}),
-          onKey: (e: KeyEvent) => {
-            const next = resizeKey(current, e.key, { min, max, step });
-            if (next !== current) {
+        jsx(Stack, {
+          height: isHoriz ? "fill" : undefined,
+          maxWidth: isHoriz ? 24 : undefined,
+          justify: "center",
+          gap: "none",
+          children: jsx(Press, {
+            id: `${props.id}-handle`,
+            label: props.label,
+            flush: true,
+            variant: "ghost",
+            cursor: isHoriz ? "ew-resize" : "ns-resize",
+            dragSlop: 0,
+            a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: current },
+            onPress: () => {},
+            onDragStart: () => send.beginDrag({ origin: current }),
+            onDragMove: (e: DragEvent) => {
+              const base = s.dragging ? s.dragOrigin : current;
+              const next = resizeByDelta(base, isHoriz ? e.dx : e.dy, { min, max });
               send.set({ size: next });
               props.onResize?.(next);
-              return true;
-            }
-          },
-          children: jsx(Canvas, {
-            plain: true,
-            label: "",
-            width: isHoriz ? 24 : 36,
-            height: isHoriz ? 36 : 24,
-            shapes: [{ box: true, x: isHoriz ? 9 : 0, y: isHoriz ? 0 : 9, width: isHoriz ? 6 : 36, height: isHoriz ? 36 : 6, radius: 3, color: s.dragging ? "accent" : "surface", border: s.dragging ? "accent" : "borderStrong" }],
+            },
+            onDragEnd: () => send.endDrag({}),
+            onKey: (e: KeyEvent) => {
+              const next = resizeKey(current, e.key, { min, max, step });
+              if (next !== current) {
+                send.set({ size: next });
+                props.onResize?.(next);
+                return true;
+              }
+            },
+            children: jsx(Canvas, {
+              plain: true,
+              label: "",
+              width: isHoriz ? 24 : 36,
+              height: isHoriz ? 36 : 24,
+              shapes: [{ box: true, x: isHoriz ? 9 : 0, y: isHoriz ? 0 : 9, width: isHoriz ? 6 : 36, height: isHoriz ? 36 : 6, radius: 3, color: s.dragging ? "accent" : "surface", border: s.dragging ? "accent" : "borderStrong" }],
+            }),
           }),
         }),
         jsx(Stack, {

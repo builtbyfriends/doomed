@@ -80,7 +80,7 @@ export const FilmStrip = feature("studio-film", {
         <Stack
           direction="row"
           align="center"
-          start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip-fill" weight="medium">One frame a day</Labeled><Text size="xs" mono color="muted"><Text color="accent">{String(days.length)}</Text>{` of ${DAYS} rendered`}</Text></Stack>}
+          start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip-fill" weight="bold">One frame a day</Labeled><Text size="xs" mono color="muted"><Text color="accent">{String(days.length)}</Text>{` of ${DAYS} rendered`}</Text></Stack>}
           end={
             <Stack direction="row" gap="xs" align="center">
               <IconButton id="film-back" icon="caret-left" label="Earlier frames" variant="outline" onPress={() => a.roll({ by: -page })} />

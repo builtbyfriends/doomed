@@ -16,6 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
+import type { Bold } from "../text";
 import type { CodeColor, Colors, ColorToken, PaletteToken, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
@@ -570,7 +571,7 @@ export type Drawing =
       alpha?: number;
       shadow?: ShadowSize;
     }
-  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
+  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: Bold; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
   | Rects
   | Circles
   | Lines;

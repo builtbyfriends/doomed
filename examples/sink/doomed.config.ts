@@ -60,8 +60,8 @@ export default defineConfig({
     // White on the original's orange has a contrast of 3.4 to 3.7.
     minContrast: 3.3,
     fonts: {
-      sans: { regular: "fonts/Geist-Regular.ttf", bold: "fonts/Geist-SemiBold.ttf", italic: "fonts/Geist-Italic.ttf" },
-      mono: { regular: "fonts/GeistMono-Regular.ttf", bold: "fonts/GeistMono-SemiBold.ttf" },
+      sans: { regular: "fonts/Geist-Regular.ttf", medium: "fonts/Geist-Medium.ttf", bold: "fonts/Geist-SemiBold.ttf", italic: "fonts/Geist-Italic.ttf" },
+      mono: { regular: "fonts/GeistMono-Regular.ttf", medium: "fonts/GeistMono-Medium.ttf", bold: "fonts/GeistMono-SemiBold.ttf" },
       serif: { regular: "fonts/GeistSerif-Regular.ttf" },
     },
     text: { lg: 26, xl: 46 },

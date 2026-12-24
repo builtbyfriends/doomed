@@ -55,7 +55,7 @@ export const Theme = feature("overlays-theme", {
                 <Stack direction="row" gap="xs">
                   {STATS.map(([label, value]) => <Surface key={label} width="fill" radius="sm" padding="sm"><Stack gap="none"><Text size="xs" color="muted">{label!}</Text><Text size="sm" weight="bold">{value!}</Text></Stack></Surface>)}
                 </Stack>
-                <Canvas plain label="Revenue by week" width={450} height={150} shapes={BARS.map((height, i) => ({ box: true, x: i * 57, y: 150 - height * 1.75, width: 50, height: height * 1.75, radius: 5, color: "accent", alpha: i === BARS.length - 1 ? 1 : 0.16 }))} />
+                <Canvas plain label="Revenue by week" width={450} height={196} shapes={BARS.map((height, i) => ({ box: true, x: i * 57, y: 196 - height * 2.3, width: 50, height: height * 2.3, radius: 5, color: "accent", alpha: i === BARS.length - 1 ? 1 : 0.16 }))} />
                 <Stack gap="xs">
                   {PEOPLE.map(([name, sum]) => <Surface key={name} radius="sm" padding="xs"><Ends start={<Stack direction="row" gap="xs" align="center"><Avatar color="control" name={name!} size={22} /><Text size="xs" weight="medium">{name!}</Text></Stack>} end={<Text size="xs">{sum!}</Text>} /></Surface>)}
                 </Stack>

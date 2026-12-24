@@ -259,7 +259,9 @@ function splitColors(colors: Colors | undefined): { builtin: Partial<Record<Colo
 /** The files of one font, as .ttf or .otf, from the folder of `doomed.config.ts`. Text without a file for its look uses the nearest one, slanted if it's italic. */
 export interface FontFiles {
   regular: string;
-  /** For `bold`, `medium` and headings. */
+  /** For `medium`, which uses the bold file without it. */
+  medium?: string;
+  /** For `bold` and headings. */
   bold?: string;
   italic?: string;
   boldItalic?: string;

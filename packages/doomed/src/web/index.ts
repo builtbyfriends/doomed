@@ -403,13 +403,14 @@ export function withoutFonts(design?: Design): Design | undefined {
 
 function fontFaces({ fonts = {} }: Design = {}): string {
   return Object.entries(fonts)
-    .flatMap(([family, { regular, bold, italic, boldItalic }]) => {
+    .flatMap(([family, { regular, medium, bold, italic, boldItalic }]) => {
       const face = (src: string | undefined, weight: string, style: string) =>
         src ? [`@font-face { font-family: "doomed-${family}"; font-weight: ${weight}; font-style: ${style}; src: url("${src}"); }`] : [];
       // Without a bold file, bold text keeps the regular one, as in the window.
       return [
-        ...face(regular, bold ? "1 500" : "1 1000", "normal"),
-        ...face(bold, "501 1000", "normal"),
+        ...face(regular, medium || bold ? "1 500" : "1 1000", "normal"),
+        ...face(medium, "501 600", "normal"),
+        ...face(bold, medium ? "601 1000" : "501 1000", "normal"),
         ...face(italic, boldItalic ? "1 500" : "1 1000", "italic"),
         ...face(boldItalic, "501 1000", "italic"),
       ];
@@ -585,6 +586,7 @@ html, body {
 .dm-divided > * + * { position: relative; }
 .dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
 .dm-stack.dm-row.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-row.dm-divided > * + *::before { left: calc(-1px - var(--divide)); right: auto; top: 0; bottom: 0; width: 1px; height: auto; }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
@@ -1061,7 +1063,7 @@ function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look):
       const size = look.textSize[drawing.size ?? "md"];
       const family = FAMILIES[drawing.mono ? "mono" : drawing.serif ? "serif" : "sans"];
       ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? "700 " : ""}${size}px ${family}`;
+      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? (drawing.bold === "medium" ? "600 " : "700 ") : ""}${size}px ${family}`;
       // As in a window, `y` is the top of the line, and not of its letters.
       const ascent = Math.round(ctx.measureText?.("H").fontBoundingBoxAscent ?? size);
       ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
@@ -2209,7 +2211,7 @@ function syncElement(
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
         if (props.endCount > 0 || (props.spread && props.children.length > 1)) classes.push("dm-has-end");
-        if (divided) classes.push("dm-row-divided");
+        if (divided && gap === "none") classes.push("dm-row-divided");
       }
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
@@ -2226,7 +2228,7 @@ function syncElement(
         node.style.setProperty?.("--dock-at", `auto ${right} ${bottom} ${left}`);
       }
       if (isRow && props.minHeight !== undefined) classes.push("dm-least");
-      if (!isRow && props.divided) classes.push("dm-divided");
+      if (props.divided && (!isRow || gap !== "none")) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";

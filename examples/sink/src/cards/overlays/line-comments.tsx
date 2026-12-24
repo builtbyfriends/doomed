@@ -21,12 +21,12 @@ export const LineComments = feature("overlays-line-comments", {
   view: (s, a) => (
     <Column maxWidth={280}>
       <Text size="xs" mono color="muted">src/queue/backoff.ts</Text>
-      <Surface padding="none" border="none" shadow="md">
+      <Surface padding={{ x: "none", y: "sm" }} radius="sm" border="none" shadow="md">
         <Stack gap="none" roving="vertical" label="Lines">
           {LINES.map(({ n, mark, code }) => (
             <Press key={n} id={`line-${n}`} label={`Line ${n}: ${code.trim()}. Comment`} variant="ghost" radius="none" flush width="fill" selected={s.open === n} a11y={{ expanded: s.open === n }} onPress={() => a.toggle({ line: n })}>
-              <Surface border="none" radius="none" padding="xs" color={mark === "+" ? "success" : mark === "-" ? "danger" : "surface"}>
-                <Stack direction="row" gap="xs" align="center">
+              <Surface border="none" radius="none" padding={{ x: "sm", y: "xs" }} color={mark === "+" ? "success" : mark === "-" ? "danger" : "surface"}>
+                <Stack direction="row" gap="sm" align="center">
                   <Text size="xs" mono color="muted">{String(n)}</Text>
                   <Stack width="fill"><Text size="xs" mono truncate >{code.replaceAll(" ", "\u00a0")}</Text></Stack>
                   {s.notes[n] && <Icon name="chat-circle-fill" size={12} color="accent" label="Has a comment" />}

@@ -4,13 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontFiles, Fonts } from "../../ui/tokens";
+import { fontFile, type Bold } from "../../text";
 
 const IID_IDWriteFactory = new Uint8Array([0x5a, 0xee, 0x59, 0xb8, 0x38, 0xd8, 0x5b, 0x4b, 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48]);
 const OK = 0;
 const NO_WRAP = 1; // DWRITE_WORD_WRAPPING_NO_WRAP
 const NORMAL_STRETCH = 5; // DWRITE_FONT_STRETCH_NORMAL
 const [NORMAL_STYLE, ITALIC_STYLE] = [0, 2]; // DWRITE_FONT_STYLE
-const [REGULAR, SEMIBOLD, BOLD] = [400, 600, 700];
+const [REGULAR, MEDIUM, SEMIBOLD, BOLD] = [400, 500, 600, 700];
 const NO_LIMIT = 1e6;
 const SYSTEM_FONTS = { sans: "Segoe UI", mono: "Consolas", serif: "Georgia" };
 
@@ -105,7 +106,7 @@ function fontLoader(): Pointer {
 
 let folder: string | undefined;
 
-function fontFile(url: string): string {
+function savedFont(url: string): string {
   if (!folder) {
     const own = (folder = mkdtempSync(join(tmpdir(), "doomed-fonts-")));
     process.on("exit", () => {
@@ -134,7 +135,7 @@ const families = new Map<string, Family>();
 function familyOf(url: string): Family {
   let family = families.get(url);
   if (family) return family;
-  const path = fontFile(url);
+  const path = savedFont(url);
   fontPaths.push(path);
   const key = new Uint32Array([fontPaths.length - 1]);
   const collection = make(directWrite(), 4, ["ptr", "ptr", "u32"], fontLoader(), ptr(key), 4);
@@ -175,18 +176,18 @@ export interface Face extends Family {
 }
 
 /** What Windows needs to find the font of a text. */
-export function faceOf(bold: boolean, mono = false, serif = false, italic = false): Face {
+export function faceOf(bold: Bold, mono = false, serif = false, italic = false): Face {
   const kind = serif ? "serif" : mono ? "mono" : "sans";
   const files: FontFiles | undefined = appFonts[kind];
   if (!files) return { name: SYSTEM_FONTS[kind], collection: null, weight: bold ? SEMIBOLD : REGULAR, gdiWeight: bold ? SEMIBOLD : REGULAR, italic };
-  const own = italic ? (bold ? files.boldItalic : files.italic) : undefined;
-  return { ...familyOf(own ?? (bold && files.bold ? files.bold : files.regular)), weight: REGULAR, gdiWeight: bold && files.bold ? BOLD : REGULAR, italic: italic && !own };
+  const { file, leans } = fontFile(files, bold, italic);
+  return { ...familyOf(file), weight: REGULAR, gdiWeight: file === files.medium ? MEDIUM : bold && files.bold ? BOLD : REGULAR, italic: leans };
 }
 
 const formats = new Map<string, Pointer>();
 
 /** An `IDWriteTextFormat`. A line of text stays one line. */
-export function textFormat(size: number, bold: boolean, mono = false, serif = false, italic = false): Pointer {
+export function textFormat(size: number, bold: Bold, mono = false, serif = false, italic = false): Pointer {
   const key = `${size} ${bold} ${mono} ${serif} ${italic}`;
   let format = formats.get(key);
   if (!format) {
@@ -209,7 +210,7 @@ export function textFormat(size: number, bold: boolean, mono = false, serif = fa
   return format;
 }
 
-type Style = [size: number, bold: boolean, mono?: boolean, serif?: boolean, italic?: boolean];
+type Style = [size: number, bold: Bold, mono?: boolean, serif?: boolean, italic?: boolean];
 
 function withLayout<T>(text: string, style: Style, use: (layout: Pointer) => T): T {
   const layout = make(directWrite(), 18, ["ptr", "u32", "ptr", "f32", "f32"], ptr(wideString(text)), text.length, textFormat(...style), NO_LIMIT, NO_LIMIT);

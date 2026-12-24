@@ -39,7 +39,7 @@ export const NoteHistory = feature("studio-notes", {
             return true;
           }}
         >
-          <Stack direction="row" align="center" start={<Text size="sm" weight="medium">Before Saturday</Text>} end={<Stack direction="row" gap="xs"><Kbd>⌘</Kbd><Kbd>Z</Kbd></Stack>} />
+          <Stack direction="row" align="center" start={<Text size="sm" weight="bold">Before Saturday</Text>} end={<Stack direction="row" gap="xs"><Kbd>⌘</Kbd><Kbd>Z</Kbd></Stack>} />
           <TextArea variant="plain" label="Note" rows={3} value={s.texts[s.at]!} onChange={(to) => a.type({ to })} />
           <Stack
             direction="row"

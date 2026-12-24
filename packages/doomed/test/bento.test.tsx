@@ -12,6 +12,12 @@ import type { Box, Shape } from "../src/window";
 const SIZES: readonly TileSize[] = ["small", "wide", "tall", "large", "full"];
 
 describe("packBento", () => {
+  test("a small card left over at the end shares the last two rows", () => {
+    const { cells } = packBento(["large", "large", ...new Array<TileSize>(5).fill("small")], 4);
+    expect(cells.slice(2).map(({ row }) => row)).toEqual([2, 2, 2, 3, 3]);
+    expect(Math.max(...cells.slice(2).map(({ columns }) => columns))).toBe(2);
+  });
+
   test("puts later cards in gaps and keeps the sizes when they fit", () => {
     const { cells } = packBento(["wide", "tall", "small", "small", "small", "small"], 4);
     expect(cells).toEqual([

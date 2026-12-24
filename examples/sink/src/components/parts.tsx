@@ -28,10 +28,10 @@ export function Labeled({ icon, children, color, size = "sm", weight, mono, tint
 }
 
 /** A title with a smaller line below it. */
-export function TwoLines({ title, detail, mono = false, monoTitle = false }: { key?: string; title: string; detail: string; mono?: boolean; monoTitle?: boolean }) {
+export function TwoLines({ title, detail, mono = false, monoTitle = false, weight = "medium" }: { key?: string; title: string; detail: string; weight?: "medium" | "bold"; mono?: boolean; monoTitle?: boolean }) {
   return (
     <Stack gap="none">
-      <Text size="sm" weight="medium" mono={monoTitle} truncate>{title}</Text>
+      <Text size="sm" weight={weight} mono={monoTitle} truncate>{title}</Text>
       <Text size="xs" color="muted" mono={mono} truncate>{detail}</Text>
     </Stack>
   );
@@ -93,7 +93,7 @@ export function Stepper({ id, less, more, value, min, max, onStep }: { key?: str
 /** A text field in a frame with an icon, and room for a button. */
 export function Framed({ icon, children, end }: { key?: string; icon?: SinkIcon; children?: Node; end?: Node }) {
   return (
-    <Surface radius="sm" padding="none">
+    <Surface radius="sm" padding={icon ? "none" : { x: "sm", y: "none" }}>
       <Stack direction="row" gap="none" align="center">
         {icon && <Inset><Icon name={icon} color="muted" /></Inset>}
         {children}

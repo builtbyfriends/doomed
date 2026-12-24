@@ -1,5 +1,5 @@
 // Turns the elements of a screen into shapes with positions.
-import type { TextMetrics } from "../text";
+import { boldKey, type Bold, type TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "../window";
 import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
@@ -264,8 +264,8 @@ function clipShape(shape: Shape, clip: Area): Shape {
   return { ...shape, clip: intersectClip(shape.clip, clip) };
 }
 
-const isTextBold = (props: any): boolean =>
-  props.weight === "bold" || props.weight === "medium" || (props.weight === undefined && props.role === "heading");
+const boldOf = (props: any): Bold =>
+  props.weight === "medium" ? "medium" : props.weight === "bold" || (props.weight === undefined && props.role === "heading");
 
 const isMultilineInput = (element: Element): boolean => element.type === "TextArea" || Boolean(element.props.multiline);
 
@@ -1197,7 +1197,7 @@ export class Layout {
         return this.wholeWidth(
           textOf(element),
           this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
-          isTextBold(props),
+          boldOf(props),
           Boolean(props.mono),
           Boolean(props.serif),
           Boolean(props.italic),
@@ -1256,7 +1256,7 @@ export class Layout {
     return widest;
   }
   /** The room for a text in whole pixels, so that the edges of what comes after it are sharp. */
-  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false, italic = false) =>
+  private wholeWidth = (text: string, size: number, bold: Bold, mono = false, serif = false, italic = false) =>
     Math.ceil(this.metrics.width(text, size, bold, mono, serif, italic));
   private choiceOptionWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * this.look.controls.choice.padding.x;
   private controlHeight = () => this.lineHeight(this.look.textSize.md) + 2 * this.look.controls.input.padding.y;
@@ -1322,7 +1322,7 @@ export class Layout {
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
         if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || props.lineHeight || runsOf(element)) return { width: Infinity, height: 0 };
-        return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
+        return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], boldOf(props));
       case "Press": {
         const padding = this.pressPadding(element);
         const label = buttonText(element);
@@ -1375,8 +1375,8 @@ export class Layout {
   }
 
   /** Adds up the characters, because measuring each text that doesn't show takes most of the time of a long list. */
-  private oneLine(text: string, size: number, bold: boolean): Size {
-    const font = bold ? -size : size;
+  private oneLine(text: string, size: number, bold: Bold): Size {
+    const font = size + boldKey(bold) * 10_000;
     let widths = this.characters.get(font);
     if (!widths) this.characters.set(font, (widths = []));
     let width = 0;
@@ -1519,7 +1519,7 @@ export class Layout {
           textOf(element),
           width,
           this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
-          isTextBold(props),
+          boldOf(props),
           own,
           Boolean(props.mono),
           props.align ?? "start",
@@ -1793,8 +1793,7 @@ export class Layout {
         fixed += w;
         return w;
       });
-      const dividerGap = isDivided ? LINE : 0;
-      const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
+      const totalGap = gapOf(gap, isDivided) * Math.max(0, children.length - 1);
       let remaining = Math.max(0, width - fixed - totalGap);
       // What would get more than its `maxWidth` leaves the rest to the others.
       for (let i = 0; i < children.length; i++) {
@@ -1815,7 +1814,7 @@ export class Layout {
       for (let i = 0; i < children.length; i++) {
         if (isDivided && i > 0) {
           dividerXs.push(cursor);
-          cursor += LINE;
+          cursor += LINE + gap;
         }
         const child = children[i]!;
         let w = widths[i]!;
@@ -1923,7 +1922,7 @@ export class Layout {
       const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
       const line = props.lineHeight ?? this.lineHeight(size);
       return height === line
-        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
+        ? this.baselineIn(line, size, type === "Text" && boldOf(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
         : undefined;
     }
     if (type === "Link") {
@@ -1940,8 +1939,8 @@ export class Layout {
     return undefined;
   }
 
-  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
-    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * (bold ? -1 : 1);
+  private baselineIn(height: number, size: number, bold: Bold, mono = false, serif = false, italic = false): number {
+    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * 3 + boldKey(bold);
     let baseline = this.baselines.get(key);
     if (baseline === undefined) {
       this.baselines.set(
@@ -1956,7 +1955,7 @@ export class Layout {
     text: string,
     width: number,
     size: number,
-    bold: boolean,
+    bold: Bold,
     fill: number,
     mono = false,
     align: Align = "start",
@@ -2016,7 +2015,7 @@ export class Layout {
   private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
     const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
     const height = props.lineHeight ?? this.lineHeight(size);
-    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, mark, bar, start: 0 }));
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: boldOf({ weight }), mono, serif, italic, mark, bar, start: 0 }));
     let text = "";
     for (const part of parts) {
       part.start = text.length;
@@ -2079,7 +2078,7 @@ export class Layout {
     const isCut = maxLines !== undefined && maxLines > 0 && lines.length > maxLines;
     if (isCut) lines = lines.slice(0, maxLines);
     const { align = "start" } = props;
-    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
+    const base = this.baselineIn(height, size, boldOf(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
     let widest = 0;
     // What is behind the text comes first, so that it never covers a letter next to it.
     const behind: Box[] = [];
@@ -2131,7 +2130,7 @@ export class Layout {
     return { shapes: [...behind, ...shapes], height: lines.length * height, width: widest };
   }
 
-  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false, italic = false): string[] {
+  private wrap(text: string, width: number, size: number, bold: Bold, mono = false, serif = false, italic = false): string[] {
     const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif, italic) <= width + 0.5;
     const breakWord = (word: string): string[] => {
       if (fits(word) || width <= 0) return [word];
