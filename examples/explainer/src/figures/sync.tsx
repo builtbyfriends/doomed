@@ -1,89 +1,72 @@
-import { choice, feature, flag, list, number, Press, record, Stack, Surface, Text } from "doomed";
+import type { Drawing } from "doomed";
+import { card, line, title, words } from "../components/drawings";
+import { fade, flash, popIn, travel } from "../components/motion";
+import { type Move, Scene } from "../components/scene";
 
-const PEOPLE = ["Ann", "Bo"] as const;
-/** How many beats of the timer a change is on its way. */
-const WAY = 3;
-const MOST_WAITING = 8;
+const SERVER: [x: number, y: number] = [230, 56];
+const ANN: [x: number, y: number] = [100, 226];
+const BO: [x: number, y: number] = [360, 226];
+const WAY = 1000;
+const wayOf = ([x]: readonly [number, number]) => [x, 190, x, 130, 230, 130, 230, 88];
+const back = (way: number[]) => [230, 88, 230, 130, way[2]!, 130, way[0]!, 190];
 
-const mugs = (stock: number) => `${stock} ${stock === 1 ? "mug" : "mugs"}`;
+const MOVES: Move[] = [
+  { button: "Sell a mug as Ann", time: 3200 },
+  { button: "Take Ann offline", time: 500 },
+  { button: "Sell one mug each", time: 2000 },
+  { button: "Put Ann online", time: 3200 },
+];
 
-/** Two people and a server, small enough to see. It follows the rules of `defineSync`: show it now, and send it when there is a network. */
-export const Sync = feature("sync-model", {
-  state: {
-    server: number(20),
-    /** The last number that each person got from the server. */
-    known: record({ Ann: number(20), Bo: number(20) }),
-    online: record({ Ann: flag(true), Bo: flag(true) }),
-    waiting: list(record({ by: choice(PEOPLE), beats: number(0) })),
-  },
-  actions: {
-    sell: {
-      input: { by: choice(PEOPLE) },
-      run: (s, { by }) => {
-        if (s.known[by] - s.waiting.filter((change) => change.by === by).length <= 0) return;
-        if (s.waiting.length < MOST_WAITING) s.waiting.push({ by, beats: WAY });
-      },
-    },
-    toggle: {
-      input: { by: choice(PEOPLE) },
-      run: (s, { by }) => {
-        s.online[by] = !s.online[by];
-      },
-    },
-    restock: {
-      run: (s) => {
-        Object.assign(s, { server: 20, waiting: [] });
-        for (const name of PEOPLE) s.known[name] = 20;
-      },
-    },
-  },
-  timers: {
-    beat: {
-      every: (s) => (s.waiting.some(({ by }) => s.online[by]) || PEOPLE.some((name) => s.online[name] && s.known[name] !== s.server) ? 350 : null),
-      run: (s) => {
-        // First everyone hears what the server got in the beat before.
-        for (const name of PEOPLE) if (s.online[name]) s.known[name] = s.server;
-        for (const change of s.waiting) if (s.online[change.by]) change.beats--;
-        for (const { by } of s.waiting.filter(({ beats }) => beats <= 0)) {
-          if (s.server > 0) s.server--;
-          // The one who sent it has the answer in the same beat, so that nothing counts twice.
-          s.known[by] = s.server;
-        }
-        s.waiting = s.waiting.filter(({ beats }) => beats > 0);
-      },
-    },
-  },
-  checks: { "Nobody sells what isn't there": (s) => s.server >= 0 },
-  view: (s, a) => (
-    <Surface label="Two people and a server" color="surfaceLow">
-      <Surface label="Server">
-        <Stack direction="row" spread align="center">
-          <Text size="sm" color="muted">
-            Server
-          </Text>
-          <Text weight="bold">{mugs(s.server)}</Text>
-        </Stack>
-      </Surface>
-      <Stack direction="row" gap="sm" align="start">
-        {PEOPLE.map((name) => {
-          const mine = s.waiting.filter(({ by }) => by === name).length;
-          const isOnline = s.online[name];
-          return (
-            <Surface key={name} label={`${name}'s app`} width="fill">
-              <Text size="sm" color="muted">{`${name}'s app`}</Text>
-              <Text size="lg" weight="bold">
-                {mugs(Math.max(0, s.known[name] - mine))}
-              </Text>
-              <Text size="sm" color={mine ? "warning" : "muted"}>
-                {mine ? `${mine} ${isOnline ? "on the way" : "waiting"}` : isOnline ? "Nothing waiting" : "Offline"}
-              </Text>
-              <Press label={`Sell as ${name}`} color="accent" onPress={() => a.sell({ by: name })} />
-              <Press label={isOnline ? `Take ${name} offline` : `Put ${name} online`} onPress={() => a.toggle({ by: name })} />
-            </Surface>
-          );
-        })}
-      </Stack>
-      {s.server === 0 && <Press label="Restock" onPress={() => a.restock()} />}
-    </Surface>
-  ),
-});
+/** Each number is there from a time in a move until the next one. */
+type Count = [move: number, at: number, count: number][];
+const COUNTS: Record<"server" | "ann" | "bo", Count> = {
+  server: [[-1, 0, 20], [0, 1500, 19], [2, 1500, 18], [3, 1500, 17]],
+  ann: [[-1, 0, 20], [0, 100, 19], [2, 100, 18], [3, 2700, 17]],
+  bo: [[-1, 0, 20], [0, 2700, 19], [2, 100, 18], [3, 2700, 17]],
+};
+
+function counter([x, y]: readonly [number, number], name: string, counts: Count, move: number, t: number): Drawing[] {
+  const [since, at, count] = counts.findLast(([m, start]) => m < move || (m === move && t >= start)) ?? counts[0]!;
+  return [
+    ...card(x, y, 140, 72, { ran: since === move && move >= 0 ? flash(t, at) : 0 }),
+    words(x, y - 31, name, { align: "center", color: "muted", size: "xs" }),
+    words(x, y - 14, String(count), { align: "center", size: "lg", bold: true }),
+  ];
+}
+
+/** What someone did, or the new number, on its way. */
+const chip = (place: readonly [number, number] | undefined, text: string, color: "accent" | "info", scale = 1): Drawing[] =>
+  place && scale > 0
+    ? [
+        { box: true, x: place[0] - 20 * scale, y: place[1] - 12 * scale, width: 40 * scale, height: 24 * scale, radius: 4, color },
+        words(place[0], place[1] - 9, text, { align: "center", bold: true, color: "background" }),
+      ]
+    : [];
+
+function sync(move: number, t: number): Drawing[] {
+  const isOff = move === 1 || move === 2;
+  const [toAnn, toBo] = [wayOf(ANN), wayOf(BO)];
+  const online = move === 1 ? 1 - fade(t, 0) : move === 2 ? 0 : move === 3 ? fade(t, 0) : 1;
+  return [
+    title(230, 2, "Server"),
+    line(toAnn, "borderStrong", online),
+    line(toBo),
+    ...(isOff ? [words(100, 138, "offline", { align: "center", color: "warning", alpha: 1 - online })] : []),
+    ...(move === 0 ? [...chip(travel(t, 500, WAY, toAnn), "-1", "accent"), ...chip(travel(t, 1700, WAY, back(toBo)), "19", "info")] : []),
+    ...(move === 2 ? [...chip([100, 176], "-1", "accent", popIn(t, 200)), ...chip(travel(t, 500, WAY, toBo), "-1", "accent")] : []),
+    ...(move === 3
+      ? [
+          ...(t < 500 ? chip([100, 176], "-1", "accent") : chip(travel(t, 500, WAY, toAnn), "-1", "accent")),
+          ...chip(travel(t, 1700, WAY, back(toAnn)), "17", "info"),
+          ...chip(travel(t, 1700, WAY, back(toBo)), "17", "info"),
+        ]
+      : []),
+    ...counter(SERVER, "mugs", COUNTS.server, move, t),
+    ...counter(ANN, "mugs", COUNTS.ann, move, t),
+    ...counter(BO, "mugs", COUNTS.bo, move, t),
+    title(ANN[0], 270, "Ann"),
+    title(BO[0], 270, "Bo"),
+  ];
+}
+
+export const Sharing = () => <Scene id="sharing" label="Two people and a server" height={290} moves={MOVES} draw={sync} />;

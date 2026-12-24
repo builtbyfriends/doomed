@@ -1,4 +1,4 @@
-import { Divider, type Node, Stack, Surface, Text } from "doomed";
+import { Divider, type Node, Stack, Text } from "doomed";
 
 /** Text with `code` between backticks. */
 const parts = (text: string) =>
@@ -12,33 +12,40 @@ const parts = (text: string) =>
     ),
   );
 
-export const P = ({ children }: { children: string }) => <Text>{parts(children)}</Text>;
+/** Paragraphs that belong together. Between them and a figure is more space. */
+export const Prose = ({ children }: { children: string[] }) => (
+  <Stack gap="md">
+    {children.map((text) => (
+      <Text key={text}>{parts(text)}</Text>
+    ))}
+  </Stack>
+);
 
 export const Section = ({ title, children }: { title: string; children?: Node }) => (
-  <Stack gap="md" label={title}>
-    <Divider />
-    <Text role="heading" size="lg">
-      {title}
-    </Text>
+  <Stack gap="lg" label={title}>
+    <Stack gap="sm">
+      <Text role="heading" size="lg">
+        {title}
+      </Text>
+      <Divider />
+    </Stack>
     {children}
   </Stack>
 );
 
-export const Note = ({ children }: { children: string }) => (
-  <Surface color="surfaceLow" padding="md">
-    <Text size="sm" color="muted">
-      {parts(children)}
+/** A sentence that people should remember, with the text that leads to it or explains it. */
+export const Rule = ({ title, children }: { title: string; children: string[] }) => (
+  <Stack gap="sm">
+    <Text role="heading" weight="bold">
+      {title}
     </Text>
-  </Surface>
+    <Prose>{children}</Prose>
+  </Stack>
 );
 
-export const Points = ({ items }: { items: [name: string, text: string][] }) => (
-  <Stack gap="sm" divided>
-    {items.map(([name, text]) => (
-      <Stack key={name} gap="xs">
-        <Text weight="bold">{name}</Text>
-        <Text color="muted">{parts(text)}</Text>
-      </Stack>
-    ))}
-  </Stack>
+/** Where a number comes from. */
+export const Source = ({ children }: { children: string }) => (
+  <Text size="sm" color="muted">
+    {parts(children)}
+  </Text>
 );

@@ -1,16 +1,20 @@
 import { Stack, Text } from "doomed";
-import { P } from "./components/prose";
+import { Prose } from "./components/prose";
 
 export const Opening = () => (
-  <Stack gap="md">
-    <Text role="heading" size="xl">
-      How Doomed works
-    </Text>
-    <Text size="lg" color="muted">
-      A desktop app that changes while you use it.
-    </Text>
-    <P>Doomed is a framework for desktop apps, written in TypeScript for Bun. You write features in TypeScript. Doomed compiles them to one executable of machine code, and draws the window itself. There's no web view.</P>
-    <P>When you publish a new version, every open app changes to it. Nobody clicks a button, and no window closes.</P>
-    <P>This page explains how. It's a Doomed app too, built for the browser. Press things.</P>
+  <Stack gap="lg">
+    <Stack gap="md">
+      <Text role="heading" size="xl">
+        Doomed, visualized
+      </Text>
+      <Text color="muted">How a desktop app can change while it's open.</Text>
+    </Stack>
+    <Prose>
+      {[
+        "Think of the last time an app asked you to restart it. You had things open. The new version was already on your computer. So why did it need you to stop?",
+        "Doomed is a framework for desktop apps that never ask. You write TypeScript, and it becomes one executable of machine code. When you publish a new version, the apps that are open change to it. The windows stay open, and so does the work in them.",
+        "To see how, we don't start with Doomed. We start with what everybody did before it.",
+      ]}
+    </Prose>
   </Stack>
 );

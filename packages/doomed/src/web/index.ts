@@ -388,6 +388,7 @@ html, body {
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
 .dm-gap-lg { gap: var(--space-lg); }
+.dm-gap-xl { gap: var(--space-xl); }
 .dm-justify-center { justify-content: safe center; }
 .dm-justify-end { justify-content: safe flex-end; }
 .dm-align-start { align-items: flex-start; }

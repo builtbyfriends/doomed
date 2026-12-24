@@ -1,12 +1,23 @@
 import { test } from "doomed/test";
 
-test("A figure plays to its end, and one step can play alone", (t) => {
-  t.press("Publish version 2");
-  t.wait(12);
-  t.sees("Version 2 draws in the same window. The window was never closed.", "An update");
-  t.press("1. Send the difference");
+test("Each press plays the next move, and the last one resets the drawing", (t) => {
+  t.press("Do some work", { in: "The auto-updater" });
   t.wait(3);
-  t.sees("The server sends only the bytes that changed, signed with your key.", "An update");
+  t.press("Ship version 2", { in: "The auto-updater" });
+  t.wait(3);
+  t.press("Restart", { in: "The auto-updater" });
+  t.wait(3);
+  t.press("Reset", { in: "The auto-updater" });
+  t.sees("Do some work", "The auto-updater");
+});
+
+test("A timeline can stop and go on", (t) => {
+  t.press("Play: A live update");
+  t.wait(2);
+  t.press("Pause: A live update");
+  t.press("Play: A live update");
+  t.wait(10);
+  t.sees("Play", "A live update");
 });
 
 test("The counter shows the same count to each reader", (t) => {
@@ -19,18 +30,4 @@ test("Going back and adding something drops the steps after it", (t) => {
   t.sees("Cart: $125");
   t.press("Add Mug, $12");
   t.sees("Cart: $137");
-});
-
-test("Offline sales wait, and don't undo what someone else sold", (t) => {
-  t.press("Take Ann offline");
-  t.press("Sell as Ann");
-  t.press("Sell as Bo");
-  t.sees("1 waiting", "Ann's app");
-  t.wait(5);
-  t.sees("19 mugs", "Server");
-  t.press("Put Ann online");
-  t.wait(5);
-  t.sees("18 mugs", "Server");
-  t.sees("18 mugs", "Ann's app");
-  t.sees("18 mugs", "Bo's app");
 });
