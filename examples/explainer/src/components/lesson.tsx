@@ -51,8 +51,8 @@ export function Lesson({ room, isPlaying, speed, onHome, onRestart, onToggle, on
   const top = (
     <Stack direction="row" gap="none">
       <Button label="All chapters" onPress={onHome} shapes={icon("home", 24, 24)} />
-      <Canvas plain label={CHAPTERS[chapter]!.title} width={width - BAR - 64} height={BAR} shapes={[small((width - BAR - 64) / 2 + 8, 15, CHAPTERS[chapter]!.title.toUpperCase(), 0xbdbdbd, { align: "center", bold: true })]} />
-      <Button label={`Speed: ${speed}`} width={64} onPress={onSpeed} shapes={[small(48, 15, `${speed}×`, "muted", { align: "end" })]} />
+      <Canvas plain label={CHAPTERS[chapter]!.title} width={width - BAR - 64} height={BAR} shapes={[small((width - BAR - 64) / 2 + 8, 17, CHAPTERS[chapter]!.title.toUpperCase(), 0xbdbdbd, { align: "center", bold: true })]} />
+      <Button label={`Speed: ${speed}`} width={64} onPress={onSpeed} shapes={[small(48, 17, `${speed}×`, "muted", { align: "end" })]} />
     </Stack>
   );
   const bottom = (
@@ -61,7 +61,7 @@ export function Lesson({ room, isPlaying, speed, onHome, onRestart, onToggle, on
       <Button label={isPlaying ? "Pause" : "Play"} onPress={onToggle} shapes={icon(isPlaying ? "pause" : "play", 24, 24)} />
       <Canvas plain label="" width={width - BAR * 4 - 80} height={BAR} shapes={[]} />
       <Button label="Previous section" onPress={() => onSection(Math.max(0, section - 1))} shapes={icon("up", 24, 24)} />
-      <Canvas plain label={place} width={80} height={BAR} shapes={[small(40, 15, place, 0xbdbdbd, { align: "center" })]} />
+      <Canvas plain label={place} width={80} height={BAR} shapes={[small(40, 17, place, 0xbdbdbd, { align: "center" })]} />
       <Button label="Next section" onPress={() => !isLast(chapter, section) && onSection(section + 1)} shapes={icon("down", 24, 24)} />
     </Stack>
   );
@@ -97,13 +97,13 @@ export function Lesson({ room, isPlaying, speed, onHome, onRestart, onToggle, on
       <Line height={room.height} />
       <Stack gap="none" height="fill" width="fill">
         <Stack direction="row" gap="none">
-          <Canvas plain label="" width={right - 111} height={BAR} shapes={"code" in current.stage ? [small(28, 15, current.stage.file, 0x6a6a6a)] : []} />
-          <Button label="GitHub" onPress={onSource} width={111} shapes={[...icon("github", 24, 24), small(42, 15, "GITHUB")]} />
+          <Canvas plain label="" width={right - 111} height={BAR} shapes={"code" in current.stage ? [small(28, 17, current.stage.file, 0x6a6a6a)] : []} />
+          <Button label="GitHub" onPress={onSource} width={111} shapes={[...icon("github", 24, 24), small(42, 17, "GITHUB")]} />
         </Stack>
         <Line width={right} />
         <Stage section={current} at={reading.at} room={frame.stage} />
         <Line width={right} />
-        <Canvas plain label="This page is a Doomed app" width={right} height={BAR} shapes={[small(right - 24, 15, "MADE WITH DOOMED", 0x6a6a6a, { align: "end" })]} />
+        <Canvas plain label="This page is a Doomed app" width={right} height={BAR} shapes={[small(right - 24, 17, "MADE WITH DOOMED", 0x6a6a6a, { align: "end" })]} />
       </Stack>
     </Stack>
   );

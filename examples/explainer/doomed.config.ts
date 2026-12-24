@@ -8,6 +8,7 @@ export default defineConfig({
   window: { width: 1280, height: 840 },
   design: {
     theme: "dark",
+    fonts: { mono: { regular: "fonts/CommitMono-Regular.ttf", bold: "fonts/CommitMono-Bold.ttf" } },
     page: 0,
     text: { xs: 12, sm: 14, md: 18, lg: 22, xl: 32 },
     radius: { sm: 0, md: 0, lg: 0 },

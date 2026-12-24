@@ -20,7 +20,7 @@ const header = (row: Row & { kind: "group" }, chapter: number, width: number, y:
   const isHere = current >= 0 && current < row.count;
   return [
     { box: true, x: 0, y, width, height: BAR, color: "background" },
-    small(34, y + 15, title.toUpperCase(), isHere ? 0x9a9a9a : 0x6a6a6a),
+    small(34, y + 17, title.toUpperCase(), isHere ? 0x9a9a9a : 0x6a6a6a),
     ...squares(width - 28, y + BAR / 2, row.count, (i) => done.includes(sections[i]!.id), current),
     { box: true, x: 0, y: y + BAR - 1, width, height: 1, color: "border" },
   ];
@@ -105,12 +105,12 @@ function Prompt({ text, time, width, isTouch, onPress }: { text: string; time: n
         shapes={[
           { box: true, x: 0, y: 0, width, height: PROMPT - 1, color: 0xffffff, alpha: Math.max(0.12 * (1 - fade(time, 0, 1500)), 0.05 * (0.5 - Math.cos((time / 5000) * Math.PI * 2) / 2)) },
           ...(isTouch
-            ? [small(width / 2, 13, `Tap here to ${text}`, 0xbdbdbd, { align: "center" })]
+            ? [small(width / 2, 15, `Tap here to ${text}`, 0xbdbdbd, { align: "center" })]
             : [
-                small(left, 13, "Press"),
+                small(left, 15, "Press"),
                 { box: true as const, x: left + 50, y: 11, width: key, height: 22, color: 0x262626, border: "border" as const },
-                small(left + 50 + key / 2, 13, "SPACE", 0xdadada, { align: "center" }),
-                small(left + 58 + key, 13, `to ${text}`),
+                small(left + 50 + key / 2, 15, "SPACE", 0xdadada, { align: "center" }),
+                small(left + 58 + key, 15, `to ${text}`),
               ]),
           { box: true, x: 0, y: PROMPT - 1, width, height: 1, color: "border" },
         ]}

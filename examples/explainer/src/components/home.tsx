@@ -16,7 +16,7 @@ function tape(width: number, t: number): Drawing[] {
   for (let i = 0; x < width; i++) {
     const fact = FACTS[i % FACTS.length]!;
     const size = fact.length * LETTER;
-    if (x + size > 0) drawings.push(small(x, 15, fact, "muted"), { box: true, x: x + size + SPACE / 2 - 3, y: 21, width: 5, height: 5, color: 0x6a6a6a });
+    if (x + size > 0) drawings.push(small(x, 17, fact, "muted"), { box: true, x: x + size + SPACE / 2 - 3, y: 21, width: 5, height: 5, color: 0x6a6a6a });
     x += size + SPACE;
   }
   for (let i = 0; i < 12; i++) {
@@ -46,9 +46,9 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
       <Line height={room.height} />
       <Stack gap="none" height="fill" width="fill" maxWidth={width}>
         <Stack direction="row" gap="none">
-          <Canvas plain label="Doomed, explained" width={width - 112} height={BAR} shapes={[small(20, 15, "DOOMED, EXPLAINED", 0xdadada, { bold: true })]} />
+          <Canvas plain label="Doomed, explained" width={width - 112} height={BAR} shapes={[small(20, 17, "DOOMED, EXPLAINED", 0xdadada, { bold: true })]} />
           <Line height={BAR} />
-          <Button label="GitHub" onPress={onSource} width={111} shapes={[...icon("github", 24, 24), small(42, 15, "GITHUB")]} />
+          <Button label="GitHub" onPress={onSource} width={111} shapes={[...icon("github", 24, 24), small(42, 17, "GITHUB")]} />
         </Stack>
         <Line width={width} />
         <Scroll label="Chapters" gap="none">
@@ -79,9 +79,9 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
           />
           <Line width={width} />
           <Stack direction="row" gap="none">
-            <Canvas plain label="Chapters" width={width - title - 1} height={BAR} shapes={[small(22, 15, "C H A P T E R S")]} />
+            <Canvas plain label="Chapters" width={width - title - 1} height={BAR} shapes={[small(22, 17, "C H A P T E R S")]} />
             <Line height={BAR} />
-            <Button label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 15, isStarted ? "CONTINUE" : "GET STARTED", 0xdadada), ...icon("right", title - 24, 24)]} />
+            <Button label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 17, isStarted ? "CONTINUE" : "GET STARTED", 0xdadada), ...icon("right", title - 24, 24)]} />
           </Stack>
           <Line width={width} />
           {CHAPTERS.map((chapter, index) => {
@@ -109,7 +109,7 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
           })}
         </Scroll>
         <Line width={width} />
-        <Canvas plain label="How to start" width={width} height={BAR} shapes={[small(width / 2, 15, width > 520 ? "Press SPACE to start" : "Pick a chapter", "muted", { align: "center", alpha: 0.7 + 0.3 * Math.sin(time / 700) })]} />
+        <Canvas plain label="How to start" width={width} height={BAR} shapes={[small(width / 2, 17, width > 520 ? "Press SPACE to start" : "Pick a chapter", "muted", { align: "center", alpha: 0.7 + 0.3 * Math.sin(time / 700) })]} />
       </Stack>
       <Line height={room.height} />
     </Stack>
