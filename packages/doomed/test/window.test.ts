@@ -303,7 +303,14 @@ test.skipIf(process.platform !== "darwin")("a window at rest sleeps, and wakes f
   await app.waitForColor(SURFACE, ...BOX_END);
   await Bun.sleep(2_500);
   const before = wakeups(app.pid);
-  await Bun.sleep(5_000);
+  {
+    // Takes the focus, which isn't use of this window.
+    await using elsewhere = await Computer.create();
+    await using other = await elsewhere.launch(project);
+    expect(other.pid).not.toBe(app.pid);
+    await Bun.sleep(2_500);
+  }
+  await Bun.sleep(2_500);
   // Looking for events 60 times a second gives about 350.
   expect(wakeups(app.pid) - before).toBeLessThan(100);
 

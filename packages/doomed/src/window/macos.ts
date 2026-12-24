@@ -56,6 +56,8 @@ const RESIZES_WITH_PARENT = 2 | 16;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
 const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22, magnify: 30 };
+/** The pointer comes or goes, another app gets the focus, or macOS has news of its own. Nobody does anything in the window then, so it can go on sleeping. */
+const NOT_USE = new Set([8, 9, 13, 14]);
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
 const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
@@ -569,8 +571,9 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // Without a date this does not wait: it returns null when nothing is pending.
       let event: ObjectPointer | null;
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
-        if (Number(getInteger(event, selector("type"))) === WOKEN) continue;
-        lastUse = performance.now();
+        const type = Number(getInteger(event, selector("type")));
+        if (type === WOKEN) continue;
+        if (!NOT_USE.has(type)) lastUse = performance.now();
         // A click can open the file dialog while this goes on.
         if (choosing || !handle(event)) setObject(app, selector("sendEvent:"), event);
       }
