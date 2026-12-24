@@ -82,6 +82,18 @@ test("align, truncate and maxLines count all parts together", () => {
   expect(two.at(-1)!.text).toEndWith("…");
 });
 
+test("lineHeight is how far the lines are apart, with the letters in the middle, also with parts and in a row", () => {
+  const long = "word ".repeat(40);
+  const tops = (view: () => Node) => [...new Set(linesOf(view).map(({ y }) => y))];
+  for (const text of [long, [<Text color="info">word </Text>, long]] as Node[]) {
+    const [first, second] = tops(() => <Text lineHeight={30}>{text}</Text>);
+    expect(second! - first!).toBe(30);
+    expect(first).toBeGreaterThan(tops(() => <Text>{text}</Text>)[0]!);
+  }
+  const below = (label: Node) => linesOf(() => <Stack gap="none"><Stack direction="row">{label}</Stack><Text>after</Text></Stack>).at(-1)!.y;
+  expect(below(<Text lineHeight={40}>text</Text>) - below(<Text lineHeight={30}>text</Text>)).toBe(10);
+});
+
 test("in a row, it takes as much room as the same plain text", () => {
   const row = (label: Node) => linesOf(() => <Stack direction="row">{label}<Text>after</Text></Stack>).find(({ text }) => text === "after")!;
   expect(place(row(<Text>some <Text color="info">text</Text></Text>))).toEqual(place(row(<Text>some text</Text>)));

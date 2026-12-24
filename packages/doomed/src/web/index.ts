@@ -1779,6 +1779,8 @@ function syncElement(
       } else if (node.style.webkitLineClamp) {
         node.style.webkitLineClamp = "";
       }
+      const lineHeight = props.lineHeight ? `${props.lineHeight}px` : "";
+      if (node.style.lineHeight !== lineHeight) node.style.lineHeight = lineHeight;
       if (isColorToken(props.color)) {
         classes.push("dm-own", `dm-own-${props.color.name}`);
         syncOwnColorVars(node, look, props.color);

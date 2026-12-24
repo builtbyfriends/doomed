@@ -608,6 +608,8 @@ export const Text = foundation<
     maxLines?: number;
     /** Convenience shorthand for `maxLines={1}`. */
     truncate?: boolean;
+    /** How high each line is, in pixels, such as more room for text to read. Without it, the size decides. */
+    lineHeight?: number;
   }
 >("Text");
 export type Align = "start" | "center" | "end";

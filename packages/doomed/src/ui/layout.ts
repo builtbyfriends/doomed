@@ -1321,7 +1321,7 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || runsOf(element)) return { width: Infinity, height: 0 };
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || props.lineHeight || runsOf(element)) return { width: Infinity, height: 0 };
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
       case "Press": {
         const padding = this.pressPadding(element);
@@ -1527,6 +1527,7 @@ export class Layout {
           Boolean(props.serif),
           Boolean(props.italic),
           props.line,
+          props.lineHeight,
         );
       }
       case "Press": {
@@ -1920,7 +1921,7 @@ export class Layout {
   private baselineOf({ type, props }: Element, height: number): number | undefined {
     if (type === "text" || type === "Text") {
       const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
-      const line = this.lineHeight(size);
+      const line = props.lineHeight ?? this.lineHeight(size);
       return height === line
         ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
         : undefined;
@@ -1963,8 +1964,8 @@ export class Layout {
     serif = false,
     italic = false,
     drawn?: "under" | "through",
+    height = this.lineHeight(size),
   ): { shapes: Shape[]; height: number } {
-    const height = this.lineHeight(size);
     const own = this.metrics.height(size, bold, mono, serif, italic);
     let lines = this.wrap(text, width, size, bold, mono, serif, italic);
     if (maxLines !== undefined && maxLines > 0 && lines.length > maxLines) {
@@ -2014,7 +2015,7 @@ export class Layout {
   /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
   private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
     const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
-    const height = this.lineHeight(size);
+    const height = props.lineHeight ?? this.lineHeight(size);
     const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, mark, bar, start: 0 }));
     let text = "";
     for (const part of parts) {
