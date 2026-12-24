@@ -1,6 +1,6 @@
 // Scrolling in the window's process, while the app's code is somewhere else and can be busy.
 import { expect, test } from "bun:test";
-import { app, Press, Stack, Text } from "../src";
+import { app, Pad, Press, Scroll, Stack, Text } from "../src";
 import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { Surface, type SurfaceState } from "../src/ui/surface";
@@ -206,4 +206,43 @@ test("an app that draws its own shapes gets the scrolling", () => {
   viewport.scrollBy(20, HEIGHT);
   expect(events).toEqual([{ type: "scroll", by: 20 }]);
   expect(viewport.shapes(HEIGHT)).toEqual(shapes);
+});
+
+test("a list, a strip and a drawing with the focus take the wheel from a page that scrolls", () => {
+  const zooms: number[] = [];
+  const view = () => (
+    <Stack>
+      <Scroll label="List" maxHeight={100}>{Array.from({ length: 30 }, (_, id) => <Text>{`Item ${id}`}</Text>)}</Scroll>
+      <Scroll label="Strip" direction="row">{Array.from({ length: 30 }, (_, id) => <Press label={`Tag ${id}`} onPress={() => {}} />)}</Scroll>
+      <Pad id="plan" label="Plan" width={100} height={60} shapes={[]} onStart={() => {}} onWheel={({ dy }) => zooms.push(dy)} />
+      {Array.from({ length: 60 }, (_, id) => <Text>{`Row ${id}`}</Text>)}
+    </Stack>
+  );
+  const elements = new Engine(app({ title: "Lists", features: [], view })).render(() => {});
+  const viewport = new Viewport((event) => { surface.handle(event); surface.draw(); });
+  const surface = new Surface({ metrics: estimatedMetrics, width: WIDTH, height: HEIGHT, render: () => elements, draw: (shapes, page) => viewport.draw(shapes, page, HEIGHT), copy() {} });
+  surface.draw();
+  const wheel = (area: number, by: number, byX = 0) => {
+    const { x, y } = surface.picture.page.wheels![area]!;
+    const event = { type: "scroll", by, byX, x: x + 5, y: y + 5 - viewport.position } as const;
+    if (!viewport.takesWheel(event)) return false;
+    viewport.tell(event);
+    return true;
+  };
+  const shows = (text: string) => viewport.shapes(HEIGHT).some((shape) => "text" in shape && shape.text === text);
+  expect(surface.picture.page.wheels!.length).toBe(2);
+  expect(wheel(0, 120)).toBe(true);
+  expect([shows("Item 0"), shows("Row 0")]).toEqual([false, true]);
+  // Up and down is for the page, also on a strip.
+  expect(wheel(1, 40)).toBe(false);
+  expect(wheel(1, 2, 400)).toBe(true);
+  expect(shows("Tag 0")).toBe(false);
+  expect(viewport.position).toBe(0);
+  // A drawing only takes the wheel while it has the focus.
+  const plan = surface.targets().find(({ element }) => element.props.label === "Plan")!;
+  expect(viewport.takesWheel({ by: 10, x: plan.x + 5, y: plan.y + 5 })).toBe(false);
+  viewport.tell({ type: "down", x: plan.x + 5, y: plan.y + 5, clicks: 1, shift: false });
+  viewport.tell({ type: "up", x: plan.x + 5, y: plan.y + 5 });
+  expect(wheel(2, 10)).toBe(true);
+  expect(zooms).toEqual([-10]);
 });

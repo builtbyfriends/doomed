@@ -25,8 +25,8 @@ export const ReadingGoal = feature("collections-reading-goal", {
           shapes={[
             { points: arc(1), stroke: 10, color: "control" },
             ...(s.read ? [{ points: arc(s.read / GOAL), stroke: 10, color: "accent" as const }] : []),
-            { x: SIZE / 2, y: 34, text: String(s.read), size: "xl", serif: true, align: "center", color: "text" },
-            { x: SIZE / 2, y: 74, text: `of ${GOAL} books`, size: "xs", align: "center", color: "muted" },
+            { x: SIZE / 2, y: 25, text: String(s.read), size: "xl", serif: true, align: "center", color: "text" },
+            { x: SIZE / 2, y: 72, text: `of ${GOAL} books`, size: "xs", align: "center", color: "muted" },
           ]}
         />
         <Stack gap="xs">

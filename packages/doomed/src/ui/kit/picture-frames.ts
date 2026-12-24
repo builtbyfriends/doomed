@@ -81,7 +81,6 @@ export const Strip = /* @__PURE__ */ (() =>
             label,
             width,
             height: itemHeight,
-            framed: true,
             shapes: items.flatMap((item, index) => (shows(index) ? item.draw(index * step - at, 0) : [])),
             parts: items.map((item, index) => ({ id: item.id, label: item.label, x: index * step - at, y: 0, width: itemWidth, height: itemHeight, radius: "md" as const })),
             activePart: items.find(({ id: item }, index) => item === s.focus && index * step >= to && index * step + itemWidth <= to + width)?.id ?? items[Math.min(items.length - 1, Math.ceil(to / step))]?.id,

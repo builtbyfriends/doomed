@@ -8,7 +8,7 @@ import { useFonts } from "./macos/text";
 import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
-import { Scrolling, zoomOf } from "./scroll";
+import { GESTURE_MS, Scrolling, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
 import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
@@ -409,6 +409,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const size = () => current;
 
   const scrolling = new Scrolling();
+  let pageWheelAt = -Infinity;
   /** The refresh that the last step was for. */
   let scrolledFor = -Infinity;
   /** Returns whether the window has to show something else. */
@@ -430,6 +431,17 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
   function scrollBy(by: number): void {
     if (moveBy(by)) pace.request();
+  }
+
+  /** Scrolls the page, or tells the app if the wheel is for something in the page. */
+  function wheel(event: Extract<InputEvent, { type: "scroll" }>, at: number): void {
+    if (event.by === 0 && !event.byX && event.zoom === undefined) return;
+    // A page that already moves goes on, also when a list comes under the pointer.
+    const isMoving = now() - pageWheelAt < GESTURE_MS;
+    if (event.zoom !== undefined || !viewport.canScroll(size().height) || (!isMoving && viewport.takesWheel(event))) return viewport.tell(event);
+    if (event.by === 0) return;
+    pageWheelAt = now();
+    scrolling.add(event.by, at, now(), refreshes.every);
   }
 
   /** Scrolls, and tells the app about a click or a key. Returns whether macOS should not handle it too. */
@@ -469,18 +481,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       return false;
     }
     if (type === EVENT.scrollWheel) {
-      const by = getNumber(event, selector("scrollingDeltaY"));
-      const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
-      const byX = -getNumber(event, selector("scrollingDeltaX"));
-      const isZoom = has(MODIFIER.command);
-      if (by !== 0 || byX !== 0) {
-        if (isZoom || !viewport.canScroll(size().height)) {
-          const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
-          viewport.tell({ type: "scroll", by: points, byX, x, y: size().height - fromBottom, ...(isZoom && { zoom: zoomOf(points) }) });
-        } else {
-          scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
-        }
-      }
+      const step = getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP;
+      const by = -getNumber(event, selector("scrollingDeltaY")) * step;
+      const byX = -getNumber(event, selector("scrollingDeltaX")) * step;
+      const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+      wheel({ type: "scroll", by, byX, x, y: size().height - fromBottom, ...(has(MODIFIER.command) && { zoom: zoomOf(by) }) }, getNumber(event, selector("timestamp")) * 1000);
       return false;
     }
     if (type === EVENT.mouseExited) {
@@ -606,7 +611,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         const type = getClass("NSEvent");
         const post = (made: ObjectPointer | null) => postEvent(app, selector("postEvent:atStart:"), made, false);
         if (event.type === "down" || event.type === "move" || event.type === "up") {
-          const kind = { down: EVENT.mouseDown, move: EVENT.mouseDragged, up: EVENT.mouseUp }[event.type];
+          const isRight = event.type === "down" && event.button === "right";
+          const kind = isRight ? EVENT.rightMouseDown : { down: EVENT.mouseDown, move: EVENT.mouseDragged, up: EVENT.mouseUp }[event.type];
           const create = selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:");
           const flags = event.type === "down" && event.shift ? MODIFIER.shift : 0;
           const clicks = event.type === "down" ? event.clicks : 1;
@@ -618,7 +624,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           post(keyEvent(type, create, EVENT.keyDown, 0, 0, flags, 0, number, null, text, text, false, 0));
         } else if (event.type === "resize") {
           setPair(window, selector("setContentSize:"), event.width, event.height);
-        } else if (event.type === "scroll") scrollBy(event.by);
+        } else if (event.type === "scroll") {
+          if (event.x === undefined) scrollBy(event.by);
+          else wheel(event, now());
+        }
         else viewport.tell(event);
       });
     },

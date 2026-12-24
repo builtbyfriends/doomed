@@ -17,7 +17,7 @@ export const AvatarCrop = feature("forms-avatar-crop", {
       <ImageCropper id="crop" label="Profile photo" image={PORTRAIT} round bare width={208} height={196} frame={s.at} onFrameChange={(to) => a.move({ to })} />
       <Stack width="fill" gap="md">
         <Stack direction="row" gap="sm" align="center">
-          {s.isSaved ? <Canvas label="Your new avatar" plain width={48} height={48} shapes={cropShapes({ picture: PORTRAIT, frame: s.saved, ...SIZE })} /> : <Initials of="Maya Okafor" size={48} />}
+          {s.isSaved ? <Canvas label="Your new avatar" plain width={48} height={48} shapes={cropShapes({ picture: PORTRAIT, frame: s.saved, ...SIZE, cover: "surfaceLow" })} /> : <Initials of="Maya Okafor" size={48} />}
           <TwoLines title="Maya Okafor" detail={s.isSaved ? "Photo updated" : "No photo yet"} />
         </Stack>
         <Stack gap="none">

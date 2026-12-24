@@ -55,8 +55,9 @@ test.if(process.platform === "darwin")("the window draws and measures with the a
   expect([textWidth("Hamburg", 30, false), textWidth("Hamburg", 30, false, false, true)]).not.toEqual(before);
   // Geist Mono: 600 of 1000 units for each letter.
   expect(textWidth("iiii", 10, false, true)).toBeCloseTo(24, 1);
-  // The serif has no italic file, so its letters lean and keep their width.
-  expect(textWidth("Hamburg", 30, false, false, true, true)).toBeCloseTo(textWidth("Hamburg", 30, false, false, true), 3);
+  // The serif has no italic file, so its letters lean and keep their width. macOS puts some pairs of leaning letters a little closer.
+  for (const letter of "Hamburg") expect(textWidth(letter, 30, false, false, true, true)).toBe(textWidth(letter, 30, false, false, true));
+  expect(Math.abs(textWidth("Hamburg", 30, false, false, true, true) - textWidth("Hamburg", 30, false, false, true))).toBeLessThan(0.5);
   // Letters that the font doesn't have.
   expect(textWidth("日本", 30, false)).toBeGreaterThan(50);
   expect(widthBefore("Hamburg", 0, 30, false)).toBe(0);
