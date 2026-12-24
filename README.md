@@ -1,8 +1,6 @@
 # Doomed
 
-[![Doomed intro video](docs/media/doomed-ink.webp)](docs/media/doomed-ink.mp4)
-
-[Watch with audio](docs/media/doomed-ink.mp4)
+![Doomed intro video](docs/media/doomed-ink.webp)
 
 A native desktop app framework written in TypeScript for Bun. Apps compile ahead of time to native machine code (no webview, no Rust, Swift, or C toolchain), ship as a standard `.dmg` or standalone web bundle (`doomed web`), and apply signed live updates in place without restarting.
 
