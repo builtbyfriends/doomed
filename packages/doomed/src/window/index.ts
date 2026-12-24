@@ -205,7 +205,7 @@ export type InputEvent =
   | { type: "pointerLeave" }
   | { type: "up"; x: number; y: number }
   /** `by` is how far the content moves up. Optional `(x, y)` identifies a nested `<Scroll>` container under the pointer. */
-  | { type: "scroll"; by: number; x?: number; y?: number }
+  | { type: "scroll"; by: number; byX?: number; x?: number; y?: number; /** From a pinch, or the wheel with Command. More than 1 is closer. */ zoom?: number }
   /** The window scrolled to this position of a `Page`. */
   | { type: "scrolled"; to: number }
   | {

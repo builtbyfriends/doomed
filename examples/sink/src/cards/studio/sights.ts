@@ -1,14 +1,8 @@
 // The sights of the map card, and the picture of the city.
-import type { Drawing } from "doomed";
+import { type Drawing, fitView, type View } from "doomed";
 
 export const VIEW = { width: 640, height: 430 };
 export const ZOOM = { min: 0.3, max: 2.5 };
-
-export interface Camera {
-  x: number;
-  y: number;
-  zoom: number;
-}
 
 export const SIGHTS = [
   { id: "bamboo", name: "Bamboo Grove", kind: "nature", x: 92, y: 318 },
@@ -24,18 +18,11 @@ export const SIGHTS = [
 const KINDS = { temple: 0xc2452d, market: 0xb7791f, nature: 0x2f7d4f, street: 0x7a4fb5 };
 
 /** Where to look so that all these sights show. */
-export function fit(ids: readonly string[], padding: number, maxZoom: number): Camera {
+export function fit(ids: readonly string[], padding: number, maxZoom: number): View {
   const at = SIGHTS.filter(({ id }) => ids.includes(id));
-  const [left, right] = [Math.min(...at.map((p) => p.x)), Math.max(...at.map((p) => p.x))];
-  const [top, bottom] = [Math.min(...at.map((p) => p.y)), Math.max(...at.map((p) => p.y))];
-  const zoom = Math.max(ZOOM.min, Math.min(maxZoom, (VIEW.width - 2 * padding) / Math.max(1, right - left), (VIEW.height - 2 * padding) / Math.max(1, bottom - top)));
-  return { zoom, x: VIEW.width / 2 - ((left + right) / 2) * zoom, y: VIEW.height / 2 - ((top + bottom) / 2) * zoom };
+  const [x, y] = [Math.min(...at.map((p) => p.x)), Math.min(...at.map((p) => p.y))];
+  return fitView({ x, y, width: Math.max(...at.map((p) => p.x)) - x, height: Math.max(...at.map((p) => p.y)) - y }, VIEW, { padding, min: ZOOM.min, max: maxZoom });
 }
-
-export const sightAt = (camera: Camera, x: number, y: number) =>
-  SIGHTS.map((sight) => ({ sight, far: Math.hypot(sight.x * camera.zoom + camera.x - x, sight.y * camera.zoom + camera.y - y) }))
-    .filter(({ far }) => far < 18)
-    .sort((a, b) => a.far - b.far)[0]?.sight;
 
 const HILLS = [-850, -650, 1750, -650, 1750, 40, 1500, 55, 1200, 40, 900, 58, 600, 46, 200, 58, -300, 44, -850, 70];
 const WEST = [-850, 100, -200, 140, 60, 190, 170, 260, 175, 330, 140, 420, 150, 520, 100, 700, -10, 1000, -60, 1350, -850, 1350];
@@ -43,7 +30,7 @@ const EAST = [1750, 60, 1100, 110, 880, 180, 846, 300, 830, 430, 842, 560, 870, 
 const KAMO = [612, -650, 605, -200, 616, 60, 622, 200, 616, 320, 626, 520, 634, 900, 628, 1350];
 const KATSURA = [-400, -100, -100, -20, 60, 130, 150, 380, 200, 620, 250, 900, 300, 1350];
 
-export function drawMap(camera: Camera, selected: readonly string[]): Drawing[] {
+export function drawMap(camera: View, selected: readonly string[]): Drawing[] {
   const { x, y, zoom } = camera;
   const put = (points: readonly number[]) => points.map((n, i) => (i % 2 ? n * zoom + y : n * zoom + x));
   const shapes: Drawing[] = [{ box: true, x: 0, y: 0, width: VIEW.width, height: VIEW.height, color: 0xf3efe4 }];

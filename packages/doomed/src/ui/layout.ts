@@ -9,8 +9,9 @@ import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type D
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
+import { isInFlow, isPart, placeOf } from "./parts";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, inkOn, mix, paletteLook, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -24,7 +25,7 @@ const widthInRow = ({ type, props }: Element): "sidebar" | "fill" | undefined =>
 
 /** True when the root screen element is a viewport-filling shell (`height="fill"` or a row containing a `width="sidebar"` pane). */
 export function isFullBleedShell(elements: readonly Element[]): boolean {
-  const flow = elements.filter((e) => e.type !== "Overlay");
+  const flow = elements.filter(isInFlow);
   if (flow.length !== 1) return false;
   const root = flow[0]!;
   if (root.props?.height === "fill") return true;
@@ -306,7 +307,7 @@ export class Layout {
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number, minHeight = 0): Block {
-    const flow = elements.filter((e) => e.type !== "Overlay");
+    const flow = elements.filter(isInFlow);
     const blocks = new Array<Block>(flow.length);
     const ink = this.look.color.text;
     const fillRoot = isFullBleedShell(flow) ? minHeight : 0;
@@ -535,7 +536,7 @@ export class Layout {
   /** The elements with an `id` at a point, innermost first, without `except` and what is in it. */
   idsAt(point: { x: number; y: number }, block: Block, x: number, y: number, except?: Element, scrollPath = ""): { id: string; area: Area }[] {
     const el = block.element;
-    if (el?.type === "Overlay" || el === except) return [];
+    if (el?.type === "Overlay" || el === except || (el && isPart(el))) return [];
     if (point.y < y || point.y >= y + block.height || point.x < x || point.x >= x + block.width) return [];
     const content = this.contentOf(block);
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
@@ -553,10 +554,10 @@ export class Layout {
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
-  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], palette?: string]): OverlayLayer {
+  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], scope?: Scope]): OverlayLayer {
     const { page } = this.look;
-    const [width, height, scroll, regions, root, padding = page, segments, palette] = rest;
-    return this.within(paletteLook(this.look, palette), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments));
+    const [width, height, scroll, regions, root, padding = page, segments, scope = {}] = rest;
+    return this.within(scopedLook(this.look, scope), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments));
   }
 
   private overlayLayer(
@@ -915,6 +916,7 @@ export class Layout {
   private control(block: Block, element: Element): Shape[] {
     switch (element.type) {
       case "Press": {
+        if (isPart(element)) return this.partRing(block, element);
         const box = this.button(element, this.ownWidth(block), block.height).box;
         return box ? [box] : [];
       }
@@ -928,6 +930,23 @@ export class Layout {
       default:
         return [];
     }
+  }
+
+  private partRing(block: Block, element: Element): Shape[] {
+    if (this.attention.focused !== element || !this.attention.ring || element.props.disabled) return [];
+    const { color, radius } = this.look;
+    const [width, height] = [block.width + 4, block.height + 4];
+    const corner = Math.min(radius[(element.props.radius ?? "sm") as RadiusName], width / 2, height / 2);
+    const [left, right, top, bottom] = [corner, width - corner, corner, height - corner];
+    const points: number[] = [];
+    for (const [cx, cy, from] of [[right, top, -90], [right, bottom, 0], [left, bottom, 90], [left, top, 180]] as const) {
+      for (let step = 0; step <= 6; step++) {
+        const angle = ((from + step * 15) * Math.PI) / 180;
+        points.push(cx + corner * Math.cos(angle), cy + corner * Math.sin(angle));
+      }
+    }
+    points.push(points[0]!, points[1]!);
+    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: color.focusRing }];
   }
 
   private link(block: Block, element: Element): Shape[] {
@@ -961,7 +980,7 @@ export class Layout {
 
   /** A button is only as wide as its text, unless `width="fill"` is requested. */
   private ownWidth({ element, width }: Block): number {
-    if (element?.type === "Press" && element.props?.width !== "fill" && buttonText(element) !== undefined) {
+    if (element?.type === "Press" && element.props?.width !== "fill" && !isPart(element) && buttonText(element) !== undefined) {
       return Math.min(width, this.naturalWidth(element));
     }
     if (element?.type === "Link") return Math.min(width, this.naturalWidth(element));
@@ -1046,7 +1065,7 @@ export class Layout {
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
       default: {
         const indent = this.indentPx(props.indent);
-        const children = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
         return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap)) + indent;
@@ -1055,7 +1074,7 @@ export class Layout {
   }
 
   private widest(elements: Element[]): number {
-    const flow = elements.filter((e) => e.type !== "Overlay");
+    const flow = elements.filter(isInFlow);
     if (flow.length <= MEASURED_ITEMS) return Math.max(0, ...flow.map((element) => this.naturalWidth(element)));
     const widths = flow.map((element) => ({ element, estimate: this.estimate(element).width })).sort((a, b) => (a.estimate === b.estimate ? 0 : b.estimate - a.estimate));
     let widest = 0;
@@ -1109,7 +1128,7 @@ export class Layout {
   private unwrapped(element: Element): Size {
     const { type, props } = element;
     const below = (children: Element[], gap: number, padding = { x: 0, y: 0 }): Size => {
-      const flow = children.filter((c) => c.type !== "Overlay");
+      const flow = children.filter(isInFlow);
       let [width, height] = [0, -gap];
       for (const child of flow) {
         const size = this.estimate(child);
@@ -1164,7 +1183,7 @@ export class Layout {
         return below(props.children, this.look.space.sm, this.surfacePadding(props.padding));
       default: {
         if (props.height === "fill" || props.indent || props.guide || props.maxWidth !== undefined) return { width: Infinity, height: 0 };
-        const flow = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const flow = (props.children as Element[]).filter(isInFlow);
         const gap = this.gapPx(props.gap);
         if (props.direction !== "row") return below(flow, gapOf(gap, props.divided));
         if (flow.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
@@ -1192,8 +1211,8 @@ export class Layout {
 
   private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false): Content {
     const { type, props } = element;
-    if (type === "Surface" && props.palette !== undefined) {
-      const scoped = paletteLook(this.look, props.palette);
+    if (type === "Surface" && (props.palette !== undefined || props.theme !== undefined)) {
+      const scoped = scopedLook(this.look, props);
       if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane));
     }
     const below = (
@@ -1209,7 +1228,7 @@ export class Layout {
       targetMinHeight = 0,
       justify?: "start" | "center" | "end",
     ) => {
-      const children = rawChildren.filter((c) => c.type !== "Overlay");
+      const children = rawChildren.filter(isInFlow);
       const between = gapOf(gap, isDivided);
       const customAlign = align === "center" || align === "end";
       // An aligned child is as wide as its content. With `width="fill"` it takes the room, up to its `maxWidth`.
@@ -1360,7 +1379,7 @@ export class Layout {
       }
       case "Grid": {
         const gap = this.gapPx(props.gap);
-        const items = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const items = (props.children as Element[]).filter(isInFlow);
         if (props.layout === "bento") return this.bento(props, items, width, gap, ink);
         const cols =
           props.columns === "auto"
@@ -1420,12 +1439,14 @@ export class Layout {
           (props.children as Element[]).some((c) => c.props?.width === "sidebar");
         const gap = this.gapPx(props.gap ?? (hasSidebar ? "none" : undefined));
         if (props.direction === "row") {
-          const flow = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+          const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
         }
         const indent = this.indentPx(props.indent);
         const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
+        const parts = (props.children as Element[]).filter(isPart);
+        if (parts.length > 0 && res.inside[0]) return { height: res.height, inside: [...res.inside, ...this.parts(parts, res.inside[0], ink)] };
         if (props.guide && indent > 0 && res.inside.length > 0) {
           const gx = Math.min(16, Math.floor(indent * 0.6));
           const last = res.inside[res.inside.length - 1]!;
@@ -1441,6 +1462,16 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** Puts the parts of a drawing where the drawing shows them. */
+  private parts(parts: Element[], drawing: Placed, ink: number): Placed[] {
+    const [width, height] = [this.ownWidth(drawing.block), drawing.block.height];
+    return parts.map((element) => {
+      const at = placeOf(element.props.at);
+      const size = { width: at.width * width, height: at.height * height };
+      return { block: { element, ...size, ink, look: this.look, content: { height: size.height } }, x: drawing.x + at.x * width, y: drawing.y + at.y * height };
+    });
   }
 
   private bento(props: any, items: Element[], width: number, gap: number, ink: number): Content {

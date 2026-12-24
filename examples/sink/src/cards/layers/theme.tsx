@@ -34,8 +34,8 @@ export const Theme = feature("overlays-theme", {
             </Stack>
           }
         />
-        <Text size="xs" color="muted" role="status">{s.scheme === "system" ? "Your system is light right now" : "Only the preview changes"}</Text>
-        <Surface palette={`${s.accent}-${s.scheme === "dark" ? "dark" : "light"}`} color="surfaceLow" radius="lg" padding="md" label="Preview">
+        <Text size="xs" color="muted" role="status">{s.scheme === "system" ? "The preview follows your computer" : "Only the preview changes"}</Text>
+        <Surface palette={s.accent} theme={s.scheme} color="surfaceLow" radius="lg" padding="md" label="Preview">
           <Stack direction="row" gap="md">
             <Stack gap="md" maxWidth={120}>
               {PLACES.map(({ icon, label }, i) => <Labeled key={label} icon={icon} color={i === 0 ? "accent" : "muted"} weight={i === 0 ? "bold" : "regular"}>{label}</Labeled>)}

@@ -24,8 +24,11 @@ export const RadialMenu = feature("motion-radial", {
     down: { input: { sector: number() }, run: (s, { sector }) => { Object.assign(s, { wasOpen: s.open, open: true, active: sector, strayed: false }); } },
     aim: { input: { sector: number() }, run: (s, { sector }) => { s.active = sector; if (sector >= 0) s.strayed = true; } },
     up: { run: (s) => { if (s.active >= 0 && (s.strayed || s.wasOpen)) choose(s, s.active); else if (s.strayed || s.wasOpen) s.open = false; } },
-    choose: { run: (s) => { if (s.open && s.active >= 0) choose(s, s.active); else s.open = !s.open; } },
-    close: { run: (s) => { s.open = false; s.active = -1; } },
+    focus: { input: { sector: number() }, run: (s, { sector }) => { s.active = sector; } },
+    /** With keys, the first press opens it and gives the focus to an action. */
+    show: { input: { sector: number() }, run: (s, { sector }, { ui }) => { s.open = true; s.active = sector; ui.focus(`radial-${sector}`); } },
+    choose: { run: (s, _input, { ui }) => { if (s.active >= 0) choose(s, s.active); ui.focus("radial"); } },
+    close: { run: (s, _input, { ui }) => { s.open = false; s.active = -1; ui.focus("radial"); } },
   },
   view: (s, a) => {
     const shapes: Drawing[] = [
@@ -47,14 +50,18 @@ export const RadialMenu = feature("motion-radial", {
           width={SIZE}
           height={SIZE}
           shapes={shapes}
+          parts={s.open ? ACTIONS.map(({ label }, i) => ({ id: String(i), label, x: MIDDLE + Math.sin((i * Math.PI) / 2) * RING - 20, y: MIDDLE - Math.cos((i * Math.PI) / 2) * RING - 20, width: 40, height: 40, radius: "full", a11y: { role: "menuitem" } })) : []}
+          partsRole={s.open ? "menu" : undefined}
+          onPartFocus={(part, from) => { if (from === "key") a.focus({ sector: Number(part) }); }}
+          onPartPress={() => a.choose()}
+          onPress={() => a.show({ sector: 0 })}
           onStart={({ x, y }) => { if (s.open || Math.hypot(x - MIDDLE, y - MIDDLE) < 26) a.down({ sector: sectorAt(x, y) }); }}
           onMove={({ x, y }) => { const sector = sectorAt(x, y); if (s.open && sector !== s.active) a.aim({ sector }); }}
           onEnd={() => { if (s.open) a.up(); }}
           onKey={(e) => {
             const sector = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3 }[e.key];
-            if (sector !== undefined) { if (!s.open) a.choose(); a.aim({ sector }); }
-            else if (e.key === "Enter" || e.key === " ") a.choose();
-            else if (e.key === "Escape") a.close();
+            if (sector !== undefined) a.show({ sector });
+            else if (e.key === "Escape" && s.open) a.close();
             else return;
             return true;
           }}

@@ -139,7 +139,9 @@ export type { Hsv } from "./ui/kit/color";
 export { matchLetters, matchPieces, matchScore } from "./ui/kit/match";
 export type { MatchMode } from "./ui/kit/match";
 export { Board, HoldPress, Pad, RepeatPress, SegmentedControl, SuggestList, suggestKey, WheelPicker } from "./ui/kit/pointer-controls";
-export type { BoardItem, BoardProps, HoldPressProps, PadPoint, PadProps, RepeatPressProps, SegmentedControlProps, Suggestion, SuggestListProps, WheelPickerProps } from "./ui/kit/pointer-controls";
+export { cropShapes, type CropFrame, type CropPicture, type CropShapes } from "./ui/kit/picture-frames";
+export { fitView, inView, revealView, toContent, type View, wheelView, type ZoomLimits, zoomView } from "./ui/kit/viewport";
+export type { BoardItem, BoardProps, HoldPressProps, PadHover, PadPart, PadPoint, PadProps, PadWheel, RepeatPressProps, SegmentedControlProps, Suggestion, SuggestListProps, WheelPickerProps } from "./ui/kit/pointer-controls";
 export { computeAnchoredPosition } from "./ui/kit/positioning";
 export { dragSpan, grabSpan, isSpanFree, nextSpan, nudgeSpan, removeActiveSpan, spanFields, spanLanes } from "./ui/kit/spans";
 export type { Span, SpanRules, SpanState } from "./ui/kit/spans";
@@ -229,6 +231,7 @@ export type {
   ConfirmPressProps,
   CommandGroup,
   CommandItem,
+  CommandPage,
   CommandPaletteProps,
   ContextMenuProps,
   CropRect,

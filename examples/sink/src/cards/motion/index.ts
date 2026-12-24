@@ -21,7 +21,7 @@ import { Timeline } from "./timeline";
 
 export const tiles: Tile[] = [
   { id: "motion-canvas", title: "Wire the flow.", blurb: "Pan, zoom, move nodes, connect ports.", size: "large", tone: "blueprint", Demo: FlowCanvas },
-  { id: "motion-layers", title: "Rank the layers.", blurb: "Drag a row, or press Alt and an arrow.", Demo: SortableLayers },
+  { id: "motion-layers", title: "Rank the layers.", blurb: "Drag a row, or pick it up with Space.", Demo: SortableLayers },
   { id: "motion-throw", title: "Throw it.", blurb: "Flick to skip, or let it spring back.", tone: "signal", Demo: ThrowCard },
   { id: "motion-board", title: "Plan the week.", blurb: "Drag cards across columns, or use the arrows.", size: "wide", tone: "paper", Demo: Board },
   { id: "motion-stickies", title: "Stick it anywhere.", blurb: "Drag notes, or nudge with Alt and arrows.", tone: "butter", Demo: Stickies },

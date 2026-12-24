@@ -9,7 +9,7 @@ export const STEP = 15;
 export const LENGTH = { min: 30, first: 60, max: 240 };
 export const WIDTH = 630;
 const PIXELS = 36 / 60;
-const HOURS = 44;
+export const HOURS = 44;
 const COLUMN = (WIDTH - HOURS) / DAYS.length;
 export const HEIGHT = (END - START) * PIXELS;
 
@@ -54,13 +54,17 @@ export function planAt(plans: readonly Plan[], x: number, y: number): { plan: Pl
   return undefined;
 }
 
-export function drawWeek(plans: readonly Plan[], picked: string): Drawing[] {
+export function drawWeek(plans: readonly Plan[], picked: string, ghost: { day: number; start: number } | null): Drawing[] {
   const shapes: Drawing[] = [];
   for (let hour = 9; hour < 18; hour++) {
     const y = (hour * 60 - START) * PIXELS;
     shapes.push({ x: HOURS - 8, y: y - 8, text: `${hour}:00`, size: "xs", color: "muted", align: "end" }, { points: [HOURS, y, WIDTH, y], stroke: 1, color: "border" });
   }
   for (let day = 0; day < DAYS.length; day++) shapes.push({ points: [HOURS + day * COLUMN, 0, HOURS + day * COLUMN, HEIGHT], stroke: 1, color: "border" });
+  if (ghost) {
+    const box = { x: HOURS + ghost.day * COLUMN + 3, y: (ghost.start - START) * PIXELS + 1 };
+    shapes.push({ box: true, ...box, width: COLUMN - 8, height: LENGTH.first * PIXELS - 2, radius: 6, color: "control", border: "borderStrong", alpha: 0.7 }, { x: box.x + 7, y: box.y + 3, text: clock(ghost.start), size: "xs", color: "muted" });
+  }
   for (const plan of plans) {
     const box = boxOf(plan, plans);
     shapes.push({ box: true, ...box, radius: 6, color: plan.color, border: plan.id === picked ? "text" : plan.color, borderWidth: 2, shadow: plan.id === picked ? "md" : undefined });

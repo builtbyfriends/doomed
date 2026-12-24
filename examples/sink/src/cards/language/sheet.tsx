@@ -57,6 +57,9 @@ export const Sheet = feature("language-sheet", {
             label={`Trip budget, ${from === to ? `${from}, ${s.cells[top]![left]}` : `${from} to ${to}`}`}
             {...VIEW}
             shapes={shapes}
+            parts={s.cells.flatMap((cells, row) => cells.map((value, col) => ({ id: `${LETTERS[col]}${row + 1}`, label: `${LETTERS[col]}${row + 1}, ${value || "empty"}`, ...place(row, col), width: CELL.width, height: CELL.height, a11y: { role: "gridcell" as const, selected: row >= top && row <= bottom && col >= left && col <= right } })))}
+            partsRole="grid"
+            activePart={`${LETTERS[s.toCol]}${s.toRow + 1}`}
             onStart={(at) => a.select({ ...cellAt(at.x, at.y), extend: at.shift })}
             onMove={(at) => { const cell = cellAt(at.x, at.y); if (cell.row !== s.toRow || cell.col !== s.toCol) a.select({ ...cell, extend: true }); }}
             onKey={(e) => {
@@ -72,7 +75,7 @@ export const Sheet = feature("language-sheet", {
           />
           <Stack direction="row" gap="xs" align="center"><Kbd>Shift</Kbd><Text size="xs" color="muted">+</Text><Kbd>arrows</Kbd><Text size="xs" color="muted">select, then copy or paste</Text></Stack>
         </Stack>
-        <Stack width="fill" gap="sm">
+        <Stack gap="sm">
           <Text size="lg" mono weight="bold" role="status">{from === to ? from : `${from}:${to}`}</Text>
           <Stack gap="xs">
             <Ends start={<Text size="sm" color="muted">Sum</Text>} end={<Text size="sm" mono>{formatNumber(values.reduce((sum, value) => sum + value, 0), "en-GB")}</Text>} />

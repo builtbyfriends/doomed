@@ -40,14 +40,19 @@ function frame(day: number, x: number): Drawing[] {
 }
 
 export const FilmStrip = feature("studio-film", {
-  state: { at: number(HOME), to: number(HOME), grab: number(0) },
+  state: { at: number(HOME), to: number(HOME), grab: number(0), day: number(LATEST) },
   actions: {
     grab: { input: { x: number() }, run: (s, { x }) => { s.grab = x; s.to = s.at; } },
     drag: { input: { x: number() }, run: (s, { x }) => { s.at = s.to = clamp(s.at + s.grab - x); s.grab = x; } },
     /** It rolls on with the speed of the pointer. */
     drop: { input: { vx: number() }, run: (s, { vx }) => { s.to = clamp(s.at - projectDistance(vx)); } },
     roll: { input: { by: number() }, run: (s, { by }) => { s.to = clamp(s.to + by); } },
-    latest: { run: (s) => { s.to = HOME; } },
+    /** The frame with the focus. It rolls as far as it takes to show all of it. */
+    look: { input: { day: number() }, run: (s, { day }) => { s.day = Math.max(0, Math.min(DAYS - 1, day)); s.to = Math.max((s.day + 1) * FRAME - VIEW.width, Math.min(s.day * FRAME, s.to)); } },
+    pickDay: { input: { day: number() }, run: (s, { day }) => { s.day = day; } },
+    /** A wheel rolls the strip without a glide. */
+    wheel: { input: { by: number() }, run: (s, { by }) => { s.at = s.to = clamp(s.at + by); } },
+    latest: { run: (s) => { s.to = HOME; s.day = LATEST; } },
   },
   timers: {
     glide: { every: (s) => (s.at === s.to ? null : "frame"), run: (s) => { s.at = Math.abs(s.to - s.at) < 0.5 ? s.to : s.at + (s.to - s.at) * 0.14; } },
@@ -61,10 +66,12 @@ export const FilmStrip = feature("studio-film", {
       { box: true, x, y: 114, width: 8, height: 5, radius: 2, color: "borderStrong" },
     ]);
     const page = VIEW.width * 0.8;
-    const steps: Record<string, number> = { ArrowRight: FRAME, ArrowLeft: -FRAME, PageDown: VIEW.width, PageUp: -VIEW.width, Home: -DAYS * FRAME, End: DAYS * FRAME };
+    // A frame that was dragged out of sight can't have the focus.
+    const day = Math.max(days[0]!, Math.min(days.at(-1)!, s.day));
+    const steps: Record<string, number> = { ArrowRight: s.day + 1, ArrowLeft: s.day - 1, PageDown: s.day + 9, PageUp: s.day - 9, Home: 0, End: DAYS - 1 };
     const onKey = (e: KeyEvent) => {
-      if (!steps[e.key]) return;
-      a.roll({ by: steps[e.key]! });
+      if (steps[e.key] === undefined) return;
+      a.look({ day: steps[e.key]! });
       return true;
     };
     return (
@@ -87,6 +94,11 @@ export const FilmStrip = feature("studio-film", {
           framed
           {...VIEW}
           shapes={[{ box: true, x: 0, y: 0, ...VIEW, color: "surface" }, ...holes, ...days.flatMap((day) => frame(day, day * FRAME - s.at))]}
+          parts={days.map((each) => ({ id: String(each), label: `${dates.format(Date.UTC(2026, 0, each + 1))}${each > LATEST ? ", no photo yet" : ""}`, x: each * FRAME - s.at, y: 12, width: FRAME, height: 100, radius: "sm", a11y: { role: "option", selected: each === day } }))}
+          partsRole="listbox"
+          activePart={String(day)}
+          onPartFocus={(part, from) => { if (from === "pointer") a.pickDay({ day: Number(part) }); }}
+          onWheel={({ dx, dy }) => a.wheel({ by: -(dx || dy) })}
           onStart={({ x }) => a.grab({ x })}
           onMove={({ x }) => a.drag({ x })}
           onEnd={({ vx }) => a.drop({ vx })}

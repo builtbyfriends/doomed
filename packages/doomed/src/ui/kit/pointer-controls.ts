@@ -1,8 +1,10 @@
 // Controls that people hold, drag, flick or pull. Each one also works with the keys, and is one Tab stop.
 import { jsx } from "../../jsx-runtime";
 import { flag, number, text } from "../fields";
-import { Canvas, Icon, Overlay, Press, Scroll, Stack, Surface, Text, type DragEvent, type Drawing, type KeyEvent, type Node } from "../feature";
+import { Canvas, Icon, Overlay, Press, Scroll, Stack, Surface, Text, type A11yProps, type DragEvent, type Drawing, type HoverPoint, type KeyEvent, type Node, type WheelMove } from "../feature";
 import type { Signal } from "../tokens";
+import type { A11yRole } from "../../window";
+import { partAt } from "../parts";
 import { defineInteraction } from "./behaviors";
 import type { IconName } from "./icons";
 
@@ -10,6 +12,8 @@ export interface PadPoint {
   /** In the units of the drawing. */
   x: number;
   y: number;
+  /** The one of the `parts` that is there. */
+  part?: string;
   shift: boolean;
   mod: boolean;
   /** How far it is from where the pointer went down. */
@@ -18,6 +22,37 @@ export interface PadPoint {
   /** Pixels per millisecond. */
   vx: number;
   vy: number;
+}
+
+/** Something in a drawing that someone can choose, such as a seat on a plan. The place is in the units of the drawing. */
+export interface PadPart {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  disabled?: boolean;
+  selected?: boolean;
+  /** Where parts overlap, a press is for the highest one, or else the last one. Tab goes in the order of the list. */
+  layer?: number;
+  /** The corners of the focus ring. */
+  radius?: "sm" | "md" | "lg" | "full";
+  a11y?: A11yProps;
+}
+
+export interface PadHover {
+  x: number;
+  y: number;
+  part?: string;
+}
+
+export interface PadWheel {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  zoom: number;
 }
 
 export interface PadProps {
@@ -32,35 +67,100 @@ export interface PadProps {
   disabled?: boolean;
   /** Makes it a slider for screen readers and agents. */
   value?: { min: number; max: number; now: number };
+  /** Each one gets the focus, a label for screen readers and agents, and its own keys. */
+  parts?: readonly PadPart[];
+  /** `arrows`: one Tab stop, and the arrows go to the next part in that direction. `tab`: Tab stops at each part, so the arrows are free, such as to move it. */
+  partKeys?: "arrows" | "tab";
+  /** The part that Tab goes to. When it changes while a part has the focus, the focus moves there, also when the focused one goes away. */
+  activePart?: string;
+  /** What the parts are together, such as `listbox` for parts with the role `option`. */
+  partsRole?: A11yRole;
+  /** Tab also stops at the whole drawing, such as to move a map with the arrows. Without parts, it always does. Needs `partKeys: "tab"`. */
+  tabStop?: boolean;
   onStart?: (point: PadPoint) => void;
   onMove?: (point: PadPoint) => void;
   onEnd?: (point: PadPoint, cancelled: boolean) => void;
+  /** Where the pointer is while no button is down, to preview what a press would do. `null` when it leaves. */
+  onHover?: (at: PadHover | null) => void;
+  /** A pinch, or the wheel with Command or Control. While it has the focus, also the wheel alone. `wheelView` turns it into a new view. */
+  onWheel?: (event: PadWheel) => void;
   /** Enter, Space, or a press without a pointer. */
   onPress?: () => void;
-  onKey?: (event: KeyEvent) => boolean | void;
+  /** Enter, Space, or a press without a pointer on a part. Without `onStart`, also a click. */
+  onPartPress?: (part: string) => void;
+  /** After a click, don't move what is under the pointer. */
+  onPartFocus?: (part: string, from: "key" | "pointer") => void;
+  /** `part` is the one with the focus. */
+  onKey?: (event: KeyEvent, part?: string) => boolean | void;
 }
 
-/** A drawing that takes the pointer and the keys, for a control that no other element fits. */
-export function Pad({ id, label, width, height, shapes, framed = false, disabled, value, onStart, onMove, onEnd, onPress, onKey }: PadProps) {
-  const at = (e: DragEvent): PadPoint => ({ x: e.ratioX * width, y: e.ratioY * height, shift: e.shift, mod: e.mod, dx: e.dx, dy: e.dy, vx: e.vx, vy: e.vy });
-  return jsx(Stack, {
-    align: "center",
-    children: jsx(Press, {
-      id,
-      label,
+/** A drawing that takes the pointer and the keys, for a control that no other element fits. Its `parts` can each have the focus. */
+export function Pad(props: PadProps) {
+  const { id, label, width, height, shapes, framed = false, disabled, value, parts, partKeys = "arrows", activePart, partsRole, tabStop } = props;
+  const { onStart, onMove, onEnd, onHover, onWheel, onPress, onPartPress, onPartFocus, onKey } = props;
+  const partElements = (parts ?? []).map((part) =>
+    jsx(Press, {
+      key: part.id,
+      id: `${id}-${part.id}`,
+      label: part.label,
+      at: { x: part.x / width, y: part.y / height, width: part.width / width, height: part.height / height, layer: part.layer },
       variant: "ghost",
       flush: true,
-      radius: framed ? "lg" : "sm",
-      disabled,
-      dragSlop: 0,
-      dragTrack: `${id}-picture`,
-      a11y: value ? { role: "slider", valueMin: value.min, valueMax: value.max, valueNow: value.now } : undefined,
-      onPress: () => onPress?.(),
-      onKey,
-      onDragStart: (e: DragEvent) => onStart?.(at(e)),
-      onDragMove: (e: DragEvent) => onMove?.(at(e)),
-      onDragEnd: (e: DragEvent & { cancelled: boolean }) => onEnd?.(at(e), e.cancelled),
-      children: jsx(Canvas, { id: `${id}-picture`, plain: !framed, label, width, height, shapes }),
+      motion: "none",
+      radius: part.radius,
+      disabled: disabled || part.disabled,
+      selected: part.selected,
+      a11y: part.a11y,
+      onPress: () => onPartPress?.(part.id),
+      onFocus: onPartFocus && ((from: "key" | "pointer") => onPartFocus(part.id, from)),
+      onKey: (e: KeyEvent) => onKey?.(e, part.id),
+    }),
+  );
+  const partOf = (x: number, y: number): string | undefined => partAt(partElements, x / width, y / height)?.props.key;
+  const at = (e: DragEvent): PadPoint => {
+    const [x, y] = [e.ratioX * width, e.ratioY * height];
+    return { x, y, part: partOf(x, y), shift: e.shift, mod: e.mod, dx: e.dx, dy: e.dy, vx: e.vx, vy: e.vy };
+  };
+  const drawing = jsx(Press, {
+    id,
+    label,
+    variant: "ghost",
+    flush: true,
+    radius: framed ? "lg" : "sm",
+    disabled,
+    dragSlop: 0,
+    dragTrack: `${id}-picture`,
+    skipTab: Boolean(parts?.length) && !tabStop,
+    a11y: value ? { role: "slider", valueMin: value.min, valueMax: value.max, valueNow: value.now } : undefined,
+    onPress: () => onPress?.(),
+    onKey: (e: KeyEvent) => onKey?.(e),
+    onHoverMove:
+      onHover &&
+      ((point: HoverPoint | null) => {
+        if (!point) return onHover(null);
+        const [x, y] = [point.ratioX * width, point.ratioY * height];
+        onHover({ x, y, part: partOf(x, y) });
+      }),
+    onWheel: onWheel && (({ ratioX, ratioY, dx, dy, zoom }: WheelMove) => onWheel({ x: ratioX * width, y: ratioY * height, dx, dy, zoom })),
+    onDragStart: (e: DragEvent) => onStart?.(at(e)),
+    onDragMove: (e: DragEvent) => onMove?.(at(e)),
+    onDragEnd: (e: DragEvent & { cancelled: boolean }) => {
+      const point = at(e);
+      onEnd?.(point, e.cancelled);
+      if (!onStart && point.part !== undefined && !e.cancelled && Math.hypot(e.dx, e.dy) < 4) onPartPress?.(point.part);
+    },
+    children: jsx(Canvas, { id: `${id}-picture`, plain: !framed, label, width, height, shapes }),
+  });
+  if (!parts) return jsx(Stack, { align: "center", children: drawing });
+  return jsx(Stack, {
+    align: "center",
+    children: jsx(Stack, {
+      id: `${id}-parts`,
+      gap: "none",
+      roving: partKeys === "arrows" ? "both" : undefined,
+      active: activePart && `${id}-${activePart}`,
+      a11y: partsRole && { role: partsRole },
+      children: [drawing, ...partElements],
     }),
   });
 }

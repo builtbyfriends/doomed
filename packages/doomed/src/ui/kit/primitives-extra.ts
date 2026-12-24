@@ -32,7 +32,8 @@ import {
 import { colorArea, type Hsv, hsvToRgb, parseHex, rgbToHsv, toHex } from "./color";
 import { projectDistance } from "../motion/gesture";
 import type { IconName } from "./icons";
-import { Pad, type PadPoint } from "./pointer-controls";
+import { Pad, type PadHover, type PadPoint, type PadWheel } from "./pointer-controls";
+import { type CropFrame, type CropPicture, FrameCropper, Strip } from "./picture-frames";
 import { flag, list, number, optional, record, text } from "../fields";
 import { Checkbox, isMenuAction, menuLine, type MenuAction, type MenuItem } from "./primitives";
 import type { Signal, SurfaceTone } from "../tokens";
@@ -867,6 +868,8 @@ export interface RatingProps {
   /** The height of a star. */
   size?: number;
   disabled?: boolean;
+  /** The rating under the pointer, which the stars preview. `null` when it leaves. */
+  onPreview?: (value: number | null) => void;
   onChange?: (value: number) => void;
 }
 
@@ -888,11 +891,16 @@ export const Rating = /* @__PURE__ */ (() =>
     state: {
       rating: number(0),
       touched: flag(false),
+      preview: optional(number()),
     },
     transitions: {
       set: (s, input: { value: number }) => {
         s.rating = input.value;
         s.touched = true;
+        s.preview = null;
+      },
+      preview: (s, { value }: { value: number | null }) => {
+        s.preview = value;
       },
     },
     view: (s, send, props: RatingProps) => {
@@ -907,7 +915,9 @@ export const Rating = /* @__PURE__ */ (() =>
         send.set({ value: to });
         props.onChange?.(to);
       };
-      const pick = ({ x }: PadPoint) => commit(Math.max(step, Math.ceil(x / cell / step) * step));
+      const under = (x: number) => Math.max(step, Math.min(max, Math.ceil(x / cell / step) * step));
+      const pick = ({ x }: PadPoint) => commit(under(x));
+      const shown = props.disabled ? current : (s.preview ?? current);
       return jsx(Pad, {
         id: props.id,
         label: props.label,
@@ -916,9 +926,15 @@ export const Rating = /* @__PURE__ */ (() =>
         height: Math.max(24, size),
         disabled: props.disabled,
         value: { min: 0, max, now: current },
-        shapes: Array.from({ length: max }, (_, i) => star(i * cell, Math.max(0, 24 - size) / 2, size, current - i)).flat(),
+        shapes: Array.from({ length: max }, (_, i) => star(i * cell, Math.max(0, 24 - size) / 2, size, shown - i)).flat(),
         onStart: pick,
         onMove: pick,
+        onHover: (at: PadHover | null) => {
+          const value = at && under(at.x);
+          if (value === s.preview) return;
+          send.preview({ value });
+          props.onPreview?.(value);
+        },
         onKey: (e: KeyEvent) => {
           const to = { ArrowRight: current + step, ArrowUp: current + step, ArrowLeft: current - step, ArrowDown: current - step, Home: 0, End: max }[e.key];
           if (to === undefined) return false;
@@ -2165,7 +2181,9 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
 export interface CarouselSlide {
   id: string;
   label: string;
-  content: Node;
+  content?: Node;
+  /** For a carousel with `itemWidth`: its shapes, when its top left is here. */
+  draw?: (x: number, y: number) => readonly Drawing[];
 }
 
 export interface CarouselProps {
@@ -2173,6 +2191,15 @@ export interface CarouselProps {
   key?: string | number;
   label: string;
   slides: readonly CarouselSlide[];
+  /** Shows several slides next to each other, each this wide. They slide under the pointer, and each one can have the focus. */
+  itemWidth?: number;
+  itemHeight?: number;
+  /** With `itemWidth`: how wide all of it is. */
+  width?: number;
+  /** With `itemWidth`: what is next to the buttons, such as a heading. */
+  title?: Node;
+  /** With `itemWidth`: a click or Enter on a slide. */
+  onSelect?: (id: string) => void;
   index?: number;
   defaultIndex?: number;
   loop?: boolean;
@@ -2195,6 +2222,10 @@ export const Carousel = /* @__PURE__ */ (() =>
     view: (s, send, props: CarouselProps) => {
       const count = props.slides.length;
       if (count === 0) return null;
+      if (props.itemWidth !== undefined) {
+        const { id, label, itemWidth, itemHeight = itemWidth, width = 640, title, onSelect } = props;
+        return jsx(Strip, { id, label, itemWidth, itemHeight, width, title, onSelect, items: props.slides.map((slide) => ({ id: slide.id, label: slide.label, draw: slide.draw ?? (() => []) })) });
+      }
       const raw = props.index !== undefined ? props.index : (s.touched ? s.activeIndex : (props.defaultIndex ?? 0));
       const cur = Math.max(0, Math.min(count - 1, raw));
       const slide = props.slides[cur]!;
@@ -2384,6 +2415,12 @@ export interface ImageCropperProps {
   onCropChange?: (crop: CropRect) => void;
   /** What is behind the crop, in the size of the control. */
   picture?: readonly Drawing[];
+  /** A picture that moves, zooms and turns behind a frame that stays, such as for an avatar. Then `onFrameChange` says where the frame is. */
+  image?: CropPicture;
+  /** With `image`: a round frame. */
+  round?: boolean;
+  frame?: CropFrame | null;
+  onFrameChange?: (frame: CropFrame) => void;
 }
 
 export const ImageCropper = /* @__PURE__ */ (() =>
@@ -2413,6 +2450,10 @@ export const ImageCropper = /* @__PURE__ */ (() =>
       },
     },
     view: (s, send, props: ImageCropperProps) => {
+      if (props.image) {
+        const { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange } = props;
+        return jsx(FrameCropper, { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange });
+      }
       const w = props.width ?? 240;
       const h = props.height ?? 160;
       const minZ = props.minZoom ?? 1;
@@ -2465,6 +2506,7 @@ export const ImageCropper = /* @__PURE__ */ (() =>
               shapes: [...(props.picture ?? []), ...(props.picture ? [] : [bgRects]), guides],
               onStart: (at: PadPoint) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
               onMove: (at: PadPoint) => emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom),
+              onWheel: ({ dx, dy, zoom: by }: PadWheel) => (by === 1 ? emit(within(s.panX - dx, maxPanX), within(s.panY - dy, maxPanY), zoom) : emit(s.panX, s.panY, zoom * by)),
               onKey: (e: KeyEvent) => {
                 const by = e.shift ? 20 : 4;
                 const step = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[e.key];

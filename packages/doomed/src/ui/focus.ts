@@ -1,8 +1,9 @@
 // Which control has the focus next: in groups with one Tab stop, and when something opens above the screen.
 import type { Element, RovingOrientation } from "./feature";
+import { isPart, partTowards } from "./parts";
 import { controls, pathTo } from "./screen";
 
-const enabled = (elements: Element[]): Element[] => controls(elements).filter(({ props }) => !props.disabled);
+const enabled = (elements: Element[]): Element[] => controls(elements).filter(({ props }) => !props.disabled && !props.skipTab && !props.keepFocus);
 
 /** The outermost `roving` group around a control. All its controls are one Tab stop together. */
 export function groupOf(elements: Element[], control: Element): Element | undefined {
@@ -58,9 +59,11 @@ export function moveInGroup(elements: Element[], from: Element, key: string): El
   const group = groupOf(elements, from);
   if (!group) return undefined;
   const members = enabled([group]);
+  if (isPart(from) && key.startsWith("Arrow")) return partTowards(members, from, key);
   const at = members.indexOf(from);
   if (key === "Home") return members[0];
   if (key === "End") return members.at(-1);
+  if (from.props.skipTab && key.startsWith("Arrow")) return tabStopOf(group);
   const step = STEPS[group.props.roving as RovingOrientation]?.[key];
   if (step === undefined || at < 0) return undefined;
   return members[(at + step + members.length) % members.length];

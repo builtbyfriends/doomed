@@ -138,6 +138,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Follows the computer's theme
 - Apps change token values
 - Named palettes for one surface
+- Own theme for one surface
 - Unreadable colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
@@ -161,6 +162,12 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Hold to confirm (`HoldPress`)
 - Buttons repeat while held (`RepeatPress`)
 - Drawings take pointer and keys (`Pad`)
+- Parts of drawings get focus
+- Drawings preview what's hovered
+- Wheel and pinch zoom drawings
+- Command palettes with pages
+- Round crops that turn
+- Carousels with many slides visible
 - Cards move between columns (`Board`)
 - Wheels to pick values (`WheelPicker`)
 - Suggestions under a field (`SuggestList`)

@@ -28,7 +28,7 @@ import { Engine } from "../src/ui/engine";
 import { flag, number, text } from "../src/ui/fields";
 import { Layout } from "../src/ui/layout";
 import { Surface as UiSurface } from "../src/ui/surface";
-import { lookOf, unreadable } from "../src/ui/tokens";
+import { lookOf, spaceNames, unreadable } from "../src/ui/tokens";
 import { designCss, mountWebApp } from "../src/web";
 import { isBox, type Box, type Shape, type TextLine } from "../src/window";
 import { changedAreas } from "../src/window/changes";
@@ -74,6 +74,10 @@ function createHarness(definition: ReturnType<typeof app>, opts: { width?: numbe
 describe("Visual foundations: serif typography, elevation shadows, plain Canvas + vector shapes", () => {
   test("default palette passes WCAG AA readability in both light and dark modes", () => {
     expect(unreadable()).toEqual([]);
+  });
+
+  test("Each space token is a gap on Web", () => {
+    for (const name of spaceNames) expect(designCss()).toContain(`.dm-gap-${name} { gap: var(--space-${name}); }`);
   });
 
   test("Text serif prop emits TextLine.serif, updates dirty-rect diffs, and maps to .dm-serif on Web", async () => {

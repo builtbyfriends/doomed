@@ -57,6 +57,7 @@ import {
 import { flag, list, number, optional, text } from "../fields";
 import { projectDistance } from "../motion/gesture";
 import type { Signal, SurfaceTone } from "../tokens";
+import type { IconName } from "./icons";
 import { RepeatPress } from "./pointer-controls";
 
 // What `Tabs` and `ReorderList` share: during a drag the items show in the new order, and the app gets it at the release.
@@ -1873,31 +1874,72 @@ export const Tooltip = /* @__PURE__ */ (() =>
 export interface CommandItem {
   id: string;
   label: string;
+  icon?: IconName | (string & {});
+  /** Shown before the label instead of an icon, such as an `Avatar`. */
+  picture?: Node;
+  /** Muted text at the end. */
+  detail?: string;
   shortcut?: string;
   disabled?: boolean;
-  onSelect: () => void;
+  /** Opens another list instead of running something. */
+  page?: CommandPage;
+  onSelect?: () => void;
+}
+
+/** A list that an item opens. Its last item, Escape, and Backspace in the empty field go back. */
+export interface CommandPage {
+  title: string;
+  placeholder?: string;
+  groups: readonly CommandGroup[];
 }
 
 export interface CommandGroup {
-  heading: string;
+  heading?: string;
   items: readonly CommandItem[];
 }
 
 export interface CommandPaletteProps {
   id: string;
   key?: string | number;
-  open: boolean;
+  /** Not needed with `inline`. */
+  open?: boolean;
+  /** Always there, as a part of the page. It stays open after a command. */
+  inline?: boolean;
   label?: string;
+  inputLabel?: string;
   placeholder?: string;
   groups: readonly CommandGroup[];
-  onDismiss: () => void;
+  /** More items for what was typed, such as search results. `page` is the `id` of the item that opened the list. */
+  extraItems?: (query: string, page?: string) => readonly CommandItem[];
+  /** What the last command did, below the list. */
+  status?: Node;
+  onDismiss?: () => void;
+}
+
+const COMMAND_BACK = "go-back";
+
+/** The list that shows: the first one, or that of the item that was opened. */
+function commandPage(props: CommandPaletteProps, page: string | null): CommandPage | undefined {
+  return page === null ? undefined : props.groups.flatMap(({ items }) => items).find(({ id }) => id === page)?.page;
+}
+
+function commandGroups(props: CommandPaletteProps, page: string | null, query: string): CommandGroup[] {
+  const typed = query.trim().toLowerCase();
+  const isLike = (label = "") => label.toLowerCase().includes(typed);
+  const shown = commandPage(props, page);
+  const back: CommandGroup[] = shown ? [{ items: [{ id: COMMAND_BACK, label: "Go back", icon: "arrow-left" }] }] : [];
+  const extra = props.extraItems?.(query, shown ? page! : undefined) ?? [];
+  const found = [...(shown?.groups ?? props.groups), ...back].map(({ heading, items }) => ({ heading, items: items.filter(({ label }) => !typed || isLike(label) || isLike(heading)) }));
+  return [...found, { items: extra }].filter(({ items }) => items.length > 0);
 }
 
 export const CommandPalette = /* @__PURE__ */ (() =>
   defineInteraction("command-palette", {
-    description: "Modal command palette with live search filtering, grouped commands, and keyboard navigation.",
+    description: "Command palette with live search, groups, and pages, in a modal or in the page.",
     state: {
       query: text(""),
+      /** The item whose list is open. */
+      page: optional(text()),
       ...rovingFields(),
     },
     transitions: {
@@ -1909,123 +1951,140 @@ export const CommandPalette = /* @__PURE__ */ (() =>
         const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
         if (moved) s.activeId = moved.activeId;
       },
-      reset: (s) => {
+      show: (s, { page }: { page: string | null }) => {
+        s.page = page;
         s.query = "";
         s.activeId = null;
       },
     },
     view: (s, send, props: CommandPaletteProps) => {
-      const q = s.query.trim().toLowerCase();
-      const filteredGroups = props.groups
-        .map((g) => ({
-          heading: g.heading,
-          items: g.items.filter(
-            (it) => !q || it.label.toLowerCase().includes(q) || g.heading.toLowerCase().includes(q),
-          ),
-        }))
-        .filter((g) => g.items.length > 0);
-      const flat = filteredGroups.flatMap((g) => g.items);
+      const page = commandPage(props, s.page);
+      const groups = commandGroups(props, s.page, s.query);
+      const flat = groups.flatMap((g) => g.items);
       const rovingItems = flat.map((it) => ({ id: it.id, disabled: it.disabled }));
       const activeItem = flat.find((it) => it.id === s.activeId && !it.disabled) ?? flat.find((it) => !it.disabled);
+      const label = props.label ?? "Command Palette";
 
       const close = () => {
-        send.reset({});
-        props.onDismiss();
+        send.show({ page: null });
+        props.onDismiss?.();
       };
       const execute = (it: CommandItem) => {
         if (it.disabled) return;
-        close();
-        it.onSelect();
+        if (it.page) return send.show({ page: it.id });
+        if (page && it.id === COMMAND_BACK) return send.show({ page: null });
+        if (props.inline) send.show({ page: null });
+        else close();
+        it.onSelect?.();
+      };
+      const row = (item: CommandItem) => {
+        const start = item.picture ?? (item.icon && jsx(Icon, { name: item.icon, color: "muted" }));
+        const hasEnd = Boolean(item.shortcut || item.detail || item.page);
+        if (!start && !hasEnd) return undefined;
+        return jsx(Stack, {
+          direction: "row",
+          gap: "md",
+          align: "center",
+          start: jsx(Stack, { direction: "row", gap: "sm", align: "center", children: [start, jsx(Text, { children: item.label })] }),
+          end:
+            hasEnd &&
+            jsx(Stack, {
+              direction: "row",
+              gap: "xs",
+              align: "center",
+              children: [
+                item.detail && jsx(Text, { size: "xs", color: "muted", children: item.detail }),
+                item.shortcut && jsx(Text, { size: "xs", mono: true, color: "muted", children: item.shortcut }),
+                item.page && jsx(Icon, { name: "caret-right", size: 12, color: "muted" }),
+              ],
+            }),
+        });
       };
 
-      return jsx(Overlay, {
-        id: `${props.id}-overlay`,
-        open: props.open,
-        kind: "modal",
-        label: props.label ?? "Command Palette",
-        onDismiss: close,
-        children: jsx(Surface, {
-          color: "surface",
-          border: "strong",
-          radius: "lg",
-          padding: "md",
-          shadow: "lg",
-          label: props.label ?? "Command Palette",
-          children: jsx(Stack, {
-            gap: "sm",
-            children: [
-              jsx(Input, {
-                id: `${props.id}-search`,
-                label: "Command Search",
-                placeholder: props.placeholder ?? "Type a command...",
-                value: s.query,
-                width: "fill",
-                a11y: {
-                  role: "combobox",
-                  expanded: flat.length > 0,
-                  ...(flat.length > 0 && { controls: `${props.id}-listbox` }),
-                  ...(activeItem && { activeDescendant: `${props.id}-cmd-${activeItem.id}` }),
-                },
-                onChange: (nextQ: string) => {
-                  const lq = nextQ.trim().toLowerCase();
-                  const first = props.groups
-                    .flatMap((g) => g.items.map((it) => ({ ...it, heading: g.heading })))
-                    .find((it) => !it.disabled && (!lq || it.label.toLowerCase().includes(lq) || it.heading.toLowerCase().includes(lq)));
-                  send.search({ query: nextQ, firstId: first?.id ?? null });
-                },
-                onKey: (e: KeyEvent) => {
-                  if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
-                    send.move({ key: e.key, items: rovingItems });
+      const card = jsx(Surface, {
+        color: "surface",
+        border: props.inline ? undefined : "strong",
+        radius: "lg",
+        padding: props.inline ? "sm" : "md",
+        shadow: props.inline ? "md" : "lg",
+        label,
+        children: jsx(Stack, {
+          gap: "sm",
+          children: [
+            jsx(Stack, {
+              direction: "row",
+              gap: "xs",
+              align: "center",
+              children: [
+                props.inline && jsx(Icon, { name: "magnifying-glass", color: "muted" }),
+                page && jsx(Surface, { color: "control", border: "none", radius: "sm", padding: "xs", children: jsx(Text, { size: "xs", children: page.title }) }),
+                jsx(Input, {
+                  id: `${props.id}-search`,
+                  label: props.inputLabel ?? "Command Search",
+                  placeholder: page ? (page.placeholder ?? "Filter...") : (props.placeholder ?? "Type a command..."),
+                  value: s.query,
+                  width: "fill",
+                  variant: props.inline ? "plain" : undefined,
+                  a11y: {
+                    role: "combobox",
+                    expanded: flat.length > 0,
+                    ...(flat.length > 0 && { controls: `${props.id}-listbox` }),
+                    ...(activeItem && { activeDescendant: `${props.id}-cmd-${activeItem.id}` }),
+                  },
+                  onChange: (query: string) => {
+                    const first = commandGroups(props, s.page, query)
+                      .flatMap(({ items }) => items)
+                      .find((it) => !it.disabled);
+                    send.search({ query, firstId: first?.id ?? null });
+                  },
+                  onKey: (e: KeyEvent) => {
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") send.move({ key: e.key, items: rovingItems });
+                    else if (e.key === "Enter" && activeItem) execute(activeItem);
+                    else if (page && (e.key === "Escape" || (e.key === "Backspace" && !s.query))) send.show({ page: null });
+                    else return;
                     return true;
-                  }
-                  if (e.key === "Enter" && activeItem) {
-                    execute(activeItem);
-                    return true;
-                  }
-                },
-              }),
-              flat.length === 0
-                ? jsx(Text, { size: "sm", color: "muted", children: "No matching commands" })
-                : jsx(Scroll, {
-                    id: `${props.id}-listbox`,
-                    label: props.label ?? "Command Results",
-                    maxHeight: 340,
-                    gap: "sm",
-                    a11y: { role: "listbox" },
-                    children: filteredGroups.map((group) =>
-                      jsx(Stack, {
-                        key: group.heading,
-                        gap: "xs",
-                        children: [
-                          jsx(Text, { size: "xs", weight: "medium", color: "muted", children: group.heading }),
-                          ...group.items.map((item) =>
-                            jsx(Press, {
-                              key: item.id,
-                              id: `${props.id}-cmd-${item.id}`,
-                              label: item.label,
-                              variant: "ghost",
-                              disabled: item.disabled,
-                              selected: activeItem?.id === item.id,
-                              a11y: { role: "option" },
-                              onPress: () => execute(item),
-                              children: item.shortcut
-                                ? jsx(Stack, {
-                                    direction: "row",
-                                    gap: "md",
-                                    start: jsx(Text, { children: item.label }),
-                                    end: jsx(Text, { size: "xs", mono: true, color: "muted", children: item.shortcut }),
-                                  })
-                                : undefined,
-                            }),
-                          ),
-                        ],
-                      }),
-                    ),
-                  }),
-            ],
-          }),
+                  },
+                }),
+              ],
+            }),
+            flat.length === 0
+              ? jsx(Text, { size: "sm", color: "muted", children: "No matching commands" })
+              : jsx(Scroll, {
+                  id: `${props.id}-listbox`,
+                  label: props.label ?? "Command Results",
+                  maxHeight: 340,
+                  gap: "sm",
+                  a11y: { role: "listbox" },
+                  children: groups.map((group, index) =>
+                    jsx(Stack, {
+                      key: group.heading ?? `group-${index}`,
+                      gap: props.inline ? "none" : "xs",
+                      children: [
+                        group.heading && jsx(Text, { size: "xs", weight: "medium", color: "muted", children: group.heading }),
+                        ...group.items.map((item) =>
+                          jsx(Press, {
+                            key: item.id,
+                            id: `${props.id}-cmd-${item.id}`,
+                            label: item.label,
+                            variant: "ghost",
+                            keepFocus: true,
+                            disabled: item.disabled,
+                            selected: activeItem?.id === item.id,
+                            a11y: { role: "option" },
+                            onPress: () => execute(item),
+                            children: row(item),
+                          }),
+                        ),
+                      ],
+                    }),
+                  ),
+                }),
+            props.status,
+          ],
         }),
       });
+      if (props.inline) return card;
+      return jsx(Overlay, { id: `${props.id}-overlay`, open: Boolean(props.open), kind: "modal", label, dismissOnEscape: !page, onDismiss: close, children: card });
     },
   }))();
 

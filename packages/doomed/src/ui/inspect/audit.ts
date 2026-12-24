@@ -8,6 +8,7 @@ import { FRAME_MS, type Engine } from "../engine";
 import type { Element } from "../feature";
 import type { Target } from "../layout";
 import { captureMotionTrace } from "../motion/inspect";
+import { isPart } from "../parts";
 import { Surface } from "../surface";
 import { contrast } from "../tokens";
 
@@ -190,6 +191,8 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   const overlapTol = options.overlapTolerancePx2 ?? 1;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!;
+    // The pointer goes through the parts of a drawing.
+    if (isPart(t.element)) continue;
     const name = targetName(t);
     const rect: Area = { x: t.x, y: t.y, width: t.width, height: t.height };
     if (t.width <= 0 || t.height <= 0) {
@@ -231,7 +234,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
       const other = targets[j]!;
       // Interactive wrapper containers (e.g. Tooltip hover Stack / ContextMenu Stack) intentionally enclose their child controls.
       const isContainer = (el: Element) => el.type === "Stack" || el.type === "Surface" || el.type === "Scroll" || el.type === "Grid";
-      if (isContainer(t.element) || isContainer(other.element)) continue;
+      if (isContainer(t.element) || isContainer(other.element) || isPart(other.element)) continue;
       const area = overlapArea(rect, other);
       if (area > overlapTol) {
         const otherRect: Area = { x: other.x, y: other.y, width: other.width, height: other.height };

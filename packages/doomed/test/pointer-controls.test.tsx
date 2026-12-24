@@ -8,6 +8,7 @@ import {
   boxPartAt,
   Carousel,
   Checkbox,
+  CommandPalette,
   ColorPicker,
   dragSpan,
   Drawer,
@@ -51,7 +52,11 @@ import {
   TagsInput,
   Text,
   text,
+  toContent,
   toHex,
+  inView,
+  revealView,
+  wheelView,
   WheelPicker,
   type Node,
 } from "../src";
@@ -205,6 +210,147 @@ describe("dragging on a drawing", () => {
     t.wait(1);
     expect(stateOf(t).at).toBe(Math.round((from + 40) / 32));
     expect(t.widgetState("wheel-picker:hour")!.top % 32).toBe(0);
+  });
+});
+
+describe("the parts of a drawing", () => {
+  const seats = [["a1", 0, 0], ["a2", 60, 0], ["b1", 0, 60], ["b2", 60, 60]].map(([id, x, y]) => ({ id: String(id), label: `Seat ${id}`, x: Number(x), y: Number(y), width: 40, height: 40 }));
+  const plan = (more: object = {}) => show((_s, a) => (
+    <Stack>
+      <Press label="Before" onPress={() => {}} />
+      <Pad id="plan" label="Plan" width={100} height={100} shapes={[]} parts={seats} onPartPress={(id) => a.log({ what: id })} {...more} />
+      <Press label="After" onPress={() => {}} />
+    </Stack>
+  ));
+
+  test("arrows go to the closest part in their direction, and all parts are one Tab stop", () => {
+    const t = plan();
+    t.click("Before");
+    t.key("Tab");
+    expect(t.focused).toBe("Seat a1");
+    t.key("ArrowRight");
+    expect(t.focused).toBe("Seat a2");
+    t.key("ArrowDown");
+    expect(t.focused).toBe("Seat b2");
+    t.key("ArrowDown");
+    expect(t.focused).toBe("Seat b2");
+    t.key("Enter");
+    expect(stateOf(t).log).toEqual(["b2"]);
+    t.key("Tab");
+    expect(t.focused).toBe("After");
+  });
+
+  test("a click on a part chooses it and gives it the focus, and a click next to it doesn't", () => {
+    const t = plan();
+    t.click("plan-a2");
+    expect(stateOf(t).log).toEqual(["a2"]);
+    expect(t.focused).toBe("Seat a2");
+    t.click("plan");
+    expect(stateOf(t).log).toEqual(["a2"]);
+  });
+
+  test("with `partKeys` tab, Tab goes from part to part, and the keys tell which one has them", () => {
+    let last = "";
+    const t = plan({ partKeys: "tab", onKey: (e: { key: string }, part?: string) => { if (!e.key.startsWith("Arrow")) return; last = `${part} ${e.key}`; return true; } });
+    t.click("Before");
+    t.key("Tab");
+    t.key("Tab");
+    expect(t.focused).toBe("Seat a2");
+    t.key("ArrowLeft");
+    expect(last).toBe("a2 ArrowLeft");
+    expect(t.focused).toBe("Seat a2");
+  });
+
+  test("hovering says which part is there, once it leaves too", () => {
+    const seen: string[] = [];
+    const t = plan({ onHover: (at: { part?: string } | null) => seen.push(at ? (at.part ?? "nothing") : "left") });
+    t.hover("plan-b1");
+    t.hover("plan");
+    t.hover("Before");
+    expect(seen).toEqual(["b1", "nothing", "left"]);
+  });
+
+  test("a pinch zooms where the pointer is, and the wheel alone only counts with the focus", () => {
+    const seen: { x: number; dy: number; zoom: number }[] = [];
+    const t = plan({ onWheel: ({ x, dy, zoom }: { x: number; dy: number; zoom: number }) => seen.push({ x, dy, zoom }) });
+    t.wheel("plan", { y: 30 });
+    expect(seen).toEqual([]);
+    t.wheel("plan", { zoom: 2, at: { x: 0.25, y: 0.5 } });
+    t.click("plan-a1");
+    t.wheel("plan", { y: 30 });
+    expect(seen).toEqual([{ x: 25, dy: 0, zoom: 2 }, { x: 50, dy: -30, zoom: 1 }]);
+    const view = { x: 0, y: 0, zoom: 1 };
+    const near = wheelView(view, { x: 25, y: 50, dx: 0, dy: 0, zoom: 2 });
+    expect(toContent(near, { x: 25, y: 50 })).toEqual(toContent(view, { x: 25, y: 50 }));
+    expect(inView(revealView(view, { x: 200, y: 0, width: 20, height: 20 }, { width: 100, height: 100 }, 10), { x: 200, y: 0, width: 20, height: 20 })).toEqual({ x: 70, y: 10, width: 20, height: 20 });
+  });
+});
+
+describe("what the parts add to other controls", () => {
+  test("when the part with the focus goes away, the active one gets the focus", () => {
+    const t = show((s, a) => (
+      <Pad id="mail" label="Mail" width={100} height={90} shapes={[]} activePart={s.lists.todo[0]} parts={s.lists.todo.map((id: string, i: number) => ({ id, label: `Mail ${id}`, x: 0, y: i * 30, width: 100, height: 30 }))} onPartPress={(item) => a.put({ item, column: "done", index: 0 })} />
+    ));
+    t.click("mail-a");
+    expect(stateOf(t).lists.todo).toEqual(["b"]);
+    expect(t.focused).toBe("Mail b");
+  });
+
+  test("where parts overlap, a click is for the one with the highest layer, and it says where the focus came from", () => {
+    const seen: string[] = [];
+    const parts = ["front", "back"].map((id, i) => ({ id, label: id, x: 0, y: 0, width: 50, height: 50, layer: 1 - i }));
+    const t = show(() => <Pad id="desk" label="Desk" width={50} height={50} shapes={[]} parts={parts} partKeys="tab" onPartFocus={(id, from) => seen.push(`${id} ${from}`)} />);
+    t.click("desk");
+    t.key("Tab");
+    expect(seen).toEqual(["front pointer", "back key"]);
+  });
+
+  test("Carousel with `itemWidth`: arrows go from slide to slide, and Enter chooses", () => {
+    const slides = ["One", "Two", "Three", "Four"].map((id) => ({ id, label: id, draw: () => [] }));
+    const t = show((_s, a) => <Carousel id="covers" label="Covers" width={220} itemWidth={100} itemHeight={100} slides={slides} onSelect={(what) => a.log({ what })} />);
+    t.click("covers-One");
+    for (const _ of [1, 2, 3]) t.key("ArrowRight");
+    expect(t.focused).toBe("Four");
+    t.key("Enter");
+    expect(stateOf(t).log).toEqual(["One", "Four"]);
+  });
+
+  test("ImageCropper with an image: a drag moves the picture, and a pinch zooms it", () => {
+    let frame = { x: 0, y: 0, zoom: 1, turns: 0 };
+    const t = show(() => <ImageCropper id="face" label="Face" width={200} height={200} round image={{ width: 400, height: 300, draw: () => [] }} onFrameChange={(to) => (frame = to)} />);
+    t.wheel("face", { zoom: 2 });
+    expect(frame.zoom).toBe(2);
+    const { x } = frame;
+    t.drag("face", { x: -30, ms: 300 });
+    expect(frame.x).not.toBe(x);
+  });
+
+  test("Rating: hovering previews without a change, and leaving ends it", () => {
+    const seen: (number | null)[] = [];
+    const t = show((s, a) => <Stack><Press label="Away" onPress={() => {}} /><Rating id="stay" label="Stay" value={s.n} onChange={(to) => a.n({ to })} onPreview={(at) => seen.push(at)} /></Stack>);
+    t.hover("stay", { x: 0.95, y: 0.5 });
+    t.hover("Away");
+    expect(seen).toEqual([5, null]);
+    expect(stateOf(t).n).toBe(3);
+  });
+
+  test("CommandPalette: an item opens its own list, and Backspace goes back", () => {
+    const t = show((_s, a) => (
+      <CommandPalette id="commands" inline inputLabel="Find" extraItems={(query, page) => (page ? [] : query ? [{ id: "ask", label: `Ask about ${query}`, onSelect: () => a.log({ what: query }) }] : [])}
+        groups={[{ items: [{ id: "theme", label: "Change theme", page: { title: "Theme", groups: [{ items: [{ id: "dark", label: "Dark", onSelect: () => a.log({ what: "dark" }) }] }] } }] }]} />
+    ));
+    t.click("Find");
+    t.key("Enter");
+    t.sees("Go back");
+    t.key("Backspace");
+    expect(t.screen()).not.toContain("Go back");
+    t.key("Enter");
+    t.click("Dark");
+    expect(stateOf(t).log).toEqual(["dark"]);
+    expect(t.focused).toBe("Find");
+    t.type("Find", "rent");
+    t.key("Enter");
+    expect(stateOf(t).log).toEqual(["dark", "rent"]);
   });
 });
 

@@ -59,12 +59,12 @@ Set `drag="x" | "y" | "both"` on a `Press`, `Surface` or `Stack`: the element fo
 - `reorderByDrag(ids, draggedId, over, { prefix, axis })` gives the new order. Call it in `onDragMove`.
 - `dragTrack="track-id"` measures `ratioX` and `ratioY` on an element inside, such as a slider's track.
 - Escape cancels a drag, and `onDragEnd` gets `cancelled: true`.
-- `Pad` is a drawing that takes the pointer and the keys: its points have the units of its `shapes`. Use it for maps, crops and other controls that no element fits.
+- `Pad` is a drawing that takes the pointer and the keys, in the units of its `shapes`, for maps and other controls that no element fits. Give it `parts`, so that each seat, pin or block has a label and the focus. `onHover` previews. `onWheel` with `wheelView`, `fitView` and `revealView` moves and zooms.
 - `rubberBand(distance, size)` resists a drag past a limit.
 
 ### Focus
 - `roving="vertical"` makes the group one Tab stop. Arrows, Home and End move the focus in it, unless an `onKey` returns `true`.
-- `active="member-id"` names the member that Tab enters. If it changes while the group has the focus, the focus goes there.
+- `active="member-id"` names the member that Tab enters. If it changes, or the focused member goes away, the focus goes there.
 - An open modal takes the focus, keeps Tab inside, and gives the focus back. A popover with a roving group takes it too.
 - `ui.focus("Name")` in an action also reaches what the action shows.
 

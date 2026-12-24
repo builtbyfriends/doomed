@@ -9,7 +9,7 @@ export const SchemeScope = feature("language-scheme", {
   actions: { choose: { input: { scheme: choice(["dark", "light", "auto"]) }, run: (s, { scheme }) => { s.scheme = scheme; } } },
   view: (s, a) => (
     <Column maxWidth={270}>
-      <Surface palette={s.scheme === "dark" ? "ink" : "white"} color="surface" radius="lg" padding="md" shadow="sm" label="Ticket">
+      <Surface palette="ticket" theme={s.scheme === "auto" ? "system" : s.scheme} color="surface" radius="lg" padding="md" shadow="sm" label="Ticket">
         <Stack gap="md">
           <Stack gap="none">
             <Text size="xs" color="muted">Nightjet 466</Text>

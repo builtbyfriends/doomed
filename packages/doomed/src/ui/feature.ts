@@ -519,6 +519,30 @@ export interface A11yProps {
   controls?: string;
 }
 
+/** Where a part of a drawing is, as ratios of the drawing's size: `x: 0.5` is the middle. */
+export interface PartPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Where parts overlap, a press is for the highest one. The order of the parts is the order for Tab. */
+  layer?: number;
+}
+
+/** From 0 to 1, from the element's top left. */
+export interface HoverPoint {
+  ratioX: number;
+  ratioY: number;
+}
+
+export interface WheelMove extends HoverPoint {
+  /** How far to move what is shown, in pixels. */
+  dx: number;
+  dy: number;
+  /** What to multiply the zoom with. 1 is no zoom. */
+  zoom: number;
+}
+
 interface InteractiveProps {
   /** Stable semantic ID used by anchored overlays (`anchor`), focus recovery, and ARIA references. */
   id?: string;
@@ -528,6 +552,12 @@ interface InteractiveProps {
   onKey?: (event: KeyEvent) => boolean | void;
   /** Fires on pointer hover enter (`true`) and leave (`false`). */
   onHoverChange?: (hovered: boolean) => void;
+  /** Where the pointer is while no button is down, and `null` when it leaves. */
+  onHoverMove?: (at: HoverPoint | null) => void;
+  /** A pinch, or the wheel with Command or Control. While this has the focus, also the wheel alone. The page then doesn't scroll. */
+  onWheel?: (event: WheelMove) => void;
+  /** It got the focus. After a click, don't move what is under the pointer. */
+  onFocus?: (from: "key" | "pointer") => void;
   /** Optional cursor shape override when hovered. */
   cursor?: CursorKind;
   /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
@@ -539,7 +569,7 @@ interface InteractiveProps {
   drag?: DragAxis;
   /** The `id` of an element inside this one that the ratios, `width` and `height` of `DragEvent` are measured on, such as a slider's track. */
   dragTrack?: string;
-  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there. */
+  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there, also when the focused one goes away. */
   active?: string | null;
   onDragStart?: (event: DragEvent) => void;
   onDragMove?: (event: DragEvent) => void;
@@ -620,6 +650,8 @@ export const Surface = foundation<
     color?: SurfaceTone | Signal | "control" | "contrast";
     /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
     palette?: string;
+    /** Light or dark for this surface and everything in it, whatever the app has. `system` follows the computer. */
+    theme?: "system" | "light" | "dark";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
     /** Maximum content width in logical pixels. */
@@ -663,6 +695,15 @@ export const Press = foundation<
     compact?: boolean;
     /** No inner padding, for a part of a dense row, such as the number of a line of code. */
     flush?: boolean;
+    /**
+     * Makes it a part of the drawing that is the first child of the same `Stack`: it has no look except the focus ring, and
+     * the pointer goes through it to the drawing. `Pad` has `parts` for this.
+     */
+    at?: PartPlace;
+    /** The focus stays where it is, such as in the field above a list of results. Tab doesn't stop here. */
+    keepFocus?: boolean;
+    /** The Tab key doesn't stop here, for a drawing whose parts get the focus. */
+    skipTab?: boolean;
     /** Semantic width role (`fill` stretches button to full container width). */
     width?: WidthRole;
     /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */

@@ -1,40 +1,32 @@
-// A cabin with one Tab stop. The arrows go over the seats that are taken.
-import { type Drawing, feature, Kbd, number, Pad, Stack, text, Text } from "doomed";
+// A cabin with one Tab stop. Each seat is a part of the drawing, and the arrows go over the ones that are taken.
+import { type Drawing, feature, Kbd, Pad, Stack, text, Text } from "doomed";
 import { Ends } from "../../components/parts";
 
 const [ROWS, LETTERS, FIRST] = [12, ["A", "B", "C", "D", "E", "F"], 10];
-const TAKEN = new Set("0:0 0:1 1:4 1:5 2:2 3:0 3:5 4:3 4:4 5:1 5:2 6:4 7:0 7:3 8:5 9:2 9:3 10:1 10:5 11:0 11:4".split(" "));
+const TAKEN = new Set("10A 10B 11E 11F 12C 13A 13F 14D 14E 15B 15C 16E 17A 17D 18F 19C 19D 20B 20F 21A 21E".split(" "));
 const kindOf = (col: number) => (col === 0 || col === 5 ? "Window" : col === 2 || col === 3 ? "Aisle" : "Middle");
 const CELL = { width: 34, height: 28 };
 const VIEW = { width: 244, height: 20 + ROWS * CELL.height };
 const x = (col: number) => col * CELL.width + (col > 2 ? 36 : 0);
-const colAt = (px: number) => LETTERS.findIndex((_, col) => px >= x(col) && px < x(col) + CELL.width);
+const SEATS = Array.from({ length: ROWS }, (_, row) => LETTERS.map((letter, col) => ({ id: `${row + FIRST}${letter}`, row, col }))).flat();
 
 export const Seats = feature("language-seats", {
-  state: { row: number(4), col: number(2), seat: text("4:2") },
+  state: { seat: text("14C") },
   actions: {
-    move: {
-      input: { down: number(), right: number() },
-      run: (s, { down, right }) => {
-        let [row, col] = [s.row, s.col];
-        do [row, col] = [row + down, col + right];
-        while (TAKEN.has(`${row}:${col}`));
-        if (row >= 0 && row < ROWS && LETTERS[col]) Object.assign(s, { row, col });
-      },
-    },
-    pick: { input: { row: number(), col: number() }, run: (s, { row, col }) => { if (row < 0 || row >= ROWS || !LETTERS[col] || TAKEN.has(`${row}:${col}`)) return; Object.assign(s, { row, col, seat: `${row}:${col}` }); } },
+    pick: { input: { seat: text() }, run: (s, { seat }) => { if (!TAKEN.has(seat)) s.seat = seat; } },
   },
   checks: { "a taken seat can't be chosen": (s) => !TAKEN.has(s.seat) },
   view: (s, a) => {
-    const [row, col] = s.seat.split(":").map(Number) as [number, number];
+    const kind = kindOf(LETTERS.indexOf(s.seat.slice(-1)));
     const shapes: Drawing[] = [
       ...LETTERS.map((letter, i): Drawing => ({ x: x(i) + 15, y: 0, text: letter, size: "xs", align: "center", color: "muted" })),
       ...Array.from({ length: ROWS }, (_, i): Drawing[] => [
         { x: 120, y: 24 + i * CELL.height, text: String(i + FIRST), size: "xs", align: "center", color: "muted" },
-        ...LETTERS.map((_letter, j): Drawing => {
-          const mine = s.seat === `${i}:${j}`;
-          const taken = TAKEN.has(`${i}:${j}`);
-          return { box: true, x: x(j), y: 21 + i * CELL.height, width: 30, height: 24, radius: 7, color: mine ? "accent" : taken ? "control" : "surface", border: s.row === i && s.col === j ? "text" : mine ? "accent" : taken ? "control" : "borderStrong", borderWidth: s.row === i && s.col === j ? 2 : 1 };
+        ...LETTERS.map((letter, j): Drawing => {
+          const id = `${i + FIRST}${letter}`;
+          const mine = s.seat === id;
+          const taken = TAKEN.has(id);
+          return { box: true, x: x(j), y: 21 + i * CELL.height, width: 30, height: 24, radius: 7, color: mine ? "accent" : taken ? "control" : "surface", border: mine ? "accent" : taken ? "control" : "borderStrong" };
         }),
       ]).flat(),
     ];
@@ -43,19 +35,15 @@ export const Seats = feature("language-seats", {
         <Ends start={<Text size="sm" weight="bold">AY 131</Text>} end={<Text size="xs" color="muted">Helsinki → Singapore</Text>} />
         <Pad
           id="cabin"
-          label={`Seat ${s.row + FIRST}${LETTERS[s.col]}, ${kindOf(s.col)}`}
+          label="Seats"
           {...VIEW}
           shapes={shapes}
-          onEnd={(at) => a.pick({ row: Math.floor((at.y - 20) / CELL.height), col: colAt(at.x) })}
-          onKey={(e) => {
-            const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
-            if (by) a.move({ down: by[0]!, right: by[1]! });
-            else if (e.key === "Enter" || e.key === " ") a.pick({ row: s.row, col: s.col });
-            else return;
-            return true;
-          }}
+          parts={SEATS.map(({ id, row, col }) => ({ id, label: `${id}, ${kindOf(col)}`, x: x(col), y: 21 + row * CELL.height, width: 30, height: 24, disabled: TAKEN.has(id), a11y: { role: "option", selected: id === s.seat } }))}
+          partsRole="listbox"
+          activePart={s.seat}
+          onPartPress={(seat) => a.pick({ seat })}
         />
-        <Ends start={<Text size="sm" weight="medium" role="status">{`${row + FIRST}${LETTERS[col]} ${kindOf(col)}`}</Text>} end={<Stack direction="row" gap="xs" align="center"><Kbd>←</Kbd><Kbd>→</Kbd><Text size="xs" color="muted">then</Text><Kbd>Enter</Kbd></Stack>} />
+        <Ends start={<Text size="sm" weight="medium" role="status">{`${s.seat} ${kind}`}</Text>} end={<Stack direction="row" gap="xs" align="center"><Kbd>←</Kbd><Kbd>→</Kbd><Text size="xs" color="muted">then</Text><Kbd>Enter</Kbd></Stack>} />
       </Stack>
     );
   },

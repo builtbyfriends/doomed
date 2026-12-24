@@ -1,5 +1,5 @@
 // A day. Drag on a free place to make an event.
-import { choice, dragSpan, type Drawing, feature, grabSpan, nextSpan, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, spanLanes, type SpanRules, Stack, text, Text } from "doomed";
+import { choice, dragSpan, type Drawing, feature, grabSpan, nudgeSpan, number, Pad, removeActiveSpan, type Span, spanFields, spanLanes, type SpanRules, Stack, text, Text } from "doomed";
 import { Ends, Labeled } from "../../components/parts";
 import { clock } from "../../clock";
 
@@ -26,13 +26,12 @@ export const DayCalendar = feature("motion-day", {
   actions: {
     grab: { input: { id: text(), part: choice(["move", "start", "end"]), at: number() }, run: (s, input) => grabSpan(s, { ...input, track: "thu" }, RULES) },
     drag: { input: { at: number() }, run: (s, { at }) => dragSpan(s, { track: "thu", at }, RULES) },
-    drop: { run: (s) => { s.held = ""; } },
+    drop: { run: (s, _input, { ui }) => { if (s.held) ui.focus(`thursday-${s.held}`); s.held = ""; } },
     nudge: { input: { along: number(), size: number() }, run: (s, input) => nudgeSpan(s, input, RULES) },
-    next: { run: (s) => nextSpan(s) },
-    remove: { run: (s) => removeActiveSpan(s) },
+    focus: { input: { id: text() }, run: (s, { id }) => { s.active = id; } },
+    remove: { run: (s, _input, { ui }) => { removeActiveSpan(s); if (s.active) ui.focus(`thursday-${s.active}`); } },
   },
   view: (s, a) => {
-    const active = s.spans.find(({ id }) => id === s.active);
     const drawn = places(s.spans);
     const shapes: Drawing[] = [
       { box: true, x: LEFT, y: 0, width: VIEW.width - LEFT, height: VIEW.height, radius: 10, color: "surface" },
@@ -52,12 +51,15 @@ export const DayCalendar = feature("motion-day", {
         <Ends start={<Labeled icon="calendar-blank" weight="bold">Thursday</Labeled>} end={<Text size="xs" color="muted">Nov 5</Text>} />
         <Pad
           id="thursday"
-          label={active ? `${active.title}, ${clock(active.start)} to ${clock(active.end)}. Up and Down move it, with Shift they resize it, Enter goes to the next` : "Thursday"}
+          label="Thursday"
           {...VIEW}
           shapes={shapes}
+          parts={drawn.map(({ span, ...place }) => ({ id: span.id, label: `${span.title}, ${clock(span.start)} to ${clock(span.end)}`, ...place, radius: "md" as const })).sort((one, other) => one.y - other.y)}
+          partKeys="tab"
+          onPartFocus={(id) => { if (id !== s.active) a.focus({ id }); }}
           onStart={(at) => {
             if (at.x < LEFT) return;
-            const hit = drawn.findLast((place) => at.x >= place.x && at.x <= place.x + place.width && at.y >= place.y && at.y <= place.y + place.height);
+            const hit = drawn.find(({ span }) => span.id === at.part);
             a.grab({ id: hit?.span.id ?? "", part: hit && hit.y + hit.height - at.y < 9 ? "end" : "move", at: timeAt(at.y) });
           }}
           onMove={(at) => { if (s.held) a.drag({ at: timeAt(at.y) }); }}
@@ -65,7 +67,6 @@ export const DayCalendar = feature("motion-day", {
           onKey={(e) => {
             const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
             if (by) a.nudge(e.shift ? { along: 0, size: by } : { along: by, size: 0 });
-            else if (e.key === "Enter") a.next();
             else if (e.key === "Backspace" || e.key === "Delete") a.remove();
             else return;
             return true;

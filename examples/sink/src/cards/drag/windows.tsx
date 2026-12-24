@@ -30,7 +30,7 @@ export const WindowsDemo = feature("drag-windows", {
     },
     drag: { input: { dx: number(), dy: number() }, run: (s, { dx, dy }) => { Object.assign(s.windows.at(-1)!, resizeBox(s.from, s.part, dx, dy, LIMITS)); } },
     drop: { run: (s) => { s.part = ""; } },
-    next: { run: (s) => raise(s, s.windows[0]!.id) },
+    raise: { input: { id: text() }, run: (s, { id }) => raise(s, id) },
     nudge: { input: { part: text(), dx: number(), dy: number() }, run: (s, { part, dx, dy }) => { const front = s.windows.at(-1)!; if (front.id !== "timer") Object.assign(front, resizeBox(front, part, dx, dy, LIMITS)); } },
   },
   checks: { "all windows are on the desktop": (s) => s.windows.every(({ x, y, width, height }) => x >= 0 && y >= 0 && x + width <= VIEW.width && y + height <= VIEW.height) },
@@ -42,18 +42,23 @@ export const WindowsDemo = feature("drag-windows", {
         <Ends start={<Text size="sm" weight="bold">{TITLES[front.id]!}</Text>} end={<Text size="xs" mono role="status">{size}</Text>} />
         <Pad
           id="desktop"
-          label={`Desktop. ${TITLES[front.id]!}, ${size}. Arrows move it, with Shift they resize it, Enter shows the next`}
+          label="Desktop"
           framed
           {...VIEW}
           shapes={[{ box: true, x: 0, y: 0, ...VIEW, color: "surfaceHigh" }, ...s.windows.flatMap((each) => draw(each, each === front))]}
+          parts={Object.keys(TITLES).map((id) => {
+            const { x, y, width, height } = s.windows.find((each) => each.id === id)!;
+            return { id, label: id === "timer" ? "Timer, locked" : `${TITLES[id]!}. Arrows move it, with Shift they resize it`, x, y, width, height, layer: s.windows.findIndex((each) => each.id === id), radius: "md" };
+          })}
+          partKeys="tab"
+          onPartFocus={(id, from) => { if (from === "key") a.raise({ id }); }}
           onStart={({ x, y }) => a.grab({ x, y })}
           onMove={({ dx, dy }) => { if (s.part) a.drag({ dx, dy }); }}
           onEnd={(_at, cancelled) => { if (cancelled && s.part) a.drag({ dx: 0, dy: 0 }); a.drop(); }}
           onKey={(e) => {
             const by = { ArrowLeft: [-8, 0], ArrowRight: [8, 0], ArrowUp: [0, -8], ArrowDown: [0, 8] }[e.key];
-            if (by) a.nudge({ part: e.shift ? "se" : "move", dx: by[0]!, dy: by[1]! });
-            else if (e.key === "Enter") a.next();
-            else return;
+            if (!by) return;
+            a.nudge({ part: e.shift ? "se" : "move", dx: by[0]!, dy: by[1]! });
             return true;
           }}
         />

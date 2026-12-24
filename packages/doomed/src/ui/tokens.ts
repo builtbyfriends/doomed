@@ -222,9 +222,10 @@ export interface SignalContainer {
 /** All resolved tokens of one theme. */
 export type Look = ReturnType<typeof lookOf>;
 
-export function lookOf(design: Design = {}, systemIsDark = false) {
+/** `systemIsDark` is what the computer has, also when `isDark` comes from a theme that the app chose. */
+export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = isDarkNow) {
   const { theme = "system" } = design;
-  const isDark = theme === "system" ? systemIsDark : theme === "dark";
+  const isDark = theme === "system" ? isDarkNow : theme === "dark";
   const custom = design.color ?? {};
   const values = { ...COLORS, ...custom };
   const color = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, isDark ? value.dark : value.light])) as Record<ColorName, number>;
@@ -250,6 +251,9 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
   return {
     design,
     isDark,
+    systemIsDark,
+    /** The name of the palette, inside a surface that has one. */
+    palette: undefined as string | undefined,
     color: {
       ...color,
       /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
@@ -293,19 +297,27 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
 
 const scopedLooks = new WeakMap<Look, Map<string, Look>>();
 
-/** The tokens inside a `Surface` with a `palette`: the same names and sizes, with the colors of that palette. */
-export function paletteLook(look: Look, name: string | undefined): Look {
-  if (name === undefined) return look;
+/** What a `Surface` can change for everything in it. */
+export interface Scope {
+  palette?: string;
+  theme?: "system" | "light" | "dark";
+}
+
+/** The tokens inside a `Surface` with a `palette` or a `theme`: the same names and sizes, with other colors. */
+export function scopedLook(look: Look, { palette: name = look.palette, theme }: Scope): Look {
+  const isDark = theme === undefined ? look.isDark : theme === "system" ? look.systemIsDark : theme === "dark";
+  if (name === look.palette && isDark === look.isDark) return look;
+  const key = `${isDark ? "dark" : "light"} ${name ?? ""}`;
   let known = scopedLooks.get(look);
   if (!known) scopedLooks.set(look, (known = new Map()));
-  let scoped = known.get(name);
+  let scoped = known.get(key);
   if (!scoped) {
     const { palettes, ...design } = look.design;
-    const color = palettes?.[name];
+    const color = name === undefined ? {} : palettes?.[name];
     if (!color) throw new Error(`There is no palette "${name}". Add it to design.palettes in doomed.config.ts. Known: ${Object.keys(palettes ?? {}).join(", ") || "none"}`);
     // A palette in a palette also comes from the design, so it looks the same everywhere.
-    scoped = { ...lookOf({ ...design, color: { ...design.color, ...color } }, look.isDark), design: look.design };
-    known.set(name, scoped);
+    scoped = { ...lookOf({ ...design, theme: isDark ? "dark" : "light", color: { ...design.color, ...color } }, isDark, look.systemIsDark), design: look.design, palette: name };
+    known.set(key, scoped);
     scopedLooks.set(scoped, known);
   }
   return scoped;
@@ -320,7 +332,8 @@ export function unreadable(design: Design = {}): string[] {
   return [
     ...unreadableColors(base),
     ...Object.entries(palettes).flatMap(([name, color]) =>
-      unreadableColors({ ...base, color: { ...base.color, ...color } }).map((problem) => `palettes.${name}: ${problem}`),
+      // A palette with two values for a color is for both themes, because a surface can choose its theme.
+      unreadableColors({ ...base, theme: Object.values(color).some(({ light, dark }) => light !== dark) ? "system" : base.theme, color: { ...base.color, ...color } }).map((problem) => `palettes.${name}: ${problem}`),
     ),
   ];
 }

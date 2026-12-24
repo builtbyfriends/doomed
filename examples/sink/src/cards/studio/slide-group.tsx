@@ -1,4 +1,4 @@
-// Layers of a slide. The selected ones move together.
+// Layers of a slide. The selected ones move together, with the pointer or the arrows.
 import { type Drawing, feature, flag, type KeyEvent, list, map, number, Pad, record, Stack, text, Text } from "doomed";
 import { glyph } from "../../icons";
 
@@ -76,24 +76,35 @@ export const SlideGroup = feature("studio-slide", {
         s.lastY += moved.y;
       },
     },
-    nudge: { input: { dx: number(), dy: number() }, run: (s, { dx, dy }) => { move(s.places, s.selected, dx, dy); } },
-    select: { input: { by: number() }, run: (s, { by }) => { const open = LAYERS.filter((l) => !l.locked); s.selected = [open.at((open.findIndex(({ id }) => id === s.selected[0]) + by) % open.length)!.id]; } },
+    nudge: { input: { id: text(), dx: number(), dy: number() }, run: (s, { id, dx, dy }) => { if (!s.selected.includes(id)) s.selected = [id]; move(s.places, s.selected, dx, dy); } },
+    /** Enter adds a layer to the group, or takes it out. */
+    toggle: { input: { id: text() }, run: (s, { id }) => { s.selected = s.selected.includes(id) ? s.selected.filter((other) => other !== id) : [...s.selected, id]; } },
     clear: { run: (s) => { s.selected = []; } },
   },
   checks: { "layers stay on the slide": (s) => LAYERS.every(({ id, width, height }) => s.places[id]!.x >= 0 && s.places[id]!.y >= 0 && s.places[id]!.x + width <= SLIDE.width && s.places[id]!.y + height <= SLIDE.height) },
   view: (s, a) => {
     const box = around(s.places, s.selected);
-    const onKey = (e: KeyEvent) => {
+    const onKey = (e: KeyEvent, id?: string) => {
       const step = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] }[e.key];
-      if (step && e.alt) a.nudge({ dx: step[0]!, dy: step[1]! });
-      else if (step) a.select({ by: step[0]! + step[1]! > 0 ? 1 : -1 });
+      if (step && id) a.nudge({ id, dx: step[0]!, dy: step[1]! });
       else if (e.key === "Escape" && s.selected.length) a.clear();
       else return;
       return true;
     };
     return (
       <Stack gap="xs">
-        <Pad id="slide" label="Slide layers" {...SLIDE} shapes={draw(s.places, s.selected)} onStart={({ x, y, shift }) => a.grab({ x, y, shift })} onMove={({ x, y }) => a.drag({ x, y })} onKey={onKey} />
+        <Pad
+          id="slide"
+          label="Slide layers"
+          {...SLIDE}
+          shapes={draw(s.places, s.selected)}
+          parts={LAYERS.map(({ id, width, height, locked }) => ({ id, label: `${id[0]!.toUpperCase()}${id.slice(1)}`, ...s.places[id]!, width, height, disabled: locked, a11y: { checked: s.selected.includes(id) } }))}
+          partKeys="tab"
+          onPartPress={(id) => a.toggle({ id })}
+          onStart={({ x, y, shift }) => a.grab({ x, y, shift })}
+          onMove={({ x, y }) => a.drag({ x, y })}
+          onKey={onKey}
+        />
         <Stack
           direction="row"
           align="center"

@@ -46,18 +46,15 @@ export const ReleaseHistory = feature("collections-release-history", {
         </Stack>
         <Pad
           id="releases-line"
-          label={`Release ${release.version}`}
+          label="Releases"
           {...VIEW}
           shapes={shapes}
-          value={{ min: 0, max: RELEASES.length - 1, now: s.at }}
+          parts={RELEASES.map(({ version, date }, i) => ({ id: String(i), label: `Version ${version}, ${date}`, x: i * STEP, y: 0, width: STEP, height: VIEW.height, radius: "md", a11y: { role: "tab", selected: i === s.at } }))}
+          partsRole="tablist"
+          activePart={String(s.at)}
+          onPartFocus={(part) => a.select({ at: Number(part) })}
           onStart={select}
           onMove={select}
-          onKey={(e) => {
-            const to = { ArrowLeft: s.at - 1, ArrowRight: s.at + 1, Home: 0, End: RELEASES.length - 1 }[e.key];
-            if (to === undefined) return;
-            a.select({ at: to });
-            return true;
-          }}
         />
       </Stack>
     );

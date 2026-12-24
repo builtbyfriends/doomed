@@ -293,6 +293,19 @@ function show(content: Element, design?: Design) {
 const words = (value: string): Element => ({ type: "Text", props: { children: [{ type: "text", props: { value } }] } });
 const element = (type: string, props: any, ...children: Element[]): Element => ({ type, props: { ...props, children } });
 
+test("a surface can have its own theme, or the one of the computer in an app with only one theme", () => {
+  const design = { theme: "light" as const, palettes: { sea: { accent: { light: 0x005588, dark: 0x88ddff } } } };
+  const night = lookOf({ ...design, theme: "dark" });
+  const inside = (theme: string) => element("Surface", { theme, palette: "sea" }, element("Press", { label: "Save", color: "accent", onPress() {} }));
+  const dark = show(inside("dark"), design);
+  expect([dark.background, dark.boxes[0]!.color, dark.boxes[1]!.color]).toEqual([lookOf(design).color.background, night.color.surface, 0x88ddff]);
+  const system = show(inside("system"), design);
+  expect(system.boxes[1]!.color).toBe(0x005588);
+  system.surface.handle({ type: "theme", isDark: true });
+  system.surface.draw();
+  expect([system.background, system.boxes[0]!.color, system.boxes[1]!.color]).toEqual([lookOf(design).color.background, night.color.surface, 0x88ddff]);
+});
+
 test("the theme of the computer changes every color, unless the app has only one theme", () => {
   const button = () => element("Press", { label: "Save", onPress() {} });
   const [light, dark] = [lookOf({}, false), lookOf({}, true)];
