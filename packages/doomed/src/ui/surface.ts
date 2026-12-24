@@ -17,7 +17,7 @@ import { Marks, type Style } from "./inspect/marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./inspect/perf";
 import { canvasScale } from "./kit/positioning";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
-import { lookOf, type Design, type Look, type Scope } from "./tokens";
+import { type Colors, lookOf, type Design, type Look, type Scope } from "./tokens";
 
 /** Allows only safe external link schemes (`https:`, `http:`, `mailto:`). Blocks `javascript:`, `file:`, `data:`, etc. */
 export function isSafeUrl(url: string): boolean {
@@ -330,6 +330,8 @@ export class Surface {
   private dragSession: DragSession | undefined;
   private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
   private themeOverride: "system" | "light" | "dark";
+  /** The palettes that the app changed since it opened. */
+  private palettes: Record<string, Colors> = {};
   private systemIsDark: boolean;
   private lastCursor: CursorKind = "default";
   private stale = true;
@@ -392,8 +394,10 @@ export class Surface {
   }
 
   private resolvedDesign(): Design | undefined {
-    if (!this.options.design && this.themeOverride === "system") return undefined;
-    return { ...this.options.design, theme: this.themeOverride };
+    const { design } = this.options;
+    const hasOwnPalettes = Object.keys(this.palettes).length > 0;
+    if (!design && this.themeOverride === "system" && !hasOwnPalettes) return undefined;
+    return { ...design, theme: this.themeOverride, ...(hasOwnPalettes && { palettes: { ...design?.palettes, ...this.palettes } }) };
   }
 
   private resolvedIsDark(): boolean {
@@ -409,11 +413,23 @@ export class Surface {
   setTheme(theme: "system" | "light" | "dark"): void {
     if (this.themeOverride === theme) return;
     this.themeOverride = theme;
+    this.newLook();
+    this.changed();
+  }
+
+  /** Changes the colors of a palette and repaints immediately. */
+  setPalette(name: string, colors: Colors): void {
+    this.palettes = { ...this.palettes, [name]: colors };
+    this.newLook();
+    this.changed();
+  }
+
+  /** The colors changed. The layout before this remembers the old ones. */
+  private newLook(): void {
     this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark(), this.systemIsDark);
     this.layout = this.newLayout();
     this.block = undefined;
     this.animator.snapLayout();
-    this.changed();
   }
 
   /** Programmatically moves keyboard focus to the first enabled control with `id` or `label`. */
@@ -1050,11 +1066,7 @@ export class Surface {
         break;
       case "theme":
         this.systemIsDark = event.isDark;
-        this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark(), this.systemIsDark);
-        // The one before it remembers colors.
-        this.layout = this.newLayout();
-        this.block = undefined;
-        this.animator.snapLayout();
+        this.newLook();
         break;
       case "reducedMotion":
         this.reducedMotionFlag = event.enabled;

@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Colors, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -358,7 +358,7 @@ const overlayHex = (below: string, solid: string): string => {
   return `${hex(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 };
 
-const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
+const cssColors = (look: Look): [string, string][] => [tokenVars(look, true), ...glassVars(look)].join("\n").split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
 
 /** What the app's own fonts are called in CSS. A browser passes over the ones that the app doesn't have. */
 const FAMILIES = {
@@ -393,15 +393,16 @@ function fontFaces({ fonts = {} }: Design = {}): string {
 /** What floats over the page is glass without saying so. */
 const FLOATS = ".dm-popover > .dm-surfaceHigh, .dm-toast > .dm-surfaceHigh, .dm-modal-card > .dm-surfaceHigh";
 
-/** How the glass of a color blurs what is behind it. */
-function glassVars(look: Look): string {
-  return Object.entries(look.glass)
-    .map(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
-      const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
-      return `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: ${opacity * 100}%; --glass-blur: blur(${blur}px)${colors.join("")}; --glass-room: ${3 * blur}px; }`;
-    })
+/** How the glass of each color blurs what is behind it. It is with the colors, because another theme can have other glass. */
+const glassVars = (look: Look): string[] =>
+  Object.entries(look.glass).flatMap(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
+    const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
+    return [`  --glass-${tone}: ${opacity * 100}%;`, `  --glass-${tone}-blur: blur(${blur}px)${colors.join("")};`, `  --glass-${tone}-room: ${3 * blur}px;`];
+  });
+const glassTones = (look: Look): string =>
+  Object.keys(look.glass)
+    .map((tone) => `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: var(--glass-${tone}); --glass-blur: var(--glass-${tone}-blur); --glass-room: var(--glass-${tone}-room); }`)
     .join("\n");
-}
 
 /**
  * The glass is a layer of its own, because a surface with a `backdrop-filter` hides what is behind it from the glass in it.
@@ -468,7 +469,7 @@ export function designCss(design?: Design): string {
 
   const glass = !design?.glass
     ? ""
-    : `${glassVars(mode === "dark" ? dark : light)}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n${glassVars(dark)}\n}\n` : ""}${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
+    : `:root {\n${glassVars(mode === "dark" ? dark : light).join("\n")}\n}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n  :root {\n${glassVars(dark).join("\n")}\n  }\n}\n` : ""}${glassTones(light)}\n${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
 
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
@@ -1518,6 +1519,8 @@ function tagFor(element: Element): string {
 let pageWidth: number | undefined;
 /** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
 let hasOwnTheme = false;
+/** The palettes that the app changed, which the stylesheet has with their old colors. */
+const ownPalettes = new Map<string, Colors>();
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -2007,7 +2010,7 @@ function syncElement(
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
+      const own = props.theme === undefined && !(props.palette !== undefined && (hasOwnTheme || ownPalettes.has(props.palette))) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
       if (glass) {
         const below = hex(scoped.color[color as GlassTone]);
@@ -2019,7 +2022,8 @@ function syncElement(
       for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
       for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
       node.__dmVars = vars;
-      node.style.color = own ? "var(--text)" : "";
+      // A tint has a color for its own text.
+      node.style.color = own && ["surface", "surfaceLow", "surfaceHigh", "control"].includes(color) ? "var(--text)" : "";
       glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
       patchChildren(doc, node, props.children, scoped, dpr, -1, false);
       glassBelow = around;
@@ -2319,7 +2323,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let themeOverride: "system" | "light" | "dark" = currentDesign?.theme ?? "system";
   let userToggledTheme = false;
   const resolvedDark = () => (themeOverride === "system" ? Boolean(media?.matches) : themeOverride === "dark");
-  const resolvedDesign = () => (currentDesign || themeOverride !== "system" ? { ...currentDesign, theme: themeOverride } : undefined);
+  const resolvedDesign = () =>
+    currentDesign || themeOverride !== "system" || ownPalettes.size > 0
+      ? { ...currentDesign, theme: themeOverride, ...(ownPalettes.size > 0 && { palettes: { ...currentDesign?.palettes, ...Object.fromEntries(ownPalettes) } }) }
+      : undefined;
   let look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
   let elements: Element[] = [];
   let renderQueued = false;
@@ -2368,6 +2375,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     },
     get theme() {
       return themeOverride;
+    },
+    setPalette: (name: string, colors: Colors) => {
+      ownPalettes.set(name, colors);
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      scheduleRender();
     },
     focus: (label: string) => {
       // What it names is often only there once the page shows what the action changed.
@@ -3075,6 +3087,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    ownPalettes.clear();
     for (const node of [...backdrops]) if (isInside(node, options.root)) dropBackdrop(node, node.__dmBackdrop!);
     if (doc.__dmDragged && isInside(doc.__dmDragged, options.root)) doc.__dmDragged.__dmCancelDrag?.();
     doc.__dmGlide?.forget(options.root);
