@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts"
   },
@@ -13,8 +14,10 @@
     "@pierre/diffs": "1.7.3",
     "@pierre/trees": "1.5.0",
     "@shikijs/core": "4.8.2",
-    "@shikijs/engine-javascript": "4.8.2",
-    "doomed": "workspace:*"
+    "@shikijs/engine-javascript": "4.8.2"
+  },
+  "peerDependencies": {
+    "doomed": "*"
   },
   "devDependencies": {
     "@shikijs/langs-precompiled": "4.8.2",

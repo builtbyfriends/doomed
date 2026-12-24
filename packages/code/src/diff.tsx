@@ -77,7 +77,7 @@ const countOf = (lines: number) => `${lines} line${lines === 1 ? "" : "s"}`;
 const signalOf = (side: DiffSide) => (side === "after" ? "success" : "danger");
 const toneOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? "surface" : signalOf(side));
 
-const DiffView = defineInteraction("diff", {
+const DiffView = /* @__PURE__ */ defineInteraction("diff", {
   description: "Changes in a file. Folded lines can be opened.",
   state: {
     opened: list(number()),

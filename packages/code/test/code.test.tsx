@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { app, choice, feature, list, optional, record, number, Stack, Text, text } from "doomed";
 import { AppTest } from "doomed/test";
 import typescript from "@shikijs/langs-precompiled/typescript";
-import { Diff, FileTree, highlighter } from "../src";
+import { Diff, editsOf, FileTree, highlighter } from "../src";
 import { blend, type Blended, editOf, markedRuns } from "../src/blend";
 import { changesOf, type Fold, inOneColumn, type Pair } from "../src/rows";
 
@@ -127,7 +127,17 @@ describe("a blended diff", () => {
     expect(editOf("const x = arr[i];", "const x = list[j];")).toMatchObject({ added: [[10, 14], [15, 16]], gone: [10, 15] });
     expect(editOf("const res = obj.foo(a, b);", "const res = map.bar(x, b);")).toMatchObject({ added: [[12, 15], [16, 19], [20, 21]], gone: [12, 16, 20] });
     expect(editOf("total(items);", "total(items, two words);")).toMatchObject({ added: [[11, 22]], gone: [] });
+    expect(editOf("total(items, one, two);", "total(items);")).toMatchObject({ gone: [11], removed: [[11, 21]] });
+    expect(editOf("  return sum;", "    return sum;")).toEqual({ added: [], gone: [], removed: [], alike: 1 });
     expect(editOf("return sum;", "throw error(reason);")).toBeUndefined();
+  });
+
+  test("an app can find the edited lines by itself", () => {
+    const edits = editsOf(["// Old", "const rate = 0.1;", "return sum; // Old one"], ["const rate = 0.2;", "import x;", "return sum;"]);
+    expect(edits).toEqual([
+      { before: 1, after: 0, added: [[15, 16]], gone: [15], removed: [[15, 16]] },
+      { before: 2, after: 2, added: [], gone: [11], removed: [[12, 22]] },
+    ]);
   });
 
   test("marks cut the colored parts, and no text gets lost", () => {
@@ -150,6 +160,11 @@ describe("the colors of code", () => {
     const colorOf = (word: string) => line!.find(({ text }) => text.trim() === word)?.color;
     expect(["const", "Rate", "round", '"0.2"', "3"].map(colorOf)).toEqual(["keyword", "type", "function", "string", "number"]);
     expect(comment).toEqual([{ text: "// Why", color: "comment" }]);
+  });
+
+  test("an app can have its own names", () => {
+    const own = highlighter([typescript], { scopes: { word: ["keyword"], out: ["keyword.control.export"] }, plain: ["keyword.operator"] });
+    expect(own.lines("a.ts", "export let a = await b;")[0]).toEqual([{ text: "export", color: "out" }, { text: " let a = " }, { text: "await", color: "word" }, { text: " b;" }]);
   });
 
   test("no text gets lost", () => {
@@ -344,4 +359,9 @@ describe("FileTree", () => {
     t.key("Enter");
     t.sees("Shows src/ui/button.ts");
   });
+});
+
+// Bun can't install a package that names a workspace, not even in its `devDependencies`.
+test("apps outside of this repo can install it", async () => {
+  for (const name of ["code", "doomed"]) expect(await Bun.file(new URL(`../../${name}/package.json`, import.meta.url)).text()).not.toContain("workspace:");
 });

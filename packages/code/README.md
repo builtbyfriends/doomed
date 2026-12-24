@@ -12,6 +12,8 @@ const code = highlighter([typescript]);
 <Diff path={s.path} before={before} after={after} code={code} onLine={({ side, line }) => a.comment({ side, line })} />
 ```
 
+Install it next to `doomed`, such as `"@doomed/code": "file:../doomed/packages/code"`.
+
 [`examples/review`](../../examples/review/) uses both, with comments between the lines.
 
 ## `Diff`
@@ -40,4 +42,4 @@ const code = highlighter([typescript]);
 
 ## `highlighter`
 
-Name each language that the app shows. Other languages show without colors, and only the named ones are in the app. Code longer than 100,000 characters has no colors.
+Name each language that the app shows. Other languages show without colors, and only the named ones are in the app. Code longer than 100,000 characters has no colors. For other colors than Doomed's 6, pass `{ scopes }` and draw the names it gives back yourself. `editsOf` finds the edited lines of a change.
