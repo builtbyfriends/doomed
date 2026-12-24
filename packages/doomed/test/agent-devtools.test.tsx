@@ -516,3 +516,26 @@ test("the markdown map leaves out drawings that only make room", () => {
   const drawings = toMarkdown(engine).split("\n").filter((line) => line.includes("Canvas"));
   expect(drawings).toEqual(["- Canvas **Chart** *(8×8, 1 shapes)*", "- Canvas **Empty board** *(8×8, 0 shapes)*"]);
 });
+
+test("the markdown map gives a paragraph drawn word by word as one line, with its links below", () => {
+  const Prose = feature("prose", {
+    state: {},
+    actions: {},
+    view: () => (
+      <Stack>
+        <Stack direction="row" gap="none" label="Run bun test, then read the guide.">
+          <Text>{"Run\u00a0"}</Text>
+          <Box><Text mono>bun test</Text></Box>
+          <Text>{",\u00a0"}</Text>
+          <Text>{"then\u00a0"}</Text>
+          <Text>{"read\u00a0"}</Text>
+          <Text>{"the\u00a0"}</Text>
+          <Stack direction="row" gap="none"><Press label="guide" onPress={() => {}}><Text>guide</Text></Press><Text>.</Text></Stack>
+        </Stack>
+        <Stack label="Totals"><Text>12</Text><Text>13</Text></Stack>
+      </Stack>
+    ),
+  });
+  const engine = new Engine(app({ title: "Prose", features: [Prose], view: () => <Prose /> }));
+  expect(toMarkdown(engine)).toContain(["- Run bun test, then read the guide.", "  - Button **guide**", "- **Totals**", "  - 12", "  - 13"].join("\n"));
+});

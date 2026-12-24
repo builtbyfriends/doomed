@@ -152,6 +152,16 @@ function shapeCountMd(shapes: readonly Drawing[]): number {
   return total;
 }
 
+const bare = (text: string) => text.replace(/\s+/g, "");
+
+/** What is left to say of elements whose text is already said. */
+const controlsIn = (elements: Element[] = []): Element[] =>
+  elements.flatMap((element) => {
+    const { type, props } = element;
+    if (type === "text" || (type === "Text" && !props.role && !props.a11y)) return [];
+    return !props.label && (type === "Stack" || type === "Surface") ? controlsIn(props.children) : [element];
+  });
+
 function markdownElements(elements: Element[], depth: number): string[] {
   const indent = "  ".repeat(depth);
   const out: string[] = [];
@@ -219,6 +229,12 @@ function markdownElements(elements: Element[], depth: number): string[] {
         out.push(`${indent}- Canvas **${props.label}** *(${props.width}×${props.height}, ${shapeCountMd(props.shapes)} shapes)*${suffix}`);
         break;
       default: {
+        if (props.label && bare(textOf(element)) === bare(props.label)) {
+          // A paragraph drawn word by word, for its bold words and links: its label is all of it.
+          out.push(`${indent}- ${props.label}${suffix}`);
+          out.push(...markdownElements(controlsIn(props.children), depth + 1));
+          break;
+        }
         const children = markdownElements(props.children ?? [], props.label ? depth + 1 : depth);
         if (props.label) {
           out.push(`${indent}- **${props.label}**${suffix}`);
