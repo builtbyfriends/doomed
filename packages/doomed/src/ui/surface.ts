@@ -277,6 +277,8 @@ export interface AgentCursorState {
   trail?: readonly Point[];
 }
 
+const isBlocking = ({ kind }: OverlayLayer): boolean => kind === "modal" || kind === "popover";
+
 export class Surface {
   private readonly attention: Attention;
   private layout: Layout;
@@ -576,7 +578,7 @@ export class Surface {
     for (const ov of openOverlays) {
       overlayRegions.push(scrollRegions.length);
       const inside: AnimatedSegment[] | undefined = dragged && !held ? [] : undefined;
-      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside, scopeAround(elements, ov));
+      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside, scopeAround(elements, ov), overlayLayers);
       const lifted = inside?.find(({ element }) => element === dragged!.element);
       overlayLayers.push(layer);
       overlayShapes.push(...(lifted ? pinShapes(layer.shapes, lifted, this.distanceOf(dragged!, lifted.area)) : layer.shapes));
@@ -953,7 +955,7 @@ export class Surface {
     if (!focused || !group || last?.group !== this.lastActive!.group || last.active === this.lastActive!.active) return;
     const { active } = this.lastActive!;
     if (active === null || focused.props.id === active) return;
-    const member = controls([group]).find(({ props }) => props.id === active && !props.disabled);
+    const member = controls([group], [], false).find(({ props }) => props.id === active && !props.disabled);
     if (member) this.focusOn(member, ring ?? false);
   }
 
@@ -1140,10 +1142,13 @@ export class Surface {
       const r = this.scrollRegions[i]!;
       if (px < r.x || px >= r.x + r.width || py < r.y || py >= r.y + r.height) continue;
       if (r.maxScroll <= 0) continue;
+      // A strip only takes what goes sideways.
+      const by = r.isStrip ? (event.byX ?? 0) : event.by;
+      if (r.isStrip && Math.abs(by) <= Math.abs(event.by)) continue;
       if (!isInside) first = this.overlayRegions.findLast((start) => start <= i) ?? 0;
       isInside = true;
       const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
-      const next = Math.max(0, Math.min(r.maxScroll, prev + event.by));
+      const next = Math.max(0, Math.min(r.maxScroll, prev + by));
       if (next !== prev) this.setNested(r, next);
       // At the end of a list, what is around it scrolls, but not with the rest of the gesture that got there.
       else if (this.lastWheel?.id !== r.id || now - this.lastWheel.at > GESTURE_MS) continue;
@@ -1165,7 +1170,8 @@ export class Surface {
       const inner = this.areaOf(path.slice(0, end));
       const outer = this.areaOf(path.slice(0, i + 1));
       end = i + 1;
-      const by = inner.y < outer.y ? inner.y - outer.y : Math.max(0, inner.y + inner.height - outer.y - outer.height);
+      const [edge, size] = region.isStrip ? (["x", "width"] as const) : (["y", "height"] as const);
+      const by = inner[edge] < outer[edge] ? inner[edge] - outer[edge] : Math.max(0, inner[edge] + inner[size] - outer[edge] - outer[size]);
       if (by === 0) continue;
       const next = Math.max(0, Math.min(region.maxScroll, (this.attention.scrollOffsets!.get(region.id) ?? 0) + by));
       this.setNested(region, next);
@@ -1177,7 +1183,7 @@ export class Surface {
     this.attention.scrollAtBottom?.set(region.id, next >= region.maxScroll - 4);
     const given = this.attention.scrollGiven?.get(region.id);
     if (given) given.told = [...given.told.slice(-30), next];
-    region.element.props.onScroll?.(next);
+    region.element.props.onScroll?.(next, next >= region.maxScroll - 4);
   }
 
   private scrollTo(position: number): void {
@@ -1333,7 +1339,7 @@ export class Surface {
           .find((target) => !isPart(target.element) && x >= target.x && x < target.x + target.width && near(target.y, target.height));
         return hit;
       }
-      if (layer.kind === "modal" || layer.kind === "popover") return undefined;
+      if (isBlocking(layer) && !layer.overlay.props.attached) return undefined;
     }
     return this.layout
       .targets(this.block!, this.pagePadding(), this.top, (block, top) => near(top, block.height), [], "", range)
@@ -1457,29 +1463,28 @@ export class Surface {
   }
 
   private topBlockingOverlay(): OverlayLayer | undefined {
-    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
-      const layer = this.overlayLayers[i]!;
-      if (layer.kind === "modal" || layer.kind === "popover") return layer;
+    return this.overlayLayers.findLast(isBlocking);
+  }
+
+  /** Whether a press is in the overlay on top, or in one that stays usable below it. */
+  private isInOverlay({ x, y }: Point): boolean {
+    for (const layer of this.overlayLayers.filter(isBlocking).toReversed()) {
+      const { cardArea: card } = layer;
+      const top = card.y - this.scroll;
+      if (x >= card.x && x < card.x + card.width && y >= top && y < top + card.height) return true;
+      if (!layer.overlay.props.attached) return false;
     }
-    return undefined;
+    return false;
   }
 
   private down(event: Extract<InputEvent, { type: "down" }>): void {
     const blocking = this.topBlockingOverlay();
-    if (blocking) {
-      const cardY = blocking.cardArea.y - this.scroll;
-      const inCard =
-        event.x >= blocking.cardArea.x &&
-        event.x < blocking.cardArea.x + blocking.cardArea.width &&
-        event.y >= cardY &&
-        event.y < cardY + blocking.cardArea.height;
-      if (!inCard) {
-        if (blocking.overlay.props.dismissOnOutsidePress !== false) {
-          blocking.overlay.props.onDismiss?.();
-          this.focus(undefined, false);
-        }
-        return;
+    if (blocking && !this.isInOverlay(event)) {
+      if (blocking.overlay.props.dismissOnOutsidePress !== false) {
+        blocking.overlay.props.onDismiss?.();
+        this.focus(undefined, false);
       }
+      return;
     }
 
     const target = this.targetAt(event);
@@ -1596,12 +1601,8 @@ export class Surface {
   }
 
   private areaOfId(id: string): Area | undefined {
-    for (const layer of this.overlayLayers.toReversed()) {
-      const area = this.layout.findAreaById(id, layer.block, layer.x, layer.y, layer.overlay.props.label ? `/${layer.overlay.props.label}` : "");
-      if (area) return area;
-    }
     const page = this.pagePadding();
-    return this.layout.findAreaById(id, this.block!, page, page);
+    return this.layout.areaInLayers(id, this.overlayLayers) ?? this.layout.findAreaById(id, this.block!, page, page);
   }
 
   private cancelDrag(): boolean {

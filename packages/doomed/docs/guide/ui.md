@@ -1,12 +1,12 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono` or `serif`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif` or `italic`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
 - `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
 - `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `palette`: a name from `design.palettes`, for other colors in all of it; `theme`: `light|dark|system` for all of it)
-- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row)
+- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `onEnd()`, `id`, `disabled`)
@@ -33,14 +33,14 @@ Use `Bento` for an overview with cards of different sizes:
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can target controls deterministically with `--in`.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` slots to pin opposing controls.
-- For desktop sidebar/split-pane shells, `<Stack direction="row">` containing a `<Surface width="sidebar">` automatically defaults to full-bleed `page: 0`, full viewport height, flush square sidebar chrome (`surfaceLow`, `radius="none"`, `border="none"`, hairline divider), and auto-filling `<Scroll>` panes — override any of those explicitly (`design.page`, `radius`, `border`, `gap`, `divided`, `maxHeight`) only when you want a custom look. In a narrow window, the sidebar folds behind an `Open <label>` button and opens as a drawer, which closes when the page heading changes. So give the sidebar a `label` and the page a heading.
-- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens, `space`, `text`, `radius`, `motion` (`fast`, `slow`), and `palettes` (other `color` values by name). `doomed check` rejects unreadable contrast automatically.
+- For desktop sidebar/split-pane shells, `<Stack direction="row">` containing a `<Surface width="sidebar">` automatically defaults to full-bleed `page: 0`, full viewport height, flush square sidebar chrome (`surfaceLow`, `radius="none"`, `border="none"`, hairline divider), and auto-filling `<Scroll>` panes. In a narrow window, the sidebar folds behind an `Open <label>` button and opens as a drawer, which closes when the page heading changes. So give the sidebar a `label` and the page a heading.
+- `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens, `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
 - Every `label` and `role` maps automatically to macOS VoiceOver (`NSAccessibility`) and web ARIA (`doomed web`).
 - Pure views under `src/components/` MUST NOT call `feature()` or `defineSync()`.
 
 ## Deterministic Motion & Canvas Batches
 - Motion helpers: `clamp`, `lerp`, `ease` (`linear|in|out|inOut`), `tween`, and closed-form `spring` (paired with `motion` tokens and `"frame"` timers). Inspect choreography with `doomed audit --motion`, `doomed motion`, and `doomed motion-gallery`.
-- `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`. With less room than its `width`, a canvas is drawn smaller; `onStart` and `onMove` still get its own coordinates.
+- `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, `gradient: { to, angle, toAlpha, radial }` on boxes and circles, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`. With less room than its `width`, a canvas is drawn smaller; `onStart` and `onMove` still get its own coordinates.
 
 ## Backdrops
 `backdrop` on a `Surface` or `Stack` gets the element's size and returns `Canvas` shapes. They are drawn above its fill and below its children:

@@ -36,20 +36,12 @@ export function rgbToHsv(rgb: number): Hsv {
   return { h: sixth * 60, s: high ? range / high : 0, v: high };
 }
 
-// All colors of a hue: more saturation to the right, darker to the bottom.
-const known = new Map<string, Drawing[]>();
-const [COLUMNS, ROWS] = [29, 20];
-
+/** All colors of a hue: more saturation to the right, darker to the bottom. */
 export function colorArea(h: number, width: number, height: number): Drawing[] {
-  const hue = Math.round(h);
-  const key = `${hue} ${width} ${height}`;
-  let cells = known.get(key);
-  if (cells) return cells;
-  const [w, tall] = [width / COLUMNS, height / ROWS];
-  cells = Array.from({ length: COLUMNS * ROWS }, (_, i): Drawing => {
-    const [column, row] = [i % COLUMNS, Math.floor(i / COLUMNS)];
-    return { box: true, x: column * w, y: row * tall, width: w + 0.5, height: tall + 0.5, color: hsvToRgb({ h: hue, s: (column + 0.5) / COLUMNS, v: 1 - (row + 0.5) / ROWS }) };
-  });
-  known.set(key, cells);
-  return cells;
+  const all = { box: true as const, x: 0, y: 0, width, height };
+  return [
+    { ...all, color: hsvToRgb({ h, s: 1, v: 1 }) },
+    { ...all, color: 0xffffff, gradient: { to: 0xffffff, toAlpha: 0, angle: 90 } },
+    { ...all, color: 0x000000, gradient: { to: 0x000000, toAlpha: 0, angle: 0 } },
+  ];
 }

@@ -1,7 +1,7 @@
 // Controls that people hold, drag, flick or pull. Each one also works with the keys, and is one Tab stop.
 import { jsx } from "../../jsx-runtime";
 import { flag, number, text } from "../fields";
-import { Canvas, Icon, Overlay, Press, Scroll, Stack, Surface, Text, type A11yProps, type DragEvent, type Drawing, type HoverPoint, type KeyEvent, type Node, type WheelMove } from "../feature";
+import { Canvas, Icon, Overlay, Press, Scroll, Stack, Surface, Text, type A11yProps, type Align, type DragEvent, type Drawing, type HoverPoint, type KeyEvent, type Node, type WheelMove } from "../feature";
 import type { Signal } from "../tokens";
 import type { A11yRole } from "../../window";
 import { partAt } from "../parts";
@@ -84,6 +84,8 @@ export interface PadProps {
   onHover?: (at: PadHover | null) => void;
   /** A pinch, or the wheel with Command or Control. While it has the focus, also the wheel alone. `wheelView` turns it into a new view. */
   onWheel?: (event: PadWheel) => void;
+  /** Where it is in a wider place. In the middle without this. */
+  align?: Align;
   /** Enter, Space, or a press without a pointer. */
   onPress?: () => void;
   /** Enter, Space, or a press without a pointer on a part. Without `onStart`, also a click. */
@@ -96,7 +98,7 @@ export interface PadProps {
 
 /** A drawing that takes the pointer and the keys, for a control that no other element fits. Its `parts` can each have the focus. */
 export function Pad(props: PadProps) {
-  const { id, label, width, height, shapes, framed = false, disabled, value, parts, partKeys = "arrows", activePart, partsRole, tabStop } = props;
+  const { id, label, width, height, shapes, framed = false, disabled, value, parts, partKeys = "arrows", activePart, partsRole, tabStop, align = "center" } = props;
   const { onStart, onMove, onEnd, onHover, onWheel, onPress, onPartPress, onPartFocus, onKey } = props;
   const partElements = (parts ?? []).map((part) =>
     jsx(Press, {
@@ -151,9 +153,11 @@ export function Pad(props: PadProps) {
     },
     children: jsx(Canvas, { id: `${id}-picture`, plain: !framed, label, width, height, shapes }),
   });
-  if (!parts) return jsx(Stack, { align: "center", children: drawing });
+  // In a column, "start" makes the drawing's target as wide as the column. In a row it stays as wide as the drawing.
+  const around = align === "start" ? { direction: "row" } : { align };
+  if (!parts) return jsx(Stack, { ...around, children: drawing });
   return jsx(Stack, {
-    align: "center",
+    ...around,
     children: jsx(Stack, {
       id: `${id}-parts`,
       gap: "none",
@@ -322,7 +326,7 @@ export const HoldPress = /* @__PURE__ */ (() =>
         width,
         height: 42,
         shapes: [
-          { box: true, x: 0, y: 0, width, height: 42, color, alpha: 0.14 },
+          { box: true, x: 0, y: 0, width, height: 42, radius: 10, color: "surface", border: color },
           { box: true, x: 0, y: 0, width: part * width, height: 42, color },
           { x: width / 2, y: 11, text: label, size: "sm", bold: true, align: "center", color: part > 0.6 ? "onAccent" : color },
         ],
@@ -488,20 +492,21 @@ const BoardWidget = /* @__PURE__ */ (() =>
         direction: "row",
         gap: "md",
         children: columns.map((column, c) =>
-          jsx(Stack, {
+          jsx(Surface, {
             key: column.id,
+            id: `${id}-column-${column.id}`,
+            label: column.label,
             width: "fill",
-            gap: "xs",
-            children: [
-              jsx(Stack, { direction: "row", align: "center", start: jsx(Text, { size: "sm", weight: "medium", children: column.label }), end: jsx(Text, { size: "xs", color: "muted", children: String(column.items.length) }) }),
-              jsx(Surface, {
-                id: `${id}-column-${column.id}`,
-                label: column.label,
-                color: "surfaceHigh",
-                border: s.over === column.id ? "strong" : "none",
-                radius: "lg",
-                padding: "xs",
-                children: jsx(Stack, {
+            height: "fill",
+            color: "control",
+            border: s.over === column.id ? "strong" : "none",
+            radius: "md",
+            padding: "sm",
+            children: jsx(Stack, {
+              gap: "sm",
+              children: [
+                jsx(Stack, { direction: "row", align: "center", start: jsx(Text, { size: "xs", weight: "medium", color: "muted", children: column.label }), end: jsx(Text, { size: "xs", mono: true, color: "muted", children: String(column.items.length) }) }),
+                jsx(Stack, {
                   gap: "xs",
                   children: [
                     ...column.items.map((item, at) =>
@@ -538,8 +543,8 @@ const BoardWidget = /* @__PURE__ */ (() =>
                     column.items.length === 0 && jsx(Text, { size: "xs", color: "muted", children: empty }),
                   ],
                 }),
-              }),
-            ],
+              ],
+            }),
           }),
         ),
       });

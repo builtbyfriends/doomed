@@ -90,6 +90,8 @@ function run(
   persistedSync?: PersistedSyncData,
 ): () => void {
   const { id, version, design } = options;
+  metrics.useFonts?.(design?.fonts);
+  window.setFonts?.(design?.fonts ?? {});
   const engine = new Engine(app, from, false, driving, persistedSync);
   let isOpen = false;
   const onDrawError = (what: string, error: unknown) => {

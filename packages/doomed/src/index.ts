@@ -11,7 +11,7 @@ import type {
 } from "./sync/keychain-macos";
 import { Field as FieldComponent } from "./ui/kit";
 import type { Field as FieldSchema } from "./ui/fields";
-import type { Design } from "./ui/tokens";
+import type { Design, Fonts } from "./ui/tokens";
 import type { AppWindow, CursorKind, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "./ui/fields";
@@ -41,7 +41,7 @@ export {
   Text,
   TextArea,
 } from "./ui/feature";
-export { registerIcon } from "./ui/kit/icons";
+export { iconDrawing, registerIcon } from "./ui/kit/icons";
 export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/inspect/audit";
 export type { TileSize } from "./ui/bento";
 export { checkPattern } from "./ui/inspect/conformance";
@@ -331,6 +331,7 @@ export type {
   Align,
   App,
   CanvasColor,
+  Gradient,
   DragEvent,
   Drawing,
   Element,
@@ -366,7 +367,7 @@ export type { Infer } from "./ui/fields";
 export const Field = FieldComponent;
 export type Field<T> = FieldSchema<T>;
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
-export type { CodeColor, Color, Design, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
+export type { CodeColor, Color, Design, FontFiles, Fonts, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
 export type {
   MacCodeSignatureInfo,
   MacKeychainBackend,
@@ -425,6 +426,8 @@ export interface AppContext {
     setCursor?(cursor: CursorKind): void;
     /** Opens a safe external URL in the OS default browser/handler. */
     openUrl?(url: string): void;
+    /** Gives the window the app's own fonts, as `data:` URLs. */
+    setFonts?(fonts: Fonts): void;
   };
   sync: {
     /** Sends a sync/presence command to the long-lived window-process transport. */

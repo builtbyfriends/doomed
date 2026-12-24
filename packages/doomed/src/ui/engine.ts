@@ -879,12 +879,12 @@ export class Engine {
 }
 
 /** What a `Text` inside a `Text` can have. The rest is for the whole paragraph. */
-const PART_PROPS = ["key", "children", "color", "weight", "mono", "serif"];
+const PART_PROPS = ["key", "children", "color", "weight", "mono", "serif", "italic"];
 
 function checkPart({ type, props }: Element): void {
   if (type !== "Text") return;
   const wrong = Object.keys(props).find((name) => props[name] !== undefined && !PART_PROPS.includes(name));
-  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have color, weight, mono and serif`);
+  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have color, weight, mono, serif and italic`);
 }
 
 /** Runs components, and leaves foundations, plain text and features. */

@@ -139,6 +139,10 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Follows the computer's theme
 - Apps change token values
 - Named palettes for one surface
+- Apps bring their own fonts
+- Italic text
+- Gradients in drawings
+- Each app chooses its contrast
 - Own theme for one surface
 - Unreadable colors fail the check
 - Lists with lines between rows
@@ -167,6 +171,9 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Drawings preview what's hovered
 - Wheel and pinch zoom drawings
 - Command palettes with pages
+- Menus open submenus
+- Strips that scroll sideways
+- Lists know when they end
 - Round crops that turn
 - Carousels with many slides visible
 - Cards move between columns (`Board`)

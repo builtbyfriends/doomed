@@ -4,6 +4,7 @@ import { launch, type Launch } from "./updater/launch";
 import type { MacKeychainConfig, MacKeychainMode } from "./sync/keychain-macos";
 import { createDesktopAuthStorage } from "./sync/storage/sqlite";
 import { SyncTransport } from "./sync/transport";
+import type { Fonts } from "./ui/tokens";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
 import { ShmHost } from "./window/shm";
@@ -58,6 +59,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
     (event) => updater.input({ type: "sync", event }),
     createDesktopAuthStorage(options.app, { keychain: options.keychain }),
   );
+  let fonts: Fonts | undefined;
   let title = options.window.title;
   let resetTitle: Timer | undefined;
   const shm = ShmHost.create();
@@ -87,6 +89,10 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
         title = changed;
         window?.setTitle(title);
       },
+      onFonts: (own) => {
+        fonts = own;
+        window?.setFonts?.(own);
+      },
       // The app's code decided to end the app, or crashed.
       onExit: (code) => {
         syncTransport.close();
@@ -107,6 +113,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   const started = updater.start();
   window = await openWindow(options.window, (event) => updater.input({ type: "event", event }), () => updater.frame(), shm);
   window.setTitle(title);
+  if (fonts) window.setFonts?.(fonts);
   if (animating) window.animate(true);
   if (trackingPointer) window.trackPointer?.(true);
   const { width, height } = window.size();

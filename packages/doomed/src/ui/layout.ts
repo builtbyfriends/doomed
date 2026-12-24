@@ -19,9 +19,29 @@ const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
 
+/** The points of a line around an area, `inset` from its edges. */
+function outlineOf(width: number, height: number, corner: number, inset: number): number[] {
+  const own = Math.max(0, corner - inset);
+  const [left, right, top, bottom] = [corner || inset, width - (corner || inset), corner || inset, height - (corner || inset)];
+  const points: number[] = [];
+  for (const [cx, cy, from] of [[right, top, -90], [right, bottom, 0], [left, bottom, 90], [left, top, 180]] as const) {
+    for (let step = 0; step <= (own > 0 ? 6 : 0); step++) {
+      const angle = ((from + step * 15) * Math.PI) / 180;
+      points.push(cx + own * Math.cos(angle), cy + own * Math.sin(angle));
+    }
+  }
+  return [...points, points[0]!, points[1]!];
+}
+
+const isStrip = (element: Element | undefined): boolean => element?.type === "Scroll" && element.props.direction === "row";
+/** A `<Scroll>` that takes the height that is left. */
+const isScrollPane = (element: Element): boolean => element.type === "Scroll" && element.props?.maxHeight === undefined && !isStrip(element);
+/** How much of the end of a strip fades. */
+const STRIP_FADE = 28;
+
 /** Next to a pane, what takes the full height and says no width takes the room that is left, as on the web. */
-const widthInRow = ({ type, props }: Element): "sidebar" | "fill" | undefined =>
-  props?.width ?? (props?.height === "fill" || (type === "Scroll" && props?.maxHeight === undefined) ? "fill" : undefined);
+const widthInRow = (element: Element): "sidebar" | "fill" | undefined =>
+  element.props?.width ?? (element.props?.height === "fill" || isScrollPane(element) || isStrip(element) ? "fill" : undefined);
 
 /** True when the root screen element is a viewport-filling shell (`height="fill"` or a row containing a `width="sidebar"` pane). */
 export function isFullBleedShell(elements: readonly Element[]): boolean {
@@ -72,6 +92,8 @@ export interface ScrollRegion {
   width: number;
   height: number;
   contentHeight: number;
+  /** Moves sideways, and then `scrollTop` is how far. */
+  isStrip?: boolean;
   maxScroll: number;
   scrollTop: number;
   stickToBottom: boolean;
@@ -167,6 +189,8 @@ interface Content {
   options?: { value: string; label: string; x: number; y: number; width: number }[];
   /** Full inner content height for a `<Scroll>` container. */
   scrollContentHeight?: number;
+  /** The width of everything in a strip. */
+  scrollContentWidth?: number;
 }
 interface Placed {
   block: Block;
@@ -181,6 +205,9 @@ const LINE_HEIGHT = { text: 1.45, heading: 1.25 };
 const HEADING_SIZE = 20;
 const lineHeight = (size: number) => Math.round(size * (size < HEADING_SIZE ? LINE_HEIGHT.text : LINE_HEIGHT.heading));
 const CONTROL_PADDING_X = 13;
+/** A plain field starts nearly where the text above it does. */
+const PLAIN_PADDING_X = 2;
+const inputPadding = ({ props }: Element): number => (props.variant === "plain" ? PLAIN_PADDING_X : CONTROL_PADDING_X);
 const CONTROL_PADDING_Y = 7;
 const INPUT_WIDTH = 220;
 const CARET_WIDTH = 2;
@@ -447,7 +474,29 @@ export class Layout {
       }
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
-    if (el?.type === "Scroll" && blocks) {
+    if (el && isStrip(el) && blocks) {
+      const contentWidth = content.scrollContentWidth!;
+      const maxScroll = Math.max(0, contentWidth - block.width);
+      const sid = scrollIdOf(el, group);
+      this.takeGivenScroll(el, sid);
+      const left = this.scrollOffsetFor(el, group, contentWidth, block.width);
+      this.attention.scrollOffsets?.set(sid, left);
+      const view = { x, y, width: block.width, height: block.height };
+      const scrollClip = outerClip ? intersectClip(outerClip, view) : view;
+      scrollRegions?.push({ id: sid, element: el, ...view, contentHeight: block.height, isStrip: true, maxScroll, scrollTop: left, stickToBottom: false });
+      for (const { block: inner, x: at, y: down } of blocks) {
+        const innerX = x + at - left;
+        if (innerX >= x + block.width || innerX + inner.width <= x) continue;
+        this.draw(inner, innerX, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, scrollClip);
+      }
+      if (left < maxScroll) {
+        // It fades to what is behind it.
+        const [fadeX, middle] = [x + block.width - STRIP_FADE, y + block.height / 2];
+        const behind = shapes.slice(0, startIdx).findLast((shape): shape is Box & { width: number; height: number } => !("text" in shape || "points" in shape || "batch" in shape || "image" in shape) && shape.x <= fadeX && shape.x + shape.width >= x + block.width && shape.y <= middle && shape.y + shape.height >= middle);
+        const color = behind?.color ?? this.look.color.background;
+        shapes.push({ x: fadeX, y, width: STRIP_FADE, height: block.height, color, gradient: { to: color, toAlpha: 0, angle: 270 }, clip: scrollClip });
+      }
+    } else if (el?.type === "Scroll" && blocks) {
       const offsetTop = el.props.contentOffset ?? 0;
       const contentHeight = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
       const maxScroll = Math.max(0, contentHeight - block.height);
@@ -529,9 +578,9 @@ export class Layout {
     const blocks = content.inside;
     if (!blocks) return undefined;
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const scrollShift = el?.type === "Scroll" ? this.scrollShift(el, scrollPath, content, block) : 0;
+    const shift = this.scrollShift(scrollPath, content, block);
     for (const placed of blocks) {
-      const found = this.findAreaById(id, placed.block, x + placed.x, y - scrollShift + placed.y, nextPath);
+      const found = this.findAreaById(id, placed.block, x - shift.x + placed.x, y - shift.y + placed.y, nextPath);
       if (found) return found;
     }
     return undefined;
@@ -544,24 +593,25 @@ export class Layout {
     if (point.y < y || point.y >= y + block.height || point.x < x || point.x >= x + block.width) return [];
     const content = this.contentOf(block);
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const top = el?.type === "Scroll" ? y - this.scrollShift(el, scrollPath, content, block) : y;
+    const shift = this.scrollShift(scrollPath, content, block);
+    const top = y - shift.y;
     const blocks = content.inside ?? [];
     const found: { id: string; area: Area }[] = [];
     const start = content.ordered && blocks.length > 32 ? firstVisible(blocks, top, point.y) : 0;
     for (let i = start; i < blocks.length; i++) {
       const placed = blocks[i]!;
       if (content.ordered && top + placed.y > point.y) break;
-      found.push(...this.idsAt(point, placed.block, x + placed.x, top + placed.y, except, nextPath));
+      found.push(...this.idsAt(point, placed.block, x - shift.x + placed.x, top + placed.y, except, nextPath));
     }
     if (el?.props?.id !== undefined) found.push({ id: String(el.props.id), area: { x, y, width: this.ownWidth(block), height: block.height } });
     return found;
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
-  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], scope?: Scope]): OverlayLayer {
+  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], scope?: Scope, below?: readonly OverlayLayer[]]): OverlayLayer {
     const { page } = this.look;
-    const [width, height, scroll, regions, root, padding = page, segments, scope = {}] = rest;
-    return this.within(scopedLook(this.look, scope), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments));
+    const [width, height, scroll, regions, root, padding = page, segments, scope = {}, below = []] = rest;
+    return this.within(scopedLook(this.look, scope), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments, below));
   }
 
   private overlayLayer(
@@ -573,6 +623,7 @@ export class Layout {
     rootBlock?: Block,
     pagePadding = this.look.page,
     segments?: AnimatedSegment[],
+    below: readonly OverlayLayer[] = [],
   ): OverlayLayer {
     const kind: "modal" | "popover" | "toast" = overlay.props.kind ?? "modal";
     const side: "left" | "right" | "bottom" | undefined = kind === "modal" ? overlay.props.side : undefined;
@@ -617,7 +668,7 @@ export class Layout {
       const anchorArea: Area | undefined = overlay.props.anchorPoint
         ? { x: overlay.props.anchorPoint.x, y: overlay.props.anchorPoint.y + scroll, width: 0, height: 0 }
         : overlay.props.anchor && rootBlock
-          ? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding)
+          ? (this.areaInLayers(String(overlay.props.anchor), below) ?? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding))
           : undefined;
       if (anchorArea) {
         const placed = computeAnchoredPosition(
@@ -642,6 +693,15 @@ export class Layout {
     return { overlay, kind, cardArea, block, x: cardX, y: cardY, shapes, a11y };
   }
 
+  /** Where an element is that an overlay has, from the one on top down. */
+  areaInLayers(id: string, layers: readonly OverlayLayer[]): Area | undefined {
+    for (const { overlay, block, x, y } of layers.toReversed()) {
+      const area = this.findAreaById(id, block, x, y, overlay.props.label ? `/${overlay.props.label}` : "");
+      if (area) return area;
+    }
+    return undefined;
+  }
+
   /** Scrolls to the `scrollTop` that the app gives, unless it only gives back what `onScroll` told it. */
   private takeGivenScroll(el: Element, sid: string): void {
     const value = el.props.scrollTop as number | undefined;
@@ -652,11 +712,14 @@ export class Layout {
     given.set(sid, { value, told: last?.told ?? [] });
   }
 
-  /** How far what is in a `<Scroll>` is above where it would be without scrolling. */
-  private scrollShift(el: Element, scrollPath: string, content: Content, block: Block): number {
+  /** How far what is in a `<Scroll>` is above, or left of, where it would be without scrolling. */
+  private scrollShift(scrollPath: string, content: Content, block: Block): { x: number; y: number } {
+    const el = block.element;
+    if (el?.type !== "Scroll") return { x: 0, y: 0 };
+    if (isStrip(el)) return { x: this.scrollOffsetFor(el, scrollPath, content.scrollContentWidth ?? block.width, block.width), y: 0 };
     const offsetTop = el.props.contentOffset ?? 0;
     const height = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
-    return this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop;
+    return { x: 0, y: this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop };
   }
 
   private scrollOffsetFor(el: Element, scrollPath: string, contentHeight: number, viewHeight: number): number {
@@ -684,12 +747,9 @@ export class Layout {
       const content = this.contentOf(block);
       const next = content.inside?.find((placed) => placed.block.element === element);
       if (!next) break;
-      const scrollShift =
-        block.element?.type === "Scroll"
-          ? this.scrollShift(block.element, scrollPath, content, block)
-          : 0;
+      const shift = this.scrollShift(scrollPath, content, block);
       if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
-      ({ block, x, y } = { block: next.block, x: x + next.x, y: y - scrollShift + next.y });
+      ({ block, x, y } = { block: next.block, x: x - shift.x + next.x, y: y - shift.y + next.y });
     }
     return { x, y, width: this.ownWidth(block), height: block.height };
   }
@@ -705,7 +765,7 @@ export class Layout {
     let innerTop = top;
     let innerBottom = bottom;
     if (el?.type === "Scroll") {
-      baseY = y - this.scrollShift(el, scrollPath, content, block);
+      baseY = y - this.scrollShift(scrollPath, content, block).y;
       innerTop = Math.max(top, y);
       innerBottom = Math.min(bottom, y + block.height);
     }
@@ -732,12 +792,13 @@ export class Layout {
     targets: Target[] = [],
     scrollPath = "",
     range?: { top: number; bottom: number },
-    scrollClip?: { top: number; bottom: number },
+    scrollClip?: { top: number; bottom: number; left?: number; right?: number },
   ): Target[] {
     if (block.element?.type === "Overlay") return targets;
     if (!fits(block, y)) return targets;
     if (range && (y >= range.bottom || y + block.height <= range.top)) return targets;
     if (scrollClip && (y >= scrollClip.bottom || y + block.height <= scrollClip.top)) return targets;
+    if (scrollClip && (x >= (scrollClip.right ?? Infinity) || x + block.width <= (scrollClip.left ?? -Infinity))) return targets;
     const { element, width, height } = block;
     const content = this.contentOf(block);
     const { options, inside: blocks = [], ordered } = content;
@@ -748,9 +809,11 @@ export class Layout {
       }
       const top = Math.max(t.y, scrollClip.top);
       const bottom = Math.min(t.y + t.height, scrollClip.bottom);
-      if (bottom <= top) return;
-      const clipped = top > t.y || bottom < t.y + t.height;
-      targets.push(clipped ? { ...t, y: top, height: bottom - top, scrollClipped: true } : t);
+      const left = Math.max(t.x, scrollClip.left ?? t.x);
+      const right = Math.min(t.x + t.width, scrollClip.right ?? Infinity);
+      if (bottom <= top || right <= left) return;
+      const clipped = top > t.y || bottom < t.y + t.height || left > t.x || right < t.x + t.width;
+      targets.push(clipped ? { ...t, x: left, y: top, width: right - left, height: bottom - top, scrollClipped: true } : t);
     };
     if (options) {
       const own = this.controlHeight();
@@ -763,11 +826,16 @@ export class Layout {
       }
     } else if (element?.type === "Input" || element?.type === "TextArea") {
       pushTarget({ element, x, y, width, height, textX: x + this.textX(element, width) });
+    } else if (isStrip(element)) {
+      const shift = this.scrollShift(scrollPath, content, block);
+      const clip = { top: Math.max(scrollClip?.top ?? y, y), bottom: Math.min(scrollClip?.bottom ?? Infinity, y + height), left: Math.max(scrollClip?.left ?? x, x), right: Math.min(scrollClip?.right ?? Infinity, x + width) };
+      const nextPath = element!.props.label ? `${scrollPath}/${element!.props.label}` : scrollPath;
+      for (const inside of blocks) this.targets(inside.block, x - shift.x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
     } else if (element?.type === "Scroll") {
       const offsetTop = element.props.contentOffset ?? 0;
       const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
       const scrollTop = this.scrollOffsetFor(element, scrollPath, vHeight, height);
-      const nextClip = scrollClip ? { top: Math.max(scrollClip.top, y), bottom: Math.min(scrollClip.bottom, y + height) } : { top: y, bottom: y + height };
+      const nextClip = scrollClip ? { ...scrollClip, top: Math.max(scrollClip.top, y), bottom: Math.min(scrollClip.bottom, y + height) } : { top: y, bottom: y + height };
       if (nextClip.top >= nextClip.bottom) return targets;
       const scrollRange = range ? { top: Math.max(range.top, nextClip.top), bottom: Math.min(range.bottom, nextClip.bottom) } : nextClip;
       if (scrollRange.top >= scrollRange.bottom) return targets;
@@ -893,6 +961,14 @@ export class Layout {
     if (!blocks) return nodes;
     const nextGroup = element?.props.label || group;
     const nextPath = element?.props?.label ? `${scrollPath}/${element.props.label}` : scrollPath;
+    if (isStrip(element)) {
+      const shift = this.scrollShift(scrollPath, content, block);
+      for (const placed of blocks) {
+        const left = x - shift.x + placed.x;
+        if (left < x + width && left + placed.block.width > x) this.a11y(placed.block, left, y + placed.y, top, bottom, nodes, nextGroup, nextPath);
+      }
+      return nodes;
+    }
     if (element?.type === "Scroll") {
       const offsetTop = element.props.contentOffset ?? 0;
       const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
@@ -921,8 +997,11 @@ export class Layout {
     switch (element.type) {
       case "Press": {
         if (isPart(element)) return this.partRing(block, element);
-        const box = this.button(element, this.ownWidth(block), block.height).box;
-        return box ? [box] : [];
+        const { box, ink } = this.button(element, this.ownWidth(block), block.height);
+        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) return box ? [box] : [];
+        const isHovered = this.attention.hovered === element && !element.props.disabled;
+        const corner = this.cornerOf(element, block.height);
+        return [{ x: 0, y: 0, width: this.ownWidth(block), height: block.height, points: outlineOf(this.ownWidth(block), block.height, corner, 0.5), stroke: 1, color: ink, alpha: isHovered ? 0.4 : 0.16 }];
       }
       case "Choice":
         return this.choice(block, element);
@@ -936,21 +1015,15 @@ export class Layout {
     }
   }
 
+  private cornerOf({ props }: Element, height: number): number {
+    return props.radius === "none" ? 0 : Math.min(this.look.radius[(props.radius ?? "sm") as RadiusName], height / 2);
+  }
+
   private partRing(block: Block, element: Element): Shape[] {
     if (this.attention.focused !== element || !this.attention.ring || element.props.disabled) return [];
-    const { color, radius } = this.look;
     const [width, height] = [block.width + 4, block.height + 4];
-    const corner = Math.min(radius[(element.props.radius ?? "sm") as RadiusName], width / 2, height / 2);
-    const [left, right, top, bottom] = [corner, width - corner, corner, height - corner];
-    const points: number[] = [];
-    for (const [cx, cy, from] of [[right, top, -90], [right, bottom, 0], [left, bottom, 90], [left, top, 180]] as const) {
-      for (let step = 0; step <= 6; step++) {
-        const angle = ((from + step * 15) * Math.PI) / 180;
-        points.push(cx + corner * Math.cos(angle), cy + corner * Math.sin(angle));
-      }
-    }
-    points.push(points[0]!, points[1]!);
-    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: color.focusRing }];
+    const points = outlineOf(width, height, Math.min(this.cornerOf(element, height), width / 2), 0);
+    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing }];
   }
 
   private link(block: Block, element: Element): Shape[] {
@@ -1038,6 +1111,7 @@ export class Layout {
           isTextBold(props),
           Boolean(props.mono),
           Boolean(props.serif),
+          Boolean(props.italic),
         );
       }
       case "Divider":
@@ -1065,6 +1139,7 @@ export class Layout {
         return this.widest(props.children) + 2 * pad.x;
       }
       case "Scroll":
+        if (isStrip(element)) return this.naturalWidth({ ...element, type: "Stack" });
         return this.widest(props.children);
       case "Grid":
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
@@ -1091,8 +1166,8 @@ export class Layout {
     return widest;
   }
   /** The room for a text in whole pixels, so that the edges of what comes after it are sharp. */
-  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false) =>
-    Math.ceil(this.metrics.width(text, size, bold, mono, serif));
+  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false, italic = false) =>
+    Math.ceil(this.metrics.width(text, size, bold, mono, serif, italic));
   private labelWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => lineHeight(this.look.textSize.md) + 2 * CONTROL_PADDING_Y;
 
@@ -1105,7 +1180,7 @@ export class Layout {
       element.props?.width === "sidebar" ||
       element.props?.width === "fill" ||
       isStretched ||
-      (element.type === "Scroll" && element.props?.maxHeight === undefined) ||
+      isScrollPane(element) ||
       isSidebarRow(element) ||
       (element.type === "Stack" && minHeight > 0);
     const mh = fillsHeight ? minHeight : 0;
@@ -1151,7 +1226,7 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.line || runsOf(element)) return { width: Infinity, height: 0 };
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || runsOf(element)) return { width: Infinity, height: 0 };
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
       case "Press": {
         const padding = this.pressPadding(element);
@@ -1242,7 +1317,7 @@ export class Layout {
       if (targetMinHeight > 0) {
         const isFillChild = (c: Element): boolean =>
           c.props?.height === "fill" ||
-          (c.type === "Scroll" && c.props?.maxHeight === undefined) ||
+          isScrollPane(c) ||
           (c.type === "Stack" && children.length === 1 && justify === undefined);
         for (let i = 0; i < children.length; i++) {
           if (isFillChild(children[i]!)) fillIndices.push(i);
@@ -1350,6 +1425,7 @@ export class Layout {
           props.align ?? "start",
           maxLines,
           Boolean(props.serif),
+          Boolean(props.italic),
           props.line,
         );
       }
@@ -1370,6 +1446,18 @@ export class Layout {
       case "Choice":
         return this.options(element, width);
       case "Scroll": {
+        if (isStrip(element)) {
+          const gap = this.gapPx(props.gap);
+          let x = 0;
+          const items = (props.children as Element[]).filter(isInFlow).map((child) => {
+            const block = this.place(child, this.naturalWidth(child), ink);
+            const left = x;
+            x += block.width + gap;
+            return { block, x: left };
+          });
+          const height = Math.max(0, ...items.map(({ block }) => block.height));
+          return { height, inside: items.map(({ block, x }) => ({ block, x, y: Math.round((height - block.height) / 2) })), scrollContentWidth: Math.max(0, x - gap) };
+        }
         const innerW = width > 60 ? width - 10 : width;
         const inner = below(props.children, innerW, this.gapPx(props.gap), 0, 0, ink);
         const contentHeight = inner.height;
@@ -1649,7 +1737,7 @@ export class Layout {
       const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
       const line = lineHeight(size);
       return height === line
-        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif))
+        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
         : undefined;
     }
     if (type === "Link") {
@@ -1661,13 +1749,13 @@ export class Layout {
     return isControl && height === this.controlHeight() ? this.baselineIn(height, this.look.textSize.md, false, false, false) : undefined;
   }
 
-  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false): number {
-    const key = (((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * (bold ? -1 : 1);
+  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * (bold ? -1 : 1);
     let baseline = this.baselines.get(key);
     if (baseline === undefined) {
       this.baselines.set(
         key,
-        (baseline = Math.round((height - this.metrics.height(size, bold, mono, serif)) / 2) + this.metrics.ascent(size, bold, mono, serif)),
+        (baseline = Math.round((height - this.metrics.height(size, bold, mono, serif, italic)) / 2) + this.metrics.ascent(size, bold, mono, serif, italic)),
       );
     }
     return baseline;
@@ -1683,22 +1771,23 @@ export class Layout {
     align: Align = "start",
     maxLines?: number,
     serif = false,
+    italic = false,
     drawn?: "under" | "through",
   ): { shapes: Shape[]; height: number } {
     const height = lineHeight(size);
-    const own = this.metrics.height(size, bold, mono, serif);
-    let lines = this.wrap(text, width, size, bold, mono, serif);
+    const own = this.metrics.height(size, bold, mono, serif, italic);
+    let lines = this.wrap(text, width, size, bold, mono, serif, italic);
     if (maxLines !== undefined && maxLines > 0 && lines.length > maxLines) {
       lines = lines.slice(0, maxLines);
       let last = lines[maxLines - 1]!;
       const ell = "…";
-      while (last.length > 0 && this.metrics.width(last + ell, size, bold, mono, serif) > width + 0.5) {
+      while (last.length > 0 && this.metrics.width(last + ell, size, bold, mono, serif, italic) > width + 0.5) {
         last = last.slice(0, -1);
       }
       lines[maxLines - 1] = last.trimEnd() + ell;
     }
     const written = lines.map((line, index): TextLine => {
-      const w = this.metrics.width(line, size, bold, mono, serif);
+      const w = this.metrics.width(line, size, bold, mono, serif, italic);
       const x = align === "center" ? Math.max(0, Math.round((width - w) / 2)) : align === "end" ? Math.max(0, Math.round(width - w)) : 0;
       return {
         x,
@@ -1711,13 +1800,14 @@ export class Layout {
         bold,
         ...(mono && { mono: true }),
         ...(serif && { serif: true }),
+        ...(italic && { italic: true }),
         color: fill,
       };
     });
     if (!drawn) return { height: lines.length * height, shapes: written };
     const thick = Math.max(1, Math.round(size / 14));
     // Small letters are about half as high as the ascent, so this is their middle.
-    const ascent = this.metrics.ascent(size, bold, mono, serif);
+    const ascent = this.metrics.ascent(size, bold, mono, serif, italic);
     const down = drawn === "under" ? ascent + thick + 1 : Math.round(ascent * 0.68);
     const rules = written.map(({ x, y, width: length }): Shape => ({ x, y: y + down, width: length ?? 0, height: thick, color: fill }));
     return { height: lines.length * height, shapes: [...written, ...rules] };
@@ -1733,14 +1823,14 @@ export class Layout {
   private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
     const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
     const height = lineHeight(size);
-    const parts = runs.map(({ text, color, weight, mono = false, serif = false }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, start: 0 }));
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, start: 0 }));
     let text = "";
     for (const part of parts) {
       part.start = text.length;
       text += part.text;
     }
     type Part = (typeof parts)[number];
-    const widthOf = (part: Part, shown: string) => this.metrics.width(shown, size, part.bold, part.mono, part.serif);
+    const widthOf = (part: Part, shown: string) => this.metrics.width(shown, size, part.bold, part.mono, part.serif, part.italic);
     const cut = (start: number, end: number): { part: Part; text: string }[] => {
       let [low, high] = [0, parts.length - 1];
       while (low < high) {
@@ -1796,7 +1886,7 @@ export class Layout {
     const isCut = maxLines !== undefined && maxLines > 0 && lines.length > maxLines;
     if (isCut) lines = lines.slice(0, maxLines);
     const { align = "start" } = props;
-    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif));
+    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
     let widest = 0;
     const shapes = lines.flatMap(([start, end], index): TextLine[] => {
       let pieces = cut(start, end);
@@ -1818,17 +1908,18 @@ export class Layout {
         const left = x;
         x += widths[at]!;
         if (!shown.trim()) return [];
-        const { bold, mono, serif } = part;
+        const { bold, mono, serif, italic } = part;
         return {
           x: left,
-          y: index * height + base - this.metrics.ascent(size, bold, mono, serif),
+          y: index * height + base - this.metrics.ascent(size, bold, mono, serif, italic),
           width: widths[at]!,
-          height: this.metrics.height(size, bold, mono, serif),
+          height: this.metrics.height(size, bold, mono, serif, italic),
           text: shown,
           size,
           bold,
           ...(mono && { mono: true }),
           ...(serif && { serif: true }),
+          ...(italic && { italic: true }),
           color: this.textInk(part.color, ink),
         };
       });
@@ -1836,8 +1927,8 @@ export class Layout {
     return { shapes, height: lines.length * height, width: widest };
   }
 
-  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false): string[] {
-    const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif) <= width + 0.5;
+  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false, italic = false): string[] {
+    const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif, italic) <= width + 0.5;
     const breakWord = (word: string): string[] => {
       if (fits(word) || width <= 0) return [word];
       const chunks: string[] = [];
@@ -1874,11 +1965,11 @@ export class Layout {
     });
   }
 
-  private surfacePadding(size: "none" | "xs" | "sm" | "md" = "md"): { x: number; y: number } {
+  private surfacePadding(size: "none" | "xs" | "sm" | "md" | "lg" = "md"): { x: number; y: number } {
     if (size === "none") return { x: 0, y: 0 };
     if (size === "xs") return { x: 7, y: 2 };
     if (size === "sm") return { x: 10, y: 8 };
-    return { x: this.look.space.md, y: this.look.space.md };
+    return { x: this.look.space[size], y: this.look.space[size] };
   }
 
   private boxColors(name: SurfaceTone | Signal | "control" | "contrast" = "surface"): [fill: number, border: number | undefined, ink: number] {
@@ -1893,13 +1984,14 @@ export class Layout {
 
   private button(element: Element, width: number, height: number): { box: Box | undefined; ink: number } {
     const { props } = element;
-    const { color, tint, radius } = this.look;
+    const { color, tint } = this.look;
     const signal: Signal | undefined = props.color;
-    const variant: "default" | "ghost" | "solid" | "outline" = props.variant ?? "default";
-    const isGhost = variant === "ghost";
-    const isSolid = variant === "solid";
+    const variant: "default" | "ghost" | "solid" | "outline" | "line" = props.variant ?? "default";
+    // The line of a `line` button isn't a box, because what is behind it shows.
+    const isGhost = variant === "ghost" || (variant === "line" && !props.selected);
+    const isSolid = variant === "solid" || variant === "line";
     const isOutline = variant === "outline";
-    const isMain = (signal === "accent" && !isGhost && !isOutline && !props.selected && !props.disabled) || (isSolid && !props.disabled);
+    const isMain = (signal === "accent" && !isGhost && !isOutline && !props.selected && !props.disabled) || (isSolid && !isGhost && !props.disabled);
 
     let [fill, border, ink]: [number | undefined, number | undefined, number] = isGhost
       ? [undefined, undefined, signal ? tint[signal].ink : color.text]
@@ -1907,7 +1999,7 @@ export class Layout {
         ? [color.surface, color.border, signal ? tint[signal].ink : color.text]
         : [color.control, undefined, color.text];
 
-    if (props.selected) {
+    if (props.selected && variant !== "line" && !(variant === "solid" && signal)) {
       if (isGhost) {
         [fill, border, ink] = signal ? [tint[signal].fill, undefined, tint[signal].ink] : [color.control, undefined, color.text];
       } else if (isOutline && !signal) {
@@ -1915,9 +2007,9 @@ export class Layout {
       } else {
         [fill, border, ink] = [tint[signal ?? "accent"].fill, tint[signal ?? "accent"].border, tint[signal ?? "accent"].ink];
       }
-    } else if (isSolid && !props.disabled) {
-      [fill, border, ink] = signal ? [color[signal], undefined, inkOn(color[signal])] : [color.contrast, undefined, color.onContrast];
-    } else if (isSolid && props.disabled) {
+    } else if (isSolid && !isGhost && !props.disabled) {
+      [fill, border, ink] = signal ? [color[signal], undefined, inkOn(color[signal], this.look.design.minContrast)] : [color.contrast, undefined, color.onContrast];
+    } else if (isSolid && !isGhost && props.disabled) {
       [fill, border, ink] = [mix(color.surface, color.contrast, 0.48), undefined, color.onContrast];
     } else if (isMain) {
       [fill, ink] = [color.accent, color.onAccent];
@@ -1931,15 +2023,14 @@ export class Layout {
     if (isRinged) border = isMain ? color.text : color.focusRing;
     if (this.attention.pressed === element && !props.disabled) {
       fill = fill !== undefined ? mix(fill, color.text, PRESSED) : color.control;
-    } else if (this.attention.hovered === element && !props.disabled) {
+    } else if (this.attention.hovered === element && !props.disabled && !props.flush) {
       if (fill === undefined) fill = mix(color.surface, color.control, 0.72);
       else if (isSolid || isMain) fill = mix(fill, color.surface, 0.12);
       else fill = mix(fill, color.text, HOVERED);
     }
     if (props.disabled && !isSolid) ink = mix(fill ?? color.surface, ink, DISABLED);
     if (fill === undefined && border === undefined) return { box: undefined, ink };
-    const corner = radius[(props.radius ?? "sm") as RadiusName];
-    const r = height > 0 ? Math.min(corner, Math.floor(height / 2)) : corner;
+    const r = Math.floor(this.cornerOf(element, height));
     return {
       box: {
         x: 0,
@@ -2010,17 +2101,17 @@ export class Layout {
    * Otherwise it would move away under the mouse of someone who clicks or selects.
    */
   private textX(element: Element, width: number): number {
-    if (isMultilineInput(element)) return CONTROL_PADDING_X;
+    if (isMultilineInput(element)) return inputPadding(element);
     const caret = this.caretIn(element);
-    if (caret === undefined) return CONTROL_PADDING_X;
+    if (caret === undefined) return inputPadding(element);
     const { attention } = this;
-    const room = width - 2 * CONTROL_PADDING_X;
+    const room = width - 2 * inputPadding(element);
     const at = this.widthBefore(element, caret);
-    if (attention.typing === element) return CONTROL_PADDING_X - Math.ceil(Math.max(0, at - room));
+    if (attention.typing === element) return inputPadding(element) - Math.ceil(Math.max(0, at - room));
     const end = Math.ceil(Math.max(0, this.widthBefore(element, element.props.value.length) - room));
     const offset = Math.min(attention.offset ?? 0, Math.floor(at), end);
     attention.offset = Math.max(offset, Math.ceil(at - room), 0);
-    return CONTROL_PADDING_X - attention.offset;
+    return inputPadding(element) - attention.offset;
   }
 
   private caretIn(element: Element): number | undefined {
@@ -2037,7 +2128,7 @@ export class Layout {
     let pos = 0;
     for (const paragraph of text.split("\n")) {
       let start = pos;
-      for (const line of this.wrap(paragraph, Math.max(1, width - 2 * CONTROL_PADDING_X), size, false)) {
+      for (const line of this.wrap(paragraph, Math.max(1, width - 2 * inputPadding(element)), size, false)) {
         rows.push({ text: line, start, end: start + line.length });
         start += line.length;
         if (paragraph[start - pos] === " ") start++;
@@ -2053,7 +2144,7 @@ export class Layout {
   textIndexAt(element: Element, area: Size, x: number, y: number): number {
     const { rows, first, rowHeight } = this.textRows(element, area);
     const row = Math.max(0, Math.min(rows.length - 1, first + Math.floor((y - CONTROL_PADDING_Y) / rowHeight)));
-    return this.indexInRow(rows[row]!, x - CONTROL_PADDING_X);
+    return this.indexInRow(rows[row]!, x - inputPadding(element));
   }
 
   /** The position in a row that is closest to a distance from its start. */
@@ -2088,13 +2179,13 @@ export class Layout {
       const size = this.look.textSize.md;
       const lh = lineHeight(size);
       const own = Math.round(this.metrics.height(size, false));
-      const innerW = Math.max(1, width - 2 * CONTROL_PADDING_X);
+      const innerW = Math.max(1, width - 2 * inputPadding(element));
       const innerH = Math.max(1, height - 2 * CONTROL_PADDING_Y);
-      const clip: Area = { x: CONTROL_PADDING_X - 1, y: CONTROL_PADDING_Y - 1, width: innerW + 2, height: innerH + 2 };
+      const clip: Area = { x: inputPadding(element) - 1, y: CONTROL_PADDING_Y - 1, width: innerW + 2, height: innerH + 2 };
 
       if (!shownText) {
         shapes.push({
-          x: CONTROL_PADDING_X,
+          x: inputPadding(element),
           y: CONTROL_PADDING_Y + Math.round((lh - own) / 2),
           width: this.metrics.width(placeholder, size, false),
           height: own,
@@ -2106,7 +2197,7 @@ export class Layout {
         });
         if (caret !== undefined) {
           shapes.push({
-            x: CONTROL_PADDING_X - CARET_WIDTH / 2,
+            x: inputPadding(element) - CARET_WIDTH / 2,
             y: CONTROL_PADDING_Y + Math.round((lh - own) / 2),
             width: CARET_WIDTH,
             height: own,
@@ -2132,12 +2223,12 @@ export class Layout {
         if (hasSel && selTo > vl.start && selFrom < vl.end) {
           const s0 = Math.max(0, selFrom - vl.start);
           const s1 = Math.min(vl.text.length, selTo - vl.start);
-          const x0 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, s0, size, false);
-          const x1 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, s1, size, false);
+          const x0 = inputPadding(element) + this.metrics.widthBefore(vl.text, s0, size, false);
+          const x1 = inputPadding(element) + this.metrics.widthBefore(vl.text, s1, size, false);
           if (x1 > x0) shapes.push({ x: x0, y: textY, width: x1 - x0, height: own, color: color.selection, clip });
         }
         shapes.push({
-          x: CONTROL_PADDING_X,
+          x: inputPadding(element),
           y: textY,
           width: this.metrics.width(vl.text, size, false),
           height: own,
@@ -2150,13 +2241,13 @@ export class Layout {
         if (comp && caretPos + comp.length > vl.start && caretPos < vl.end) {
           const c0 = Math.max(0, caretPos - vl.start);
           const c1 = Math.min(vl.text.length, caretPos + comp.length - vl.start);
-          const cx0 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, c0, size, false);
-          const cx1 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, c1, size, false);
+          const cx0 = inputPadding(element) + this.metrics.widthBefore(vl.text, c0, size, false);
+          const cx1 = inputPadding(element) + this.metrics.widthBefore(vl.text, c1, size, false);
           if (cx1 > cx0) shapes.push({ x: cx0, y: textY + own, width: cx1 - cx0, height: 1, color: color.accent, clip });
         }
         if (effectiveCaret !== undefined && !hasSel && i === caretRow) {
           const col = Math.max(0, Math.min(vl.text.length, effectiveCaret - vl.start));
-          const cx = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, col, size, false);
+          const cx = inputPadding(element) + this.metrics.widthBefore(vl.text, col, size, false);
           shapes.push({ x: cx - CARET_WIDTH / 2, y: textY, width: CARET_WIDTH, height: own, color: typing ? color.agent : color.accent, clip });
         }
       }
@@ -2165,7 +2256,7 @@ export class Layout {
 
     const at = (index: number) => this.metrics.widthBefore(shownText, index, this.look.textSize.md, false);
     const textX = this.textX(element, width);
-    const clip = { x: CONTROL_PADDING_X - 1, y: 0, width: width - 2 * CONTROL_PADDING_X + 2, height };
+    const clip = { x: inputPadding(element) - 1, y: 0, width: width - 2 * inputPadding(element) + 2, height };
     // As high as the letters can be, like the text in it.
     const line = Math.round(this.metrics.height(this.look.textSize.md, false));
     const top = Math.round((height - line) / 2);
@@ -2182,7 +2273,7 @@ export class Layout {
     shapes.push(
       shownText
         ? this.controlText(shownText, textX, 0, ink, clip)
-        : this.controlText(placeholder, CONTROL_PADDING_X, 0, props.disabled ? mix(fill, color.muted, DISABLED) : color.muted, clip),
+        : this.controlText(placeholder, inputPadding(element), 0, props.disabled ? mix(fill, color.muted, DISABLED) : color.muted, clip),
     );
     if (comp) {
       const cx0 = textX + at(caretPos);
@@ -2273,6 +2364,7 @@ export class Layout {
         width: drawing.width,
         height: drawing.height,
         color: col(drawing.color ?? "surface"),
+        ...(drawing.gradient && { gradient: { ...drawing.gradient, to: col(drawing.gradient.to) } }),
         ...(drawing.radius !== undefined && { radius: drawing.radius }),
         ...(drawing.border !== undefined && { border: col(drawing.border) }),
         ...(drawing.borderWidth !== undefined && { borderWidth: drawing.borderWidth }),
@@ -2289,6 +2381,7 @@ export class Layout {
         height: r * 2,
         radius: r,
         color: col(drawing.color ?? "text"),
+        ...(drawing.gradient && { gradient: { ...drawing.gradient, to: col(drawing.gradient.to) } }),
         ...(drawing.border !== undefined && { border: col(drawing.border) }),
         ...(drawing.borderWidth !== undefined && { borderWidth: drawing.borderWidth }),
         ...(drawing.alpha !== undefined && { alpha: drawing.alpha }),
@@ -2296,10 +2389,10 @@ export class Layout {
       };
     }
     if ("text" in drawing) {
-      const { x, y, text, size: name = "md", bold = false, mono = false, serif = false, align = "start", alpha } = drawing;
+      const { x, y, text, size: name = "md", bold = false, mono = false, serif = false, italic = false, align = "start", alpha } = drawing;
       const size = this.look.textSize[name];
-      const w = this.metrics.width(text, size, bold, mono, serif);
-      const h = this.metrics.height(size, bold, mono, serif);
+      const w = this.metrics.width(text, size, bold, mono, serif, italic);
+      const h = this.metrics.height(size, bold, mono, serif, italic);
       const tx = align === "center" ? Math.round(x - w / 2) : align === "end" ? Math.round(x - w) : x;
       return {
         x: tx,
@@ -2309,6 +2402,7 @@ export class Layout {
         bold,
         ...(mono && { mono: true }),
         ...(serif && { serif: true }),
+        ...(italic && { italic: true }),
         color: col(drawing.color ?? "text"),
         ...(alpha !== undefined && { alpha }),
         width: w,

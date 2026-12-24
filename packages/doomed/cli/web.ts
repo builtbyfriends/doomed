@@ -1,7 +1,7 @@
 // Builds (and optionally serves) a Doomed app as a standalone, zero-dependency web bundle.
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
-import { designCss } from "../src/web";
+import { designCss, withoutFonts } from "../src/web";
 import { outputPath, type Project } from "./project";
 import { stripChecksPlugin } from "./strip-checks";
 
@@ -29,7 +29,7 @@ export const webShmStubPlugin: Bun.BunPlugin = {
       loader: "ts",
     }));
     build.onLoad({ filter: /[/\\]window[/\\](macos([/\\][^/\\]+)?|linux|windows|objc|appearance)\.ts$/ }, () => ({
-      contents: "export const openWindow = () => { throw new Error('Native window unavailable in browser'); }; export const macosIsDark = () => false; export const macosReduceMotion = () => false; export const textWidth = () => 0; export const textHeight = () => 0; export const textAscent = () => 0; export const widthBefore = () => 0;\n",
+      contents: "export const openWindow = () => { throw new Error('Native window unavailable in browser'); }; export const macosIsDark = () => false; export const macosReduceMotion = () => false; export const useFonts = () => false; export const textWidth = () => 0; export const textHeight = () => 0; export const textAscent = () => 0; export const widthBefore = () => 0;\n",
       loader: "ts",
     }));
     build.onLoad({ filter: /[/\\]sync[/\\]keychain-macos\.ts$/ }, () => ({
@@ -79,7 +79,7 @@ if (!appModule || typeof appModule !== "object" || !("features" in appModule) ||
 }
 mountWebApp(appModule, {
   root: root as any,
-  design: ${JSON.stringify(config.design)},
+  design: ${JSON.stringify(withoutFonts(config.design))},
   server: ${JSON.stringify(config.server)},
   sync: ${JSON.stringify(config.sync)},
   storageKey: ${JSON.stringify(config.id)},

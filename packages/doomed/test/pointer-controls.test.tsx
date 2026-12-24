@@ -33,6 +33,9 @@ import {
   OtpInput,
   Pad,
   parseHex,
+  Scroll,
+  Surface,
+  Popover,
   Press,
   RadioGroup,
   Rating,
@@ -447,6 +450,87 @@ describe("choosing", () => {
     t.sees("Name");
   });
 
+  const menu = (say: (what: string) => void) => (
+    <Menu
+      id="row"
+      label="Row"
+      items={[
+        { id: "open", label: "Open", onSelect: () => say("open") },
+        { id: "copy", label: "Copy", items: [{ id: "url", label: "Address", onSelect: () => say("url") }, { id: "more", label: "More", items: [{ id: "sha", label: "Commit", onSelect: () => say("sha") }] }] },
+        { id: "logs", label: "Logs", onSelect: () => say("logs") },
+      ]}
+    />
+  );
+
+  test("a submenu opens and closes with the keys", () => {
+    const t = show((_s, a) => menu((what) => a.log({ what })));
+    t.click("Row");
+    t.key("ArrowDown");
+    t.seesNo("Address");
+    t.key("ArrowRight");
+    expect(t.focused).toBe("Address");
+    t.key("ArrowDown");
+    t.key("Enter");
+    expect(t.focused).toBe("Commit");
+    t.key("ArrowLeft");
+    expect(t.focused).toBe("More");
+    t.seesNo("Commit");
+    t.key("ArrowLeft");
+    expect(t.focused).toBe("Copy");
+    t.key("ArrowRight");
+    t.key("Enter");
+    expect(stateOf(t).log).toEqual(["url"]);
+    t.seesNo("Copy");
+    expect(t.focused).toBe("Row");
+  });
+
+  test("a submenu opens under the pointer, and the menu around it stays usable", () => {
+    const t = show((_s, a) => menu((what) => a.log({ what })));
+    t.click("Row");
+    t.hover("row-item-copy");
+    t.sees("Address");
+    t.hover("row-item-logs");
+    t.seesNo("Address");
+    t.hover("row-item-copy");
+    t.hover("row-item-more");
+    t.click("row-item-sha");
+    expect(stateOf(t).log).toEqual(["sha"]);
+    t.click("Row");
+    t.click("row-item-copy");
+    t.sees("Address");
+    t.click("row-item-open");
+    expect(stateOf(t).log).toEqual(["sha", "open"]);
+    t.seesNo("Logs");
+  });
+
+  test("Escape in a submenu closes all of the menu", () => {
+    const t = show((_s, a) => menu((what) => a.log({ what })));
+    t.click("Row");
+    t.key("End");
+    t.key("ArrowUp");
+    t.key("ArrowRight");
+    t.key("Escape");
+    t.seesNo("Open");
+    expect(t.focused).toBe("Row");
+  });
+
+  test("a menu in a popover opens next to its button", () => {
+    const t = show((s, a) => (
+      <Stack>
+        <Text>{"\n\n\n\n\n\n"}</Text>
+        <Press id="share" label="Share" onPress={() => a.open({ to: true })} />
+        <Popover id="people" label="People" open={s.open} anchor="share" onDismiss={() => a.open({ to: false })}>
+          <Menu id="role" label="Role" items={[{ id: "edit", label: "Can edit", onSelect: () => a.log({ what: "edit" }) }]} />
+        </Popover>
+      </Stack>
+    ));
+    t.click("Role");
+    const middleOf = (name: string): { x: number; y: number } => (t as any).middleOf(name);
+    const [button, line] = [middleOf("role-trigger"), middleOf("role-item-edit")];
+    expect(line.y).toBeGreaterThan(button.y);
+    expect(line.y - button.y).toBeLessThan(80);
+  });
+
   test("Escape in an AlertDialog cancels", () => {
     const t = show((s, a) => <AlertDialog id="sure" title="Sure?" open={s.open} onConfirm={() => a.log({ what: "yes" })} onCancel={() => (a.open({ to: false }), a.log({ what: "no" }))} />);
     t.click("Cancel");
@@ -528,4 +612,28 @@ describe("the math", () => {
     expect(parseHex("abc")).toBe(0xaabbcc);
     expect(parseHex("nope")).toBeUndefined();
   });
+});
+
+test("a strip moves sideways, by the wheel and to what gets the focus", () => {
+  const names = Array.from({ length: 12 }, (_, index) => `Tag number ${index}`);
+  const t = show((_s, a) => (
+    <Surface maxWidth={300} label="Card">
+      <Scroll label="Tags" direction="row" gap="xs" roving="horizontal">
+        {names.map((name) => <Press key={name} label={name} variant="line" radius="none" onPress={() => a.log({ what: name })} />)}
+      </Scroll>
+    </Surface>
+  ));
+  t.click("Tag number 0");
+  const hit = (x: number) => ((t as any).window().targets() as { element: any; x: number; width: number; scrollClipped?: boolean }[]).find((target) => x > target.x && x < target.x + target.width)?.element.props.label;
+  const start = (t as any).middleOf("Tag number 0").x;
+  t.wheel("Tag number 0", { x: 200 });
+  expect(hit(start)).not.toBe("Tag number 0");
+  // A wheel that goes down is for the page.
+  const before = hit(start);
+  t.wheel(before!, { y: 200 });
+  expect(hit(start)).toBe(before);
+  t.key("End");
+  expect(t.focused).toBe("Tag number 11");
+  t.click("Tag number 11");
+  expect(stateOf(t).log).toEqual(["Tag number 0", "Tag number 11"]);
 });

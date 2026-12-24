@@ -1,6 +1,6 @@
 // Closed 16x16 vector icon set rendered natively via Line/Box shapes on desktop and inline SVG on web.
 import type { Shape } from "../../window";
-import type { Ink } from "../feature";
+import type { CanvasColor, Drawing, Ink } from "../feature";
 import type { Look } from "../tokens";
 
 export type IconName =
@@ -26,6 +26,11 @@ export type IconName =
   | "up"
   | "chevronDown"
   | "chevronRight"
+  | "chevronUp"
+  | "chevronLeft"
+  | "close"
+  | "refresh"
+  | "upload"
   | "statusNeeds"
   | "statusWorking"
   | "statusQueued"
@@ -166,6 +171,21 @@ export const ICON_DATA: Record<string, IconPart[]> = {
     { kind: "line", points: [8, 12.5, 8, 3.8], stroke: 1.6 },
     { kind: "line", points: [4.5, 7.2, 8, 3.6, 11.5, 7.2], stroke: 1.6 },
   ],
+  chevronUp: [{ kind: "line", points: [4.5, 9.8, 8, 6.2, 11.5, 9.8], stroke: 1.5 }],
+  chevronLeft: [{ kind: "line", points: [9.8, 4.5, 6.2, 8, 9.8, 11.5], stroke: 1.5 }],
+  close: [
+    { kind: "line", points: [4, 4, 12, 12], stroke: 1.5 },
+    { kind: "line", points: [12, 4, 4, 12], stroke: 1.5 },
+  ],
+  refresh: [
+    { kind: "line", points: circlePoints(8, 8, 5.2, 16, -0.3, -Math.PI * 1.8), stroke: 1.4 },
+    { kind: "line", points: [13.4, 3, 13.4, 6.4, 10, 6.4], stroke: 1.4 },
+  ],
+  upload: [
+    { kind: "line", points: [8, 10, 8, 2.8], stroke: 1.4 },
+    { kind: "line", points: [5, 5.6, 8, 2.8, 11, 5.6], stroke: 1.4 },
+    { kind: "line", points: [2.8, 9.6, 2.8, 13, 13.2, 13, 13.2, 9.6], stroke: 1.4 },
+  ],
   chevronDown: [{ kind: "line", points: [4.5, 6.2, 8, 9.8, 11.5, 6.2], stroke: 1.5 }],
   chevronRight: [{ kind: "line", points: [6.2, 4.5, 9.8, 8, 6.2, 11.5], stroke: 1.5 }],
   statusNeeds: [
@@ -191,6 +211,16 @@ export const ICON_DATA: Record<string, IconPart[]> = {
 /** Registers a custom 16x16 vector icon usable on both native desktop and web `<Icon name="..." />`. */
 export function registerIcon(name: string, parts: IconPart[]): void {
   ICON_DATA[name] = parts;
+}
+
+/** An icon as shapes for a `Canvas`, with its top left at `x`, `y`. */
+export function iconDrawing(name: IconName | (string & {}), x: number, y: number, size: number, color: CanvasColor): Drawing[] {
+  const scale = size / 16;
+  return (ICON_DATA[name] ?? []).map((part): Drawing =>
+    part.kind === "box"
+      ? { box: true, x: x + (part.x ?? 0) * scale, y: y + (part.y ?? 0) * scale, width: (part.w ?? 0) * scale, height: (part.h ?? 0) * scale, radius: (part.r ?? 0) * scale, color }
+      : { points: (part.points ?? []).map((value, i) => value * scale + (i % 2 ? y : x)), stroke: (part.stroke ?? 1.5) * scale, color, ...(part.fill && { fill: color }) },
+  );
 }
 
 /** Converts an icon token into native Box & Line shapes scaled to `size` pixels. */
@@ -225,7 +255,7 @@ export function iconShapes(name: IconName | string, size: number, colorName: Ink
         if (pts[i + 1]! < minY) minY = pts[i + 1]!;
         if (pts[i + 1]! > maxY) maxY = pts[i + 1]!;
       }
-      const stroke = Math.max(1, (part.stroke ?? 1.5) * scale);
+      const stroke = Math.max(part.fill ? 0.2 : 1, (part.stroke ?? 1.5) * scale);
       const pad = Math.ceil(stroke);
       const bx = Math.floor(minX) - pad;
       const by = Math.floor(minY) - pad;

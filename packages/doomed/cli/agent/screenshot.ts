@@ -29,7 +29,7 @@ export async function renderScreenshotBytes(
   const { shapesToImage } = await import("../../src/window/macos/draw");
   let shapes: Shape[] = [];
   const surface = new Surface({
-    metrics: await loadTextMetrics(),
+    metrics: await loadTextMetrics(design?.fonts),
     width,
     height: Infinity,
     minHeight: windowHeight,
@@ -61,7 +61,7 @@ export async function saveClip(
   const { framesToGif } = await import("../../src/window/macos/draw");
   const start = Math.max(0, Math.min(from, session.count));
   const end = Math.max(start, Math.min(to, session.count));
-  const metrics = await loadTextMetrics();
+  const metrics = await loadTextMetrics(design?.fonts);
   const frames: { shapes: Shape[]; background: number }[] = [];
   let maxHeight = windowHeight;
 
@@ -100,7 +100,7 @@ export async function renderMotionXRay(
   const prevEngine = session.replay(prevStep);
   const nextEngine = session.replay(targetStep);
   const includeImage = options.includeImage !== false && process.platform === "darwin";
-  const metrics = includeImage ? await loadTextMetrics() : undefined;
+  const metrics = includeImage ? await loadTextMetrics(config.design?.fonts) : undefined;
   const capture = inspectTransition(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
   if (includeImage) {
@@ -122,7 +122,7 @@ export async function renderMotionGallery(
   const prevEngine = session.replay(prevStep);
   const nextEngine = session.replay(targetStep);
   const includeImage = options.includeImage !== false && process.platform === "darwin";
-  const metrics = includeImage ? await loadTextMetrics() : undefined;
+  const metrics = includeImage ? await loadTextMetrics(config.design?.fonts) : undefined;
   const gallery = buildMotionGallery(prevEngine, nextEngine, config, { isDark: options.isDark, metrics });
   let image: Uint8Array | undefined;
   if (includeImage) {

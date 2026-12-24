@@ -1,4 +1,6 @@
+import type { Fonts } from "../ui/tokens";
 import type { ShmHost } from "./shm";
+
 export interface WindowOptions {
   title: string;
   width: number;
@@ -33,8 +35,20 @@ interface Drawn {
 
 export type ShadowSize = "sm" | "md" | "lg";
 
+/** From the color of a box to another one, across it. */
+export interface BoxGradient {
+  to: number;
+  /** How much of the second color shows, from 0 to 1. */
+  toAlpha?: number;
+  /** In degrees: 0 is up, 90 is right, 180 is down. That is also what happens without this. */
+  angle?: number;
+  /** From the middle to the edges. */
+  radial?: boolean;
+}
+
 export interface Box extends Area, Drawn {
   color: number;
+  gradient?: BoxGradient;
   /** Rounds the corners. */
   radius?: number;
   /** The color of a line along the inside of the edge. */
@@ -57,6 +71,8 @@ export interface TextLine extends Drawn {
   mono?: boolean;
   /** Uses an editorial serif font when true. */
   serif?: boolean;
+  /** Slanted. */
+  italic?: boolean;
   color: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
@@ -240,6 +256,8 @@ export interface AppWindow {
   /** Opens a safe external URL (`https:`, `http:`, `mailto:`) in the OS default handler. */
   openUrl?(url: string): void;
   setTitle(title: string): void;
+  /** Draws text with the app's own fonts, as `data:` URLs, from the next picture on. */
+  setFonts?(fonts: Fonts): void;
   size(): Size;
   /** Puts text on the clipboard. */
   copy(text: string): void;

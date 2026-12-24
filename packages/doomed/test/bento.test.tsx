@@ -29,6 +29,11 @@ describe("packBento", () => {
     expect(packBento(["small", "small", "small"], 4).cells.map((cell) => cell.columns)).toEqual([2, 1, 1]);
   });
 
+  test("a high card doesn't grow at the end if small cards can go there", () => {
+    const { cells } = packBento(["small", "small", "wide", "small", "small", "small", "large"], 4);
+    expect(cells.at(-1)).toMatchObject({ columns: 2, rows: 2 });
+  });
+
   test("leaves no gaps and no overlaps for each order of up to five cards in one to five columns", () => {
     for (let columns = 1; columns <= 5; columns++) {
       for (let count = 1; count <= 5; count++) {
