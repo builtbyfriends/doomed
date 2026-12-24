@@ -3,7 +3,7 @@ import { carbonDesign } from "./src/tokens";
 
 export default defineConfig({
   id: "dev.buildwithfriends.vein.console",
-  name: "Vein Control Plane",
+  name: "Vein",
   version: "0.1.0",
   entry: "src/app.tsx",
   window: { width: 1320, height: 820 },

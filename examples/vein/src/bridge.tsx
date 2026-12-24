@@ -1,7 +1,5 @@
-// Bridge & Incidents feature: clearly labeled full-width Carbon forms for server config, crash ingestion, and release linking.
-import { Banner, Card, Choice, FieldRow, Grid, Input, Press, Scroll, Stack, Surface, TextArea, choice, feature, text } from "doomed";
-import { FormField } from "./components/form-field";
-import { shortSha } from "./components/helpers";
+// Reports a crash of a release, says which change is in a release, and sets the server.
+import { Button, Choice, Grid, Input, Scroll, Select, Stack, Surface, Text, TextArea, Toaster, choice, feature, text, type Node } from "doomed";
 import { veinSync } from "./sync";
 
 const CHANNELS = ["canary", "lkgr", "stable"] as const;
@@ -38,21 +36,12 @@ export const Bridge = feature("bridge", {
         const trimmed = s.serverUrlInput.trim();
         if (!trimmed) {
           s.statusMessage = "";
-          s.error = "Server URL cannot be empty";
+          s.error = "Enter the address of the server";
           return;
         }
         mutate.setServerUrl({ serverUrl: trimmed });
         s.error = "";
-        s.statusMessage = `Connected target set to ${trimmed}`;
-      },
-    },
-    usePresetUrl: {
-      input: { url: text() },
-      run: (s, { url }, { mutate }) => {
-        s.serverUrlInput = url;
-        mutate.setServerUrl({ serverUrl: url });
-        s.error = "";
-        s.statusMessage = `Switched Vein endpoint to ${url}`;
+        s.statusMessage = `The server is now ${trimmed}`;
       },
     },
     setIncidentField: {
@@ -79,7 +68,7 @@ export const Bridge = feature("bridge", {
         const reason = s.incidentReason.trim();
         if (!bundleId || !app || !reason) {
           s.statusMessage = "";
-          s.error = "Bundle ID, App ID, and Crash Reason are required to ingest an incident.";
+          s.error = "Enter the app and what went wrong";
           return;
         }
         const version = Number.parseInt(s.incidentVersion.trim(), 10) || 0;
@@ -97,7 +86,7 @@ export const Bridge = feature("bridge", {
         s.incidentToken = "";
         s.incidentRecording = "";
         s.error = "";
-        s.statusMessage = `Ingested ${s.incidentChannel} crash incident against ${bundleId}`;
+        s.statusMessage = "Crash reported";
       },
     },
     setLinkField: {
@@ -119,12 +108,18 @@ export const Bridge = feature("bridge", {
         const version = Number.parseInt(s.linkVersion.trim(), 10) || 0;
         if (!bundleId || !app || version <= 0) {
           s.statusMessage = "";
-          s.error = "Release link requires a valid Bundle ID, App ID, and positive release version.";
+          s.error = "Enter the app and a version";
           return;
         }
         mutate.linkRelease({ bundleId, app, version });
         s.error = "";
-        s.statusMessage = `Linked ${app} v${version} -> ${bundleId}`;
+        s.statusMessage = `Linked version ${version}`;
+      },
+    },
+    dismiss: {
+      run: (s) => {
+        s.statusMessage = "";
+        s.error = "";
       },
     },
   },
@@ -135,115 +130,93 @@ export const Bridge = feature("bridge", {
     }
   },
   checks: {
-    "status and error banners are mutually exclusive": (s) => !(s.error.length > 0 && s.statusMessage.length > 0),
+    "There is one message at a time": (s) => !(s.error.length > 0 && s.statusMessage.length > 0),
   },
   view: (s, a, db) => {
-    const meta = db.serverMeta.get("primary");
     const bundles = db.bundles.all();
-    const bundleChoices = bundles.map((b) => b.id);
-    const activeIncidentBundle = s.incidentBundleId && db.bundles.has(s.incidentBundleId) ? s.incidentBundleId : bundleChoices[0] ?? "";
-    const activeLinkBundle = s.linkBundleId && db.bundles.has(s.linkBundleId) ? s.linkBundleId : bundleChoices[0] ?? "";
+    const changes = bundles.map((b) => ({ value: b.id, label: b.intent }));
+    const chosen = (id: string) => (db.bundles.has(id) ? id : (bundles[0]?.id ?? ""));
 
     return (
-      <Scroll label="Bridge & Incidents Scroll" height="fill">
-        <Surface color="surfaceLow" border="none" radius="none" padding="md" label="Bridge & Incidents">
-          <Stack gap="lg">
-            {s.error && <Banner title="Bridge Error" message={s.error} color="danger" />}
-            {s.statusMessage && <Banner title="Bridge Updated" message={s.statusMessage} color="success" />}
-
-            <Card
-              title="Vein Control Plane Connection"
-              subtitle="Target live Vein Blood server bridged by bun run api (train ticks, quarantine, crash incidents, release links)"
-              label="Connection Card"
-            >
-              <Stack gap="md">
-                <Stack gap="xs">
-                  <FieldRow label="Active Endpoint" value={meta?.serverUrl ?? s.serverUrlInput} />
-                  <FieldRow label="Engine" value={meta?.engine ?? "vein-live-git-ssh-bsqlite"} />
-                </Stack>
-                <FormField label="VEIN SERVER URL">
-                  <Input
-                    label="Vein Server URL"
-                    width="fill"
-                    value={s.serverUrlInput}
-                    onChange={(url) => a.setServerUrlInput({ url })}
-                    onSubmit={() => a.saveServerUrl()}
-                  />
-                </FormField>
-                <Stack direction="row" gap="sm" label="Server Presets">
-                  <Press label="Save Endpoint" color="accent" onPress={() => a.saveServerUrl()} />
-                  <Press label="Use Production (vein.buildwithfriends.dev)" variant="outline" onPress={() => a.usePresetUrl({ url: "https://vein.buildwithfriends.dev" })} />
-                  <Press label="Use Local (127.0.0.1:7420)" variant="outline" onPress={() => a.usePresetUrl({ url: "http://127.0.0.1:7420" })} />
-                </Stack>
-              </Stack>
-            </Card>
-
-            <Card
-              title="Ingest Doomed Crash Incident"
-              subtitle="Feeds a canary or trial crash with deterministic recording.jsonl into Vein Quarantine (POST /incidents/doomed)"
-              label="Incident Ingest Card"
-            >
-              <Stack gap="md">
-                {bundleChoices.length > 0 && (
-                  <FormField label="TARGET BUNDLE">
-                    <Choice label="Incident target bundle" value={activeIncidentBundle} options={bundleChoices} onChange={(value) => a.setIncidentField({ field: "bundleId", value })} />
-                  </FormField>
-                )}
-                <Grid columns={2} gap="md">
-                  <FormField label="APP ID">
-                    <Input label="App ID" width="fill" value={s.incidentApp} onChange={(value) => a.setIncidentField({ field: "app", value })} />
-                  </FormField>
-                  <FormField label="RELEASE VERSION">
-                    <Input label="Release Version" width="fill" value={s.incidentVersion} onChange={(value) => a.setIncidentField({ field: "version", value })} />
-                  </FormField>
-                </Grid>
-                <Grid columns={2} gap="md">
-                  <FormField label="CHANNEL">
-                    <Choice label="Channel" value={s.incidentChannel} options={[...CHANNELS]} onChange={(value) => a.setIncidentField({ field: "channel", value })} />
-                  </FormField>
-                  <FormField label="FAILURE STAGE">
-                    <Choice label="Stage" value={s.incidentStage} options={[...STAGES]} onChange={(value) => a.setIncidentField({ field: "stage", value })} />
-                  </FormField>
-                </Grid>
-                <FormField label="CRASH REASON">
-                  <Input label="Crash Reason" placeholder="e.g. Trial failed: invariant check failed on offline reconnect" width="fill" value={s.incidentReason} onChange={(value) => a.setIncidentField({ field: "reason", value })} />
-                </FormField>
-                <FormField label="EXPLORE REPLAY TOKEN (OPTIONAL)">
-                  <Input label="Explore Replay Token" placeholder="Optional dm1_... replay token" width="fill" value={s.incidentToken} onChange={(value) => a.setIncidentField({ field: "token", value })} />
-                </FormField>
-                <FormField label="DETERMINISTIC RECORDING JSONL (OPTIONAL)">
-                  <TextArea label="Deterministic Recording JSONL" placeholder="Optional redacted recording.jsonl lines for doomed open" value={s.incidentRecording} rows={3} onChange={(value) => a.setIncidentField({ field: "recording", value })} />
-                </FormField>
-                <Press label="Ingest Crash Incident" variant="solid" color="danger" onPress={() => a.submitIncident()} />
-              </Stack>
-            </Card>
-
-            <Card
-              title="Link Doomed Release to Vein Bundle"
-              subtitle="Registers (app, version) to bundle_id (POST /releases/link) so reverse crash sync maps canary crashes automatically"
-              label="Release Link Card"
-            >
-              <Stack gap="md">
-                {bundleChoices.length > 0 && (
-                  <FormField label="TARGET BUNDLE">
-                    <Choice label="Link target bundle" value={activeLinkBundle} options={bundleChoices} onChange={(value) => a.setLinkField({ field: "bundleId", value })} />
-                  </FormField>
-                )}
-                <Grid columns={2} gap="md">
-                  <FormField label="RELEASE APP ID">
-                    <Input label="Release App ID" width="fill" value={s.linkApp} onChange={(value) => a.setLinkField({ field: "app", value })} />
-                  </FormField>
-                  <FormField label="RELEASE BUILD VERSION">
-                    <Input label="Release Build Version" width="fill" value={s.linkVersion} onChange={(value) => a.setLinkField({ field: "version", value })} />
-                  </FormField>
-                </Grid>
-                <FieldRow label="Target Commit" value={activeLinkBundle ? shortSha(db.bundles.get(activeLinkBundle)?.commitSha ?? activeLinkBundle) : "none"} />
-                <Press label="Link Release" variant="outline" onPress={() => a.submitReleaseLink()} />
-              </Stack>
-            </Card>
+      <Surface color="surface" border="none" radius="none" width="fill" height="fill" padding={{ x: "xl", y: "lg" }} label="Crashes and releases">
+        <Scroll height="fill">
+          <Stack gap="lg" divided maxWidth={600}>
+            <Part title="Report a crash" detail="Takes the change out until someone fixes it.">
+              <Field label="Change">
+                <Select id="crash-change" label="Change that crashed" value={chosen(s.incidentBundleId)} options={changes} onChange={(value) => a.setIncidentField({ field: "bundleId", value })} />
+              </Field>
+              <Field label="What went wrong">
+                <Input label="What went wrong" width="fill" value={s.incidentReason} onChange={(value) => a.setIncidentField({ field: "reason", value })} />
+              </Field>
+              <Grid columns={2} gap="md">
+                <Field label="App">
+                  <Input label="App that crashed" width="fill" value={s.incidentApp} onChange={(value) => a.setIncidentField({ field: "app", value })} />
+                </Field>
+                <Field label="Version">
+                  <Input label="Version that crashed" width="fill" value={s.incidentVersion} onChange={(value) => a.setIncidentField({ field: "version", value })} />
+                </Field>
+                <Field label="Channel">
+                  <Choice label="Channel" value={s.incidentChannel} options={[...CHANNELS]} onChange={(value) => a.setIncidentField({ field: "channel", value })} />
+                </Field>
+                <Field label="When it crashed">
+                  <Choice label="When it crashed" value={s.incidentStage} options={[...STAGES]} onChange={(value) => a.setIncidentField({ field: "stage", value })} />
+                </Field>
+              </Grid>
+              <Field label="Replay token (optional)">
+                <Input label="Replay token" placeholder="dm1_…" width="fill" value={s.incidentToken} onChange={(value) => a.setIncidentField({ field: "token", value })} />
+              </Field>
+              <Field label="Recording (optional)">
+                <TextArea label="Recording" placeholder="Lines from recording.jsonl" value={s.incidentRecording} rows={3} onChange={(value) => a.setIncidentField({ field: "recording", value })} />
+              </Field>
+              <Button label="Report crash" color="accent" onPress={() => a.submitIncident()} />
+            </Part>
+            <Part title="Link a release" detail="Later crashes of this version go to the change.">
+              <Field label="Change">
+                <Select id="release-change" label="Change in the release" value={chosen(s.linkBundleId)} options={changes} onChange={(value) => a.setLinkField({ field: "bundleId", value })} />
+              </Field>
+              <Grid columns={2} gap="md">
+                <Field label="App">
+                  <Input label="App of the release" width="fill" value={s.linkApp} onChange={(value) => a.setLinkField({ field: "app", value })} />
+                </Field>
+                <Field label="Version">
+                  <Input label="Version of the release" width="fill" value={s.linkVersion} onChange={(value) => a.setLinkField({ field: "version", value })} />
+                </Field>
+              </Grid>
+              <Button label="Link release" variant="outline" onPress={() => a.submitReleaseLink()} />
+            </Part>
+            <Part title="Server" detail={`Connected to ${db.serverMeta.get("primary")?.serverUrl ?? "nothing"}`}>
+              <Input label="Address of the server" width="fill" value={s.serverUrlInput} onChange={(url) => a.setServerUrlInput({ url })} onSubmit={() => a.saveServerUrl()} />
+              <Button label="Use this server" variant="outline" onPress={() => a.saveServerUrl()} />
+            </Part>
           </Stack>
-        </Surface>
-      </Scroll>
+        </Scroll>
+        <Toaster
+          id="bridge-message"
+          toasts={s.error ? [{ id: "error", message: s.error, color: "danger" }] : s.statusMessage ? [{ id: "status", message: s.statusMessage, color: "success" }] : []}
+          onDismiss={() => a.dismiss()}
+        />
+      </Surface>
     );
   },
 });
+
+function Part({ title, detail, children }: { title: string; detail: string; children: Node }) {
+  return (
+    <Stack gap="md" label={title}>
+      <Stack gap="none">
+        <Text size="lg" role="heading">{title}</Text>
+        <Text size="sm" color="muted">{detail}</Text>
+      </Stack>
+      {children}
+    </Stack>
+  );
+}
+
+function Field({ label, children }: { label: string; children: Node }) {
+  return (
+    <Stack gap="xs">
+      <Text size="sm" color="muted">{label}</Text>
+      {children}
+    </Stack>
+  );
+}

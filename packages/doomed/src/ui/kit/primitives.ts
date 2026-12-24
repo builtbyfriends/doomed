@@ -207,7 +207,7 @@ export const Tabs = /* @__PURE__ */ (() =>
 
     return jsx(Stack, {
       id: props.id,
-      gap: "sm",
+      gap: "md",
       direction: orientation === "vertical" ? "row" : "column",
       children: [
         jsx(Surface, {
@@ -218,10 +218,10 @@ export const Tabs = /* @__PURE__ */ (() =>
           children: tabList,
         }),
         activeItem
-          ? jsx(Surface, {
+          ? jsx(Stack, {
               id: `${props.id}-panel-${activeItem.id}`,
               label: activeItem.label,
-              padding: "sm",
+              width: orientation === "vertical" ? "fill" : undefined,
               a11y: { role: "tabpanel" },
               children: activeItem.content,
             })

@@ -24,7 +24,7 @@ export function WorkspaceSidebar({
             label="Account"
             start={
               <Stack direction="row" gap="sm" align="center">
-                <Avatar name="Zack" size={22} color="warning" dot="success" />
+                <Avatar name="Zack" size={22} color="control" dot="success" />
                 <Text size="sm" role="heading">
                   Zack
                 </Text>
@@ -134,7 +134,7 @@ export function WorkspaceSidebar({
           />
           <ListRow
             label="Sam"
-            start={<Avatar name="Sam" size={20} color="warning" />}
+            start={<Avatar name="Sam" size={20} color="control" />}
             end="1d"
             selected={activePlace === "sam"}
             onPress={() => onNavigate("sam")}

@@ -67,7 +67,7 @@ export interface ButtonProps {
 
 /** A button with an icon in front of its text. */
 export function Button({ id, label, text = label, icon, variant, color, compact, round, width, align = "center", disabled, onPress }: ButtonProps) {
-  return jsx(Press, {
+  const button = jsx(Press, {
     id,
     label,
     variant,
@@ -87,6 +87,8 @@ export function Button({ id, label, text = label, icon, variant, color, compact,
       }),
     }),
   });
+  // In a column, only the row around it keeps it as wide as its text.
+  return width ? button : jsx(Stack, { direction: "row", children: button });
 }
 
 export interface ListRowProps {

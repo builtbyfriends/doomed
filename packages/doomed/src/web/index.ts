@@ -213,6 +213,7 @@ interface DomCtx2D {
   shadowOffsetY: number;
 }
 interface DomDocument {
+  documentElement?: DomElement;
   title: string;
   activeElement: DomElement | null;
   body?: DomElement | null;
@@ -1403,6 +1404,8 @@ function tagFor(element: Element): string {
 
 /** What each element would do if the page skipped it. The same element object always gives the same answer. */
 let pageWidth: number | undefined;
+/** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
+let hasOwnTheme = false;
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -1884,7 +1887,7 @@ function syncElement(
       syncInteractiveAttrs(node, props, doc);
       const scoped = scopedLook(look, props);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined ? undefined : scoped;
+      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
       if (node.__dmLook !== own) {
         node.__dmLook = own;
         for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
@@ -2215,6 +2218,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       userToggledTheme = true;
       themeOverride = theme;
       look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      // The stylesheet has the theme that the page started with.
+      hasOwnTheme = true;
+      const page = doc.documentElement?.style;
+      for (const [name, value] of cssColors(look)) page?.setProperty?.(name, value);
+      page?.setProperty?.("color-scheme", resolvedDark() ? "dark" : "light");
       scheduleRender();
       paintCursorOverlay();
     },
