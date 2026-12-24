@@ -1,6 +1,6 @@
 // Buttons with an icon, and the rows of a list, a sidebar or a menu.
 import { jsx } from "../../jsx-runtime";
-import { Icon, Press, Stack, Surface, Text, type A11yProps, type Ink, type Node, type WidthRole } from "../feature";
+import { Icon, Press, Stack, Surface, Text, type A11yProps, type Ink, type Node, type TokenPadding, type WidthRole } from "../feature";
 import type { IconName } from "./icons";
 import type { MotionPreset } from "../motion";
 import type { Signal } from "../tokens";
@@ -24,17 +24,20 @@ export interface IconButtonProps {
   selected?: boolean;
   /** A circle, with more room around the icon. */
   round?: boolean;
+  /** Space inside, such as `{ x: "lg", y: "sm" }`. */
+  padding?: TokenPadding;
   disabled?: boolean;
   a11y?: A11yProps;
   onPress: () => void;
 }
 
 /** A button with only an icon. */
-export function IconButton({ id, icon, label, size = 16, variant = "ghost", color, ink, selected, round, disabled, a11y, onPress }: IconButtonProps) {
+export function IconButton({ id, icon, label, size = 16, variant = "ghost", color, ink, selected, round, padding, disabled, a11y, onPress }: IconButtonProps) {
   return jsx(Press, {
     id,
     label,
     compact: !round,
+    padding,
     radius: round ? "full" : undefined,
     variant: selected ? "solid" : variant,
     color,
@@ -58,6 +61,8 @@ export interface ButtonProps {
   compact?: boolean;
   /** Round ends. */
   round?: boolean;
+  /** Space inside, such as `{ x: "lg", y: "sm" }`. */
+  padding?: TokenPadding;
   width?: WidthRole;
   /** Where the icon and the text are in a wide button. */
   align?: "start" | "center";
@@ -66,13 +71,14 @@ export interface ButtonProps {
 }
 
 /** A button with an icon in front of its text. */
-export function Button({ id, label, text = label, icon, variant, color, compact, round, width, align = "center", disabled, onPress }: ButtonProps) {
+export function Button({ id, label, text = label, icon, variant, color, compact, round, padding, width, align = "center", disabled, onPress }: ButtonProps) {
   const button = jsx(Press, {
     id,
     label,
     variant,
     color,
     compact,
+    padding,
     radius: round ? "full" : undefined,
     width,
     disabled,
@@ -112,6 +118,8 @@ export interface ListRowProps {
   selected?: boolean;
   /** The color of a selected row. */
   color?: Signal;
+  /** Space inside, such as `{ x: "lg", y: "sm" }`. */
+  padding?: TokenPadding;
   disabled?: boolean;
   motion?: MotionPreset;
   a11y?: A11yProps;
@@ -121,7 +129,7 @@ export interface ListRowProps {
 
 /** One row of a list, a sidebar or a menu: an icon or picture, a title, and something at the end. */
 export function ListRow(props: ListRowProps) {
-  const { id, label, title = label, detail, icon, iconColor = "muted", start, end, count, bold, selected, color, disabled, motion, a11y, onPress } = props;
+  const { id, label, title = label, detail, icon, iconColor = "muted", start, end, count, bold, selected, color, padding, disabled, motion, a11y, onPress } = props;
   const isTinted = selected && color !== undefined;
   const line = jsx(Stack, {
     direction: "row",
@@ -142,6 +150,6 @@ export function ListRow(props: ListRowProps) {
       count ? jsx(Surface, { color: "contrast", border: "none", padding: "xs", radius: "full", children: jsx(Text, { size: "xs", children: String(count) }) }) : null,
     ],
   });
-  if (!onPress) return id ? jsx(Stack, { id, label, children: line }) : line;
-  return jsx(Press, { id, label, variant: "ghost", compact: true, selected, color: isTinted ? color : undefined, disabled, motion, a11y, onPress: () => onPress(), children: line });
+  if (!onPress) return id || padding ? jsx(Stack, { id, label, padding, children: line }) : line;
+  return jsx(Press, { id, label, variant: "ghost", compact: true, padding, selected, color: isTinted ? color : undefined, disabled, motion, a11y, onPress: () => onPress(), children: line });
 }

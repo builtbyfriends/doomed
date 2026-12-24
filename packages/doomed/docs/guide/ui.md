@@ -2,12 +2,12 @@
 
 ## Foundations (No Raw CSS)
 - `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
-- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
+- `Stack` (`direction`, `gap`, `padding`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Icon` (`name`, `size`, `color`, `label`). Add your own from an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C...", stroke: 2 })`. Without `stroke` it's filled
+- `Icon` (`name`, `size`, `color`, `label`). From an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C...", stroke: 2 })`. Without `stroke` it's filled
 - `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` blurs what is behind; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
-- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row; `variant`: `solid|outline|ghost|line`)
+- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`, `padding`; `flush` has no padding; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `onEnd()`, `id`, `disabled`)
@@ -42,7 +42,8 @@ Use `Bento` for an overview with cards of different sizes:
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can find them with `--in`.
-- `gap` and `padding` also take pixels: `gap={6}`, `padding={{ x: 12, y: 6 }}`. So does `minHeight`, which centers the children of a row.
+- `gap` and the `padding` of a `Surface` also take pixels: `gap={6}`. So does `minHeight`, which centers the children of a row.
+- Board: `<Scroll direction="row" height="fill">` with a `<Surface width="fill" maxWidth={280} height="fill">` for each column.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` to put controls at both ends.
 - A `<Stack direction="row">` with a `<Surface width="sidebar">` fills the window (`page: 0`): a square `surfaceLow` sidebar, a thin divider, and `<Scroll>` panes that fill the height. In a narrow window, an `Open <label>` button opens the sidebar as a drawer, which closes when the page heading changes. Give the sidebar a `label` and the page a heading.
 - `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens (add your own, such as `brand`, for a `Surface`, `Text` or `Canvas`), `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name; an action can `ui.setPalette(name, colors)`), `glass` (`{ surfaceLow: { opacity, blur } }`; not on Windows or Linux), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).
@@ -66,4 +67,3 @@ Use `Bento` for an overview with cards of different sizes:
 
 - To move it, change `s.seconds` in a timer with `every: () => "frame"`.
 - It has no size, clicks or label. Keep the text over it readable.
-- Doomed holds it still when the person prefers reduced motion, and doesn't draw it out of view.

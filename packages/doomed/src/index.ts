@@ -352,6 +352,7 @@ export type {
   Node,
   Gap,
   Padding,
+  TokenPadding,
   Placement,
   Point,
   PressEvent,

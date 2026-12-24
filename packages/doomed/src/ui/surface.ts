@@ -1199,14 +1199,18 @@ export class Surface {
     // What is behind an overlay doesn't scroll when a list in the overlay is at its end.
     let first = 0;
     let isInside = false;
+    const isUnder = (r: ScrollRegion) => px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height;
+    // A list in a strip, such as a column of a board, leaves what goes sideways to the strip.
+    const strip = Math.abs(event.byX ?? 0) > Math.abs(event.by) ? this.scrollRegions.findLastIndex((r) => r.isStrip && r.maxScroll > 0 && isUnder(r)) : -1;
     for (let i = this.scrollRegions.length - 1; i >= first; i--) {
       const r = this.scrollRegions[i]!;
-      if (px < r.x || px >= r.x + r.width || py < r.y || py >= r.y + r.height) continue;
-      if (r.maxScroll <= 0) continue;
+      if (!isUnder(r) || r.maxScroll <= 0) continue;
+      const layer = this.overlayRegions.findLast((start) => start <= i) ?? 0;
+      if (!r.isStrip && strip >= layer) continue;
       // A strip only takes what goes sideways.
       const by = r.isStrip ? (event.byX ?? 0) : event.by;
       if (r.isStrip && Math.abs(by) <= Math.abs(event.by)) continue;
-      if (!isInside) first = this.overlayRegions.findLast((start) => start <= i) ?? 0;
+      if (!isInside) first = layer;
       isInside = true;
       const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
       const next = Math.max(0, Math.min(r.maxScroll, prev + by));
