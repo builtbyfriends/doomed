@@ -3,6 +3,8 @@
 // 2. Thimbleby UI-graph dead-end trap screen & silent-drop (always-noop) control audits
 // 3. Two-client cross-tenant `scopeFilter` non-interference check
 import { PROTOCOL_VERSION } from "../../../src/sync/protocol";
+import { SyncStore } from "../../../src/sync/store";
+import { carryShape } from "../../../src/ui/fields";
 import type { Simulation } from "../../../src/ui/inspect/simulation";
 import type { ExploreStep } from "../explore";
 import type { LoadedApp } from "../load";
@@ -43,9 +45,54 @@ export interface UniversalOracleFinding {
   steps: ExploreStep[];
 }
 
-/** Layer 1a: GGPO-style forced-rebase equivalence check on every pending sync state. */
-export function checkForcedRebase(simulation: Simulation): string | undefined {
-  return simulation.engine.syncStore?.verifyRebaseDeterminism();
+/**
+ * Layer 1a: GGPO-style forced-rebase equivalence check on every pending sync state.
+ * Replays pending outbox mutations from scratch onto `confirmed` in an isolated `SyncStore` and verifies
+ * every collection matches the live optimistic overlay identically (zero browser bundle overhead).
+ */
+export function checkForcedRebase(simulation: Simulation, options?: { failOnThrow?: boolean }): string | undefined {
+  const store = simulation.engine.syncStore;
+  if (!store) return undefined;
+  const pending = store.pendingMutations();
+  if (pending.length === 0) return undefined;
+
+  const snap = store.snapshot();
+  const fresh = new SyncStore(store.schema, {
+    confirmed: structuredClone(snap.confirmed),
+    outbox: [],
+    rejections: [],
+  });
+
+  for (const m of pending) {
+    const mut = store.schema.mutators[m.name];
+    if (!mut) {
+      if (options?.failOnThrow) return `Pending outbox mutation "${m.name}" has no matching mutator in this version`;
+      continue;
+    }
+    try {
+      const carriedInput =
+        mut.input && Object.keys(mut.input).length > 0
+          ? carryShape(mut.input, structuredClone(m.input ?? {}), m.name)
+          : structuredClone(m.input);
+      fresh.enqueue(m.name, carriedInput, m.timestamp);
+    } catch (error) {
+      if (options?.failOnThrow) {
+        return `Pending outbox mutation "${m.name}" threw during replay: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      // Mirror `rebase()`: skip throwing pending mutations cleanly unless `failOnThrow` is requested.
+    }
+  }
+
+  const liveView = store.collectionsView();
+  const freshView = fresh.collectionsView();
+  for (const key of Object.keys(store.schema.collections)) {
+    const liveRows = [...liveView[key]!.all()].sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
+    const replayedRows = [...freshView[key]!.all()].sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
+    if (!Bun.deepEquals(liveRows, replayedRows)) {
+      return `Non-deterministic mutator detected in collection "${key}": replaying ${pending.length} pending outbox mutation(s) from confirmed state diverged from live optimistic overlay (mutators must be pure functions of (tx, input, ctx))`;
+    }
+  }
+  return undefined;
 }
 
 /**

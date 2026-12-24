@@ -221,54 +221,6 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     this.rebase(new Set());
   }
 
-  /**
-   * GGPO-style forced-rebase determinism check: replays all pending outbox mutations from scratch onto `confirmed`
-   * in an isolated scratch overlay and verifies every collection matches the live optimistic view identically.
-   * Returns a human-readable discrepancy string if a mutator is impure or non-deterministic, or `undefined` when sound.
-   */
-  verifyRebaseDeterminism(options?: { failOnThrow?: boolean }): string | undefined {
-    const pending = this.pendingMutations();
-    if (pending.length === 0) return undefined;
-    const freshOverlay = new Map<string, Map<string, OverlayValue>>();
-    for (const key of this.confirmed.keys()) freshOverlay.set(key, new Map());
-
-    for (const m of pending) {
-      const mutator = this.schema.mutators[m.name];
-      if (!mutator) {
-        if (options?.failOnThrow) return `Pending outbox mutation "${m.name}" has no matching mutator in this version`;
-        continue;
-      }
-      const scratch = new Map<string, Map<string, OverlayValue>>();
-      const scratchTouched = new Map<string, Set<string>>();
-      for (const key of this.confirmed.keys()) {
-        scratch.set(key, new Map());
-        scratchTouched.set(key, new Set());
-      }
-      const tx = this.createTx(scratch, scratchTouched, false, freshOverlay);
-      try {
-        mutator.run(tx as SyncTx<S["collections"]>, structuredClone(m.input), { now: m.timestamp });
-        for (const [key, changes] of scratch) {
-          const dest = freshOverlay.get(key)!;
-          for (const [id, val] of changes) dest.set(id, val);
-        }
-      } catch (error) {
-        if (options?.failOnThrow) {
-          return `Pending outbox mutation "${m.name}" threw during replay: ${error instanceof Error ? error.message : String(error)}`;
-        }
-        // Mirror `rebase()`: skip throwing pending mutations cleanly.
-      }
-    }
-
-    for (const key of this.confirmed.keys()) {
-      const liveRows = this.computeAll(key, [this.overlay.get(key)!]).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-      const replayedRows = this.computeAll(key, [freshOverlay.get(key)!]).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-      if (!deepEquals(liveRows, replayedRows)) {
-        return `Non-deterministic mutator detected in collection "${key}": replaying ${pending.length} pending outbox mutation(s) from confirmed state diverged from live optimistic overlay (mutators must be pure functions of (tx, input, ctx))`;
-      }
-    }
-    return undefined;
-  }
-
   /** Serializes full store state for hot-swaps, replay snapshots, and tests. */
   snapshot(): StoreSnapshot {
     const confirmed: Record<string, Record<string, any>[]> = {};

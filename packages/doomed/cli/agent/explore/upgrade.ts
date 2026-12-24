@@ -329,7 +329,7 @@ export function verifyLiveUpgrade(
       }
 
       // 4. GGPO forced-rebase equivalence + strict non-throwing replay on migrated pending outbox
-      const rebaseErr = nextSim.engine.syncStore?.verifyRebaseDeterminism({ failOnThrow: true });
+      const rebaseErr = checkForcedRebase(nextSim, { failOnThrow: true });
       if (rebaseErr) {
         return {
           ok: false,
