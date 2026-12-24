@@ -1,4 +1,4 @@
-import { defineInteraction, type Drawing, list, type Node, number, Overlay, Press, Stack, Surface, Text, text } from "doomed";
+import { defineInteraction, type Drawing, list, type Node, number, Overlay, Press, Scroll, Stack, Surface, Text, text } from "doomed";
 import { blend, type Blended, type MarkedRun, markedRuns } from "./blend";
 import { type CodeRun, type Highlighter, plainLines } from "./highlight";
 import { type Changes, changesOf, type Content, type Fold, inOneColumn, type Line, type Pair } from "./rows";
@@ -68,6 +68,8 @@ function keptBlended(changes: Changes): Blended[] {
   return rows;
 }
 
+/** Old code that is higher than this scrolls. */
+const OLD_CODE_HEIGHT = 320;
 const HAIRLINE = ({ width, height }: { width: number; height: number }): Drawing[] => [
   { box: true, x: 0, y: Math.floor(height / 2), width, height: 1, color: "danger", alpha: 0.35 },
 ];
@@ -167,7 +169,7 @@ const DiffView = defineInteraction("diff", {
     const oldCode = (at: string, label: string, sides: { side: DiffSide; line: Line }[]) => (
       <Overlay label={label} open={s.old === at} kind="popover" anchor={`${props.id} ${at}`} placement="top-start" maxWidth={900} onDismiss={() => send.hideOld({})}>
         <Surface color="surfaceHigh" border="strong" radius="sm" padding="xs" shadow="lg">
-          <Stack gap="none">
+          <Scroll label={label} gap="none" maxHeight={OLD_CODE_HEIGHT}>
             {sides.map(({ side, line }) => (
               <Surface color={signalOf(side)} padding="none" radius="none" border="none">
                 <Stack direction="row" gap="none" align="start">
@@ -176,7 +178,7 @@ const DiffView = defineInteraction("diff", {
                 </Stack>
               </Surface>
             ))}
-          </Stack>
+          </Scroll>
         </Surface>
       </Overlay>
     );

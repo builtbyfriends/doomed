@@ -55,7 +55,7 @@ export function editOf(before: string, after: string): (Pick<Edit, "added" | "go
   const added: [number, number][] = [];
   for (const [start, end] of addition) {
     const last = added.at(-1);
-    if (last && start - last[1] <= 1) last[1] = end;
+    if (last && !after.slice(last[1], start).trim()) last[1] = end;
     else added.push([start, end]);
   }
   for (const range of added) {

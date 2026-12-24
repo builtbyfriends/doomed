@@ -213,14 +213,17 @@ export function runsOf(element: Element): TextRun[] | undefined {
       const last = runs.at(-1);
       if (!text) return;
       if (last && !nextBar && LOOKS.every((name) => last[name] === from[name])) last.text += text;
-      else runs.push({ ...from, ...(nextBar && { bar: nextBar }), text });
+      else runs.push({ ...from, bar: nextBar, text });
       nextBar = undefined;
       return;
     }
+    const outerBar = nextBar;
     nextBar = props.bar ?? nextBar;
     const own: Omit<TextRun, "text"> = {};
     for (const name of LOOKS) own[name] = props[name] ?? from[name];
     for (const child of props.children) add(child, own);
+    // Without text there was nothing to put it before, and it isn't for the words after.
+    if (nextBar) nextBar = outerBar;
   };
   add(element, { weight: element.props.role === "heading" ? "bold" : undefined });
   return runs;

@@ -110,6 +110,13 @@ test("a bar shows only before the first of the parts in it", () => {
   expect(boxes).toHaveLength(1);
 });
 
+test("a bar without text doesn't move to the words after it", () => {
+  const bars = (view: () => Node) => shapesOf(view).filter(isBox).map(({ x, color }) => ({ x, color }));
+  expect(bars(() => <Text>a<Text bar="danger">{""}</Text> b</Text>)).toEqual([]);
+  // The one around it still has its own.
+  expect(bars(() => <Text>a<Text bar="info"><Text bar="danger">{""}</Text>b</Text></Text>)).toEqual(bars(() => <Text>a<Text bar="info">b</Text></Text>));
+});
+
 test("agents and tests see one text", () => {
   expect(toText(elementsOf(() => <Text role="heading">Total: <Text color="success">12</Text></Text>))).toBe("# Total: 12");
 });

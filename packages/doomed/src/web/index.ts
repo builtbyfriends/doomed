@@ -526,9 +526,9 @@ html, body {
 .dm-mono { font-family: ${FAMILIES.mono}; }
 .dm-serif { font-family: ${FAMILIES.serif}; }
 .dm-italic { font-style: italic; }
-.dm-mark { border-radius: 3px; padding-block: 1px; }
+.dm-mark { border-radius: 3px; padding: 1px 0; }
 .dm-bar { position: relative; }
-.dm-bar::before { content: ""; position: absolute; left: -1px; top: calc((1.2em - 1lh) / 2); width: 2px; height: 1lh; background: var(--bar); }
+.dm-bar::before { content: ""; position: absolute; left: -1px; top: calc(.6em - .5lh); width: 2px; height: 1lh; background: var(--bar); }
 .dm-line-under { text-decoration: underline; }
 .dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }

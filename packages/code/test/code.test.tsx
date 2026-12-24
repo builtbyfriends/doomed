@@ -124,6 +124,9 @@ describe("a blended diff", () => {
     expect(editOf('import { a, b } from "x";', 'import { b } from "x";')).toMatchObject({ added: [], gone: [9] });
     expect(editOf("const rate = 0.1;", "const rate = 0.2;")).toMatchObject({ added: [[15, 16]], gone: [15] });
     expect(editOf("return sum; // Old", "return sum;")).toMatchObject({ added: [], gone: [11] });
+    expect(editOf("const x = arr[i];", "const x = list[j];")).toMatchObject({ added: [[10, 14], [15, 16]], gone: [10, 15] });
+    expect(editOf("const res = obj.foo(a, b);", "const res = map.bar(x, b);")).toMatchObject({ added: [[12, 15], [16, 19], [20, 21]], gone: [12, 16, 20] });
+    expect(editOf("total(items);", "total(items, two words);")).toMatchObject({ added: [[11, 22]], gone: [] });
     expect(editOf("return sum;", "throw error(reason);")).toBeUndefined();
   });
 
@@ -246,6 +249,14 @@ describe("Diff", () => {
     expect(t.screen()).not.toMatch(/line 5$/m);
     t.press("Removed 1 line, from old line 2");
     expect(t.screen()).toMatch(/line 2$/m);
+  });
+
+  test("a lot of removed code scrolls in its popover, which fits in the window", () => {
+    const before = numbered(200);
+    const t = new AppTest(app({ title: "Long", features: [], view: () => <Diff layout="blended" path="a.txt" before={before} after="line 1\n" /> }));
+    t.press("Removed 199 lines, from old line 2");
+    t.sees("line 200");
+    expect(t.audit().filter(({ severity }) => severity === "error")).toEqual([]);
   });
 
   test("in blended, a note on a removed line shows under its place", () => {
