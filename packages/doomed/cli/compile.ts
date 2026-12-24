@@ -86,6 +86,7 @@ export async function compile(project: Project, version: number, { stripChecks =
       title: config.name,
       ...size,
       background: background === undefined ? backgroundOf(config.design) : { light: background, dark: background },
+      ...(config.design?.glass && { glass: true }),
     },
     updates: config.updates && {
       server: config.updates.server,

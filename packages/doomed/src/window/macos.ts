@@ -10,6 +10,7 @@ import { defineClass, getClass, message, nsString, selector, type ObjectPointer,
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { GESTURE_MS, Scrolling, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
+import { throughGlass } from "./glass";
 import { Viewport } from "./viewport";
 import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
 
@@ -49,6 +50,9 @@ const { symbols: animation } = dlopen("/System/Library/Frameworks/QuartzCore.fra
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
+const MATERIAL_UNDER_WINDOW = 21;
+const BLEND_BEHIND_WINDOW = 0;
+const RESIZES_WITH_PARENT = 2 | 16;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
 const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22, magnify: 30 };
@@ -121,6 +125,20 @@ function setBackground(window: ObjectPointer, color: number): void {
   setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), appearance));
 }
 
+/**
+ * Blurs what is behind the window, below everything that the app draws. With Reduce Transparency, macOS makes it solid.
+ * The window itself stays solid: this view shows what is behind it anyway, and a clear window has a title bar without a background.
+ */
+function addGlass(window: ObjectPointer, contentView: ObjectPointer): void {
+  const glass = create(getClass("NSVisualEffectView"));
+  setInteger(glass, selector("setMaterial:"), MATERIAL_UNDER_WINDOW);
+  setInteger(glass, selector("setBlendingMode:"), BLEND_BEHIND_WINDOW);
+  setInteger(contentView, selector("setAutoresizingMask:"), RESIZES_WITH_PARENT);
+  // While both are still empty, so that they get larger by the same.
+  setObject(glass, selector("addSubview:"), contentView);
+  setObject(window, selector("setContentView:"), glass);
+}
+
 /** Adds the application menu (Hide/Minimize/Close/Quit) so Cmd-H/M/W/Q work natively. */
 function addQuitMenu(app: ObjectPointer, title: string): void {
   const makeItem = (label: string, action: string, key: string) =>
@@ -167,6 +185,7 @@ function isSafeExternalUrl(url: string): boolean {
 /** Opens the window. */
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void, shm?: ShmHost): AppWindow {
   let open = true;
+  const isGlass = options.glass === true;
   const viewport = new Viewport(onEvent);
   let background = macosIsDark() ? options.background.dark : options.background.light;
   let lastUse = performance.now();
@@ -310,7 +329,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setInteger(window, selector("setStyleMask:"), STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setBackground(window, background);
-    setObject(window, selector("setContentView:"), contentView);
+    if (isGlass) addGlass(window, contentView);
+    else setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     run(window, selector("center"));
     setObject(window, selector("makeKeyAndOrderFront:"), null);
@@ -322,7 +342,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     return { app, window, contentView, delegate, layer };
   });
 
-  const pictures = new Pictures(layer, background, undefined, undefined, shm);
+  const pictures = new Pictures(layer, background, undefined, undefined, shm, isGlass);
   const a11yTree = new AccessibilityTree(contentView);
   const detachA11y = attachAccessibility(contentView, () =>
     a11yTree.children(viewport.a11y(size().height), size().height, (node) => {
@@ -565,7 +585,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         pictures.setBackground(background);
       }
       framePending = false;
-      viewport.draw(shapes, page, size().height);
+      viewport.draw(isGlass ? throughGlass(shapes) : shapes, page, size().height);
       if (page?.a11y !== undefined) a11yTree.dirty();
       lastUse = performance.now();
       // When driven by CADisplayLink, draw right away once per refresh instead of waiting for a JS timer.

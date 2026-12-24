@@ -11,7 +11,7 @@ import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { isInFlow, isPart, placeOf } from "./parts";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -175,6 +175,8 @@ export interface Block {
   look: Look;
   /** Minimum height constraint when `height="fill"` is active. */
   minHeight?: number;
+  /** The room at the end of a `Scroll` for what is docked over it. */
+  dockRoom?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
   content?: Content;
 }
@@ -185,6 +187,8 @@ interface Content {
   inside?: Placed[];
   /** True when `inside` is monotonically sorted top-to-bottom (column layout), enabling O(log N) visibility lookup. */
   ordered?: boolean;
+  /** The last one of `inside` covers the others. */
+  isDocked?: boolean;
   /** Where the options of a `Choice` are. */
   options?: { value: string; label: string; x: number; y: number; width: number }[];
   /** Full inner content height for a `<Scroll>` container. */
@@ -326,6 +330,8 @@ function inksOf(look: Look): readonly number[] {
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
+  /** What is now placed below a dock. */
+  private underDock: { children: Element[]; room: number } | undefined;
   /** What the last screen was made of. */
   private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
@@ -589,7 +595,16 @@ export class Layout {
           const lineShape: Shape = { x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border };
           shapes.push(outerClip ? clipShape(lineShape, outerClip) : lineShape);
         }
-        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, outerClip);
+        let clip = outerClip;
+        if (content.isDocked && inner.element?.type === "Scroll") {
+          const dock = blocks.at(-1)!;
+          const end = this.endBehind(dock.block);
+          if (end !== undefined) {
+            const seen = { x, y, width: block.width, height: Math.max(0, dock.y + end) };
+            clip = clip ? intersectClip(clip, seen) : seen;
+          }
+        }
+        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, clip);
       }
     }
     if (frame?.border !== undefined) keepInside(shapes, contentIdx, frame);
@@ -883,7 +898,10 @@ export class Layout {
       for (let i = start; i < blocks.length; i++) {
         const inside = blocks[i]!;
         if (ordered && range && y + inside.y >= range.bottom) break;
-        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, scrollClip);
+        // What is behind the dock can't be used there.
+        const dockTop = content.isDocked && i < blocks.length - 1 ? y + blocks.at(-1)!.y : undefined;
+        const clip = dockTop === undefined ? scrollClip : { ...scrollClip, top: scrollClip?.top ?? -Infinity, bottom: Math.min(scrollClip?.bottom ?? Infinity, dockTop) };
+        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
       }
       if (isInteractiveContainer(element)) {
         pushTarget({ element: element!, x, y, width, height });
@@ -1214,18 +1232,19 @@ export class Layout {
       isSidebarRow(element) ||
       (element.type === "Stack" && minHeight > 0);
     const mh = fillsHeight ? minHeight : 0;
+    const dockRoom = element.type === "Scroll" && this.underDock?.children.includes(element) ? this.underDock.room : 0;
     const known = this.blocks.get(element);
-    if (known && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
+    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
     const estimate = this.estimate(element);
     // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
-    const content = mh === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), content };
+    const content = mh === 0 && dockRoom === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane, dockRoom);
+    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), ...(dockRoom > 0 && { dockRoom }), content };
     if (!fullBleedPane) this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0)));
+    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom)));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -1322,11 +1341,11 @@ export class Layout {
     return { width: Math.ceil(width * KERNING), height: lineHeight(size) };
   }
 
-  private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false): Content {
+  private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false, dockRoom = 0): Content {
     const { type, props } = element;
     if (type === "Surface" && (props.palette !== undefined || props.theme !== undefined)) {
       const scoped = scopedLook(this.look, props);
-      if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane));
+      if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane, dockRoom));
     }
     const below = (
       rawChildren: Element[],
@@ -1493,7 +1512,7 @@ export class Layout {
         }
         const innerW = width > 60 ? width - 10 : width;
         const inner = below(props.children, innerW, this.gapPx(props.gap), 0, 0, ink);
-        const contentHeight = inner.height;
+        const contentHeight = inner.height + dockRoom;
         let viewHeight: number;
         if ((props.height === "fill" || props.maxHeight === undefined) && minHeight > 0) {
           viewHeight = props.maxHeight !== undefined ? Math.min(minHeight, props.maxHeight) : minHeight;
@@ -1533,6 +1552,7 @@ export class Layout {
         const pad = this.surfacePadding(props.padding);
         const resolvedColor = props.color ?? (isSidebar ? "surfaceLow" : "surface");
         const [fill, defaultBorder, surfaceInk] = this.boxColors(resolvedColor);
+        const glass = props.glass ? this.look.glass[resolvedColor as GlassTone] : undefined;
         const borderProp = props.border ?? (isEdgePane ? "none" : undefined);
         const border =
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
@@ -1555,6 +1575,7 @@ export class Layout {
               ...(border !== undefined && { border }),
               ...(radius > 0 && { radius }),
               ...(props.shadow && { shadow: props.shadow }),
+              ...(glass && { glass: glass.opacity }),
             },
           ],
         };
@@ -1569,6 +1590,10 @@ export class Layout {
           const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align ?? (props.minHeight === undefined ? undefined : "center"), divided, minHeight, hasSidebar, props.minHeight);
+        }
+        if (props.isDocked) {
+          const { children, isDocked, ...column } = props;
+          return this.docked(children, width, ink, (others) => this.contents({ ...element, props: { ...column, children: others } }, width, ink, minHeight, fullBleedPane));
         }
         const indent = this.indentPx(props.indent);
         // Only these use the room that `minHeight` adds.
@@ -1593,6 +1618,27 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** Where a list behind a dock ends: where the lowest surface of the dock starts to get round. Below that, bits of rows would show beside it. */
+  private endBehind(block: Block): number | undefined {
+    const { shapes, inside = [] } = this.contentOf(block);
+    const box = block.element?.type === "Surface" ? (shapes?.[0] as Box | undefined) : undefined;
+    if (box) return box.y + box.height - (box.radius ?? 0);
+    const ends = inside.map((placed) => ({ placed, end: this.endBehind(placed.block) })).filter(({ end }) => end !== undefined);
+    return ends.length > 0 ? Math.max(...ends.map(({ placed, end }) => placed.y + end!)) : undefined;
+  }
+
+  /** The last child stays at the bottom, over the others. A `Scroll` among them gets as much more room at its end. */
+  private docked(children: Element[], width: number, ink: number, column: (others: Element[]) => Content): Content {
+    const dock = this.place(children.at(-1)!, width, ink);
+    const others = children.slice(0, -1);
+    const around = this.underDock;
+    this.underDock = { children: others, room: dock.height };
+    const { inside = [], shapes, height: used } = column(others);
+    this.underDock = around;
+    const height = Math.max(used, dock.height);
+    return { height, ...(shapes && { shapes }), inside: [...inside, { block: dock, x: 0, y: height - dock.height }], isDocked: true };
   }
 
   /** Puts the parts of a drawing where the drawing shows them. */

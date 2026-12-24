@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, lookOf, scopedLook, type Design, type Look } from "../ui/tokens";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -144,8 +144,10 @@ interface DomElement extends DomNode {
   __dmActive?: string | null;
   /** Paints a canvas again, with what it shows now. */
   __dmPaint?: () => void;
-  /** The colors that a surface with its own theme brought. */
-  __dmLook?: Look;
+  /** The CSS variables that a surface with its own theme, or with glass, has on itself. */
+  __dmVars?: Map<string, string>;
+  /** Its height is known to what it's docked over. */
+  __dmIsDock?: boolean;
   __dmScroll?: { value?: number; told: number[] };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
@@ -344,6 +346,12 @@ function tokenVars(look: Look, colorsOnly = false): string {
   ].join("\n");
 }
 
+/** The see-through color that looks like `solid` on `below`. */
+const overlayHex = (below: string, solid: string): string => {
+  const { color, alpha } = unmix(Number.parseInt(below.slice(1), 16), Number.parseInt(solid.slice(1), 16));
+  return `${hex(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+};
+
 const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
 
 /** What the app's own fonts are called in CSS. A browser passes over the ones that the app doesn't have. */
@@ -376,6 +384,61 @@ function fontFaces({ fonts = {} }: Design = {}): string {
     .join("\n");
 }
 
+/** What floats over the page is glass without saying so. */
+const FLOATS = ".dm-popover > .dm-surfaceHigh, .dm-toast > .dm-surfaceHigh, .dm-modal-card > .dm-surfaceHigh";
+
+/** How the glass of a color blurs what is behind it. */
+function glassVars(look: Look): string {
+  return Object.entries(look.glass)
+    .map(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
+      const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
+      return `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: ${opacity * 100}%; --glass-blur: blur(${blur}px)${colors.join("")}; --glass-room: ${3 * blur}px; }`;
+    })
+    .join("\n");
+}
+
+/**
+ * The glass is a layer of its own, because a surface with a `backdrop-filter` hides what is behind it from the glass in it.
+ * Browsers fade the blur near the edges, so the layer is larger than the surface, and a mask with round corners cuts it.
+ * At the sides it's only a little larger, because what is next to a pane can have other colors.
+ */
+const glassCss = (glass: string) => `@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+${glass} { position: relative; isolation: isolate; background: none; --glass-corner: var(--radius-md); --glass-line: 1px; --glass-side: 12px; }
+${glass}.dm-rad-sm { --glass-corner: var(--radius-sm); }
+${glass}.dm-rad-lg { --glass-corner: var(--radius-lg); }
+${glass}.dm-border-none { --glass-line: 0px; }
+${glass}::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--glass-room) - var(--glass-line)) calc(-1 * var(--glass-side) - var(--glass-line));
+  padding: var(--glass-room) var(--glass-side);
+  background: color-mix(in srgb, var(--glass-color) var(--glass), transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  pointer-events: none;
+  --cut: #000 calc(var(--glass-corner) - 0.5px), #0000 calc(var(--glass-corner) + 0.5px);
+  --shape: radial-gradient(circle at 100% 100%, var(--cut)) 0 0 / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 0 100%, var(--cut)) 100% 0 / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 100% 0, var(--cut)) 0 100% / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 0 0, var(--cut)) 100% 100% / var(--glass-corner) var(--glass-corner) no-repeat content-box, linear-gradient(#000 0 0) 50% 0 / calc(100% - 2 * var(--glass-corner)) 100% no-repeat content-box, linear-gradient(#000 0 0) 0 50% / 100% calc(100% - 2 * var(--glass-corner)) no-repeat content-box;
+  -webkit-mask: var(--shape);
+  mask: var(--shape);
+}
+${glass}.dm-rad-none { --glass-corner: 0px; }
+${glass}.dm-h-fill.dm-h-fill { overflow: visible; --glass-side: var(--glass-room); }
+${glass}:is(.dm-rad-full, .dm-modal-card > *)::after { inset: 0; padding: 0; border-radius: inherit; -webkit-mask: none; mask: none; }
+.dm-glass.dm-glass-clear::after { display: none; }
+.dm-surface { --glass-color: var(--surface); }
+.dm-surfaceLow { --glass-color: var(--surface-low); }
+.dm-surfaceHigh { --glass-color: var(--surface-high); }
+.dm-control { --glass-color: var(--control-solid); }
+}
+@media (prefers-reduced-transparency: reduce) {
+${glass}::after { background: var(--glass-color); }
+}`;
+
+/** The colors that surfaces and controls have on glass. */
+const ON_GLASS = /^--(control|border|border-strong|tint-\w+)$/;
+const ON_CONTENT_GLASS = /^--(surface-low|control|border|border-strong|tint-\w+)$/;
+
 /** Generates the standalone token-only stylesheet for a Doomed web build. */
 export function designCss(design?: Design): string {
   const light = lookOf(design, false);
@@ -394,6 +457,10 @@ export function designCss(design?: Design): string {
       .join("\n");
   const palettes =
     mode === "system" ? `${paletteCss(light)}\n@media (prefers-color-scheme: dark) {\n${paletteCss(dark)}\n}` : paletteCss(mode === "dark" ? dark : light);
+
+  const glass = !design?.glass
+    ? ""
+    : `${glassVars(mode === "dark" ? dark : light)}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n${glassVars(dark)}\n}\n` : ""}${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
 
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
@@ -518,6 +585,11 @@ html, body {
 .dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
+${glass}
+.dm-docked { position: relative; }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
+.dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
+.dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
@@ -797,6 +869,22 @@ function watchRoom(node: DomElement): void {
     }
   });
   rooms.observe(node);
+}
+
+let docks: DomResizeObserver | undefined;
+/** Tells the `Scroll` below a `dock` how high that is. */
+function watchDock(node: DomElement): void {
+  const dock = Array.from(node.children).findLast(({ className }) => className !== "dm-backdrop");
+  if (!dock || dock.__dmIsDock || typeof ResizeObserver === "undefined") return;
+  dock.__dmIsDock = true;
+  docks ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const around = target.parentNode as DomElement | null;
+      around?.style?.setProperty?.("--dock", `${target.getBoundingClientRect().height}px`);
+      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
+    }
+  });
+  docks.observe(dock);
 }
 
 function clearedContext(canvas: DomCanvas, width: number, height: number): DomCtx2D | null | undefined {
@@ -1439,6 +1527,9 @@ function canSkip(element: Element): boolean {
   return answer;
 }
 
+/** The glass that the element which is now made is in. */
+let glassBelow: { tone: string; opacity: number } | undefined;
+
 function syncElement(
   doc: DomDocument,
   node: DomElement,
@@ -1759,6 +1850,9 @@ function syncElement(
       const kind: "modal" | "popover" | "toast" = props.kind ?? "modal";
       const side = kind === "modal" && props.side ? ` dm-side-${props.side}` : "";
       node.className = `dm-overlay dm-${kind}${side}`;
+      // It's over the page, not in the glass that it's written in.
+      const around = glassBelow;
+      glassBelow = undefined;
       if (kind === "modal") {
         setHandler(node, "click", (e) => {
           if (e.target === node && props.dismissOnOutsidePress !== false) props.onDismiss?.();
@@ -1784,6 +1878,7 @@ function syncElement(
         patchChildren(doc, node, props.children, look, dpr, -1, false);
         if (isPopover && (props.anchor || props.anchorPoint)) measures.push(() => () => placePopover(doc, node, props));
       }
+      glassBelow = around;
       return;
     }
     case "Choice": {
@@ -1890,6 +1985,11 @@ function syncElement(
       else if (isSidebar) classes.push("dm-w-sidebar");
       if (props.height === "fill" || isSidebar) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
+      const scoped = scopedLook(look, props);
+      const glass = props.glass ? scoped.glass[color as GlassTone] : undefined;
+      const around = glassBelow;
+      const isClear = around?.tone === color;
+      if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : typeof props.padding === "number" ? spaceVar(props.padding) : "";
@@ -1897,15 +1997,23 @@ function syncElement(
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      const scoped = scopedLook(look, props);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
       const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
-      if (node.__dmLook !== own) {
-        node.__dmLook = own;
-        for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
-        node.style.color = own ? "var(--text)" : "";
+      const vars = new Map(own && cssColors(own));
+      if (glass) {
+        const below = hex(scoped.color[color as GlassTone]);
+        // Together with the glass below, it covers as much as it would alone.
+        if (around && !isClear) vars.set("--glass", `${glass.opacity === 1 ? 100 : Math.round((1 - (1 - glass.opacity) / (1 - Math.min(around.opacity, glass.opacity))) * 100)}%`);
+        if (color === "control") vars.set("--control-solid", below);
+        for (const [name, value] of cssColors(scoped)) if ((color === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name)) vars.set(name, overlayHex(below, value));
       }
+      for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
+      for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
+      node.__dmVars = vars;
+      node.style.color = own ? "var(--text)" : "";
+      glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
       patchChildren(doc, node, props.children, scoped, dpr, -1, false);
+      glassBelow = around;
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
@@ -1925,6 +2033,7 @@ function syncElement(
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (props.height === "fill" || hasSidebar) classes.push("dm-h-fill");
+      if (props.isDocked) classes.push("dm-docked");
       if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
       const align = props.align ?? (isRow && props.minHeight !== undefined ? "center" : undefined);
@@ -1945,10 +2054,11 @@ function syncElement(
             ? 1
             : -1
         : props.endCount > 0
-          ? props.children.length - props.endCount
+          ? props.children.length - props.endCount - (props.isDocked ? 1 : 0)
           : -1;
       if (props.onSize) watchRoom(node);
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
+      if (props.isDocked) watchDock(node);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
     }
   }
