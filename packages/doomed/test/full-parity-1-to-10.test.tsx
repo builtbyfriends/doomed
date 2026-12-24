@@ -85,6 +85,7 @@ function createHarness(definition: ReturnType<typeof app>, opts: { width?: numbe
     copy() {},
     openUrl() {},
     setTheme: (t) => surface.setTheme(t),
+    setPalette: (name, colors) => surface.setPalette(name, colors),
     get theme() {
       return surface.theme;
     },

@@ -306,6 +306,19 @@ test("a surface can have its own theme, or the one of the computer in an app wit
   expect([system.background, system.boxes[0]!.color, system.boxes[1]!.color]).toEqual([lookOf(design).color.background, night.color.surface, 0x88ddff]);
 });
 
+test("a palette can change while the app runs, and keeps its colors when the theme changes", () => {
+  const palettes = { mine: { accent: { light: 0x884400, dark: 0xffbb88 } } };
+  const button = (palette: string) => element("Surface", { palette }, element("Press", { label: "Save", color: "accent", onPress() {} }));
+  const screen = show(button("mine"), { theme: "light", palettes });
+  expect(screen.boxes[1]!.color).toBe(0x884400);
+  screen.surface.setPalette("mine", { accent: { light: 0x005588, dark: 0x88ddff } });
+  screen.surface.draw();
+  expect(screen.boxes[1]!.color).toBe(0x005588);
+  screen.surface.setTheme("dark");
+  screen.surface.draw();
+  expect(screen.boxes[1]!.color).toBe(0x88ddff);
+});
+
 test("the theme of the computer changes every color, unless the app has only one theme", () => {
   const button = () => element("Press", { label: "Save", onPress() {} });
   const [light, dark] = [lookOf({}, false), lookOf({}, true)];

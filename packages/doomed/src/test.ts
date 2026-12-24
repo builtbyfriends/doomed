@@ -10,7 +10,7 @@ import type { App, Element, Point } from "./ui/feature";
 import { toText } from "./ui/screen";
 import { Simulation } from "./ui/inspect/simulation";
 import { isSafeUrl, Surface } from "./ui/surface";
-import type { Design } from "./ui/tokens";
+import type { Colors, Design } from "./ui/tokens";
 import type { ChosenFile, FileChoice } from "./window";
 
 export interface BudgetLimits {
@@ -39,6 +39,8 @@ export class AppTest {
   readonly openedUrls: string[] = [];
   /** Active theme preference updated by `context.ui.setTheme()`. */
   theme: "system" | "light" | "dark" = "system";
+  /** The palettes that `context.ui.setPalette()` changed. */
+  readonly palettes: Record<string, Colors> = {};
   /** Last control label requested via `context.ui.focus()`. */
   focusedLabel: string | undefined;
   pullCount = 0;
@@ -91,6 +93,9 @@ export class AppTest {
       },
       get theme() {
         return self.theme;
+      },
+      setPalette: (name, colors) => {
+        self.palettes[name] = colors;
       },
       focus: (label) => {
         self.focusedLabel = label;

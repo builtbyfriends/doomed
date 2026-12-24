@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Colors, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -1518,6 +1518,8 @@ function tagFor(element: Element): string {
 let pageWidth: number | undefined;
 /** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
 let hasOwnTheme = false;
+/** The palettes that the app changed, which the stylesheet has with their old colors. */
+const ownPalettes = new Map<string, Colors>();
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -2007,7 +2009,7 @@ function syncElement(
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
+      const own = props.theme === undefined && !(props.palette !== undefined && (hasOwnTheme || ownPalettes.has(props.palette))) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
       if (glass) {
         const below = hex(scoped.color[color as GlassTone]);
@@ -2319,7 +2321,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let themeOverride: "system" | "light" | "dark" = currentDesign?.theme ?? "system";
   let userToggledTheme = false;
   const resolvedDark = () => (themeOverride === "system" ? Boolean(media?.matches) : themeOverride === "dark");
-  const resolvedDesign = () => (currentDesign || themeOverride !== "system" ? { ...currentDesign, theme: themeOverride } : undefined);
+  const resolvedDesign = () =>
+    currentDesign || themeOverride !== "system" || ownPalettes.size > 0
+      ? { ...currentDesign, theme: themeOverride, ...(ownPalettes.size > 0 && { palettes: { ...currentDesign?.palettes, ...Object.fromEntries(ownPalettes) } }) }
+      : undefined;
   let look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
   let elements: Element[] = [];
   let renderQueued = false;
@@ -2368,6 +2373,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     },
     get theme() {
       return themeOverride;
+    },
+    setPalette: (name: string, colors: Colors) => {
+      ownPalettes.set(name, colors);
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      scheduleRender();
     },
     focus: (label: string) => {
       // What it names is often only there once the page shows what the action changed.
@@ -3075,6 +3085,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    ownPalettes.clear();
     for (const node of [...backdrops]) if (isInside(node, options.root)) dropBackdrop(node, node.__dmBackdrop!);
     if (doc.__dmDragged && isInside(doc.__dmDragged, options.root)) doc.__dmDragged.__dmCancelDrag?.();
     doc.__dmGlide?.forget(options.root);

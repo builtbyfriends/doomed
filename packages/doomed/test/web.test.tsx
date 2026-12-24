@@ -335,6 +335,36 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a palette can change while the page is open", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: {},
+      actions: { pick: { run: (_s, _, { ui }) => ui.setPalette("mine", { accent: { light: 0x005588, dark: 0x88ddff } }) } },
+      view: (_s, a) => (
+        <Stack>
+          <Press label="Pick" onPress={() => a.pick()} />
+          <Surface label="Mine" palette="mine"><Text>Mine</Text></Surface>
+          <Surface label="Sea" palette="sea"><Text>Sea</Text></Surface>
+        </Stack>
+      ),
+    });
+    const palettes = { mine: { accent: { light: 0x884400, dark: 0xffbb88 } }, sea: { accent: { light: 0x006666, dark: 0x88eeee } } };
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design: { theme: "light", palettes } });
+    const accentOf = (label: string) => findAll(dom.root, (n) => n.getAttribute("aria-label") === label)[0].__dmVars?.get("--accent");
+    try {
+      expect(accentOf("Mine")).not.toBe("#005588");
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(accentOf("Mine")).toBe("#005588");
+      expect(accentOf("Sea")).not.toBe("#005588");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a Stack in the place of a Surface doesn't keep its padding", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;

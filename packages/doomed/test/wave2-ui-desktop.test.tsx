@@ -36,6 +36,7 @@ import { Engine } from "../src/ui/engine";
 import { toMarkdown } from "../src/ui/inspect";
 import { Surface } from "../src/ui/surface";
 import { designCss, mountWebApp } from "../src/web";
+import type { Colors } from "../src";
 import type { Box, CursorKind, ImageShape, Shape, TextLine } from "../src/window";
 
 function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number; animate?: boolean; design?: any } = {}) {
@@ -51,6 +52,7 @@ function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?
     copy: (v: string) => copied.push(v),
     openUrl: (url: string) => openedUrls.push(url),
     setTheme: (theme: "system" | "light" | "dark") => surface.setTheme(theme),
+    setPalette: (name: string, colors: Colors) => surface.setPalette(name, colors),
     get theme() {
       return surface.theme;
     },

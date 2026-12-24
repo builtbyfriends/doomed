@@ -16,7 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { CodeColor, OwnColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, Colors, OwnColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -68,6 +68,8 @@ export interface UiControls {
   setTheme(theme: "system" | "light" | "dark"): void;
   /** Current theme mode (`"system" | "light" | "dark"`). */
   readonly theme: "system" | "light" | "dark";
+  /** Replaces a palette of the design until the app closes, or adds one, such as for an accent that a person picks. */
+  setPalette(name: string, colors: Colors): void;
   /** Programmatically moves keyboard focus to the first enabled control with this label. */
   focus(label: string): void;
 }
