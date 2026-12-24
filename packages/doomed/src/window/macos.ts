@@ -119,19 +119,21 @@ function structOf(object: ObjectPointer, property: string, count: number): numbe
 const isDark = (rgb: number): boolean => ((rgb >> 16) & 0xff) * 0.299 + ((rgb >> 8) & 0xff) * 0.587 + (rgb & 0xff) * 0.114 < 128;
 
 /** The title bar follows the window's color. Otherwise it can be light above a dark app. */
-function setBackground(window: ObjectPointer, color: number, isGlass: boolean): void {
+function setBackground(window: ObjectPointer, color: number): void {
   const appearance = nsString(isDark(color) ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua");
-  setObject(window, selector("setBackgroundColor:"), isGlass ? get(getClass("NSColor"), selector("clearColor")) : nsColor(color));
+  setObject(window, selector("setBackgroundColor:"), nsColor(color));
   setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), appearance));
 }
 
-/** Blurs what is behind the window, below everything that the app draws. With Reduce Transparency, macOS makes it solid. */
+/**
+ * Blurs what is behind the window, below everything that the app draws. With Reduce Transparency, macOS makes it solid.
+ * The window itself stays solid: this view shows what is behind it anyway, and a clear window has a title bar without a background.
+ */
 function addGlass(window: ObjectPointer, contentView: ObjectPointer): void {
   const glass = create(getClass("NSVisualEffectView"));
   setInteger(glass, selector("setMaterial:"), MATERIAL_UNDER_WINDOW);
   setInteger(glass, selector("setBlendingMode:"), BLEND_BEHIND_WINDOW);
   setInteger(contentView, selector("setAutoresizingMask:"), RESIZES_WITH_PARENT);
-  setBool(window, selector("setOpaque:"), false);
   // While both are still empty, so that they get larger by the same.
   setObject(glass, selector("addSubview:"), contentView);
   setObject(window, selector("setContentView:"), glass);
@@ -326,7 +328,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setBool(window, selector("setReleasedWhenClosed:"), false);
     setInteger(window, selector("setStyleMask:"), STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
-    setBackground(window, background, isGlass);
+    setBackground(window, background);
     if (isGlass) addGlass(window, contentView);
     else setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
@@ -578,7 +580,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     draw(shapes, page) {
       if (page?.background !== undefined && page.background !== background) {
         background = page.background;
-        withAutoreleasePool(() => setBackground(window, background, isGlass));
+        withAutoreleasePool(() => setBackground(window, background));
         pictures.setBackground(background);
       }
       framePending = false;

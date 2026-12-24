@@ -136,6 +136,23 @@ describe("A dock", () => {
     }
   });
 
+  test("hides the list below its round corners", () => {
+    const { shapes } = open(() => (
+      <Stack height="fill" gap="none" dock={<Card label="Dock" radius="lg"><Text>Dock</Text></Card>}>
+        <Scroll height="fill" gap="none" label="List">
+          {Array.from({ length: 30 }, (_, index) => <Text key={index}>{`Row ${index}`}</Text>)}
+        </Scroll>
+      </Stack>
+    ));
+    const radius = lookOf(design).radius.lg;
+    const rows = shapes().filter((shape) => "text" in shape && shape.text.startsWith("Row"));
+    const ends = rows.map(({ clip }) => clip!.y + clip!.height);
+    expect(new Set(ends)).toEqual(new Set([300 - radius]));
+    // It still goes on behind the rest of the dock.
+    const dock = shapes().filter(isBox).find((box) => box.radius === radius)!;
+    expect(rows.some(({ y }) => y > dock.y)).toBe(true);
+  });
+
   test("leaves the rest of its column as it is without a dock", () => {
     const place = (dock?: Node) => {
       const { surface } = open(() => (

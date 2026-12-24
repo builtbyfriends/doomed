@@ -592,7 +592,16 @@ export class Layout {
           const lineShape: Shape = { x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border };
           shapes.push(outerClip ? clipShape(lineShape, outerClip) : lineShape);
         }
-        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, outerClip);
+        let clip = outerClip;
+        if (content.isDocked && inner.element?.type === "Scroll") {
+          const dock = blocks.at(-1)!;
+          const end = this.endBehind(dock.block);
+          if (end !== undefined) {
+            const seen = { x, y, width: block.width, height: Math.max(0, dock.y + end) };
+            clip = clip ? intersectClip(clip, seen) : seen;
+          }
+        }
+        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, clip);
       }
     }
     if (frame?.border !== undefined) keepInside(shapes, contentIdx, frame);
@@ -1599,6 +1608,15 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** Where a list behind a dock ends: where the lowest surface of the dock starts to get round. Below that, bits of rows would show beside it. */
+  private endBehind(block: Block): number | undefined {
+    const { shapes, inside = [] } = this.contentOf(block);
+    const box = block.element?.type === "Surface" ? (shapes?.[0] as Box | undefined) : undefined;
+    if (box) return box.y + box.height - (box.radius ?? 0);
+    const ends = inside.map((placed) => ({ placed, end: this.endBehind(placed.block) })).filter(({ end }) => end !== undefined);
+    return ends.length > 0 ? Math.max(...ends.map(({ placed, end }) => placed.y + end!)) : undefined;
   }
 
   /** The last child stays at the bottom, over the others. A `Scroll` among them gets as much more room at its end. */
