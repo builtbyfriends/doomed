@@ -174,6 +174,11 @@ export class ShmWriter {
     return { buffer: this.buffer, byteOffset, byteLength: bytes, slot: this.activeSlot, gen: ++this.gen };
   }
 
+  /** Reads back a byte slice from the shared memory ring (e.g. for headless/IPC `drive shot` snapshots). */
+  slice(offset: number, length: number): Uint8Array {
+    return new Uint8Array(this.buffer, offset, length);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

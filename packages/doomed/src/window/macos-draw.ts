@@ -36,6 +36,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextSetStrokeColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
   CGContextClip: { args: ["ptr"], returns: "void" },
   CGContextSetFillColorWithColor: { args: ["ptr", "ptr"], returns: "void" },
+  CGContextSetShadowWithColor: { args: ["ptr", "f64", "f64", "f64", "ptr"], returns: "void" },
   CGContextSetAlpha: { args: ["ptr", "f64"], returns: "void" },
   CGContextBeginTransparencyLayer: { args: ["ptr", "ptr"], returns: "void" },
   CGContextEndTransparencyLayer: { args: ["ptr"], returns: "void" },
@@ -93,6 +94,17 @@ export const nsColor = kept((rgb: number) => {
 /** Cached CGColorRef so drawing never repeats `objc_msgSend(nsColor, "CGColor")`. */
 const cgColor = kept((rgb: number) => get(nsColor(rgb), selector("CGColor"))!);
 
+const shadowCgColor = kept((alpha: number) => {
+  const ns = getColor(getClass("NSColor"), selector("colorWithSRGBRed:green:blue:alpha:"), 0, 0, 0, alpha)!;
+  return get(ns, selector("CGColor"))!;
+});
+
+const SHADOW_SPEC = {
+  sm: { dy: 1, blur: 3, alpha: 0.09 },
+  md: { dy: 4, blur: 12, alpha: 0.12 },
+  lg: { dy: 10, blur: 26, alpha: 0.18 },
+} as const;
+
 const colorSpaces = kept((name: string) => graphics.CGColorSpaceCreateWithName(nsString(name))!);
 export const srgb = (): ObjectPointer => colorSpaces("kCGColorSpaceSRGB");
 
@@ -133,7 +145,7 @@ function fill(context: ObjectPointer, x: number, y: number, width: number, heigh
   graphics.CGContextFillPath(context);
 }
 
-function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, alpha = 1, clip }: Box, scale: number): void {
+function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip }: Box, scale: number): void {
   if (alpha <= 0.001) return;
   const isTranslucent = alpha < 0.999;
   const needLayer = isTranslucent && border !== undefined;
@@ -147,7 +159,16 @@ function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 
     if (isTranslucent) graphics.CGContextSetAlpha(context, alpha);
     if (needLayer) graphics.CGContextBeginTransparencyLayer(context, null);
   }
-  if (border === undefined && radius === 0) {
+  if (shadow) {
+    const spec = SHADOW_SPEC[shadow];
+    graphics.CGContextSaveGState(context);
+    graphics.CGContextSetShadowWithColor(context, 0, -spec.dy * scale, spec.blur * scale, shadowCgColor(spec.alpha));
+    fill(context, x, y, width, height, radius, border ?? color);
+    graphics.CGContextRestoreGState(context);
+    if (border !== undefined) {
+      fill(context, x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth, radius - borderWidth, color);
+    }
+  } else if (border === undefined && radius === 0) {
     const [left, top, right, bottom] = [x, y, x + width, y + height].map((value) => Math.round(value * scale) / scale) as [number, number, number, number];
     fill(context, left, top, right - left, bottom - top, 0, color);
   } else if (border === undefined) {
@@ -193,7 +214,7 @@ function drawLine(context: ObjectPointer, line: Line): void {
   if (needState) graphics.CGContextRestoreGState(context);
 }
 
-function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, color, alpha = 1, clip }: TextLine): void {
+function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, serif, color, alpha = 1, clip }: TextLine): void {
   if (alpha <= 0.001) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
@@ -216,6 +237,7 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, color,
       graphics.CGContextRestoreGState(context);
     },
     Boolean(mono),
+    Boolean(serif),
   );
   graphics.CGContextRestoreGState(context);
 }
@@ -319,7 +341,12 @@ function drawImage(context: ObjectPointer, shape: ImageShape): void {
 const rectCorners = new Float64Array(8);
 
 function batchBytes(shape: BatchShape, shm?: ShmHost): Uint8Array | undefined {
-  if (shape.data) return shape.data.byteOffset % 4 === 0 ? shape.data : shape.data.slice();
+  if (shape.data) {
+    if (shape.data instanceof Uint8Array) return shape.data.byteOffset % 4 === 0 ? shape.data : shape.data.slice();
+    if (typeof shape.data === "string") return new Uint8Array(Buffer.from(shape.data, "base64"));
+    if (Array.isArray(shape.data)) return new Uint8Array(shape.data);
+    if (typeof shape.data === "object") return new Uint8Array(Object.values(shape.data as Record<string, number>));
+  }
   if (shape.shm && shm) return shm.slice(shape.shm.offset, shape.shm.length);
   return undefined;
 }

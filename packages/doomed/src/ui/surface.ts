@@ -7,7 +7,7 @@ import { Animator, type AnimatedSegment, type AnimatorSegmentState } from "./ani
 import { captureCursorPoint, CursorOverlay } from "./cursors";
 import { normalizeShortcut } from "./engine";
 import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
-import { Layout, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
+import { isFullBleedShell, Layout, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./perf";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
@@ -154,7 +154,7 @@ const IN_USE_MS = 2_000;
 /** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
 const EXTRA = 1;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 const boundaries = (text: string) => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
 
@@ -168,7 +168,7 @@ interface Range {
   to: number;
 }
 
-const words = new Intl.Segmenter(undefined, { granularity: "word" });
+const words = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "word" });
 /** The word that has the character at a position, or the space or sign that is there. At the end, it's the last one. */
 function wordAt(text: string, index: number): Range {
   const found = words.segment(text).containing(Math.min(index, text.length - 1));
@@ -370,9 +370,15 @@ export class Surface {
     return { width: this.width, height: this.height };
   }
 
+  /** Effective outer window padding: automatically `0` for full-bleed viewport/sidebar shells unless `design.page` was explicitly set. */
+  private pagePadding(): number {
+    if (this.look.hasExplicitPage) return this.look.page;
+    return isFullBleedShell(this.elements) ? 0 : this.look.page;
+  }
+
   /** Where the screen starts in the window. Before a click, the window tells which position it really shows. */
   private get top(): number {
-    return this.look.page - this.scroll;
+    return this.pagePadding() - this.scroll;
   }
 
   /** Draws soon. Several changes in a row are drawn once. */
@@ -410,7 +416,8 @@ export class Surface {
       this.marks.update(this.elements);
     }
     const { elements } = this;
-    const { page, color: { background } } = this.look;
+    const { color: { background } } = this.look;
+    const page = this.pagePadding();
     const width = this.width - 2 * page;
     const viewportHeight = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 0);
     const minHeight = Math.max(0, viewportHeight - 2 * page);
@@ -922,12 +929,13 @@ export class Surface {
   }
 
   private areaOf(path: Element[]): Area {
-    return this.layout.areaOf(path, this.block!, this.look.page, this.look.page);
+    const page = this.pagePadding();
+    return this.layout.areaOf(path, this.block!, page, page);
   }
 
   /** Scrolls to an element: into the middle, or only as far as it takes to show it. */
   reveal(element: Element, to: "middle" | "nearest"): void {
-    const { page } = this.look;
+    const page = this.pagePadding();
     const { y, height } = this.areaOf(pathTo(this.elements, element) ?? []);
     // Something taller than the window shows from its start.
     if (to === "middle") return this.scrollTo(y - Math.max(page, (this.height - height) / 2));
@@ -959,7 +967,7 @@ export class Surface {
   get visible(): { elements: Element[]; from: number; to: number; height: number } {
     if (this.stale) this.draw();
     const [from, to] = [this.scroll, Math.min(this.contentHeight, this.scroll + this.height)];
-    return { elements: this.layout.visible(this.block!, this.look.page, from, to), from, to, height: this.contentHeight };
+    return { elements: this.layout.visible(this.block!, this.pagePadding(), from, to), from, to, height: this.contentHeight };
   }
 
   /** Accessible elements currently visible in the window, in window coordinates. */
@@ -968,15 +976,27 @@ export class Surface {
     if (!this.block) return [];
     const from = this.scroll;
     const to = Math.min(this.contentHeight, this.scroll + this.height);
-    const base = this.layout.a11y(this.block, this.look.page, this.look.page, from, to);
+    const page = this.pagePadding();
+    const base = this.layout.a11y(this.block, page, page, from, to);
     const over = this.overlayLayers.flatMap((layer) => layer.a11y);
     return [...base, ...over].map((node) => ({ ...node, y: node.y - this.scroll }));
   }
 
-  /** The shapes in the window, for a picture of it. */
+  /** The shapes in the window, for a picture of it. Materializes shared-memory Canvas batches so snapshots work cross-process. */
   get picture(): { shapes: Shape[]; page: Page; size: Size } {
     const { shapes, page } = this.shown!;
-    return { shapes, page: { ...page, position: this.scroll }, size: this.size };
+    const writer = getShmWriter();
+    const materialized =
+      writer && shapes.some((s) => "batch" in s && s.shm && !s.data)
+        ? shapes.map((s) => {
+            if ("batch" in s && s.shm && !s.data) {
+              const { shm, ...rest } = s;
+              return { ...rest, data: writer.slice(shm.offset, shm.length).slice() };
+            }
+            return s;
+          })
+        : shapes;
+    return { shapes: materialized, page: { ...page, position: this.scroll }, size: this.size };
   }
 
   /** Current rendered shapes (page coordinates). */
@@ -987,7 +1007,7 @@ export class Surface {
   /** Interactive hit targets in page coordinates across the current laid-out screen. */
   targets(): Target[] {
     if (!this.block) return [];
-    const { page } = this.look;
+    const page = this.pagePadding();
     const list = this.layout.targets(this.block, page, page, () => true);
     for (const layer of this.overlayLayers) {
       const overlayPath = layer.overlay.props.label ? `/${layer.overlay.props.label}` : "";
@@ -1003,7 +1023,7 @@ export class Surface {
         ? { ...this.attention, hovered: control }
         : { ...this.attention, focused: control, ring: true };
     const scratch = new Layout(this.options.metrics, scratchAttention, this.look);
-    const { page } = this.look;
+    const page = this.pagePadding();
     const width = this.width - 2 * page;
     const viewportHeight = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 0);
     const minHeight = Math.max(0, viewportHeight - 2 * page);
@@ -1044,7 +1064,7 @@ export class Surface {
       if (layer.kind === "modal" || layer.kind === "popover") return undefined;
     }
     return this.layout
-      .targets(this.block!, this.look.page, this.top, (block, top) => near(top, block.height), [], "", range)
+      .targets(this.block!, this.pagePadding(), this.top, (block, top) => near(top, block.height), [], "", range)
       .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
@@ -1158,8 +1178,10 @@ export class Surface {
         event.y >= cardY &&
         event.y < cardY + blocking.cardArea.height;
       if (!inCard) {
-        blocking.overlay.props.onDismiss?.();
-        this.focus(undefined, false);
+        if (blocking.overlay.props.dismissOnOutsidePress !== false) {
+          blocking.overlay.props.onDismiss?.();
+          this.focus(undefined, false);
+        }
         return;
       }
     }
@@ -1304,7 +1326,7 @@ export class Surface {
       const hit = this.layout.locate(control, layer.block, layer.x, layer.y - this.scroll);
       if (hit) return hit;
     }
-    return this.layout.locate(control, this.block!, this.look.page, this.top);
+    return this.layout.locate(control, this.block!, this.pagePadding(), this.top);
   }
 
   private use({ element: { type, props }, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
@@ -1380,10 +1402,12 @@ export class Surface {
     if (event.key === "Escape") {
       const blocking = this.topBlockingOverlay();
       if (blocking) {
-        blocking.overlay.props.onDismiss?.();
-        if (this.savedFocusBeforeOverlay) {
-          this.focus(this.find(this.savedFocusBeforeOverlay), true);
-          this.savedFocusBeforeOverlay = undefined;
+        if (blocking.overlay.props.dismissOnEscape !== false) {
+          blocking.overlay.props.onDismiss?.();
+          if (this.savedFocusBeforeOverlay) {
+            this.focus(this.find(this.savedFocusBeforeOverlay), true);
+            this.savedFocusBeforeOverlay = undefined;
+          }
         }
         return;
       }

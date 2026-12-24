@@ -17,6 +17,8 @@ export interface Area extends Size {
   y: number;
 }
 
+export type ShadowSize = "sm" | "md" | "lg";
+
 export interface Box extends Area {
   color: number;
   /** Rounds the corners. */
@@ -24,6 +26,8 @@ export interface Box extends Area {
   /** The color of a line along the inside of the edge. */
   border?: number;
   borderWidth?: number;
+  /** Soft ambient elevation shadow. */
+  shadow?: ShadowSize;
   /** Opacity in `[0, 1]` (defaults to `1`, composited with premultiplied alpha). */
   alpha?: number;
   /** Only the part in this area shows. */
@@ -39,6 +43,8 @@ export interface TextLine {
   bold: boolean;
   /** Uses a monospace system font when true. */
   mono?: boolean;
+  /** Uses an editorial serif font when true. */
+  serif?: boolean;
   color: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
@@ -125,7 +131,16 @@ export type A11yRole =
   | "switch"
   | "slider"
   | "grid"
-  | "gridcell";
+  | "gridcell"
+  | "radiogroup"
+  | "radio"
+  | "toolbar"
+  | "menubar"
+  | "meter"
+  | "alertdialog"
+  | "navigation"
+  | "progressbar"
+  | "spinbutton";
 
 export type CursorKind =
   | "default"

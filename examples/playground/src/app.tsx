@@ -1,12 +1,11 @@
-// Doomed 5-Layer Interactive Component Playground (Foundations -> Behaviors -> Primitives -> Features -> Screens).
-import { app, CommandPalette, createRouter, feature } from "doomed";
-import { PlaygroundShell } from "./components/Shell";
+// Doomed Storybook: Interactive 5-Layer Component Workbench (Searchable Sidebar + Isolated Story Stage + Controls/Actions/Docs Addons).
+import { app, CommandPalette, createRouter, feature, type Signal } from "doomed";
+import { StorybookShell } from "./components/StorybookShell";
 import { Architecture, AuthPrompt } from "./features/architecture";
 import { Behaviors } from "./features/behaviors";
-import { Controls } from "./features/controls";
-import { DataShowcase } from "./features/data";
-import { Foundations } from "./features/foundations";
-import { Overlays } from "./features/overlays";
+import { SinkState } from "./features/sink-state";
+import { StoryState } from "./features/story-state";
+import { Workbench } from "./features/workbench";
 import {
   ArchitectureScreen,
   LoginScreen,
@@ -15,20 +14,27 @@ import {
   RecordDetailScreen,
 } from "./screens/ArchitectureScreens";
 import {
-  BehaviorsScreen,
-  ControlsScreen,
-  DataScreen,
-  FoundationsScreen,
-  OverlaysScreen,
+  HomeStoryScreen,
+  LegacyBehaviorsRedirect,
+  LegacyControlsRedirect,
+  LegacyDataRedirect,
+  LegacyFormsRedirect,
+  LegacyOverlaysRedirect,
+  StoryDetailScreen,
 } from "./screens/LayerScreens";
+import { DEFAULT_STORY_ID, STORIES, STORY_BY_ID } from "./stories/catalog";
+import { SinkShowcase } from "./stories/SinkShowcase";
+import { StoryCanvas } from "./stories/StoryCanvas";
 
 export const Router = createRouter({
   screens: [
-    FoundationsScreen,
-    BehaviorsScreen,
-    ControlsScreen,
-    OverlaysScreen,
-    DataScreen,
+    HomeStoryScreen,
+    StoryDetailScreen,
+    LegacyControlsRedirect,
+    LegacyFormsRedirect,
+    LegacyOverlaysRedirect,
+    LegacyDataRedirect,
+    LegacyBehaviorsRedirect,
     ArchitectureScreen,
     RecordDetailScreen,
     ProtectedScreen,
@@ -38,67 +44,82 @@ export const Router = createRouter({
   fallback: NotFoundScreen,
 });
 
-const LAYER_META: Record<string, { badge: string; title: string; subtitle: string }> = {
-  foundations: {
-    badge: "Layer 1",
-    title: "Layer 1: Foundations",
-    subtitle: "Core visual primitives (Text, Surface, Stack, Grid, Scroll, Icon, Image, Link, Press, Input, TextArea, Choice, Canvas) + Gesture Arena & Roving arbitration.",
-  },
-  behaviors: {
-    badge: "Layer 2",
-    title: "Layer 2: Behaviors & defineInteraction",
-    subtitle: "Pure deterministic behavior kernels (selection, spatialMove, roving, typeahead, transfer, createChange) + custom zero-hooks defineInteraction primitives.",
-  },
-  controls: {
-    badge: "Layer 3A",
-    title: "Layer 3A: Kit, Inputs & Controls",
-    subtitle: "Display kit (Badge, Banner, Card, Section, Progress, FieldRow, EmptyState) + Switch, Toggle, tri-state Checkbox, Slider, NumberInput, Select, Combobox, Calendar, DatePicker.",
-  },
-  overlays: {
-    badge: "Layer 3B",
-    title: "Layer 3B: Overlays, Menus & Navigation",
-    subtitle: "Tabs, Accordion, Collapsible, Dialog, Modal, Drawer, Popover, Tooltip, Menu, ContextMenu, CommandPalette, Toast & Toaster.",
-  },
-  data: {
-    badge: "Layer 3C",
-    title: "Layer 3C: Data, Lists & Layouts",
-    subtitle: "Sortable multi-select DataTable, Listbox, TreeView, ReorderList, draggable SplitPane, and live 10,000-row VirtualList.",
-  },
-  architecture: {
-    badge: "Layers 4–5",
-    title: "Layers 4 & 5: Features, Screens & Router",
-    subtitle: "Feature state & checks, typed route params/queries, reactive route guards, history navigation, 404 fallback, and runtime Agent/WebMCP bridge.",
-  },
-};
-
 const Chrome = feature("chrome", {
-  uses: { arch: Architecture, router: Router },
+  uses: { arch: Architecture, wb: Workbench, st: StoryState, sink: SinkState, router: Router },
   state: {},
   actions: {},
-  view: (_s, _a, _db, { arch, router }) => {
+  view: (_s, _a, _db, { arch, wb, st, sink, router }) => {
     const resolved = Router.router.resolve(router.state.path, { architecture: arch.state });
-    const key = resolved.screen?.screen ?? "architecture";
-    const meta = LAYER_META[key] ?? {
-      badge: "Layer 5",
-      title: resolved.title ?? "Doomed Playground",
-      subtitle: `Active route: ${resolved.path}`,
+    const routeName = resolved.screen?.screen ?? "not-found";
+    const isStoryRoute = routeName === "home-story" || routeName === "story";
+    const storyId = isStoryRoute
+      ? (resolved.params.id && STORY_BY_ID[resolved.params.id] ? resolved.params.id : DEFAULT_STORY_ID)
+      : "architecture";
+    const activeStory = STORY_BY_ID[storyId] ?? STORY_BY_ID[DEFAULT_STORY_ID]!;
+
+    const goStory = (id: string) => {
+      wb.actions.resetKnobs();
+      router.actions.push({ path: id === "architecture" ? "/architecture" : `/story/${id}` });
     };
-    const go = (path: string) => router.actions.push({ path });
+
+    const orientation = wb.state.orientation === "vertical" ? "vertical" : "horizontal";
+    const tone = (
+      ["accent", "info", "success", "warning", "danger"].includes(wb.state.tone) ? wb.state.tone : "accent"
+    ) as Signal;
 
     return (
       <>
-        <PlaygroundShell
-          currentPath={resolved.path}
-          layerBadge={meta.badge}
-          title={meta.title}
-          subtitle={meta.subtitle}
-          onNavigate={go}
+        <StorybookShell
+          activeStory={activeStory}
+          search={wb.state.search}
+          layerFilter={wb.state.layerFilter}
+          preset={wb.state.preset}
+          disabled={wb.state.disabled}
+          multi={wb.state.multi}
+          orientation={orientation}
+          tone={tone}
+          actionLog={wb.state.actionLog}
+          copiedNotice={wb.state.copiedNotice}
+          themeLabel={arch.state.theme}
+          onSearch={(v) => wb.actions.setSearch({ v })}
+          onLayerFilter={(v) => wb.actions.setLayerFilter({ v })}
+          onSelectStory={goStory}
+          onSelectPreset={(v) => wb.actions.setPreset({ v })}
+          onSetDisabled={(v) => wb.actions.setDisabled({ v })}
+          onSetMulti={(v) => wb.actions.setMulti({ v })}
+          onSetOrientation={(v) => wb.actions.setOrientation({ v })}
+          onSetTone={(v) => wb.actions.setTone({ v })}
+          onResetKnobs={() => wb.actions.resetKnobs()}
+          onClearLog={() => wb.actions.clearLog()}
+          onCopyCode={(code) => wb.actions.copyCode({ code })}
           onOpenPalette={() => arch.actions.openPalette()}
           onCycleTheme={() => arch.actions.cycleTheme()}
-          themeLabel={arch.state.theme}
         >
-          <Router />
-        </PlaygroundShell>
+          {isStoryRoute ? (
+            activeStory.id === "sink-showcase" ? (
+              <SinkShowcase
+                sink={sink.state}
+                sinkActions={sink.actions}
+                storyState={st.state}
+                storyActions={st.actions}
+              />
+            ) : (
+              <StoryCanvas
+                storyId={activeStory.id}
+                preset={wb.state.preset}
+                disabled={wb.state.disabled}
+                multi={wb.state.multi}
+                orientation={orientation}
+                tone={tone}
+                s={st.state}
+                a={st.actions}
+                onLog={(event) => wb.actions.log({ event })}
+              />
+            )
+          ) : (
+            <Router />
+          )}
+        </StorybookShell>
 
         <CommandPalette
           id="global-cmdk"
@@ -106,15 +127,12 @@ const Chrome = feature("chrome", {
           onDismiss={() => arch.actions.closePalette()}
           groups={[
             {
-              heading: "Jump to Layer",
-              items: [
-                { id: "l1", label: "Layer 1: Foundations", shortcut: "1", onSelect: () => go("/") },
-                { id: "l2", label: "Layer 2: Behaviors & defineInteraction", shortcut: "2", onSelect: () => go("/behaviors") },
-                { id: "l3a", label: "Layer 3A: Controls & Kit", shortcut: "3", onSelect: () => go("/controls") },
-                { id: "l3b", label: "Layer 3B: Overlays & Menus", shortcut: "4", onSelect: () => go("/overlays") },
-                { id: "l3c", label: "Layer 3C: Data & Lists", shortcut: "5", onSelect: () => go("/data") },
-                { id: "l45", label: "Layers 4–5: Features & Screens", shortcut: "6", onSelect: () => go("/architecture") },
-              ],
+              heading: "Stories (50+ Primitives)",
+              items: STORIES.map((stMeta) => ({
+                id: stMeta.id,
+                label: `${stMeta.layer} · ${stMeta.title}`,
+                onSelect: () => goStory(stMeta.id),
+              })),
             },
             {
               heading: "Appearance",
@@ -130,7 +148,7 @@ const Chrome = feature("chrome", {
 });
 
 export default app({
-  title: "Doomed Playground",
-  features: [Foundations, Behaviors, Controls, Overlays, DataShowcase, Architecture, AuthPrompt, Router, Chrome],
+  title: "Doomed Storybook",
+  features: [Workbench, StoryState, SinkState, Behaviors, Architecture, AuthPrompt, Router, Chrome],
   view: () => <Chrome />,
 });

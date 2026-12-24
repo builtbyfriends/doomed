@@ -8,7 +8,7 @@ description: Compose accessible interactive primitives with defineInteraction/de
 Use this workflow when creating custom interactive UI widgets, composing Components → Features → Screens, or exposing runtime agent controls in a Doomed app.
 
 ## 1. Choose the Right Layer
-1. **Built-in primitive first**: Prefer `Tabs`, `Select`, `Combobox`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Checkbox`, `Switch`, `Slider`, `NumberInput`, `Calendar`, `DatePicker`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`, `Dialog`, `Drawer`, `Popover`, `Tooltip`, or `Toaster` from `"doomed"`.
+1. **Built-in primitive first**: Prefer Doomed's ~50 tree-shakeable Layer 3 primitives (`Field`, `Autocomplete`, `Select`, `Combobox`, `OtpInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar`, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toaster`, `Avatar`, `Carousel`, `Meter`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`) from `"doomed"`.
 2. **Custom interactive primitive (`src/components/`)**: When you need bespoke keyboard/pointer choreography, compose pure Layer 2 behaviors (`selection`, `roving`, `spatialMove`, `typeahead`, `popup`, `disclosure`, `tree`, `range`, `reorder`, `resize`, `virtual`) inside `defineInteraction` (or `definePrimitive`). Never call `feature()` or `defineSync()` under `src/components/`.
 3. **Domain feature (`src/features/`)**: Store only durable domain state, sync mutators, timers, shortcuts, and invariant `checks`.
 4. **Routed screen (`src/screens/`)**: Compose features and components via `screen(name, { path, title, guard, layout, view })` and mount `createRouter({ screens, initial, fallback })` in `src/app.tsx`. Never declare `defineSync()` under `src/screens/`.
@@ -25,7 +25,7 @@ Use this workflow when creating custom interactive UI widgets, composing Compone
    - Anchored `<Overlay kind="popover" anchor="..." placement="bottom-start" onDismiss={...}>`.
 
 ## 3. Verify Behavior & Accessibility
-1. Write deterministic tests in `*.test.ts` using `AppTest` (`t.press`, `t.type`, `t.interact`, `t.do`, `t.sees`, `t.audit()`).
+1. Write deterministic tests in `*.test.ts` using `AppTest` (`t.press`, `t.type`, `t.interact`, `t.do`, `t.sees`, `t.audit()`, `t.checkPattern(pattern)`).
 2. Inspect and drive headlessly via CLI or compact MCP:
    - `doomed query --json` — search controls, roles, options, and active interaction widgets.
    - `doomed interact <widgetId> <transition> '{}'` — test widget transitions directly.

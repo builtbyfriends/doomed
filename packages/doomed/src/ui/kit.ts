@@ -16,6 +16,18 @@ export function Badge({ label, color = "accent" }: { label: string; color?: Sign
   });
 }
 
+/** Crisp keyboard shortcut keycap badge (e.g. `<Kbd>⌘K</Kbd>`). */
+export function Kbd({ children }: { key?: string | number; children: string | number }) {
+  return jsx(Surface, {
+    color: "surface",
+    border: "default",
+    radius: "sm",
+    padding: "xs",
+    shadow: "sm",
+    children: jsx(Text, { size: "xs", mono: true, color: "muted", children: String(children) }),
+  });
+}
+
 /** Inline status, warning, or error banner with an optional right-aligned action. */
 export function Banner({
   title,
@@ -66,6 +78,8 @@ export function Card({
   const hasHeader = Boolean(title || subtitle || action);
   return jsx(Surface, {
     color,
+    radius: "lg",
+    shadow: color === "surface" ? "sm" : undefined,
     label: label ?? title,
     children: jsx(Stack, {
       gap: "sm",
@@ -125,7 +139,7 @@ export function Section({
   });
 }
 
-/** Accessible boolean switch built on Press so keyboard, VoiceOver, and agents drive it uniformly. */
+/** Accessible boolean switch rendered as a crisp tactile vector pill toggle. */
 export function Toggle({
   id,
   label,
@@ -142,7 +156,8 @@ export function Toggle({
   return jsx(Press, {
     id,
     label,
-    selected: checked,
+    variant: "ghost",
+    compact: true,
     disabled,
     a11y: { role: "switch", checked },
     onPress: () => onChange(!checked),
@@ -151,42 +166,56 @@ export function Toggle({
       gap: "sm",
       align: "center",
       children: [
+        jsx(Canvas, {
+          plain: true,
+          label: `${label} switch`,
+          width: 38,
+          height: 22,
+          shapes: [
+            { box: true, x: 1, y: 1, width: 36, height: 20, radius: 10, color: checked ? "accent" : "borderStrong" },
+            { circle: true, x: checked ? 27 : 11, y: 11, radius: 7.5, color: 0xffffff, shadow: "sm" },
+          ],
+        }),
         jsx(Text, { children: label }),
-        jsx(Text, { size: "sm", color: checked ? undefined : "muted", children: checked ? "On" : "Off" }),
       ],
     }),
   });
 }
 
-/** Token-styled progress bar backed by packed rectangles so animations stay 120 FPS. */
+/** Sleek borderless rounded pill progress bar backed by vector shapes. */
 export function Progress({
   label,
   value,
   max = 100,
   width = 240,
   color = "accent",
+  showLabel = true,
 }: {
   label: string;
   value: number;
   max?: number;
   width?: number;
   color?: Signal;
+  showLabel?: boolean;
 }) {
   const ratio = max > 0 ? clamp(value / max, 0, 1) : 0;
   const pct = Math.round(ratio * 100);
-  const fillW = Math.round((width - 4) * ratio);
-  const bar = rects(1);
-  if (fillW > 0) bar.add(2, 2, fillW, 8, color);
+  const fillW = Math.round(width * ratio);
+  const shapes: any[] = [{ box: true, x: 0, y: 1, width, height: 6, radius: 3, color: "control" }];
+  if (fillW > 0) shapes.push({ box: true, x: 0, y: 1, width: Math.max(6, fillW), height: 6, radius: 3, color });
   return jsx(Stack, {
     gap: "xs",
     label,
+    a11y: { role: "progressbar", valueMin: 0, valueMax: max, valueNow: clamp(value, 0, max) },
     children: [
-      jsx(Stack, {
-        direction: "row",
-        start: jsx(Text, { size: "sm", children: label }),
-        end: jsx(Text, { size: "sm", color: "muted", children: `${pct}%` }),
-      }),
-      jsx(Canvas, { label: `${label} (${pct}%)`, width, height: 12, shapes: [bar] }),
+      showLabel
+        ? jsx(Stack, {
+            direction: "row",
+            start: jsx(Text, { size: "sm", children: label }),
+            end: jsx(Text, { size: "sm", mono: true, color: "muted", children: `${pct}%` }),
+          })
+        : null,
+      jsx(Canvas, { plain: true, label: `${label} (${pct}%)`, width, height: 8, shapes }),
     ],
   });
 }
@@ -248,6 +277,7 @@ export function Modal({
       border: "strong",
       radius: "lg",
       padding: "md",
+      shadow: "lg",
       label: title,
       children: jsx(Stack, {
         gap: "md",
@@ -321,6 +351,7 @@ const ManagedPopover = /* @__PURE__ */ (() =>
             border: "strong",
             radius: "md",
             padding: "sm",
+            shadow: "lg",
             label: props.label,
             children: props.children,
           }),
@@ -352,6 +383,7 @@ export function Popover(props: PopoverProps) {
       border: "strong",
       radius: "md",
       padding: "sm",
+      shadow: "lg",
       label: props.label,
       children: props.children,
     }),
@@ -383,6 +415,7 @@ export function Toast({
       border: "strong",
       radius: "md",
       padding: "sm",
+      shadow: "lg",
       label: message,
       children: jsx(Stack, {
         direction: "row",
@@ -414,6 +447,7 @@ export {
   Listbox,
   Menu,
   NumberInput,
+  RangeSlider,
   ReorderList,
   Select,
   Slider,
@@ -439,6 +473,7 @@ export type {
   DataTableProps,
   DataTableRow,
   DatePickerProps,
+  DateRange,
   DialogProps,
   DrawerProps,
   ListboxOption,
@@ -446,6 +481,7 @@ export type {
   MenuItem,
   MenuProps,
   NumberInputProps,
+  RangeSliderProps,
   ReorderItem,
   ReorderListProps,
   SelectOption,
@@ -459,3 +495,67 @@ export type {
   TreeViewProps,
   VirtualListProps,
 } from "./primitives";
+export {
+  AlertDialog,
+  Autocomplete,
+  Avatar,
+  Breadcrumb,
+  Carousel,
+  CheckboxGroup,
+  ColorPicker,
+  DateInput,
+  Field,
+  FileInput,
+  HoverCard,
+  ImageCropper,
+  Menubar,
+  Meter,
+  NavigationMenu,
+  OtpInput,
+  Pagination,
+  PinInput,
+  RadioGroup,
+  Rating,
+  Stepper,
+  Steps,
+  TagsInput,
+  TimeInput,
+  ToggleGroup,
+  Toolbar,
+} from "./primitives-extra";
+export type {
+  AlertDialogProps,
+  AutocompleteProps,
+  AvatarProps,
+  BreadcrumbItem,
+  BreadcrumbProps,
+  CarouselProps,
+  CarouselSlide,
+  CheckboxGroupOption,
+  CheckboxGroupProps,
+  ColorPickerProps,
+  CropRect,
+  DateInputProps,
+  FieldProps,
+  FileEntry,
+  FileInputProps,
+  HoverCardProps,
+  ImageCropperProps,
+  MenubarMenu,
+  MenubarProps,
+  MeterProps,
+  NavigationMenuItem,
+  NavigationMenuProps,
+  OtpInputProps,
+  PaginationProps,
+  RadioGroupOption,
+  RadioGroupProps,
+  RatingProps,
+  StepperItem,
+  StepperProps,
+  TagsInputProps,
+  TimeInputProps,
+  ToggleGroupItem,
+  ToggleGroupProps,
+  ToolbarProps,
+} from "./primitives-extra";

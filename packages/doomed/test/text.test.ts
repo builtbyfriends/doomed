@@ -47,3 +47,30 @@ test.if(process.platform === "darwin")("a position in a text is where its letter
   expect(places[1]).toBeLessThan(textWidth("A", lookOf().textSize.md, false));
   expect(widthBefore("one\ntwo", 4, lookOf().textSize.md, false)).toBe(0);
 });
+
+test.if(process.platform === "darwin")("mono uses genuine fixed-pitch font and Layout measures TextLine width with mono metrics", async () => {
+  const { textWidth } = await import("../src/window/macos-text");
+  const { loadTextMetrics } = await import("../src/text");
+  const { Layout } = await import("../src/ui/layout");
+  const narrow = textWidth("iiiiii", 12, false, true);
+  const wide = textWidth("MMMMMM", 12, false, true);
+  // True fixed-pitch monospace gives identical advance width for 'i' and 'M'
+  expect(Math.abs(narrow - wide)).toBeLessThan(0.01);
+  // Proportional font differs significantly
+  expect(textWidth("MMMMMM", 12, false, false) - textWidth("iiiiii", 12, false, false)).toBeGreaterThan(10);
+
+  const metrics = await loadTextMetrics();
+  const sample = '#10  Autocomplete.onChange("amsterdam")';
+  const monoW = metrics.width(sample, 12, false, true);
+  const propW = metrics.width(sample, 12, false, false);
+  expect(monoW).not.toBeCloseTo(propW, 1);
+
+  const layout = new Layout(metrics, { anchor: 0, caret: 0 }, lookOf());
+  const el = { type: "Text", props: { size: "xs", mono: true, children: [{ type: "text", props: { value: sample } }] } };
+  const block = layout.screen([el], 600);
+  const shapes = layout.draw(block, 0, 0, 0, 200);
+  const line = shapes.find((s): s is any => "text" in s && s.text === sample);
+  expect(line).toBeDefined();
+  expect(line.mono).toBe(true);
+  expect(line.width).toBeCloseTo(monoW, 3);
+});

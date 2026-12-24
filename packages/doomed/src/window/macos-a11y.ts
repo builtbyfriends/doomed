@@ -34,6 +34,15 @@ const AX_ROLE: Record<A11yRole, string> = {
   slider: "AXSlider",
   grid: "AXGrid",
   gridcell: "AXCell",
+  radiogroup: "AXRadioGroup",
+  radio: "AXRadioButton",
+  toolbar: "AXToolbar",
+  menubar: "AXMenuBar",
+  meter: "AXLevelIndicator",
+  alertdialog: "AXSheet",
+  navigation: "AXGroup",
+  progressbar: "AXProgressIndicator",
+  spinbutton: "AXIncrementor",
 };
 
 const AX_ROLE_DESCRIPTION: Partial<Record<A11yRole, string>> = {

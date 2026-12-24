@@ -36,6 +36,7 @@ import {
   type TreeNode,
 } from "./behaviors";
 import {
+  Canvas,
   Divider,
   Grid,
   Input,
@@ -46,12 +47,13 @@ import {
   Surface,
   Text,
   type DragEvent,
+  type Drawing,
   type KeyEvent,
   type Node,
   type Placement,
   type PressEvent,
 } from "./feature";
-import { flag, number, optional, text } from "./fields";
+import { flag, list, number, optional, text } from "./fields";
 import type { Signal, SurfaceTone } from "./tokens";
 
 // ============================================================================
@@ -96,42 +98,57 @@ export const Tabs = /* @__PURE__ */ (() =>
       send.select({ id });
       props.onChange?.(id);
     };
+    const tabList = jsx(Stack, {
+      id: `${props.id}-list`,
+      label: props.label,
+      direction: orientation === "vertical" ? "column" : "row",
+      gap: "xs",
+      roving: orientation,
+      a11y: { role: "tablist" },
+      onKey: (e: KeyEvent) => {
+        const moved = rovingKey({ activeId: current }, e.key, props.items, { orientation, loop: true });
+        if (moved?.activeId && moved.activeId !== current) {
+          selectTab(moved.activeId);
+          return true;
+        }
+      },
+      children: props.items.map((item) => {
+        const isActive = item.id === current;
+        return jsx(Press, {
+          key: item.id,
+          id: `${props.id}-tab-${item.id}`,
+          label: item.label,
+          disabled: item.disabled,
+          compact: true,
+          selected: isActive,
+          variant: isActive ? "outline" : "ghost",
+          shadow: isActive ? "sm" : undefined,
+          a11y: {
+            role: "tab",
+            ...(isActive && { controls: `${props.id}-panel-${item.id}` }),
+          },
+          onPress: () => selectTab(item.id),
+          children: jsx(Text, {
+            size: "sm",
+            weight: isActive ? "medium" : "regular",
+            color: isActive ? "text" : "muted",
+            children: item.label,
+          }),
+        });
+      }),
+    });
+
     return jsx(Stack, {
       id: props.id,
       gap: "sm",
       direction: orientation === "vertical" ? "row" : "column",
       children: [
-        jsx(Stack, {
-          id: `${props.id}-list`,
-          label: props.label,
-          direction: orientation === "vertical" ? "column" : "row",
-          gap: "xs",
-          roving: orientation,
-          a11y: { role: "tablist" },
-          onKey: (e: KeyEvent) => {
-            const moved = rovingKey({ activeId: current }, e.key, props.items, { orientation, loop: true });
-            if (moved?.activeId && moved.activeId !== current) {
-              selectTab(moved.activeId);
-              return true;
-            }
-          },
-          children: props.items.map((item) => {
-            const isActive = item.id === current;
-            return jsx(Press, {
-              key: item.id,
-              id: `${props.id}-tab-${item.id}`,
-              label: item.label,
-              disabled: item.disabled,
-              selected: isActive,
-              variant: isActive ? "solid" : "ghost",
-              color: isActive ? "accent" : undefined,
-              a11y: {
-                role: "tab",
-                ...(isActive && { controls: `${props.id}-panel-${item.id}` }),
-              },
-              onPress: () => selectTab(item.id),
-            });
-          }),
+        jsx(Surface, {
+          color: "surfaceLow",
+          border: "none",
+          radius: "md",
+          padding: "xs",
+          children: tabList,
         }),
         activeItem
           ? jsx(Surface, {
@@ -163,21 +180,31 @@ export interface SelectProps {
   label: string;
   value?: string;
   defaultValue?: string;
+  /** Enables multi-select mode; options toggle without closing the popover. */
+  multiple?: boolean;
+  /** Controlled multi-select values (used when `multiple` is true). */
+  values?: readonly string[];
+  /** Uncontrolled initial multi-select values. */
+  defaultValues?: readonly string[];
   placeholder?: string;
   options: readonly SelectOption[];
   disabled?: boolean;
   placement?: Placement;
   onChange?: (value: string) => void;
+  /** Called with updated selected values array in `multiple` mode. */
+  onValuesChange?: (values: string[]) => void;
 }
 
 export const Select = /* @__PURE__ */ (() =>
   defineInteraction("select", {
-  description: "Accessible dropdown select with anchored popover, roving focus, and typeahead.",
+  description: "Accessible dropdown select (single and multi-value) with anchored popover, roving focus, and typeahead.",
   state: {
     ...popupFields(),
     ...rovingFields(),
     ...typeaheadFields(),
+    ...selectionFields(),
     selectedValue: optional(text()),
+    initializedMulti: flag(false),
   },
   transitions: {
     toggle: (s, input: { initialId?: string }) => {
@@ -196,6 +223,13 @@ export const Select = /* @__PURE__ */ (() =>
       s.activeId = input.value;
       s.open = false;
     },
+    toggleMulti: (s, input: { value: string; current: string[] }) => {
+      const next = toggleItem({ selected: input.current, anchorId: s.anchorId }, input.value, { mode: "multiple" });
+      s.selected = next.selected;
+      s.anchorId = next.anchorId;
+      s.activeId = input.value;
+      s.initializedMulti = true;
+    },
     key: (s, input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }, ctx) => {
       const moved = rovingKey(s, input.key, input.items, { orientation: "vertical", loop: true });
       if (moved) {
@@ -213,18 +247,33 @@ export const Select = /* @__PURE__ */ (() =>
     },
   },
   view: (s, send, props: SelectProps) => {
+    const isMulti = Boolean(props.multiple);
     const currentValue = props.value ?? s.selectedValue ?? props.defaultValue ?? "";
+    const currentValues = props.values ?? (s.initializedMulti ? s.selected : (props.defaultValues ?? []));
     const currentOpt = props.options.find((o) => o.value === currentValue);
-    const display = currentOpt?.label ?? props.placeholder ?? props.label;
+    const multiLabels = currentValues
+      .map((v) => props.options.find((o) => o.value === v)?.label ?? v)
+      .filter(Boolean);
+    const display = isMulti
+      ? (multiLabels.length > 0 ? multiLabels.join(", ") : (props.placeholder ?? props.label))
+      : (currentOpt?.label ?? props.placeholder ?? props.label);
+    const hasSelection = isMulti ? multiLabels.length > 0 : Boolean(currentOpt);
     const rovingItems = props.options.map((o) => ({ id: o.value, label: o.label, disabled: o.disabled }));
     const firstEnabled = props.options.find((o) => !o.disabled)?.value;
-    const activeVal = s.activeId ?? currentValue ?? firstEnabled ?? null;
+    const initialId = isMulti ? (currentValues[0] ?? firstEnabled) : (currentValue || firstEnabled);
+    const activeVal = s.activeId ?? initialId ?? null;
 
     const commit = (val: string) => {
       const opt = props.options.find((o) => o.value === val);
       if (!opt || opt.disabled) return;
-      send.pick({ value: val });
-      props.onChange?.(val);
+      if (isMulti) {
+        const next = toggleItem({ selected: [...currentValues], anchorId: s.anchorId }, val, { mode: "multiple" });
+        send.toggleMulti({ value: val, current: [...currentValues] });
+        props.onValuesChange?.(next.selected);
+      } else {
+        send.pick({ value: val });
+        props.onChange?.(val);
+      }
     };
 
     return jsx(Stack, {
@@ -244,17 +293,17 @@ export const Select = /* @__PURE__ */ (() =>
           },
           onKey: (e: KeyEvent) => {
             if (!s.open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-              send.open({ initialId: currentValue || firstEnabled });
+              send.open({ initialId });
               return true;
             }
           },
-          onPress: () => send.toggle({ initialId: currentValue || firstEnabled }),
+          onPress: () => send.toggle({ initialId }),
           children: jsx(Stack, {
             direction: "row",
             gap: "sm",
             align: "center",
             children: [
-              jsx(Text, { color: currentOpt ? "text" : "muted", children: display }),
+              jsx(Text, { color: hasSelection ? "text" : "muted", children: display }),
               jsx(Text, { size: "xs", color: "muted", children: s.open ? "▴" : "▾" }),
             ],
           }),
@@ -274,6 +323,7 @@ export const Select = /* @__PURE__ */ (() =>
             border: "strong",
             radius: "md",
             padding: "xs",
+            shadow: "lg",
             roving: "vertical",
             a11y: { role: "listbox" },
             onKey: (e: KeyEvent) => {
@@ -286,18 +336,62 @@ export const Select = /* @__PURE__ */ (() =>
                 return true;
               }
             },
-            children: props.options.map((opt) =>
-              jsx(Press, {
+            children:
+              props.options.length > 8
+                ? jsx(Scroll, {
+                    id: `${props.id}-scroll`,
+                    label: props.label,
+                    maxHeight: 260,
+                    gap: "xs",
+                    children: props.options.map((opt) => {
+                      const isChosen = isMulti ? currentValues.includes(opt.value) : opt.value === currentValue;
+                      return jsx(Press, {
+                        key: opt.value,
+                        id: `${props.id}-opt-${opt.value}`,
+                        label: opt.label,
+                        variant: "ghost",
+                        selected: isMulti ? isChosen : opt.value === activeVal,
+                        disabled: opt.disabled,
+                        a11y: { role: "option", ...(isMulti && { checked: isChosen }) },
+                        onPress: () => commit(opt.value),
+                        ...(isMulti && {
+                          children: jsx(Stack, {
+                            direction: "row",
+                            gap: "xs",
+                            align: "center",
+                            children: [
+                              jsx(Text, { mono: true, size: "xs", color: isChosen ? "accent" : "muted", children: isChosen ? "✓" : "·" }),
+                              jsx(Text, { children: opt.label }),
+                            ],
+                          }),
+                        }),
+                      });
+                    }),
+                  })
+                : props.options.map((opt) => {
+              const isChosen = isMulti ? currentValues.includes(opt.value) : opt.value === currentValue;
+              return jsx(Press, {
                 key: opt.value,
                 id: `${props.id}-opt-${opt.value}`,
                 label: opt.label,
                 variant: "ghost",
-                selected: opt.value === activeVal,
+                selected: isMulti ? isChosen : opt.value === activeVal,
                 disabled: opt.disabled,
-                a11y: { role: "option" },
+                a11y: { role: "option", ...(isMulti && { checked: isChosen }) },
                 onPress: () => commit(opt.value),
-              }),
-            ),
+                ...(isMulti && {
+                  children: jsx(Stack, {
+                    direction: "row",
+                    gap: "xs",
+                    align: "center",
+                    children: [
+                      jsx(Text, { mono: true, size: "xs", color: isChosen ? "accent" : "muted", children: isChosen ? "✓" : "·" }),
+                      jsx(Text, { children: opt.label }),
+                    ],
+                  }),
+                }),
+              });
+            }),
           }),
         }),
       ],
@@ -419,6 +513,7 @@ export const Combobox = /* @__PURE__ */ (() =>
             border: "strong",
             radius: "md",
             padding: "xs",
+            shadow: "lg",
             a11y: { role: "listbox" },
             children: filtered.map((opt) =>
               jsx(Press, {
@@ -529,6 +624,7 @@ export const Menu = /* @__PURE__ */ (() =>
             border: "strong",
             radius: "md",
             padding: "xs",
+            shadow: "lg",
             roving: "vertical",
             a11y: { role: "menu" },
             onKey: (e: KeyEvent) => {
@@ -761,11 +857,24 @@ export function Checkbox({
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
-  const glyph = checked === true ? "[✓]" : checked === "mixed" ? "[−]" : "[ ]";
+  const shapes: Drawing[] =
+    checked === true
+      ? [
+          { box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "accent" },
+          { points: [5, 10, 8.5, 13.5, 15, 6.5], stroke: 2, color: "onAccent" },
+        ]
+      : checked === "mixed"
+        ? [
+            { box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "accent" },
+            { points: [5.5, 10, 14.5, 10], stroke: 2, color: "onAccent" },
+          ]
+        : [{ box: true, x: 1, y: 1, width: 18, height: 18, radius: 5, color: "surface", border: "borderStrong", borderWidth: 1.5 }];
+
   return jsx(Press, {
     id,
     label,
     variant: "ghost",
+    compact: true,
     disabled,
     a11y: { role: "checkbox", checked },
     onPress: () => onChange(checked !== true),
@@ -774,7 +883,7 @@ export function Checkbox({
       gap: "sm",
       align: "center",
       children: [
-        jsx(Text, { mono: true, color: checked ? "accent" : "muted", children: glyph }),
+        jsx(Canvas, { plain: true, label: `${label} checkbox`, width: 20, height: 20, shapes }),
         jsx(Text, { children: label }),
       ],
     }),
@@ -798,7 +907,8 @@ export function Switch({
   return jsx(Press, {
     id,
     label,
-    selected: checked,
+    variant: "ghost",
+    compact: true,
     disabled,
     a11y: { role: "switch", checked },
     onPress: () => onChange(!checked),
@@ -807,8 +917,17 @@ export function Switch({
       gap: "sm",
       align: "center",
       children: [
+        jsx(Canvas, {
+          plain: true,
+          label: `${label} switch`,
+          width: 38,
+          height: 22,
+          shapes: [
+            { box: true, x: 1, y: 1, width: 36, height: 20, radius: 10, color: checked ? "accent" : "borderStrong" },
+            { circle: true, x: checked ? 27 : 11, y: 11, radius: 7.5, color: 0xffffff, shadow: "sm" },
+          ],
+        }),
         jsx(Text, { children: label }),
-        jsx(Text, { size: "sm", color: checked ? undefined : "muted", children: checked ? "On" : "Off" }),
       ],
     }),
   });
@@ -821,6 +940,7 @@ export function Slider({
   min = 0,
   max = 100,
   step = 1,
+  width = 160,
   disabled,
   color = "accent",
   onChange,
@@ -840,9 +960,10 @@ export function Slider({
   const cfg = { min, max, step };
   const clamped = clampRange(value, cfg);
   const ratio = ratioFromRange(clamped, cfg);
-  const slots = 12;
-  const filled = Math.round(ratio * slots);
-  const bar = `${"━".repeat(filled)}●${"─".repeat(Math.max(0, slots - filled))}`;
+  const trackW = Math.max(80, width);
+  const usable = trackW - 18;
+  const thumbX = 9 + Math.round(usable * ratio);
+  const fillW = Math.max(4, thumbX - 9);
 
   const updateFromRatio = (r: number) => {
     const next = rangeFromRatio(r, cfg);
@@ -852,7 +973,8 @@ export function Slider({
   return jsx(Press, {
     id,
     label,
-    variant: "outline",
+    variant: "ghost",
+    compact: true,
     disabled,
     cursor: "ew-resize",
     dragSlop: 0,
@@ -873,10 +995,133 @@ export function Slider({
       align: "center",
       children: [
         jsx(Text, { size: "sm", children: label }),
-        jsx(Text, { size: "sm", mono: true, color, children: bar }),
+        jsx(Canvas, {
+          plain: true,
+          label: `${label} track`,
+          width: trackW,
+          height: 20,
+          shapes: [
+            { box: true, x: 9, y: 8, width: usable, height: 4, radius: 2, color: "control" },
+            { box: true, x: 9, y: 8, width: fillW, height: 4, radius: 2, color },
+            { circle: true, x: thumbX, y: 10, radius: 7.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+          ],
+        }),
         jsx(Text, { size: "sm", mono: true, color: "muted", children: String(clamped) }),
       ],
     }),
+  });
+}
+
+export interface RangeSliderProps {
+  id?: string;
+  key?: string | number;
+  label: string;
+  value: readonly [number, number];
+  min?: number;
+  max?: number;
+  step?: number;
+  width?: number;
+  disabled?: boolean;
+  color?: Signal;
+  onChange: (value: [number, number]) => void;
+}
+
+export function RangeSlider({
+  id,
+  label,
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  width = 160,
+  disabled,
+  color = "accent",
+  onChange,
+}: RangeSliderProps) {
+  const cfg = { min, max, step };
+  const lo = clampRange(Math.min(value[0], value[1]), cfg);
+  const hi = clampRange(Math.max(value[0], value[1]), cfg);
+  const loCfg = { min, max: hi, step };
+  const hiCfg = { min: lo, max, step };
+  const trackW = Math.max(80, width);
+  const usable = trackW - 18;
+  const loX = 9 + Math.round(usable * ratioFromRange(lo, cfg));
+  const hiX = 9 + Math.round(usable * ratioFromRange(hi, cfg));
+
+  const setLo = (next: number) => {
+    const clamped = clampRange(next, loCfg);
+    if (clamped !== lo) onChange([clamped, hi]);
+  };
+  const setHi = (next: number) => {
+    const clamped = clampRange(next, hiCfg);
+    if (clamped !== hi) onChange([lo, clamped]);
+  };
+
+  return jsx(Stack, {
+    id,
+    label,
+    direction: "row",
+    gap: "xs",
+    align: "center",
+    children: [
+      jsx(Text, { size: "sm", children: label }),
+      jsx(Press, {
+        id: id ? `${id}-min` : undefined,
+        label: `${label} minimum`,
+        compact: true,
+        variant: "outline",
+        radius: "full",
+        disabled,
+        cursor: "ew-resize",
+        dragSlop: 0,
+        a11y: { role: "slider", valueMin: min, valueMax: hi, valueNow: lo },
+        onPress: () => {},
+        onDragStart: (e: DragEvent) => setLo(rangeFromRatio(e.ratioX, cfg)),
+        onDragMove: (e: DragEvent) => setLo(rangeFromRatio(e.ratioX, cfg)),
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(lo, e.key, loCfg);
+          if (next !== lo) {
+            setLo(next);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "xs", mono: true, color, children: String(lo) }),
+      }),
+      jsx(Canvas, {
+        plain: true,
+        label: `${label} range`,
+        width: trackW,
+        height: 20,
+        shapes: [
+          { box: true, x: 9, y: 8, width: usable, height: 4, radius: 2, color: "control" },
+          { box: true, x: loX, y: 8, width: Math.max(4, hiX - loX), height: 4, radius: 2, color },
+          { circle: true, x: loX, y: 10, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+          { circle: true, x: hiX, y: 10, radius: 6.5, color: "surface", border: color, borderWidth: 2, shadow: "sm" },
+        ],
+      }),
+      jsx(Press, {
+        id: id ? `${id}-max` : undefined,
+        label: `${label} maximum`,
+        compact: true,
+        variant: "outline",
+        radius: "full",
+        disabled,
+        cursor: "ew-resize",
+        dragSlop: 0,
+        a11y: { role: "slider", valueMin: lo, valueMax: max, valueNow: hi },
+        onPress: () => {},
+        onDragStart: (e: DragEvent) => setHi(rangeFromRatio(e.ratioX, cfg)),
+        onDragMove: (e: DragEvent) => setHi(rangeFromRatio(e.ratioX, cfg)),
+        onKey: (e: KeyEvent) => {
+          const next = rangeKey(hi, e.key, hiCfg);
+          if (next !== hi) {
+            setHi(next);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "xs", mono: true, color, children: String(hi) }),
+      }),
+    ],
   });
 }
 
@@ -1369,6 +1614,7 @@ const ManagedDialog = /* @__PURE__ */ (() =>
             border: "strong",
             radius: "lg",
             padding: "md",
+            shadow: "lg",
             label: props.title,
             children: jsx(Stack, {
               gap: "md",
@@ -1402,6 +1648,7 @@ export function Dialog(props: DialogProps) {
       border: "strong",
       radius: "lg",
       padding: "md",
+      shadow: "lg",
       label: props.title,
       children: jsx(Stack, {
         gap: "md",
@@ -1545,6 +1792,7 @@ export const CommandPalette = /* @__PURE__ */ (() =>
           border: "strong",
           radius: "lg",
           padding: "md",
+          shadow: "lg",
           label: props.label ?? "Command Palette",
           children: jsx(Stack, {
             gap: "sm",
@@ -1581,8 +1829,10 @@ export const CommandPalette = /* @__PURE__ */ (() =>
               }),
               flat.length === 0
                 ? jsx(Text, { size: "sm", color: "muted", children: "No matching commands" })
-                : jsx(Stack, {
+                : jsx(Scroll, {
                     id: `${props.id}-listbox`,
+                    label: props.label ?? "Command Results",
+                    maxHeight: 340,
                     gap: "sm",
                     a11y: { role: "listbox" },
                     children: filteredGroups.map((group) =>
@@ -1698,6 +1948,7 @@ export const ContextMenu = /* @__PURE__ */ (() =>
               border: "strong",
               radius: "md",
               padding: "xs",
+              shadow: "lg",
               roving: "vertical",
               a11y: { role: "menu" },
               onKey: (e: KeyEvent) => {
@@ -1769,23 +2020,37 @@ function formatIsoDate(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+export interface DateRange {
+  start: string | null;
+  end: string | null;
+}
+
 export interface CalendarProps {
   id: string;
   key?: string | number;
   label: string;
+  mode?: "single" | "multiple" | "range";
   value?: string;
   defaultValue?: string;
+  range?: DateRange;
+  dates?: readonly string[];
   onChange?: (isoDate: string) => void;
+  onRangeChange?: (range: DateRange) => void;
+  onDatesChange?: (dates: string[]) => void;
 }
 
 export const Calendar = /* @__PURE__ */ (() =>
   defineInteraction("calendar", {
-    description: "Deterministic Gregorian calendar with 2D grid keyboard navigation and month switching.",
+    description: "Deterministic Gregorian calendar supporting single, range, and multi-date selection with 2D grid navigation.",
     state: {
       viewYear: number(0),
       viewMonth: number(0),
       selectedDate: optional(text()),
       focusedDate: optional(text()),
+      rangeStart: optional(text()),
+      rangeEnd: optional(text()),
+      multiDates: list(text()),
+      initializedMulti: flag(false),
     },
     transitions: {
       shiftMonth: (s, input: { delta: number; baseYear: number; baseMonth: number }) => {
@@ -1806,13 +2071,32 @@ export const Calendar = /* @__PURE__ */ (() =>
         s.selectedDate = input.date;
         s.focusedDate = input.date;
       },
+      pickRange: (s, input: { start: string | null; end: string | null; focus: string }) => {
+        s.rangeStart = input.start;
+        s.rangeEnd = input.end;
+        s.focusedDate = input.focus;
+      },
+      pickMulti: (s, input: { dates: string[]; focus: string }) => {
+        s.multiDates = input.dates;
+        s.focusedDate = input.focus;
+        s.initializedMulti = true;
+      },
       focus: (s, input: { date: string }) => {
         s.focusedDate = input.date;
       },
     },
     view: (s, send, props: CalendarProps) => {
+      const mode = props.mode ?? "single";
+      const curRange: DateRange = props.range !== undefined ? props.range : { start: s.rangeStart, end: s.rangeEnd };
+      const curDates: string[] = props.dates !== undefined ? [...props.dates] : (s.initializedMulti ? s.multiDates : []);
       const selected = props.value ?? s.selectedDate ?? props.defaultValue ?? "2026-01-01";
-      const parsed = parseIsoDate(selected);
+      const seedIso =
+        mode === "range"
+          ? (curRange.start ?? props.defaultValue ?? "2026-01-01")
+          : mode === "multiple"
+            ? (curDates[0] ?? props.defaultValue ?? "2026-01-01")
+            : selected;
+      const parsed = parseIsoDate(seedIso);
       const year = s.viewYear > 0 ? s.viewYear : parsed.year;
       const month = s.viewMonth >= 1 && s.viewMonth <= 12 ? s.viewMonth : parsed.month;
       const totalDays = daysInMonth(year, month);
@@ -1820,7 +2104,41 @@ export const Calendar = /* @__PURE__ */ (() =>
         const day = i + 1;
         return { id: formatIsoDate(year, month, day), day };
       });
-      const focused = s.focusedDate ?? selected;
+      const focused = s.focusedDate ?? seedIso;
+
+      const handlePick = (iso: string) => {
+        if (mode === "range") {
+          let next: DateRange;
+          if (!curRange.start || (curRange.start && curRange.end)) {
+            next = { start: iso, end: null };
+          } else if (iso < curRange.start) {
+            next = { start: iso, end: curRange.start };
+          } else {
+            next = { start: curRange.start, end: iso };
+          }
+          send.pickRange({ start: next.start, end: next.end, focus: iso });
+          props.onRangeChange?.(next);
+          return;
+        }
+        if (mode === "multiple") {
+          const exists = curDates.includes(iso);
+          const next = exists ? curDates.filter((d) => d !== iso) : [...curDates, iso];
+          send.pickMulti({ dates: next, focus: iso });
+          props.onDatesChange?.(next);
+          return;
+        }
+        send.pick({ date: iso });
+        props.onChange?.(iso);
+      };
+
+      const isDateSelected = (iso: string): boolean => {
+        if (mode === "range") {
+          if (iso === curRange.start || iso === curRange.end) return true;
+          return Boolean(curRange.start && curRange.end && iso >= curRange.start && iso <= curRange.end);
+        }
+        if (mode === "multiple") return curDates.includes(iso);
+        return iso === selected;
+      };
 
       return jsx(Surface, {
         id: props.id,
@@ -1860,8 +2178,7 @@ export const Calendar = /* @__PURE__ */ (() =>
               a11y: { role: "grid" },
               onKey: (e: KeyEvent) => {
                 if ((e.key === "Enter" || e.key === " ") && focused) {
-                  send.pick({ date: focused });
-                  props.onChange?.(focused);
+                  handlePick(focused);
                   return true;
                 }
                 const moved = rovingKey({ activeId: focused }, e.key, dayList, { orientation: "grid", columns: 7, loop: false });
@@ -1871,7 +2188,7 @@ export const Calendar = /* @__PURE__ */ (() =>
                 }
               },
               children: dayList.map(({ id: iso, day }) => {
-                const isSel = iso === selected;
+                const isSel = isDateSelected(iso);
                 return jsx(Press, {
                   key: iso,
                   id: `${props.id}-day-${iso}`,
@@ -1881,10 +2198,7 @@ export const Calendar = /* @__PURE__ */ (() =>
                   color: isSel ? "accent" : undefined,
                   selected: isSel || iso === focused,
                   a11y: { role: "gridcell" },
-                  onPress: () => {
-                    send.pick({ date: iso });
-                    props.onChange?.(iso);
-                  },
+                  onPress: () => handlePick(iso),
                   children: jsx(Text, { size: "xs", mono: true, children: String(day) }),
                 });
               }),
@@ -1899,19 +2213,29 @@ export interface DatePickerProps {
   id: string;
   key?: string | number;
   label: string;
+  mode?: "single" | "multiple" | "range";
   value?: string;
+  defaultValue?: string;
+  range?: DateRange;
+  dates?: readonly string[];
   placeholder?: string;
   disabled?: boolean;
   placement?: Placement;
   onChange?: (isoDate: string) => void;
+  onRangeChange?: (range: DateRange) => void;
+  onDatesChange?: (dates: string[]) => void;
 }
 
 export const DatePicker = /* @__PURE__ */ (() =>
   defineInteraction("date-picker", {
-    description: "Anchored calendar date picker with Escape focus recovery.",
+    description: "Anchored calendar date picker supporting single, range, and multi-date modes with Escape focus recovery.",
     state: {
       ...popupFields(),
       selectedDate: optional(text()),
+      rangeStart: optional(text()),
+      rangeEnd: optional(text()),
+      multiDates: list(text()),
+      initializedMulti: flag(false),
     },
     transitions: {
       toggle: (s) => { s.open = !s.open; },
@@ -1920,9 +2244,28 @@ export const DatePicker = /* @__PURE__ */ (() =>
         s.selectedDate = input.date;
         s.open = false;
       },
+      pickRange: (s, input: { start: string | null; end: string | null }) => {
+        s.rangeStart = input.start;
+        s.rangeEnd = input.end;
+        if (input.start && input.end) s.open = false;
+      },
+      pickMulti: (s, input: { dates: string[] }) => {
+        s.multiDates = input.dates;
+        s.initializedMulti = true;
+      },
     },
     view: (s, send, props: DatePickerProps) => {
+      const mode = props.mode ?? "single";
       const current = props.value ?? s.selectedDate ?? "";
+      const curRange: DateRange = props.range !== undefined ? props.range : { start: s.rangeStart, end: s.rangeEnd };
+      const curDates: string[] = props.dates !== undefined ? [...props.dates] : (s.initializedMulti ? s.multiDates : []);
+      const displayText =
+        mode === "range"
+          ? (curRange.start && curRange.end ? `${curRange.start} → ${curRange.end}` : curRange.start ? `${curRange.start} → …` : "")
+          : mode === "multiple"
+            ? (curDates.length > 0 ? `${curDates.length} date${curDates.length === 1 ? "" : "s"}` : "")
+            : current;
+
       return jsx(Stack, {
         id: props.id,
         gap: "xs",
@@ -1943,7 +2286,7 @@ export const DatePicker = /* @__PURE__ */ (() =>
               gap: "sm",
               align: "center",
               children: [
-                jsx(Text, { mono: true, color: current ? "text" : "muted", children: current || (props.placeholder ?? "Select date") }),
+                jsx(Text, { mono: true, color: displayText ? "text" : "muted", children: displayText || (props.placeholder ?? "Select date") }),
                 jsx(Text, { size: "xs", color: "muted", children: "▾" }),
               ],
             }),
@@ -1959,10 +2302,22 @@ export const DatePicker = /* @__PURE__ */ (() =>
             children: jsx(Calendar, {
               id: `${props.id}-cal`,
               label: props.label,
-              value: current || "2026-01-01",
+              mode,
+              value: current || undefined,
+              defaultValue: props.defaultValue ?? "2026-01-01",
+              range: mode === "range" ? curRange : undefined,
+              dates: mode === "multiple" ? curDates : undefined,
               onChange: (date: string) => {
                 send.pick({ date });
                 props.onChange?.(date);
+              },
+              onRangeChange: (r: DateRange) => {
+                send.pickRange(r);
+                props.onRangeChange?.(r);
+              },
+              onDatesChange: (ds: string[]) => {
+                send.pickMulti({ dates: ds });
+                props.onDatesChange?.(ds);
               },
             }),
           }),
@@ -2245,8 +2600,10 @@ const ManagedDrawer = /* @__PURE__ */ (() =>
       open: (s) => { s.open = true; },
       close: (s) => { s.open = false; },
     },
-    view: (s, send, props: DrawerProps & { id: string; trigger: string }) =>
-      jsx(Stack, {
+    view: (s, send, props: DrawerProps & { id: string; trigger: string }) => {
+      const side = props.side ?? "right";
+      const isVerticalSheet = side === "left" || side === "right";
+      return jsx(Stack, {
         id: props.id,
         gap: "xs",
         children: [
@@ -2264,6 +2621,7 @@ const ManagedDrawer = /* @__PURE__ */ (() =>
             open: s.open,
             label: props.title,
             kind: "modal",
+            side,
             onDismiss: () => {
               send.close({});
               props.onDismiss?.();
@@ -2272,11 +2630,14 @@ const ManagedDrawer = /* @__PURE__ */ (() =>
             children: jsx(Surface, {
               color: "surface",
               border: "strong",
-              radius: "lg",
+              radius: isVerticalSheet ? "none" : "lg",
+              height: isVerticalSheet ? "fill" : undefined,
               padding: "md",
               label: props.title,
               children: jsx(Stack, {
                 gap: "md",
+                height: isVerticalSheet ? "fill" : undefined,
+                end: props.footer,
                 children: [
                   jsx(Stack, {
                     gap: "xs",
@@ -2286,24 +2647,27 @@ const ManagedDrawer = /* @__PURE__ */ (() =>
                     ],
                   }),
                   props.children,
-                  props.footer,
                 ],
               }),
             }),
           }),
         ],
-      }),
+      });
+    },
   }))();
 
 export function Drawer(props: DrawerProps) {
   if (props.trigger !== undefined && props.open === undefined) {
     return jsx(ManagedDrawer, { ...props, id: props.id ?? props.title, trigger: props.trigger });
   }
+  const side = props.side ?? "right";
+  const isVerticalSheet = side === "left" || side === "right";
   return jsx(Overlay, {
     id: props.id,
     open: Boolean(props.open),
     label: props.title,
     kind: "modal",
+    side,
     onDismiss: () => {
       props.onDismiss?.();
       props.onOpenChange?.(false);
@@ -2311,11 +2675,14 @@ export function Drawer(props: DrawerProps) {
     children: jsx(Surface, {
       color: "surface",
       border: "strong",
-      radius: "lg",
+      radius: isVerticalSheet ? "none" : "lg",
+      height: isVerticalSheet ? "fill" : undefined,
       padding: "md",
       label: props.title,
       children: jsx(Stack, {
         gap: "md",
+        height: isVerticalSheet ? "fill" : undefined,
+        end: props.footer,
         children: [
           jsx(Stack, {
             gap: "xs",
@@ -2325,7 +2692,6 @@ export function Drawer(props: DrawerProps) {
             ],
           }),
           props.children,
-          props.footer,
         ],
       }),
     }),

@@ -123,9 +123,11 @@ mountWebApp(appModule, {
   const cssPath = join(outDir, "styles.css");
   const htmlPath = join(outDir, "index.html");
   const minifiedCss = designCss(config.design)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\n\s*/g, "")
     .replace(/\s*([{};,])\s*/g, "$1")
     .replace(/:\s+/g, ":")
+    .replace(/;}/g, "}")
     .trim();
   await Bun.write(cssPath, minifiedCss);
   await Bun.write(

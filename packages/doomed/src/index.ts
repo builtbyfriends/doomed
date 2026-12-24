@@ -9,6 +9,8 @@ import type {
   MacKeychainMode,
   MacKeychainPlan,
 } from "./sync/keychain-macos";
+import { Field as FieldComponent } from "./ui/kit";
+import type { Field as FieldSchema } from "./ui/fields";
 import type { Design } from "./ui/tokens";
 import type { AppWindow, CursorKind, InputEvent } from "./window";
 
@@ -40,6 +42,8 @@ export {
 } from "./ui/feature";
 export { registerIcon } from "./ui/icons";
 export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/audit";
+export { checkPattern } from "./ui/conformance";
+export type { PatternName } from "./ui/conformance";
 export {
   buildMotionGallery,
   captureMotionTrace,
@@ -126,37 +130,64 @@ export type {
 export { computeAnchoredPosition } from "./ui/positioning";
 export {
   Accordion,
+  AlertDialog,
+  Autocomplete,
+  Avatar,
   Badge,
   Banner,
+  Breadcrumb,
   Calendar,
   Card,
+  Carousel,
   Checkbox,
+  CheckboxGroup,
   Collapsible,
+  ColorPicker,
   Combobox,
   CommandPalette,
   ContextMenu,
   DataTable,
+  DateInput,
   DatePicker,
   Dialog,
   Drawer,
   EmptyState,
   FieldRow,
+  FileInput,
+  HoverCard,
+  ImageCropper,
+  Kbd,
   Listbox,
   Menu,
+  Menubar,
+  Meter,
   Modal,
+  NavigationMenu,
   NumberInput,
+  OtpInput,
+  Pagination,
+  PinInput,
   Popover,
   Progress,
+  RadioGroup,
+  RangeSlider,
+  Rating,
   ReorderList,
   Section,
   Select,
   Slider,
   SplitPane,
+  Stepper,
+  Steps,
   Switch,
   Tabs,
+  TagsInput,
+  TimeInput,
   Toast,
   Toaster,
   Toggle,
+  ToggleGroup,
+  Toolbar,
   Tooltip,
   TreeView,
   VirtualList,
@@ -164,34 +195,70 @@ export {
 export type {
   AccordionItem,
   AccordionProps,
+  AlertDialogProps,
+  AutocompleteProps,
+  AvatarProps,
+  BreadcrumbItem,
+  BreadcrumbProps,
   CalendarProps,
+  CarouselProps,
+  CarouselSlide,
+  CheckboxGroupOption,
+  CheckboxGroupProps,
   CollapsibleProps,
+  ColorPickerProps,
   ComboboxProps,
   CommandGroup,
   CommandItem,
   CommandPaletteProps,
   ContextMenuProps,
+  CropRect,
   DataTableColumn,
   DataTableProps,
   DataTableRow,
+  DateInputProps,
   DatePickerProps,
+  DateRange,
   DialogProps,
   DrawerProps,
+  FieldProps,
+  FileEntry,
+  FileInputProps,
+  HoverCardProps,
+  ImageCropperProps,
   ListboxOption,
   ListboxProps,
   MenuItem,
   MenuProps,
+  MenubarMenu,
+  MenubarProps,
+  MeterProps,
+  NavigationMenuItem,
+  NavigationMenuProps,
   NumberInputProps,
+  OtpInputProps,
+  PaginationProps,
   PopoverProps,
+  RadioGroupOption,
+  RadioGroupProps,
+  RangeSliderProps,
+  RatingProps,
   ReorderItem,
   ReorderListProps,
   SelectOption,
   SelectProps,
   SplitPaneProps,
+  StepperItem,
+  StepperProps,
   TabItem,
   TabsProps,
+  TagsInputProps,
+  TimeInputProps,
   ToastEntry,
   ToasterProps,
+  ToggleGroupItem,
+  ToggleGroupProps,
+  ToolbarProps,
   TooltipProps,
   TreeViewProps,
   VirtualListProps,
@@ -236,6 +303,7 @@ export type {
   A11yProps,
   Align,
   App,
+  CanvasColor,
   DragEvent,
   Drawing,
   Element,
@@ -266,7 +334,10 @@ export type {
 } from "./ui/motion-inspect";
 export type { FrameSample, PerfReport, PerfThresholds, PerfWarning, PerfWarningKind } from "./ui/perf";
 export type { IconName, IconPart } from "./ui/icons";
-export type { Field, Infer } from "./ui/fields";
+export type { Infer } from "./ui/fields";
+/** Accessible form field wrapper (value) & serializable state field schema (type). */
+export const Field = FieldComponent;
+export type Field<T> = FieldSchema<T>;
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
 export type { Color, Design, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
 export type {
@@ -277,7 +348,7 @@ export type {
   MacKeychainMode,
   MacKeychainPlan,
 } from "./sync/keychain-macos";
-export type { CursorKind, ImageShape, InputEvent, Shape } from "./window";
+export type { CursorKind, ImageShape, InputEvent, ShadowSize, Shape } from "./window";
 export type {
   AuthCredentials,
   CursorAnchor,

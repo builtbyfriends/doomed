@@ -1,130 +1,183 @@
 import { createAgent } from "doomed";
 import { test } from "doomed/test";
 
-test("Layer 1 (Foundations): renders all foundations, updates inputs/choice/canvas, and passes audit", (t) => {
-  t.sees("Layer 1: Foundations");
-  t.audit({ width: 1080, height: 820 });
+test("Kitchen Sink Showcase & Storybook Shell: Bento showcase, search filter, presets, live Controls, Actions log, and Copy JSX work", (t) => {
+  // Default landing screen is the editorial Kitchen Sink Bento Showcase
+  t.sees("Doomed Storybook");
+  t.sees("Kitchen Sink");
+  t.sees("Saltwater Hymns");
+  t.sees("Choose your cabin.");
+  t.sees("Helix team");
+  t.sees("10,000");
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("tabs", { width: 1180, height: 820 });
+  t.checkPattern("radio-group", { width: 1180, height: 820 });
 
-  t.type("Sample Input", "Hello Doomed");
-  t.sees("Hello Doomed");
-  t.choose("Density", "compact");
-  t.sees("Density: compact");
-  t.draw("Sketch Pad", [10, 10, 60, 40]);
-  t.sees("1 stroke");
-  t.press("Increment Clicks");
-  t.sees("Clicks: 1");
-});
+  // Interact with Sink cards (select Economy cabin, jump tracks, invite dialog)
+  t.press("Economy");
+  t.press("Invite people");
+  t.sees("Invite to Helix team");
+  t.press("Cancel Invite");
 
-test("Layer 2 (Behaviors & defineInteraction): custom TagCombo, spatialMove, selection, and transfer work deterministically", (t) => {
-  t.press("2. Behaviors");
-  t.sees("Layer 2: Behaviors & defineInteraction");
-  t.audit({ width: 1080, height: 820 });
+  // Switch to Select & Combobox story -> verify Controls, Actions log, Presets, A11y & Docs, and search
+  t.do("router.push", { path: "/story/select-combobox" });
+  t.sees("Select & Combobox");
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("select", { width: 1180, height: 820 });
 
-  // Custom defineInteraction widget
-  t.interact("tag-combo:playground-tags", "toggle", {});
-  t.press("Deterministic");
-  t.sees("Selected tags: Deterministic");
-
-  // 2D spatialMove button
-  t.press("Spatial Right");
-  t.sees("Active spatial tile: B");
-
-  // Transfer item between Backlog -> Active
-  t.press("Transfer First");
-  t.sees("Active (2)");
-});
-
-test("Layer 3A (Controls & Kit): Toggle, Switch, tri-state Checkbox, Slider, NumberInput, Select, Combobox, DatePicker pass audit", (t) => {
-  t.press("3A. Controls & Kit");
-  t.sees("Layer 3A: Kit, Inputs & Controls");
-  t.audit({ width: 1080, height: 820 });
-
-  t.press("Airplane Mode");
-  t.press("Increase Quantity");
-  t.sees("Qty: 4");
-
-  // Select primitive via widget interaction
-  t.interact("select:pg-role", "toggle", { initialId: "engineer" });
+  // Interact with default Select story -> updates value AND logs into Actions addon!
+  t.interact("select:sb-role", "toggle", { initialId: "engineer" });
   t.press("Designer");
   t.sees("Role: designer");
 
-  // Combobox live search & pick
-  t.type("Runtime Target", "web");
-  t.press("Browser Web");
-  t.sees("Target: web");
+  // Switch to Actions addon tab and verify live callback stream
+  t.press("Actions (1)");
+  t.sees('Select.onChange("designer")');
+  t.press("Clear Actions");
+  t.sees("Actions (0)");
 
-  // Tri-state parent checkbox toggles all children
-  t.press("Select All Permissions");
-  t.sees("2 of 2 enabled");
+  // Preset pill switches Select to Multi-Select mode
+  t.press("Preset: Multi-Select");
+  t.sees("MULTI-SELECT DROPDOWN");
+  t.press("Regions");
+  t.press("EU West");
+  t.sees("Regions: us, eu");
+
+  // A11y & Docs tab copies JSX snippet to clipboard
+  t.press("A11y & Docs");
+  t.press("Copy JSX");
+  t.equal(t.clipboard.length, 1);
+  t.sees("Copied JSX snippet to clipboard");
+
+  // Sidebar search filters down stories live
+  t.type("Filter stories", "cropper");
+  t.sees("FileInput & ImageCropper");
+  t.seesNo("DataTable");
 });
 
-test("Layer 3B (Overlays, Menus & Nav): Tabs, Accordion, Collapsible, Dialog, Drawer, Popover, Menu, CommandPalette, Toaster work", (t) => {
-  t.press("3B. Overlays & Menus");
-  t.sees("Layer 3B: Overlays, Menus & Navigation");
-  t.audit({ width: 1080, height: 820 });
+test("Layer 1 & 2 Stories: Canvas, Inputs, and defineInteraction TagCombo render cleanly and pass audit", (t) => {
+  t.do("router.push", { path: "/story/canvas-gestures" });
+  t.sees("Canvas, Gestures & Roving");
+  t.audit({ width: 1180, height: 820 });
+  t.draw("Sketch Pad", [10, 10, 60, 40]);
+  t.sees("1 stroke drawn");
 
-  // Tabs switch
+  t.do("router.push", { path: "/story/behaviors-interaction" });
+  t.sees("defineInteraction & Behaviors");
+  t.audit({ width: 1180, height: 820 });
+  t.interact("tag-combo:playground-tags", "toggle", {});
+  t.press("Deterministic");
+  t.sees("Selected tags: Deterministic");
+});
+
+test("Layer 3 Forms Stories: Field/Autocomplete, Otp/Date/Time, Tags/Color, Radio/Checkbox, Sliders/Rating, Calendar, File/Cropper", (t) => {
+  t.do("router.push", { path: "/story/field-autocomplete" });
+  t.audit({ width: 1180, height: 820 });
+  t.type("City", "Am");
+  t.press("Amsterdam");
+  t.sees("City value: Amsterdam");
+
+  t.do("router.push", { path: "/story/otp-date-time" });
+  t.audit({ width: 1180, height: 820 });
+  t.type("Security PIN digit 1", "7391");
+  t.sees("Verified PIN: 7391");
+
+  t.do("router.push", { path: "/story/tags-color" });
+  t.audit({ width: 1180, height: 820 });
+  t.type("Keywords", "wasm,");
+  t.sees("Tags (3): doomed, ts, wasm");
+
+  t.do("router.push", { path: "/story/radio-checkbox" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("radio-group", { width: 1180, height: 820 });
+
+  t.do("router.push", { path: "/story/sliders-rating" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("range-slider", { width: 1180, height: 820 });
+
+  t.do("router.push", { path: "/story/calendar-datepicker" });
+  t.audit({ width: 1180, height: 820 });
+  t.press("Preset: Range");
+  t.sees("Range: 2026-06-10");
+
+  t.do("router.push", { path: "/story/file-cropper" });
+  t.audit({ width: 1180, height: 820 });
+  t.press("Attach Sample Files");
+  t.sees("architecture.pdf");
+  t.press("Zoom In");
+  t.sees("125%");
+});
+
+test("Layer 3 Overlays & Nav Stories: Tabs, Menubar/Toolbar, AlertDialog, Pagination/Stepper/Carousel pass audit & checkPattern", (t) => {
+  t.do("router.push", { path: "/story/tabs-disclosure" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("tabs", { width: 1180, height: 820 });
   t.press("API");
   t.sees("Pure synchronous state transitions");
 
-  // Accordion & Collapsible
-  t.press("How does replay work?");
-  t.sees("Every action and widget transition is a serializable entry");
-  t.press("Show Implementation Notes");
-  t.sees("Zero React hooks or DOM timers");
+  t.do("router.push", { path: "/story/menubar-toolbar" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("menubar", { width: 1180, height: 820 });
+  t.checkPattern("toolbar", { width: 1180, height: 820 });
 
-  // Dialog & Drawer
-  t.press("Open Dialog");
-  t.sees("Confirm Action");
-  t.interact("dialog:pg-dialog", "close", {});
-  t.press("Open Drawer");
-  t.sees("Inspector Sheet");
-  t.interact("drawer:pg-drawer", "close", {});
+  t.do("router.push", { path: "/story/dialogs-alerts" });
+  t.audit({ width: 1180, height: 820 });
+  t.press("Delete Sandbox");
+  t.sees("Delete Sandbox?");
+  t.checkPattern("alert-dialog", { width: 1180, height: 820 });
+  t.press("Confirm Delete");
+  t.sees("Confirmed destructive reset");
 
-  // Toaster queue push & dismiss
-  t.press("Push Success Toast");
-  t.sees("Deployment verified");
+  t.do("router.push", { path: "/story/nav-flows" });
+  t.audit({ width: 1180, height: 820 });
+  t.press("Next Page");
+  t.sees("Page 2/12");
+  t.press("Next Step");
+  t.sees("Verify auditFrame and checkPattern");
+  t.press("Next Slide");
+  t.sees("Slide 2: 50 accessible UI-SDK primitives");
 });
 
-test("Layer 3C (Data, Lists & Layouts): DataTable sort, Listbox select, TreeView expand, VirtualList 10k rows pass audit", (t) => {
-  t.press("3C. Data & Lists");
-  t.sees("Layer 3C: Data, Lists & Layouts");
-  t.audit({ width: 1080, height: 820 });
+test("Layer 3 Data & Display Stories: Meter, DataTable, TreeView/Listbox, VirtualList pass audit & checkPattern", (t) => {
+  t.do("router.push", { path: "/story/display-kit" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("meter", { width: 1180, height: 820 });
 
+  t.do("router.push", { path: "/story/data-table" });
+  t.audit({ width: 1180, height: 820 });
   t.press("Points");
-  t.press("pg-table-row-r1");
-  t.sees("Selected rows: r1");
+  t.press("sb-table-row-r1");
+  t.sees("Selected rows (multiple): r1");
 
+  t.do("router.push", { path: "/story/tree-listbox" });
+  t.audit({ width: 1180, height: 820 });
+  t.checkPattern("tree", { width: 1180, height: 820 });
   t.press("Packages");
   t.sees("doomed-core");
 
+  t.do("router.push", { path: "/story/virtual-list" });
+  t.audit({ width: 1180, height: 820 });
   t.sees("Virtual Item #0");
   t.seesNo("Virtual Item #9999");
 });
 
-test("Layer 4 & 5 (Features, Screens, Router & Agent): params, guards, 404 fallback, and createAgent work end-to-end", (t) => {
-  t.press("4–5. Features & Screens");
-  t.sees("Layers 4 & 5: Features, Screens & Router");
-  t.audit({ width: 1080, height: 820 });
+test("Layer 4 & 5 Architecture Story: route params, reactive guard, 404 fallback, and createAgent work inside Storybook", (t) => {
+  t.do("router.push", { path: "/architecture" });
+  t.audit({ width: 1180, height: 820 });
 
-  // Deep link with route param + query
   t.press("Open Alpha Overview");
   t.sees("Record Detail: alpha");
   t.sees("Tab: overview");
 
-  // Route guard redirects to Login when signed out
   t.press("Open Protected Screen");
   t.sees("Protected Route — Sign In Required");
 
-  // Sign in -> pure reactive route guard immediately unlocks Protected Screen!
   t.press("Sign In as Demo User");
   t.sees("Unlocked Protected Screen");
 
-  // Unknown route hits 404 fallback
   t.do("router.push", { path: "/unknown-demo" });
   t.sees("404 — Screen Not Found");
 
-  // Agent Bridge snapshot & query
   const agent = createAgent(t.engine);
   t.equal(agent.snapshot().route?.screen, "not-found");
   t.equal(agent.query({ text: "Return Home" }).length > 0, true);

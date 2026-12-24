@@ -4,6 +4,7 @@ import type { CursorPoint } from "./sync/protocol";
 import type { SyncServer } from "./sync/server";
 import { estimatedMetrics } from "./text";
 import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./ui/audit";
+import { checkPattern, type PatternName } from "./ui/conformance";
 import type { Engine, Outcome, Snapshot } from "./ui/engine";
 import type { App, Element } from "./ui/feature";
 import { toText } from "./ui/screen";
@@ -302,6 +303,28 @@ export class AppTest {
   }
 
   /**
+   * Runs automated WAI-ARIA APG conformance checks for a UI pattern (e.g. `"tabs"`, `"radio-group"`, `"alert-dialog"`).
+   * Headless zero-DOM equivalent of `@ui-sdk/core/testing`'s `checkPattern()`.
+   */
+  checkPattern(pattern: PatternName, options: { width?: number; height?: number; design?: Design; isDark?: boolean } = {}): void {
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: options.width ?? 800,
+      height: options.height ?? 600,
+      design: options.design,
+      isDark: options.isDark ?? false,
+      render: () => this.simulation.screen(),
+      draw() {},
+      copy() {},
+    });
+    try {
+      checkPattern(surface, pattern);
+    } finally {
+      surface.close();
+    }
+  }
+
+  /**
    * Drives a state transition on an `animate: true` virtual-clock headless surface and checks for
    * stationary pixel jitter, single-frame jumps, non-settling springs, and post-settle idle redraws.
    */
@@ -397,3 +420,6 @@ export const cases: TestCase[] = [];
 
 /** One thing that must keep working. The app is open when `run` starts. */
 export const test = (name: string, run: (app: AppTest) => void): void => void cases.push({ name, run });
+
+export { checkPattern };
+export type { PatternName };

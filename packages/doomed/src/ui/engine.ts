@@ -749,9 +749,11 @@ export class Engine {
     const components = known?.components ?? new Components();
     const db = definition.sync ? this.db() : {};
     let made: Element[];
+    const getWidgetVer = (id: string) => this.widgetChanges.get(id) ?? 0;
     try {
-      made = components.update(() =>
-        expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components, components, [], host),
+      made = components.update(
+        () => expand(definition.view(this.readableState(feature), this.calls(feature, call), db, this.uses(feature, call)), components, components, [], host),
+        getWidgetVer,
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -817,7 +819,11 @@ export class Engine {
       });
       return filled ?? elements;
     };
-    return (this.screen = reuse(this.screen, fill(this.components.update(() => expand(this.app.view(), this.components, this.components, [], host)))));
+    const getWidgetVer = (id: string) => this.widgetChanges.get(id) ?? 0;
+    return (this.screen = reuse(
+      this.screen,
+      fill(this.components.update(() => expand(this.app.view(), this.components, this.components, [], host), getWidgetVer)),
+    ));
   }
 }
 
@@ -857,6 +863,7 @@ function expand(node: Node, components: Components, by: object = components, ele
     const { name, definition } = type.interaction;
     const instanceId = `${name}:${String(props.id ?? props.key ?? "default")}`;
     const { state, send, version } = host.prepare(instanceId, name, definition, props.label);
+    components.recordWidget(instanceId, version);
     const cacheProps = { ...props, __dmWidgetVersion: version };
     const shown = components.elements(type, cacheProps, (p, before, b) =>
       reuse(before, expand(definition.view(state, send, p), components, b, [], host)),

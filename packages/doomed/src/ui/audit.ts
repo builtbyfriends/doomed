@@ -90,7 +90,7 @@ export interface MotionAuditOptions {
   maxUtilitySettleMs?: number;
 }
 
-const INTERACTIVE = new Set(["Press", "Input", "Choice", "Canvas"]);
+const INTERACTIVE = /* @__PURE__ */ new Set(["Press", "Input", "Choice", "Canvas"]);
 
 const rectStr = (r: Area): string => `(${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)})`;
 
@@ -117,6 +117,7 @@ function collectControlsWithGroup(
 ): { element: Element; group: string }[] {
   for (const el of elements) {
     if (INTERACTIVE.has(el.type)) {
+      if (el.type === "Canvas" && el.props?.plain && !el.props?.onStart && !el.props?.onMove) continue;
       out.push({ element: el, group });
       continue;
     }
@@ -198,7 +199,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
         detail: `Interactive ${t.element.type} "${name}" has zero size ${rectStr(rect)}`,
         rect,
       });
-    } else if (!t.element.props?.disabled && (t.width < minTarget || t.height < minTarget)) {
+    } else if (!t.scrollClipped && !t.element.props?.disabled && (t.width < minTarget || t.height < minTarget)) {
       push({
         rule: "tiny-target",
         severity: "warning",
@@ -321,12 +322,13 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
   }
 
-  const REQUIRED_PARENT_ROLE: Record<string, string> = {
-    tab: "tablist",
-    option: "listbox",
-    menuitem: "menu",
-    treeitem: "tree",
-    gridcell: "grid",
+  const REQUIRED_PARENT_ROLE: Record<string, readonly string[]> = {
+    tab: ["tablist"],
+    option: ["listbox"],
+    menuitem: ["menu", "menubar"],
+    treeitem: ["tree"],
+    gridcell: ["grid"],
+    radio: ["radiogroup"],
   };
   const walkAria = (list: Element[], ancestorRoles: Set<string>) => {
     for (const el of list) {
@@ -349,7 +351,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
             detail: `Element "${label}" references aria-activedescendant="${a11y.activeDescendant}", which is not mounted`,
           });
         }
-        if (a11y.role === "slider") {
+        if (a11y.role === "slider" || a11y.role === "meter" || a11y.role === "progressbar" || a11y.role === "spinbutton") {
           const min = a11y.valueMin;
           const max = a11y.valueMax;
           const now = a11y.valueNow;
@@ -368,18 +370,18 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
               rule: "aria-invalid-range",
               severity: "error",
               label,
-              detail: `Slider "${label}" has invalid range (valueNow=${now}, min=${min}, max=${max})`,
+              detail: `Range control "${label}" (${a11y.role}) has invalid range (valueNow=${now}, min=${min}, max=${max})`,
             });
           }
         }
         if (a11y.role && a11y.role in REQUIRED_PARENT_ROLE) {
-          const need = REQUIRED_PARENT_ROLE[a11y.role]!;
-          if (!ancestorRoles.has(need)) {
+          const needed = REQUIRED_PARENT_ROLE[a11y.role]!;
+          if (!needed.some((r) => ancestorRoles.has(r))) {
             push({
               rule: "aria-orphaned-role",
               severity: "error",
               label,
-              detail: `Element "${label}" with role="${a11y.role}" must be enclosed inside role="${need}"`,
+              detail: `Element "${label}" with role="${a11y.role}" must be enclosed inside role="${needed.join('" or "')}"`,
             });
           }
         }

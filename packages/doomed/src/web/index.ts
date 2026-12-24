@@ -11,7 +11,7 @@ import { SyncTransport } from "../sync/transport";
 import { createAgent, registerWebMcpTools, type AgentStep, type DoomedAgent } from "../ui/agent-bridge";
 import { CursorOverlay } from "../ui/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
-import { INKS, isPackedBatch, type App, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
 import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
 import { computeAnchoredPosition } from "../ui/positioning";
@@ -107,6 +107,7 @@ interface DomCtx2D {
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
   arc(x: number, y: number, r: number, start: number, end: number): void;
+  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void;
   closePath(): void;
   fill(): void;
   stroke(): void;
@@ -118,6 +119,11 @@ interface DomCtx2D {
   lineJoin: string;
   font: string;
   textBaseline: string;
+  textAlign: string;
+  globalAlpha: number;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetY: number;
 }
 interface DomDocument {
   title: string;
@@ -183,8 +189,8 @@ export interface WebMountOptions {
 
 const hex = (rgb: number): string => `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
 
-function tokenVars(look: Look): string {
-  return [
+function tokenVars(look: Look, colorsOnly = false): string {
+  const colors = [
     `  --bg: ${hex(look.color.background)};`,
     `  --surface-low: ${hex(look.color.surfaceLow)};`,
     `  --surface: ${hex(look.color.surface)};`,
@@ -216,9 +222,13 @@ function tokenVars(look: Look): string {
     `  --tint-success: ${hex(look.tint.success.fill)};`,
     `  --tint-success-border: ${hex(look.tint.success.border)};`,
     `  --tint-success-ink: ${hex(look.tint.success.ink)};`,
-    `  --contrast: ${hex(look.color.contrast)};
-  --on-contrast: ${hex(look.color.onContrast)};
-  --space-xs: ${look.space.xs}px;`,
+    `  --contrast: ${hex(look.color.contrast)};`,
+    `  --on-contrast: ${hex(look.color.onContrast)};`,
+  ];
+  if (colorsOnly) return colors.join("\n");
+  return [
+    ...colors,
+    `  --space-xs: ${look.space.xs}px;`,
     `  --space-sm: ${look.space.sm}px;`,
     `  --space-md: ${look.space.md}px;`,
     `  --space-lg: ${look.space.lg}px;`,
@@ -250,7 +260,7 @@ export function designCss(design?: Design): string {
       ? `:root {\n  color-scheme: dark;\n${tokenVars(dark)}\n}`
       : mode === "light"
         ? `:root {\n  color-scheme: light;\n${tokenVars(light)}\n}`
-        : `:root {\n  color-scheme: light dark;\n${tokenVars(light)}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${tokenVars(dark)}\n  }\n}`;
+        : `:root {\n  color-scheme: light dark;\n${tokenVars(light)}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${tokenVars(dark, true)}\n  }\n}`;
 
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
@@ -280,6 +290,11 @@ html, body {
   flex-direction: column;
   gap: var(--space-sm);
   ${fullBleed ? "height: 100vh; overflow: hidden;" : "min-height: 100vh;"}
+}
+#app.dm-full-bleed {
+  padding: 0;
+  height: 100vh;
+  overflow: hidden;
 }
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
@@ -327,6 +342,9 @@ html, body {
 .dm-surface.dm-rad-full { border-radius: var(--radius-full); }
 .dm-surface.dm-border-none { border: 0; }
 .dm-surface.dm-border-strong { border-color: var(--border-strong); }
+.dm-shadow-sm { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04); }
+.dm-shadow-md { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05); }
+.dm-shadow-lg { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08); }
 .dm-surface.dm-surfaceLow { background: var(--surface-low); border-color: var(--border); }
 .dm-surface.dm-surfaceHigh { background: var(--surface-high); border-color: var(--border-strong); }
 .dm-surface.dm-control { background: var(--control); border-color: transparent; }
@@ -347,6 +365,7 @@ html, body {
 .dm-heading, .dm-bold { font-weight: 700; }
 .dm-medium { font-weight: 600; }
 .dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.dm-serif { font-family: Georgia, "Iowan Old Style", "New York", ui-serif, serif; }
 .dm-text-align-start { text-align: start; }
 .dm-text-align-center { text-align: center; }
 .dm-text-align-end { text-align: end; }
@@ -374,12 +393,17 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--page);
+  padding: max(16px, var(--page));
   background: rgba(0, 0, 0, 0.45);
 }
+.dm-overlay.dm-modal.dm-side-right { justify-content: flex-end; align-items: stretch; padding: 0; }
+.dm-overlay.dm-modal.dm-side-left { justify-content: flex-start; align-items: stretch; padding: 0; }
+.dm-overlay.dm-modal.dm-side-bottom { align-items: flex-end; justify-content: stretch; padding: 0; }
 .dm-modal-card { width: min(480px, 100%); max-height: 90vh; overflow-y: auto; }
+.dm-side-right > .dm-modal-card, .dm-side-left > .dm-modal-card { width: min(380px, 90vw); height: 100vh; max-height: 100vh; display: flex; flex-direction: column; }
+.dm-side-bottom > .dm-modal-card { width: 100%; max-height: 85vh; }
 .dm-overlay.dm-popover { position: fixed; z-index: 1010; max-width: 320px; }
-.dm-overlay.dm-toast { position: fixed; right: var(--page); bottom: var(--page); z-index: 1020; max-width: 360px; }
+.dm-overlay.dm-toast { position: fixed; right: max(16px, var(--page)); bottom: max(16px, var(--page)); z-index: 1020; max-width: 360px; }
 .dm-btn {
   display: inline-flex;
   flex-direction: column;
@@ -418,7 +442,7 @@ html, body {
 .dm-btn.dm-ghost.dm-color-success { color: var(--tint-success-ink); }
 .dm-btn.dm-ghost:hover:not(:disabled) { background: var(--control); filter: none; }
 .dm-btn.dm-ghost.dm-selected { background: var(--control); border-color: transparent; color: var(--text); }
-.dm-btn.dm-outline { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+.dm-btn.dm-outline { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn.dm-outline.dm-color-accent { color: var(--tint-accent-ink); }
 .dm-btn.dm-outline.dm-color-danger { color: var(--tint-danger-ink); }
 .dm-btn.dm-solid { background: var(--contrast); border-color: transparent; color: var(--on-contrast); }
@@ -429,19 +453,21 @@ html, body {
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
-.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--text); }
+.dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
+.dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
   width: 220px;
   max-width: 100%;
   padding: 7px 13px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font: inherit;
 }
 .dm-input.dm-w-fill { width: 100%; }
+.dm-stack:not(.dm-row) > .dm-input, .dm-surface > .dm-input { width: 100%; }
 .dm-textarea { width: 100%; resize: vertical; line-height: ${lhMd}px; }
 .dm-input.dm-plain { border: 0; background: transparent; }
 .dm-input.dm-plain:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--focus-ring); }
@@ -468,8 +494,9 @@ html, body {
   font-family: inherit;
   cursor: pointer;
 }
-.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 1px var(--border); }
+.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
 .dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
+.dm-canvas.dm-canvas-plain { border-radius: 0; pointer-events: none; }
 .dm-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
 .dm-peer-cursor { position: absolute; top: 0; left: 0; will-change: transform; display: flex; align-items: flex-start; gap: 4px; }
 .dm-peer-dot { width: 12px; height: 12px; border-radius: 2px 9px 9px 9px; border: 1.5px solid var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
@@ -479,8 +506,36 @@ html, body {
 `;
 }
 
-function inkHex(look: Look, ink: Ink | undefined): string {
+function inkHex(look: Look, ink: CanvasColor | undefined): string {
+  if (typeof ink === "number") return hex(ink);
   return hex(look.color[ink ?? "text"]);
+}
+
+function addRoundRectPath(ctx: DomCtx2D, x: number, y: number, w: number, h: number, radius: number): void {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.beginPath();
+  if (r <= 0) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function applyCanvasShadow(ctx: DomCtx2D, shadow: "sm" | "md" | "lg" | undefined): void {
+  if (!shadow) return;
+  const s = shadow === "lg" ? [0.18, 20, 8] : shadow === "md" ? [0.12, 10, 3] : [0.09, 3, 1];
+  ctx.shadowColor = `rgba(0,0,0,${s[0]})`;
+  ctx.shadowBlur = s[1]!;
+  ctx.shadowOffsetY = s[2]!;
 }
 
 function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): void {
@@ -497,7 +552,7 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
     canvas.width = targetW;
     canvas.height = targetH;
   }
-  const ctx = (canvas.__dmCtx ??= canvas.getContext("2d"));
+  const ctx = (canvas.__dmCtx ??= typeof canvas.getContext === "function" ? canvas.getContext("2d") : null);
   if (!ctx) return;
 
   ctx.save();
@@ -546,20 +601,54 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
       }
       continue;
     }
-    if ("text" in drawing) {
-      const size = look.textSize[drawing.size ?? "md"];
-      ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${size}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif`;
-      ctx.textBaseline = "top";
-      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
+    if ("box" in drawing || "circle" in drawing) {
+      ctx.save();
+      if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
+      applyCanvasShadow(ctx, drawing.shadow);
+      const isCircle = "circle" in drawing;
+      const bw = drawing.borderWidth ?? 1;
+      const trace = (inset: number) => {
+        if (isCircle) {
+          ctx.beginPath();
+          ctx.arc(drawing.x, drawing.y, Math.max(0, drawing.radius - inset), 0, Math.PI * 2);
+        } else {
+          addRoundRectPath(ctx, drawing.x + inset, drawing.y + inset, Math.max(0, drawing.width - inset * 2), Math.max(0, drawing.height - inset * 2), Math.max(0, (drawing.radius ?? 0) - inset));
+        }
+      };
+      trace(0);
+      ctx.fillStyle = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+      ctx.fill();
+      if (drawing.border !== undefined) {
+        ctx.shadowColor = "transparent";
+        trace(bw / 2);
+        ctx.strokeStyle = inkHex(look, drawing.border);
+        ctx.lineWidth = bw;
+        ctx.stroke();
+      }
+      ctx.restore();
       continue;
     }
-    const { points, stroke = 2, color, fill } = drawing;
+    if ("text" in drawing) {
+      ctx.save();
+      if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
+      const size = look.textSize[drawing.size ?? "md"];
+      const family = drawing.mono ? "ui-monospace,Menlo,monospace" : drawing.serif ? 'Georgia,"Iowan Old Style",serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
+      ctx.fillStyle = inkHex(look, drawing.color);
+      ctx.font = `${drawing.bold ? "700 " : ""}${size}px ${family}`;
+      ctx.textBaseline = "top";
+      ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
+      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
+      ctx.restore();
+      continue;
+    }
+    const { points, stroke = 2, color, fill, alpha } = drawing;
     if (points.length < 2) continue;
+    ctx.save();
+    if (alpha !== undefined) ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.moveTo(points[0]!, points[1]!);
     for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i]!, points[i + 1]!);
-    if (fill) {
+    if (fill != null) {
       ctx.closePath();
       ctx.fillStyle = inkHex(look, fill);
       ctx.fill();
@@ -571,6 +660,7 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
       ctx.strokeStyle = inkHex(look, color);
       ctx.stroke();
     }
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -862,6 +952,7 @@ function syncElement(
       if (props.weight === "bold") classes.push("dm-bold");
       else if (props.weight === "medium") classes.push("dm-medium");
       if (props.mono) classes.push("dm-mono");
+      if (props.serif) classes.push("dm-serif");
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
       if (props.maxLines) {
@@ -890,7 +981,8 @@ function syncElement(
     case "Press": {
       const isRichButton = props.children.length > 0 && !props.children.every((c: Element) => c.type === "text");
       const classes = ["dm-btn"];
-      if (isRichButton) classes.push("dm-btn-block");
+      if (isRichButton || props.width === "fill") classes.push("dm-btn-block");
+      if (props.width === "fill") classes.push("dm-w-fill");
       if (props.variant === "ghost") classes.push("dm-ghost");
       else if (props.variant === "solid") classes.push("dm-solid");
       else if (props.variant === "outline") classes.push("dm-outline");
@@ -898,6 +990,7 @@ function syncElement(
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
       if (props.color) classes.push(`dm-color-${props.color}`);
+      if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.setAttribute("type", "button");
@@ -980,7 +1073,7 @@ function syncElement(
       if (props.gap) classes.push(`dm-gap-${props.gap}`);
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
-      if (props.height === "fill") classes.push("dm-h-fill");
+      if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
@@ -1019,10 +1112,11 @@ function syncElement(
     }
     case "Overlay": {
       const kind: "modal" | "popover" | "toast" = props.kind ?? "modal";
-      node.className = `dm-overlay dm-${kind}`;
+      const side = kind === "modal" && props.side ? ` dm-side-${props.side}` : "";
+      node.className = `dm-overlay dm-${kind}${side}`;
       if (kind === "modal") {
         setHandler(node, "click", (e) => {
-          if (e.target === node) props.onDismiss?.();
+          if (e.target === node && props.dismissOnOutsidePress !== false) props.onDismiss?.();
         });
         let card = node.children[0];
         if (!card || card.className !== "dm-modal-card") {
@@ -1031,7 +1125,7 @@ function syncElement(
           while (node.children.length > 0) node.removeChild(node.children[node.children.length - 1]!);
           node.appendChild(card);
         }
-        card.setAttribute("role", "dialog");
+        card.setAttribute("role", props.a11y?.role ?? "dialog");
         card.setAttribute("aria-modal", "true");
         if (props.label) card.setAttribute("aria-label", props.label);
         patchChildren(doc, card, props.children, look, dpr, -1, false);
@@ -1097,9 +1191,20 @@ function syncElement(
       return;
     }
     case "Canvas": {
-      node.className = endClass ? `dm-canvas ${endClass}` : "dm-canvas";
-      node.setAttribute("role", "img");
-      node.setAttribute("aria-label", props.label);
+      const decorative = Boolean(props.plain && !props.onStart && !props.onMove);
+      const classes = ["dm-canvas"];
+      if (decorative) classes.push("dm-canvas-plain");
+      if (endClass) classes.push(endClass);
+      node.className = classes.join(" ");
+      if (decorative) {
+        node.setAttribute("aria-hidden", "true");
+        node.removeAttribute("role");
+        node.removeAttribute("aria-label");
+      } else {
+        node.removeAttribute("aria-hidden");
+        node.setAttribute("role", "img");
+        node.setAttribute("aria-label", props.label);
+      }
       const pointOf = (e: DomEvent): Point => {
         const rect = node.getBoundingClientRect();
         return {
@@ -1129,15 +1234,20 @@ function syncElement(
       return;
     }
     case "Surface": {
+      const isSidebar = props.width === "sidebar";
+      const color = props.color ?? (isSidebar ? "surfaceLow" : "surface");
+      const radius = props.radius ?? (isSidebar ? "none" : "md");
+      const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
-      if (props.color && props.color !== "surface") classes.push(`dm-${props.color}`);
+      if (color && color !== "surface") classes.push(`dm-${color}`);
       if (props.padding && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
-      if (props.radius && props.radius !== "md") classes.push(`dm-rad-${props.radius}`);
-      if (props.border === "none") classes.push("dm-border-none");
-      else if (props.border === "strong") classes.push("dm-border-strong");
+      if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
+      if (border === "none") classes.push("dm-border-none");
+      else if (border === "strong") classes.push("dm-border-strong");
+      if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (props.width === "fill") classes.push("dm-w-fill");
-      else if (props.width === "sidebar") classes.push("dm-w-sidebar");
-      if (props.height === "fill") classes.push("dm-h-fill");
+      else if (isSidebar) classes.push("dm-w-sidebar");
+      if (props.height === "fill" || isSidebar) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
@@ -1150,16 +1260,19 @@ function syncElement(
     }
     default: {
       const isRow = props.direction === "row";
-      const classes = ["dm-stack", `dm-gap-${props.gap ?? "sm"}`];
+      const hasSidebar = isRow && props.children.some((c: Element) => c.props?.width === "sidebar");
+      const gap = props.gap ?? (hasSidebar ? "none" : "sm");
+      const divided = props.divided !== undefined ? props.divided : hasSidebar;
+      const classes = ["dm-stack", `dm-gap-${gap}`];
       if (isRow) {
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
         if (props.endCount > 0 || (props.spread && props.children.length > 1)) classes.push("dm-has-end");
-        if (props.divided) classes.push("dm-row-divided");
+        if (divided) classes.push("dm-row-divided");
       }
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
-      if (props.height === "fill") classes.push("dm-h-fill");
+      if (props.height === "fill" || hasSidebar) classes.push("dm-h-fill");
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
       if (props.align) classes.push(`dm-align-${props.align}`);
       if (!isRow && props.divided) classes.push("dm-divided");
@@ -1404,10 +1517,24 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }
   }
 
+  function isRootFullBleed(els: readonly Element[]): boolean {
+    if (look.hasExplicitPage) return look.page === 0;
+    const flow = els.filter((e) => e.type !== "Overlay");
+    if (flow.length !== 1) return false;
+    const root = flow[0]!;
+    if (root.props?.height === "fill") return true;
+    return root.type === "Stack" && root.props?.direction === "row" && Array.isArray(root.props?.children)
+      && (root.props.children as Element[]).some((c) => c.props?.width === "sidebar");
+  }
+
   function renderNow(): void {
     renderQueued = false;
     if (disposed) return;
     elements = engine.render(act, widgetAct);
+    const fullBleed = isRootFullBleed(elements);
+    const rootClasses = (options.root.className || "").split(/\s+/).filter((c) => c && c !== "dm-full-bleed");
+    if (fullBleed) rootClasses.push("dm-full-bleed");
+    options.root.className = rootClasses.join(" ");
     const hasBlocking = Boolean(findTopDismissOverlay(elements));
     if (!hadBlockingOverlay && hasBlocking) savedFocusBeforeOverlay = doc.activeElement;
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
@@ -1731,7 +1858,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       const ov = findTopDismissOverlay(elements);
       if (ov) {
         e.preventDefault?.();
-        ov.props.onDismiss?.();
+        if (ov.props.dismissOnEscape !== false) ov.props.onDismiss?.();
         return;
       }
     }

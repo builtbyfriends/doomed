@@ -33,26 +33,26 @@ export function oklch(l: number, c: number, h: number): number {
 export const oklchOver = (l: number, c: number, h: number, alpha: number, onto: number): number => mix(onto, oklch(l, c, h), alpha);
 
 const COLORS = {
-  /** Base window surface (M3 `surface` / Seven Years `surface-0`). */
-  background: { light: 0xf7f7f5, dark: 0x161615 },
+  /** Base window surface (warm editorial stone light / deep obsidian dark). */
+  background: { light: 0xf5f4f0, dark: 0x121211 },
   /** Recessed/secondary container such as sidebars (M3 `surfaceContainerLow`). */
-  surfaceLow: { light: 0xf0f0ec, dark: 0x1b1b19 },
-  /** Primary content cards and inputs (M3 `surfaceContainer`). */
-  surface: { light: 0xffffff, dark: 0x20201e },
+  surfaceLow: { light: 0xeeede8, dark: 0x181816 },
+  /** Primary content cards and inputs (crisp pure white in light, elevated obsidian in dark). */
+  surface: { light: 0xffffff, dark: 0x1e1e1c },
   /** Elevated containers, wells, composer, popovers (M3 `surfaceContainerHigh`). */
-  surfaceHigh: { light: 0xf4f4f1, dark: 0x282825 },
+  surfaceHigh: { light: 0xfafaf8, dark: 0x262623 },
   /** Interactive neutral controls: buttons and segmented tracks. */
-  control: { light: 0xebebe7, dark: 0x30302d },
+  control: { light: 0xebeae4, dark: 0x2d2d2a },
   /** Subtle hairline dividers and card borders (M3 `outlineVariant`). */
-  border: { light: 0xdcdcd7, dark: 0x3a3a36 },
+  border: { light: 0xe3e2dc, dark: 0x32322e },
   /** Emphasized borders for inputs and elevated edges (M3 `outline`). */
-  borderStrong: { light: 0xc4c4be, dark: 0x4d4d48 },
+  borderStrong: { light: 0xcbcac2, dark: 0x464640 },
   /** Primary foreground ink (M3 `onSurface`). */
-  text: { light: 0x1d1d1b, dark: 0xededea },
+  text: { light: 0x181816, dark: 0xf2f2ee },
   /** Secondary/supporting ink (M3 `onSurfaceVariant`). */
-  muted: { light: 0x65655f, dark: 0xa3a39c },
+  muted: { light: 0x64635c, dark: 0x9f9e96 },
   /** Primary brand / action / AI role (M3 `primary`). */
-  accent: { light: 0x2f5fd0, dark: 0x82a5f8 },
+  accent: { light: 0x2558d4, dark: 0x7ca5ff },
   /** Informational / links / in-progress role (M3 `secondary`). */
   info: { light: 0x1d68c4, dark: 0x6eb0ff },
   /** Decision / pending / warning role (M3 `tertiary`). */
@@ -62,9 +62,9 @@ const COLORS = {
   /** Success / live / online role. */
   success: { light: 0x19753c, dark: 0x6cc788 },
   /** High-contrast monochrome solid fill (M3 `inverseSurface`: solid black in light, solid white in dark). */
-  contrast: { light: 0x1d1d1b, dark: 0xf4f4f2 },
+  contrast: { light: 0x181816, dark: 0xf4f4f0 },
   /** Keyboard focus ring color (defaults to `accent` when omitted in custom designs). */
-  focusRing: { light: 0x2f5fd0, dark: 0x82a5f8 },
+  focusRing: { light: 0x2558d4, dark: 0x7ca5ff },
 } satisfies Record<string, Color>;
 
 const SPACE = { xs: 4, sm: 8, md: 16, lg: 24, xl: 36 };
@@ -268,6 +268,8 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
     reducedMotion: personality.reducedMotion,
     /** Outer page margin around the whole screen. */
     page: design.page ?? space.lg,
+    /** True when the app explicitly configured `design.page` (overrides automatic full-bleed shell detection). */
+    hasExplicitPage: design.page !== undefined,
   };
 }
 

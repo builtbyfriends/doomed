@@ -8,7 +8,7 @@ import type {
   SyncPresenceStateOf,
   SyncSchema,
 } from "../sync/schema";
-import type { A11yRole, CursorKind } from "../window";
+import type { A11yRole, CursorKind, ShadowSize } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { Field, Infer, Shape } from "./fields";
 import type { IconName } from "./icons";
@@ -356,11 +356,50 @@ export interface Point {
   x: number;
   y: number;
 }
+/** Semantic token color or direct `0xRRGGBB` hex for rich vector `Canvas` drawings. */
+export type CanvasColor =
+  | Ink
+  | SurfaceTone
+  | "background"
+  | "control"
+  | "border"
+  | "borderStrong"
+  | "contrast"
+  | "onAccent"
+  | "onContrast"
+  | number;
+
 /** What a `Canvas` shows. Positions are from its top left. */
 export type Drawing =
   /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
-  | { points: readonly number[]; stroke?: number; color?: Ink; fill?: Ink | null }
-  | (Point & { text: string; size?: TextSize; color?: Ink })
+  | { points: readonly number[]; stroke?: number; color?: CanvasColor; fill?: CanvasColor | null; alpha?: number }
+  /** A rounded rectangle with optional border, opacity, and elevation shadow. */
+  | {
+      box: true;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      radius?: number;
+      color?: CanvasColor;
+      border?: CanvasColor;
+      borderWidth?: number;
+      alpha?: number;
+      shadow?: ShadowSize;
+    }
+  /** A smooth anti-aliased circle or ring centered at `(x, y)` with `radius`. */
+  | {
+      circle: true;
+      x: number;
+      y: number;
+      radius: number;
+      color?: CanvasColor;
+      border?: CanvasColor;
+      borderWidth?: number;
+      alpha?: number;
+      shadow?: ShadowSize;
+    }
+  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; align?: Align; alpha?: number })
   | Rects
   | Circles
   | Lines;
@@ -378,6 +417,8 @@ export const Text = foundation<
     weight?: TextWeight;
     /** Uses a monospace system font for code, diffs, IDs, and tabular data. */
     mono?: boolean;
+    /** Uses an editorial serif font (Georgia / New York) for display headings and literary copy. */
+    serif?: boolean;
     /** Horizontal text alignment within the available width. */
     align?: Align;
     /** Clamps wrapped output to at most `maxLines` lines, adding an ellipsis when truncated. */
@@ -538,6 +579,8 @@ export const Surface = foundation<
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
     border?: "default" | "strong" | "none";
+    /** Soft ambient elevation shadow (`sm` for cards/pills, `md` for raised wells, `lg` for overlays). */
+    shadow?: ShadowSize;
     /** Collapses descendant controls into a single `Tab` stop for roving arrow-key navigation. */
     roving?: RovingOrientation;
     /** Token-locked spring animation preset for layout moves, size morphs, enter, and exit transitions. */
@@ -563,10 +606,14 @@ export const Press = foundation<
     radius?: RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
+    /** Semantic width role (`fill` stretches button to full container width). */
+    width?: WidthRole;
     /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */
     motion?: MotionPreset;
     /** `accent` is for the main action of a screen. */
     color?: Signal;
+    /** Soft ambient elevation shadow (e.g. `"sm"` for raised segmented pills). */
+    shadow?: ShadowSize;
   }
 >("Press");
 export const Input = foundation<
@@ -653,6 +700,12 @@ export const Overlay = foundation<
       placement?: Placement;
       /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
       offset?: number;
+      /** Set `false` for AlertDialog so clicking outside the backdrop does not dismiss. */
+      dismissOnOutsidePress?: boolean;
+      /** Set `false` to prevent Escape from dismissing the overlay (defaults to `true`). */
+      dismissOnEscape?: boolean;
+      /** Edge docking for modal Drawer sheets (`left` / `right` full-height, `bottom` full-width). */
+      side?: "left" | "right" | "bottom";
       onDismiss?: () => void;
     }
 >("Overlay");
@@ -690,6 +743,8 @@ export const Canvas = foundation<{
   width: number;
   height: number;
   shapes: readonly Drawing[];
+  /** Transparent, borderless decorative canvas that skips hit-testing unless `onStart`/`onMove` is provided. */
+  plain?: boolean;
   onStart?: (point: Point) => void;
   onMove?: (point: Point) => void;
   disabled?: boolean;

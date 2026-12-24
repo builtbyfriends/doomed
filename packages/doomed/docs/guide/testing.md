@@ -22,7 +22,7 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 - **Interact**: `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)`
 - **Sync & faults**: `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`
 - **Multiplayer & restarts**: `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)`, `open()`, `relaunch()` (preserves SQLite/outbox & feature state across restarts)
-- **Assertions & budgets**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `audit()`, `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`
+- **Assertions & budgets**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `audit()`, `checkPattern(pattern)` (WAI-ARIA APG conformance checker), `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`
 
 ## Fuzzing, Chaos & Time-Travel Debugging
 - `doomed explore --runs 300 --json`: Fuzzes actions, offline/online partitions, server rejections, timers, and relaunches; emits minimized steps + a copy-pasteable `dm1_...` replay token.

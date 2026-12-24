@@ -8,6 +8,8 @@ interface Instance {
   usedIn: number;
   /** It called one of its functions to find out what to show. That can be different each time. */
   mustRun: boolean;
+  /** Descendant `defineInteraction` widget versions observed during this component's last render. */
+  widgets?: Map<string, number>;
 }
 
 /** Rows that a filter hides often come back a moment later, so they stay for this many runs of the view. */
@@ -20,13 +22,15 @@ export class Components {
   private readonly withoutKey = new Map<unknown, number>();
   private run = 0;
   private lastPruned = 0;
-  /** How many components are running, one inside the other. */
-  private running = 0;
+  /** Stack of currently executing component instances so descendant widgets register as dependencies. */
+  private readonly stack: Instance[] = [];
+  private widgetVersion: ((id: string) => number) | undefined;
 
   /** Runs a view. What it didn't use for a while is forgotten. */
-  update<T>(view: () => T): T {
+  update<T>(view: () => T, widgetVersion?: (id: string) => number): T {
     this.run++;
-    this.running = 0;
+    this.stack.length = 0;
+    this.widgetVersion = widgetVersion;
     this.withoutKey.clear();
     const result = view();
     // Skip scanning thousands of cached row instances when nothing can be older than KEPT_RUNS yet.
@@ -44,28 +48,60 @@ export class Components {
     return result;
   }
 
+  /** Records a descendant widget dependency on every currently executing ancestor component. */
+  recordWidget(id: string, version: number): void {
+    for (let i = 0; i < this.stack.length; i++) {
+      const inst = this.stack[i]!;
+      inst.widgets ??= new Map();
+      inst.widgets.set(id, version);
+    }
+  }
+
+  private sameWidgets(widgets: Map<string, number> | undefined): boolean {
+    if (!widgets || widgets.size === 0) return true;
+    const lookup = this.widgetVersion;
+    if (!lookup) return false;
+    for (const [id, ver] of widgets) {
+      if (lookup(id) !== ver) return false;
+    }
+    return true;
+  }
+
   /** What a component shows. `make` runs it, and is only called when that can be different from last time. */
   elements(component: unknown, props: any, make: (props: any, before: Element[], by: object) => Element[]): Element[] {
     let instances = this.instances.get(component);
     if (!instances) this.instances.set(component, (instances = new Map()));
-    const nth = props.key === undefined ? (this.withoutKey.get(component) ?? 0) : undefined;
+    const explicitKey = props.key !== undefined ? props.key : props.id !== undefined ? `id:${String(props.id)}` : undefined;
+    const nth = explicitKey === undefined ? (this.withoutKey.get(component) ?? 0) : undefined;
     if (nth !== undefined) this.withoutKey.set(component, nth + 1);
     // A number can also be a key.
-    const key = nth === undefined ? props.key : `without key ${nth}`;
+    const key = nth === undefined ? explicitKey : `without key ${nth}`;
     const known = instances.get(key);
     // Two with the same key are a mistake, but both show.
     if (known?.usedIn === this.run) return make(props, [], {});
-    if (known && !known.mustRun && same(known.props, props)) {
+    if (known && !known.mustRun && same(known.props, props) && this.sameWidgets(known.widgets)) {
       known.usedIn = this.run;
+      // Propagate cached descendant widget dependencies up to outer enclosing components on cache hits.
+      if (known.widgets && this.stack.length > 0) {
+        for (const [id, ver] of known.widgets) this.recordWidget(id, ver);
+      }
       // For the functions, which can be new ones.
       known.props = props;
       return known.elements;
     }
-    const instance: Instance = Object.assign(known ?? { elements: [] }, { props, usedIn: this.run, mustRun: false });
+    const instance: Instance = Object.assign(known ?? { elements: [] }, {
+      props,
+      usedIn: this.run,
+      mustRun: false,
+      widgets: undefined,
+    });
     instances.set(key, instance);
-    this.running++;
-    instance.elements = make(this.lasting(instance), instance.elements, instance);
-    this.running--;
+    this.stack.push(instance);
+    try {
+      instance.elements = make(this.lasting(instance), instance.elements, instance);
+    } finally {
+      this.stack.pop();
+    }
     return instance.elements;
   }
 
@@ -75,8 +111,8 @@ export class Components {
     for (const name in props) {
       if (!isCallback(props[name])) continue;
       props[name] = (...args: unknown[]) => {
-        if (this.running > 0) instance.mustRun = true;
-        return instance.props[name](...args);
+        if (this.stack.length > 0) instance.mustRun = true;
+        return instance.props[name]?.(...args);
       };
     }
     return props;

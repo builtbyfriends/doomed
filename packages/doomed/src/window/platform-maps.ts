@@ -44,6 +44,15 @@ export const ATK_ROLE_NAME: Record<A11yRole, string> = {
   slider: "slider",
   grid: "table",
   gridcell: "table cell",
+  radiogroup: "panel",
+  radio: "radio button",
+  toolbar: "tool bar",
+  menubar: "menu bar",
+  meter: "level bar",
+  alertdialog: "alert",
+  navigation: "landmark",
+  progressbar: "progress bar",
+  spinbutton: "spin button",
 };
 
 /** Standard Win32 `IDC_*` system cursor resource IDs for `LoadCursorW(null, id)`. */
@@ -88,4 +97,13 @@ export const UIA_CONTROL_TYPE: Record<A11yRole, number> = {
   slider: 50015, // UIA_SliderControlTypeId
   grid: 50027, // UIA_DataGridControlTypeId
   gridcell: 50029, // UIA_DataItemControlTypeId
+  radiogroup: 50026, // UIA_GroupControlTypeId
+  radio: 50013, // UIA_RadioButtonControlTypeId
+  toolbar: 50021, // UIA_ToolBarControlTypeId
+  menubar: 50010, // UIA_MenuBarControlTypeId
+  meter: 50012, // UIA_ProgressBarControlTypeId
+  alertdialog: 50032, // UIA_WindowControlTypeId
+  navigation: 50026, // UIA_GroupControlTypeId
+  progressbar: 50012, // UIA_ProgressBarControlTypeId
+  spinbutton: 50016, // UIA_SpinnerControlTypeId
 };

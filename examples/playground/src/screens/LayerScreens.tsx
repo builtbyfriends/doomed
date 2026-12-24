@@ -1,42 +1,24 @@
-// Layer 5: Screens for Layers 1, 2, 3A, 3B, and 3C.
+// Layer 5: Declarative Storybook routes (Home default story + dynamic /story/:id deep links).
 import { screen } from "doomed";
-import { Behaviors } from "../features/behaviors";
-import { Controls } from "../features/controls";
-import { DataShowcase } from "../features/data";
-import { Foundations } from "../features/foundations";
-import { Overlays } from "../features/overlays";
+import { DEFAULT_STORY_ID, STORY_BY_ID } from "../stories/catalog";
 
-export const FoundationsScreen = screen("foundations", {
+export const HomeStoryScreen = screen("home-story", {
   path: "/",
-  title: "Layer 1: Foundations",
-  description: "All Doomed visual foundations and Layer 1 input arbitration primitives.",
-  view: () => <Foundations />,
+  title: "Doomed Storybook",
+  description: "Interactive Storybook workbench across all 5 Doomed layers and 50+ UI-SDK primitives.",
+  view: () => null,
 });
 
-export const BehaviorsScreen = screen("behaviors", {
-  path: "/behaviors",
-  title: "Layer 2: Behaviors & defineInteraction",
-  description: "Pure deterministic behaviors and custom defineInteraction widgets.",
-  view: () => <Behaviors />,
+export const StoryDetailScreen = screen("story", {
+  path: "/story/:id",
+  title: ({ params }) => STORY_BY_ID[params.id ?? DEFAULT_STORY_ID]?.title ?? "Story",
+  description: "Focused isolated component canvas with Controls, Actions, and A11y Docs addons.",
+  view: () => null,
 });
 
-export const ControlsScreen = screen("controls", {
-  path: "/controls",
-  title: "Layer 3A: Kit, Inputs & Controls",
-  description: "Display kit components and interactive form/date/range controls.",
-  view: () => <Controls />,
-});
-
-export const OverlaysScreen = screen("overlays", {
-  path: "/overlays",
-  title: "Layer 3B: Overlays, Menus & Navigation",
-  description: "Tabs, disclosure, modals, drawers, popovers, tooltips, menus, and toasts.",
-  view: () => <Overlays />,
-});
-
-export const DataScreen = screen("data", {
-  path: "/data",
-  title: "Layer 3C: Data, Lists & Layouts",
-  description: "DataTable, Listbox, TreeView, ReorderList, SplitPane, and 10k-row VirtualList.",
-  view: () => <DataShowcase />,
-});
+// Seamless redirects for saved sessions upgrading from the earlier gallery layout
+export const LegacyControlsRedirect = screen("legacy-controls", { path: "/controls", guard: () => "/story/select-combobox", view: () => null });
+export const LegacyFormsRedirect = screen("legacy-forms", { path: "/forms", guard: () => "/story/field-autocomplete", view: () => null });
+export const LegacyOverlaysRedirect = screen("legacy-overlays", { path: "/overlays", guard: () => "/story/tabs-disclosure", view: () => null });
+export const LegacyDataRedirect = screen("legacy-data", { path: "/data", guard: () => "/story/data-table", view: () => null });
+export const LegacyBehaviorsRedirect = screen("legacy-behaviors", { path: "/behaviors", guard: () => "/story/behaviors-interaction", view: () => null });

@@ -125,8 +125,22 @@ export async function renderPictureBytes(
 ): Promise<Uint8Array> {
   if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
   const { shapesToImage } = await import("../../src/window/macos-draw");
+  // Restore packed Canvas batch byte arrays that crossed JSON IPC as plain objects/arrays.
+  const hydrated = shapes.map((s) => {
+    if ("batch" in s && s.data && !(s.data instanceof Uint8Array)) {
+      const raw = s.data as unknown;
+      const bytes =
+        typeof raw === "string"
+          ? new Uint8Array(Buffer.from(raw, "base64"))
+          : Array.isArray(raw)
+            ? new Uint8Array(raw)
+            : new Uint8Array(Object.values(raw as Record<string, number>));
+      return { ...s, data: bytes };
+    }
+    return s;
+  });
   const viewport = new Viewport(() => {});
-  viewport.draw(shapes, page, size.height);
+  viewport.draw(hydrated, page, size.height);
   return shapesToImage(viewport.shapes(size.height), size, page.background!, format);
 }
 

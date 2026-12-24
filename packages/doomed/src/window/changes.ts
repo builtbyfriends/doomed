@@ -1,5 +1,5 @@
 // Finds which parts of the window a change touches, so that only those are drawn again.
-import type { Area, Shape, Size } from ".";
+import type { Area, Shape, Size, TextLine } from ".";
 
 /** Smooth edges and slanted letters can reach a little outside a shape. */
 const MARGIN = 2;
@@ -41,7 +41,8 @@ function movedBy(before: Shape[], after: Shape[]): number {
     }
     if (unchanged) return 0;
   }
-  const texts = (shapes: Shape[]) => shapes.filter((shape) => "text" in shape);
+  // Only unclipped page-level text votes for whole-window scroll blits; clipped nested <Scroll> text repaints in place.
+  const texts = (shapes: Shape[]) => shapes.filter((shape): shape is TextLine => "text" in shape && !shape.clip);
   const places = new Map<string, number | undefined>();
   // Text that is there twice doesn't tell which one moved where.
   for (const { text, x, y } of texts(before)) places.set(`${x} ${text}`, places.has(`${x} ${text}`) ? undefined : y);
@@ -70,7 +71,7 @@ const sameAlpha = (a: number | undefined, b: number | undefined) => Math.round((
 
 function keyOf(shape: Shape): string {
   if ("text" in shape) {
-    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
+    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.serif ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
   }
   if ("batch" in shape) {
     const src = shape.shm ? `s:${shape.shm.slot}:${shape.shm.offset}:${shape.shm.gen}` : shape.data ? `d:${shape.data.byteLength}:${Bun.hash(shape.data)}` : "";
@@ -84,7 +85,7 @@ function keyOf(shape: Shape): string {
     for (let i = 0; i < shape.points.length; i++) pts += (i ? "," : "") + Math.round(shape.points[i]! * 1_000);
     return `L|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${roundInt(shape.stroke)}|${shape.color}|${shape.fill ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${pts}`;
   }
-  return `B|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
+  return `B|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.color}|${shape.border ?? ""}|${roundInt(shape.borderWidth)}|${roundInt(shape.radius)}|${shape.shadow ?? ""}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}`;
 }
 
 /** Fast structural equality for Shape values, matching `keyOf`. */
@@ -93,7 +94,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
   if (!a || !b) return false;
   if (!sameNum(a.x, b.x) || !sameNum(a.y, b.y) || !sameNum(a.width, b.width) || !sameNum(a.height, b.height)) return false;
   if ("text" in a) {
-    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && Boolean(a.mono) === Boolean(b.mono) && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
+    return "text" in b && a.text === b.text && a.size === b.size && a.bold === b.bold && Boolean(a.mono) === Boolean(b.mono) && Boolean(a.serif) === Boolean(b.serif) && a.color === b.color && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
   }
   if ("batch" in a) {
     if (!("batch" in b) || a.batch !== b.batch || a.count !== b.count || !sameArea(a.clip, b.clip)) return false;
@@ -116,7 +117,7 @@ function isSame(a: Shape | undefined, b: Shape | undefined): boolean {
     for (let i = 0; i < a.points.length; i++) if (!sameNum(a.points[i], b.points[i])) return false;
     return true;
   }
-  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
+  return !("text" in b) && !("batch" in b) && !("image" in b) && !("points" in b) && a.color === b.color && a.border === b.border && sameNum(a.borderWidth, b.borderWidth) && sameNum(a.radius, b.radius) && a.shadow === b.shadow && sameAlpha(a.alpha, b.alpha) && sameArea(a.clip, b.clip);
 }
 
 /** The parts of the window that look different after a change, except in an area that is drawn again anyway. */
@@ -163,7 +164,15 @@ function roomOf(shape: Shape): Area {
   // Text that doesn't say how much room it takes can reach any end of the window.
   const width = shape.width ?? Infinity;
   const height = shape.height ?? ("text" in shape ? shape.size * 2 : 0);
-  const margin = "batch" in shape ? 0 : MARGIN;
+  const shadowPad =
+    "shadow" in shape && shape.shadow
+      ? shape.shadow === "lg"
+        ? 36
+        : shape.shadow === "md"
+          ? 18
+          : 6
+      : 0;
+  const margin = "batch" in shape ? 0 : Math.max(MARGIN, shadowPad);
   const room = { x: shape.x - margin, y: shape.y - margin, width: width + 2 * margin, height: height + 2 * margin };
   return "clip" in shape && shape.clip ? common(room, shape.clip) : room;
 }

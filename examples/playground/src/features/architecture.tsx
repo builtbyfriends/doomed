@@ -5,7 +5,7 @@ const THEMES = ["system", "light", "dark"] as const;
 
 export const Architecture = feature("architecture", {
   state: {
-    theme: text("system"),
+    theme: text("light"),
     paletteOpen: flag(false),
     signedIn: flag(false),
     counter: number(0),

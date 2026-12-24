@@ -38,7 +38,7 @@ import { Surface } from "../src/ui/surface";
 import { designCss, mountWebApp } from "../src/web";
 import type { Box, CursorKind, ImageShape, Shape, TextLine } from "../src/window";
 
-function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number; animate?: boolean } = {}) {
+function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number; animate?: boolean; design?: any } = {}) {
   const engine = new Engine(definition);
   const copied: string[] = [];
   const openedUrls: string[] = [];
@@ -66,6 +66,7 @@ function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?
     metrics: estimatedMetrics,
     width: opts.width ?? 600,
     height: opts.height ?? 400,
+    design: opts.design,
     animate: opts.animate ?? false,
     render: () => engine.render(act),
     draw: (s, p) => {
@@ -712,5 +713,211 @@ describe("Wave 2: Web parity (Scroll, Overlay, Grid, Image, Link, TextArea, Inpu
       (globalThis as any).requestAnimationFrame = prevRaf;
       (globalThis as any).cancelAnimationFrame = prevCancelRaf;
     }
+  });
+});
+
+describe("Default Full-Bleed Shell & Auto-Fill Sidebar/Scroll Layout", () => {
+  test("a minimal sidebar layout defaults to full-bleed page=0, full window height, flush sidebar, and auto-filling Scroll without boilerplate", () => {
+    const MinimalShell = feature("min-shell", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack direction="row">
+          <BoxSurface width="sidebar" padding="sm" label="NavSidebar">
+            <Stack
+              gap="sm"
+              end={<Press label="Settings" onPress={() => {}} />}
+            >
+              <Text weight="bold">Workspace</Text>
+              <Scroll label="Items">
+                {Array.from({ length: 30 }, (_, i) => (
+                  <Text key={i}>{`Sidebar Item ${i + 1}`}</Text>
+                ))}
+              </Scroll>
+            </Stack>
+          </BoxSurface>
+          <Stack width="fill" gap="sm" label="MainArea">
+            <Text size="lg" role="heading">Main Content</Text>
+          </Stack>
+        </Stack>
+      ),
+    });
+
+    // Zero design.page override, zero height="fill", zero radius="none"/border="none", zero Scroll maxHeight!
+    const h = createSurfaceHarness(app({ title: "Minimal", features: [MinimalShell], view: () => <MinimalShell /> }), {
+      width: 900,
+      height: 500,
+    });
+    const shapes = h.shapes;
+
+    // 1. Content fills the exact viewport height without spilling past 500px
+    expect(h.surface.contentHeight).toBe(500);
+
+    // 2. Sidebar background Box is flush at (0, 0) with full height 500, square edges (no floating card radius/border)
+    const sidebarBox = shapes.find(
+      (s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.width === 248,
+    );
+    expect(sidebarBox).toBeDefined();
+    expect(sidebarBox!.x).toBe(0);
+    expect(sidebarBox!.y).toBe(0);
+    expect(sidebarBox!.height).toBe(500);
+    expect(sidebarBox!.radius ?? 0).toBe(0);
+    expect(sidebarBox!.border).toBeUndefined();
+
+    // 3. Footer button is pinned near the bottom of the 500px window, and overflowing item 30 is clipped by auto-fill Scroll
+    const settingsTarget = h.surface.targets().find((t) => t.element.props?.label === "Settings")!;
+    expect(settingsTarget).toBeDefined();
+    expect(settingsTarget.y + settingsTarget.height).toBeGreaterThan(450);
+    expect(settingsTarget.y + settingsTarget.height).toBeLessThanOrEqual(500);
+    expect(shapes.some((s) => "text" in s && s.text === "Sidebar Item 30")).toBe(false);
+
+    // 4. Resizing the window to 720px dynamically stretches the sidebar and footer to 720px!
+    h.surface.handle({ type: "resize", width: 900, height: 720 });
+    const resizedShapes = h.shapes;
+    const resizedBox = resizedShapes.find(
+      (s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.width === 248,
+    )!;
+    expect(resizedBox.height).toBe(720);
+    expect(h.surface.contentHeight).toBe(720);
+
+    // 5. Regular non-sidebar document apps still retain comfortable 24px default page margin
+    const DocPage = feature("doc-page", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack gap="sm">
+          <Text>Plain Document</Text>
+        </Stack>
+      ),
+    });
+    const dh = createSurfaceHarness(app({ title: "Doc", features: [DocPage], view: () => <DocPage /> }), {
+      width: 600,
+      height: 400,
+    });
+    const docText = dh.shapes.find((s): s is TextLine => "text" in s && s.text === "Plain Document")!;
+    expect(docText.x).toBe(24);
+    expect(docText.y).toBeGreaterThanOrEqual(24);
+
+    // 6. Explicit design.page always overrides the automatic full-bleed default
+    const explicit = createSurfaceHarness(app({ title: "Explicit", features: [MinimalShell], view: () => <MinimalShell /> }), {
+      width: 900,
+      height: 500,
+      design: { page: 16 },
+    });
+    const explicitBox = explicit.shapes.find(
+      (s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.width === 248,
+    )!;
+    expect(explicitBox.x).toBe(16);
+    expect(explicitBox.y).toBe(16);
+  });
+
+  test("mountWebApp applies full-bleed shell, flush sidebar, and auto-fill Scroll defaults automatically", () => {
+    const dom = createMockDom();
+    const prevDoc = (globalThis as any).document;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    (globalThis as any).document = dom.document;
+    (globalThis as any).requestAnimationFrame = () => 1;
+    (globalThis as any).cancelAnimationFrame = () => {};
+
+    const MinimalWeb = feature("min-web", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Stack direction="row">
+          <BoxSurface width="sidebar" label="Side">
+            <Scroll label="Nav">
+              <Text>Home</Text>
+            </Scroll>
+          </BoxSurface>
+          <Stack width="fill" label="Main">
+            <Text>Body</Text>
+          </Stack>
+        </Stack>
+      ),
+    });
+
+    const unmount = mountWebApp(app({ title: "WebShell", features: [MinimalWeb], view: () => <MinimalWeb /> }), { root: dom.root });
+    try {
+      expect(dom.root.className.split(" ")).toContain("dm-full-bleed");
+      const side = findAll(dom.root, (n) => n.getAttribute("aria-label") === "Side")[0];
+      expect(side.className.split(" ")).toContain("dm-w-sidebar");
+      expect(side.className.split(" ")).toContain("dm-h-fill");
+      expect(side.className.split(" ")).toContain("dm-rad-none");
+      expect(side.className.split(" ")).toContain("dm-border-none");
+      expect(side.className.split(" ")).toContain("dm-surfaceLow");
+      const navScroll = findAll(dom.root, (n) => n.getAttribute("aria-label") === "Nav")[0];
+      expect(navScroll.className.split(" ")).toContain("dm-h-fill");
+    } finally {
+      unmount();
+      (globalThis as any).document = prevDoc;
+      (globalThis as any).requestAnimationFrame = prevRaf;
+      (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("Drawer docks flush to left/right/bottom viewport edge, Press width='fill' stretches full width, and CommandPalette scrolls bounded", async () => {
+    const { CommandPalette, Drawer } = await import("../src");
+    const Demo = feature("drawer-cmd", {
+      state: { drawerOpen: flag(true), cmdOpen: flag(false) },
+      actions: {
+        closeDrawer: { run: (s) => { s.drawerOpen = false; } },
+        openCmd: { run: (s) => { s.cmdOpen = true; } },
+      },
+      view: (s, a) => (
+        <Stack gap="sm">
+          <Press label="Full Action" width="fill" onPress={() => a.openCmd()} />
+          <Drawer open={s.drawerOpen} side="right" title="Side Inspector" onDismiss={() => a.closeDrawer()}>
+            <Text>Drawer Body</Text>
+          </Drawer>
+          <CommandPalette
+            id="big-cmd"
+            open={s.cmdOpen}
+            onDismiss={() => {}}
+            groups={[
+              {
+                heading: "Many Actions",
+                items: Array.from({ length: 25 }, (_, i) => ({
+                  id: `cmd-${i}`,
+                  label: `Command ${i + 1}`,
+                  onSelect: () => {},
+                })),
+              },
+            ]}
+          />
+        </Stack>
+      ),
+    });
+
+    const h = createSurfaceHarness(app({ title: "OverlayDefaults", features: [Demo], view: () => <Demo /> }), {
+      width: 900,
+      height: 500,
+    });
+    const shapes = h.shapes;
+
+    // 1. Press width="fill" spans full content width (900 - 2*24 = 852)
+    const fullBtn = h.surface.targets().find((t) => t.element.props?.label === "Full Action")!;
+    expect(fullBtn.width).toBe(852);
+
+    // 2. Right Drawer docks flush at right edge (x + width === 900, y === 0, height === 500)!
+    const drawerBox = shapes.find(
+      (s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.width === 380 && s.height === 500,
+    );
+    expect(drawerBox).toBeDefined();
+    expect(drawerBox!.x).toBe(520);
+    expect(drawerBox!.y).toBe(0);
+    expect(drawerBox!.radius ?? 0).toBe(0);
+
+    // 3. Close drawer, open 25-item CommandPalette -> bounded inside 500px viewport instead of overflowing!
+    h.surface.handle({ type: "key", key: "Escape", text: "", shift: false, option: false, command: false });
+    h.surface.handle({ type: "down", x: fullBtn.x + 10, y: fullBtn.y + 10, clicks: 1, shift: false });
+    h.surface.handle({ type: "up", x: fullBtn.x + 10, y: fullBtn.y + 10 });
+    const cmdShapes = h.shapes;
+    const cmdCard = cmdShapes.find(
+      (s): s is Box => !("text" in s) && !("points" in s) && !("batch" in s) && !("image" in s) && s.width === 480 && s.height > 100,
+    );
+    expect(cmdCard).toBeDefined();
+    expect(cmdCard!.y).toBeGreaterThanOrEqual(16);
+    expect(cmdCard!.y + cmdCard!.height).toBeLessThanOrEqual(500);
   });
 });

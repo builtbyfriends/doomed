@@ -42,10 +42,12 @@ export const Picker = defineInteraction("picker", {
 - Parent features store **only domain state**, never popup/hover/roving bookkeeping.
 - Test and drive widgets via `t.interact("picker:my-id", "toggle")` or `doomed interact`.
 
-## 3. Built-In Primitive Component Kit (Layer 3)
-All primitives ship tree-shakeable, token-styled, and ARIA-audited for Native and Web:
-- Navigation & overlays: `Tabs`, `Select`, `Combobox`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `Drawer`, `Popover`, `Tooltip`, `Toaster`
-- Controls & data: `Checkbox`, `Switch`, `Toggle`, `Slider`, `NumberInput`, `Calendar`, `DatePicker`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`
+## 3. Built-In Primitive Component Kit (Layer 3 — Full UI-SDK Parity)
+All ~50 primitives ship tree-shakeable (`/* @__PURE__ */`), token-styled, and ARIA-audited for Native and Web:
+- Form & inputs: `Field`, `Autocomplete`, `Combobox`, `Select` (single & `multiple`), `OtpInput` (`PinInput`), `DateInput`, `TimeInput`, `Calendar` (`single` | `range` | `multiple`), `DatePicker`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`
+- Navigation & overlays: `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper` (`Steps`), `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`
+- Data & display: `DataTable`, `Listbox`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Avatar`, `Badge`, `Banner`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`
+- Conformance testing: verify WAI-ARIA APG roles, parent/child hierarchy, range bounds, and dismissal rules headlessly with `checkPattern(surface, pattern)` or `t.checkPattern(pattern)` from `"doomed/test"`.
 
 ## 4. Screens & Router (`screen()` + `createRouter()`)
 Compose features into routeable screens under `src/screens/` (never declare `defineSync()` in `src/screens/`):
