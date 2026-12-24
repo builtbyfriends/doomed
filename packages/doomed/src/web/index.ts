@@ -9,6 +9,7 @@ import type { SyncStorage } from "../sync/storage";
 import { IdbSyncStorage, WebAuthStorage, WebTabCoordinator, type TabMessage } from "../sync/storage-idb";
 import { SyncTransport } from "../sync/transport";
 import { createAgent, registerWebMcpTools, type AgentStep, type DoomedAgent } from "../ui/agent-bridge";
+import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../ui/bento";
 import { CursorOverlay } from "../ui/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
@@ -56,6 +57,7 @@ interface DomElement extends DomNode {
   type?: string;
   scrollTop?: number;
   scrollHeight?: number;
+  clientWidth?: number;
   focus?(): void;
   children: ArrayLike<DomElement>;
   childNodes: ArrayLike<DomNode>;
@@ -91,7 +93,13 @@ interface DomElement extends DomNode {
   };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
+  __dmBento?: { observer?: DomResizeObserver; place(): void };
 }
+interface DomResizeObserver {
+  observe(node: DomElement): void;
+  disconnect(): void;
+}
+declare const ResizeObserver: { new (changed: () => void): DomResizeObserver } | undefined;
 interface DomCanvas extends DomElement {
   width: number;
   height: number;
@@ -311,10 +319,12 @@ html, body {
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
 .dm-gap-lg { gap: var(--space-lg); }
+.dm-justify-center { justify-content: safe center; }
+.dm-justify-end { justify-content: safe flex-end; }
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
 .dm-align-center > .dm-text { text-align: center; }
-.dm-align-center > .dm-btn { align-self: center; }
+.dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
 .dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
 .dm-row-divided > * + * { border-left: 1px solid var(--border); }
@@ -1094,19 +1104,24 @@ function syncElement(
       return;
     }
     case "Grid": {
+      const isBento = props.layout === "bento";
       const classes = ["dm-grid", `dm-gap-${props.gap ?? "sm"}`];
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
-      node.style.gridTemplateColumns =
-        props.columns === "auto"
-          ? `repeat(auto-fill, minmax(${props.minColumnWidth ?? 220}px, 1fr))`
-          : `repeat(${Math.max(1, Math.floor(props.columns ?? 2))}, minmax(0, 1fr))`;
+      if (!isBento) {
+        node.style.gridTemplateColumns =
+          props.columns === "auto"
+            ? `repeat(auto-fill, minmax(${props.minColumnWidth ?? 220}px, 1fr))`
+            : `repeat(${Math.max(1, Math.floor(props.columns ?? 2))}, minmax(0, 1fr))`;
+      }
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props);
       patchChildren(doc, node, props.children, look, dpr, -1, false);
+      if (isBento) syncBento(node, props, look);
+      else if (node.__dmBento) clearBento(node);
       if (props.roving) syncRovingTabIndex(node, doc);
       return;
     }
@@ -1273,6 +1288,7 @@ function syncElement(
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (props.height === "fill" || hasSidebar) classes.push("dm-h-fill");
+      if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
       if (props.align) classes.push(`dm-align-${props.align}`);
       if (!isRow && props.divided) classes.push("dm-divided");
@@ -1294,6 +1310,53 @@ function syncElement(
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
       if (props.roving) syncRovingTabIndex(node, doc);
     }
+  }
+}
+
+/** Places the cards. It does so again when the grid gets another width, because that can change the number of columns. */
+function syncBento(node: DomElement, props: any, look: Look): void {
+  const gap = props.gap === "none" ? 0 : look.space[(props.gap ?? "sm") as keyof Look["space"]];
+  const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
+  const tiles = (props.children as Element[]).map(({ type, props: { tile } }) => (type === "Overlay" ? null : tile));
+  const previous = node.__dmBento;
+  const bento: NonNullable<DomElement["__dmBento"]> = { observer: previous?.observer, place };
+  node.__dmBento = bento;
+
+  function place(): void {
+    // A new page isn't in the document yet. The observer then runs before the browser shows it.
+    const columns = node.clientWidth
+      ? columnsThatFit(node.clientWidth, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most)
+      : Math.max(1, Number.isFinite(most) ? Math.floor(most) : BENTO_COLUMNS);
+    const { cells, evenRows } = packBento(
+      tiles.filter((tile) => tile !== null),
+      columns,
+    );
+    node.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    node.style.gridTemplateRows = evenRows.map((isEven) => (isEven ? "1fr" : "auto")).join(" ");
+    let next = 0;
+    for (const [index, tile] of tiles.entries()) {
+      const child = node.children[index];
+      if (tile === null || !child) continue;
+      const cell = cells[next++]!;
+      child.style.gridColumn = `${cell.column + 1} / span ${cell.columns}`;
+      child.style.gridRow = `${cell.row + 1} / span ${cell.rows}`;
+    }
+  }
+
+  if (!bento.observer && typeof ResizeObserver !== "undefined") {
+    bento.observer = new ResizeObserver(() => node.__dmBento?.place());
+    bento.observer.observe(node);
+  }
+  place();
+}
+
+function clearBento(node: DomElement): void {
+  node.__dmBento?.observer?.disconnect();
+  node.__dmBento = undefined;
+  node.style.gridTemplateRows = "";
+  for (let i = 0; i < node.children.length; i++) {
+    const { style } = node.children[i]!;
+    style.gridColumn = style.gridRow = "";
   }
 }
 

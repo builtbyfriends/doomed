@@ -1,5 +1,6 @@
 // Pure dispatcher rendering the active Storybook canvas for any storyId.
 import type { Signal } from "doomed";
+import { BentoStory } from "./BentoStory";
 import { DataStory } from "./DataStories";
 import { FormStory } from "./FormStories";
 import { FoundationsStory } from "./FoundationsStories";
@@ -58,6 +59,7 @@ export function StoryCanvas({
   onLog: (event: string) => void;
 }) {
   const shared = { storyId, preset, disabled, multi, orientation, tone, s, a };
+  if (storyId === "bento-layout") return <BentoStory {...shared} />;
   if (FOUNDATION_IDS.has(storyId)) return <FoundationsStory {...shared} />;
   if (FORM_IDS.has(storyId)) return <FormStory {...shared} />;
   if (OVERLAY_IDS.has(storyId)) return <OverlayStory {...shared} onLog={onLog} />;

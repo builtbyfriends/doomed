@@ -2,8 +2,9 @@
 // Written as plain .ts using jsx() directly so apps without JSX tsconfig (e.g. custom Canvas apps) build cleanly.
 import { jsx } from "../jsx-runtime";
 import { defineInteraction, popupFields } from "./behaviors";
-import { Canvas, Divider, Overlay, Press, rects, Stack, Surface, Text, type Node, type Placement, type Point } from "./feature";
-import { clamp } from "./motion";
+import { BENTO_COLUMNS, BENTO_MIN_COLUMN, type TileSize } from "./bento";
+import { Canvas, Divider, Grid, Overlay, Press, rects, Stack, Surface, Text, type Node, type Placement, type Point, type Space } from "./feature";
+import { clamp, type MotionPreset } from "./motion";
 import type { Signal, SurfaceTone } from "./tokens";
 
 /** Compact semantic status tag inheriting M3 `on*Container` contrast automatically. */
@@ -99,6 +100,94 @@ export function Card({
             })
           : null,
         children,
+      ],
+    }),
+  });
+}
+
+/**
+ * Cards of different sizes in one grid without gaps. It has up to `columns` columns, and fewer in a narrow window.
+ * All rows have the same height, but a card that is as wide as the grid is only as high as what's in it.
+ */
+export function Bento({
+  columns = BENTO_COLUMNS,
+  minColumnWidth = BENTO_MIN_COLUMN,
+  gap = "md",
+  label,
+  children,
+}: {
+  key?: string | number;
+  /** The most columns (default 4). */
+  columns?: number;
+  /** The narrowest that a column gets before there is one less (default 240). */
+  minColumnWidth?: number;
+  gap?: "none" | Space;
+  /** Names the group for agents and screen readers. */
+  label?: string;
+  children?: Node;
+}) {
+  return jsx(Grid, { layout: "bento", columns, minColumnWidth, gap, label, children });
+}
+
+/** A card in a `Bento`: what it shows, with a caption at the bottom. */
+export function BentoCard({
+  id,
+  size = "small",
+  title,
+  detail,
+  tags = [],
+  color = "surface",
+  motion,
+  label,
+  children,
+}: {
+  key?: string | number;
+  id?: string;
+  /** Columns × rows: `small` 1×1, `wide` 2×1, `tall` 1×2, `large` 2×2, `full` the whole width. A card grows if there is a gap next to it. */
+  size?: TileSize;
+  title?: string;
+  /** More about the title, next to it. */
+  detail?: string;
+  tags?: readonly string[];
+  color?: SurfaceTone | Signal | "control" | "contrast";
+  motion?: MotionPreset;
+  /** Names the card for agents and screen readers (default `title`). */
+  label?: string;
+  children?: Node;
+}) {
+  // Muted text is only easy to read on the plain colors.
+  const isPlain = color === "surface" || color === "surfaceLow" || color === "surfaceHigh";
+  return jsx(Surface, {
+    id,
+    tile: size,
+    color,
+    radius: "lg",
+    shadow: color === "surface" ? "sm" : undefined,
+    motion,
+    label: label ?? title,
+    children: jsx(Stack, {
+      height: "fill",
+      gap: "md",
+      children: [
+        jsx(Stack, { height: "fill", justify: "center", gap: "sm", children }),
+        title || detail || tags.length > 0
+          ? jsx(Stack, {
+              gap: "sm",
+              children: [
+                title || detail
+                  ? jsx(Stack, {
+                      direction: "row",
+                      gap: "xs",
+                      children: [
+                        title ? jsx(Text, { size: "sm", role: "heading", children: title }) : null,
+                        detail ? jsx(Text, { size: "sm", color: isPlain ? "muted" : undefined, children: detail }) : null,
+                      ],
+                    })
+                  : null,
+                tags.length > 0 ? jsx(Stack, { direction: "row", gap: "xs", children: tags.map((tag) => jsx(Kbd, { key: tag, children: tag })) }) : null,
+              ],
+            })
+          : null,
       ],
     }),
   });

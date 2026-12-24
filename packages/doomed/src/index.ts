@@ -42,6 +42,7 @@ export {
 } from "./ui/feature";
 export { registerIcon } from "./ui/icons";
 export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/audit";
+export type { TileSize } from "./ui/bento";
 export { checkPattern } from "./ui/conformance";
 export type { PatternName } from "./ui/conformance";
 export {
@@ -135,6 +136,8 @@ export {
   Avatar,
   Badge,
   Banner,
+  Bento,
+  BentoCard,
   Breadcrumb,
   Calendar,
   Card,

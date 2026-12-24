@@ -129,7 +129,7 @@
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
 
-Built-in UI kit: `Badge`, `Banner`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).
 
 - Fixed colors, spacing, sizes, and motion tokens
@@ -138,6 +138,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Apps change token values
 - Unreadable colors fail the check
 - Lists with lines between rows
+- Bento grid without gaps
 - Rows with `spread` or `start`/`end` slots
 - Cross-axis alignment (`start`, `center`, `end`)
 - One button for the main action

@@ -2,7 +2,8 @@
 
 ## Foundations (No Raw CSS)
 - `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`; `role`: `heading|status|alert`)
-- `Stack` (`direction`, `gap`, `align`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`)
+- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`)
+- `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
 - `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`)
@@ -10,7 +11,22 @@
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `disabled`)
 
-Built-in token-constrained components (zero external styles, ~50 UI-SDK parity primitives): `Avatar`, `Badge`, `Banner`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`, plus interactive Layer 3 primitives (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`). See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
+Built-in token-constrained components (zero external styles, ~50 UI-SDK parity primitives): `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`, plus interactive Layer 3 primitives (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`). See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
+
+## Bento
+Use `Bento` for an overview with cards of different sizes:
+
+```tsx
+<Bento label="Overview">
+  <BentoCard size="wide" title="Your files." detail="Newest first." tags={["Tree"]}>...</BentoCard>
+  <BentoCard color="accent" title="Revenue.">...</BentoCard>
+</Bento>
+```
+
+- `size` in columns × rows: `small` 1×1 (default), `wide` 2×1, `tall` 1×2, `large` 2×2, `full` the whole width.
+- `columns` is the most columns (default 4). A column gets no narrower than `minColumnWidth` (default 240), so a narrow window has fewer.
+- Later cards go into gaps, and cards grow until there are none. So the order on the screen can differ from the order in the code.
+- Rows have the same height. Put long content in a `tall` card or in a `Scroll` with `maxHeight`. A card as wide as the grid is only as high as its content.
 
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.

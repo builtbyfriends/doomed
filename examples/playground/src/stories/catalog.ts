@@ -1,4 +1,4 @@
-// Storybook catalog metadata for all 28 focused stories across Layers 1-5 (~50 primitives).
+// Storybook catalog metadata for all 30 focused stories across Layers 1-5 (~50 primitives).
 import type { PatternName } from "doomed";
 import { OVERLAY_AND_DATA_STORIES } from "./catalog-overlays";
 
@@ -54,6 +54,16 @@ const CORE_STORIES: readonly StoryMeta[] = [
     keys: ["Wheel", "PageUp / PageDown"],
     presets: ["Default", "4 Columns"],
     code: `<Grid columns={4} gap="xs">\n  <Surface color="surfaceLow"><Text>Low</Text></Surface>\n  <Surface color="surfaceHigh"><Text>High</Text></Surface>\n</Grid>`,
+  },
+  {
+    id: "bento-layout",
+    title: "Bento",
+    layer: "L3",
+    category: "Data & Display",
+    summary: "Cards of different sizes in one grid without gaps. Fewer columns in a narrow window.",
+    keys: ["Tab"],
+    presets: ["4 Columns", "3 Columns", "2 Columns"],
+    code: `<Bento label="Overview">\n  <BentoCard size="wide" title="Pick a plan." detail="Arrow keys move." tags={["RadioGroup"]}>...</BentoCard>\n  <BentoCard size="tall" title="Put it in order.">...</BentoCard>\n  <BentoCard color="accent" title="Set the volume.">...</BentoCard>\n</Bento>`,
   },
   {
     id: "press-inputs",
