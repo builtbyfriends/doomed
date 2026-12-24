@@ -6,7 +6,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./be
 import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./icons";
 import type { MotionPreset } from "./motion";
-import { computeAnchoredPosition } from "./positioning";
+import { canvasScale, computeAnchoredPosition } from "./positioning";
 import { optionsOf, pathTo, textOf } from "./screen";
 import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 
@@ -182,6 +182,13 @@ function intersectArea(a: Area | undefined, b: Area): Area {
   const bottom = Math.min(a.y + a.height, b.y + b.height);
   return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
+
+const SCALED = new Set(["x", "y", "width", "height", "radius", "borderWidth", "stroke", "size"]);
+/** A shape of a drawing with all its sizes multiplied. */
+const scaled = (shape: Shape, scale: number): Shape =>
+  Object.fromEntries(
+    Object.entries(shape).map(([name, value]) => [name, SCALED.has(name) ? (value as number) * scale : name === "points" ? (value as number[]).map((at) => at * scale) : value]),
+  ) as unknown as Shape;
 
 function clipShape(shape: Shape, clip: Area): Shape {
   const prev = "clip" in shape ? shape.clip : undefined;
@@ -1280,7 +1287,7 @@ export class Layout {
       case "Input":
         return { height: isMultilineInput(element) ? this.textareaHeight(element) : this.controlHeight() };
       case "Canvas":
-        return { height: props.height, shapes: this.canvas(element, width) };
+        return this.canvas(element, width);
       case "Choice":
         return this.options(element, width);
       case "Scroll": {
@@ -1450,7 +1457,9 @@ export class Layout {
       const dividerGap = isDivided ? LINE : 0;
       const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
       const remaining = Math.max(0, width - fixed - totalGap);
-      const eachFill = fills > 0 ? Math.max(120, Math.floor(remaining / fills)) : 0;
+      // Next to panes that take all the room, a pane still gets some. But that must not make a narrow row wider than it is.
+      const fairShare = Math.max(1, Math.floor((width - totalGap) / children.length));
+      const eachFill = fills > 0 ? Math.max(Math.min(120, fairShare), Math.floor(remaining / fills)) : 0;
       let fillLeft = remaining - eachFill * fills;
       let cursor = 0;
       const line: Placed[] = [];
@@ -1970,23 +1979,26 @@ export class Layout {
   /** Someone who draws adds to one shape at a time, so the others are kept. */
   private readonly drawings = new WeakMap<Drawing, Shape>();
 
-  private canvas({ props }: Element, width: number): Shape[] {
+  /** With less room than its width, all of a drawing gets smaller, as on a web page. */
+  private canvas({ props }: Element, width: number): Content {
+    const scale = canvasScale(props.width, width);
+    const height = Math.round(props.height * scale);
     const isPlain = Boolean(props.plain);
-    const clip = isPlain ? undefined : { x: 1, y: 1, width: width - 2, height: props.height - 2 };
+    const clip = isPlain ? undefined : { x: 1, y: 1, width: width - 2, height: height - 2 };
     const shapes: Shape[] = isPlain
       ? []
-      : [{ x: 0, y: 0, width, height: props.height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
+      : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
     for (const drawing of props.shapes as readonly Drawing[]) {
       if (isPackedBatch(drawing)) {
         if (drawing.count > 0) {
-          const shm = drawing.shmRef();
+          const shm = scale === 1 ? drawing.shmRef() : undefined;
           shapes.push({
             x: 0,
             y: 0,
             width,
-            height: props.height,
+            height,
             batch: drawing.kind,
-            ...(shm ? { shm } : { data: drawing.bytes() }),
+            ...(shm ? { shm } : { data: scale === 1 ? drawing.bytes() : drawing.scaledBytes(scale) }),
             count: drawing.count,
             palette: this.palette,
             ...(clip && { clip }),
@@ -1997,9 +2009,10 @@ export class Layout {
       if ("points" in drawing && drawing.points.length < 2) continue;
       let shape = this.drawings.get(drawing);
       if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+      if (scale !== 1) shape = scaled(shape, scale);
       shapes.push(clip ? { ...shape, clip } : shape);
     }
-    return shapes;
+    return { height, shapes };
   }
 
   private resolveCanvasColor(c: CanvasColor): number {

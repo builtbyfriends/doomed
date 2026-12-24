@@ -12,6 +12,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "./gestur
 import { isFullBleedShell, Layout, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
 import { Marks, type Style } from "./marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./perf";
+import { canvasScale } from "./positioning";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
 import { lookOf, type Design, type Look } from "./tokens";
 
@@ -190,6 +191,13 @@ const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
   x: Math.max(0, Math.min(width, at.x - x)),
   y: Math.max(0, Math.min(height, at.y - y)),
 });
+
+/** The same, in the drawing's own numbers when it's drawn smaller. */
+const pointOnCanvas = (target: Target, at: Point): Point => {
+  const scale = canvasScale(target.element.props.width, target.width);
+  const { x, y } = pointIn(target, at);
+  return { x: x / scale, y: y / scale };
+};
 
 function sameA11y(a: A11yNode[], b: A11yNode[] | undefined): boolean {
   if (!b || a.length !== b.length) return false;
@@ -1343,7 +1351,7 @@ export class Surface {
     if (element.type === "Canvas") {
       this.focus(undefined, false);
       this.names.drawnIn = this.nameOf(element);
-      return element.props.onStart?.(pointIn(target, event));
+      return element.props.onStart?.(pointOnCanvas(target, event));
     }
 
     const draggable = Boolean(element.props.drag || element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd);
@@ -1463,7 +1471,7 @@ export class Surface {
   private drawTo(event: Point): void {
     const element = this.find(this.names.drawnIn);
     const target = element && this.locate(element);
-    if (target && !element.props.disabled) element.props.onMove?.(pointIn(target, event));
+    if (target && !element.props.disabled) element.props.onMove?.(pointOnCanvas(target, event));
   }
 
   private dragTo(x: number, y: number): void {

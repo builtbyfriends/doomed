@@ -373,7 +373,8 @@ describe("web bundle target", () => {
       canvas.dispatch("pointerup", { clientX: 40, clientY: 60, pointerId: 1 });
 
       const state = (globalThis as any).__doomed.state().state.sketch;
-      expect(state.points).toEqual([10, 20, 40, 60]);
+      // The page shows it at half its width, so each number is doubled. The last one ends at the edge.
+      expect(state.points).toEqual([20, 40, 80, 100]);
     } finally {
       unmount();
       (globalThis as any).document = prevDoc;

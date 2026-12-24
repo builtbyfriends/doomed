@@ -74,3 +74,6 @@ export function computeAnchoredPosition(
 
   return { x: pt.x, y: pt.y, placement };
 }
+
+/** How large a canvas is drawn in this much room. */
+export const canvasScale = (wanted: number, room: number): number => (room > 0 && room < wanted ? room / wanted : 1);

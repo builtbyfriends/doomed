@@ -247,6 +247,16 @@ class PackedBatch {
     return new Uint8Array(this.buffer.slice(this.byteOffset, this.byteOffset + length));
   }
 
+  /** The packed bytes with all positions and sizes multiplied. The last number of each shape is its color. */
+  scaledBytes(scale: number): Uint8Array {
+    const bytes = this.bytes().slice();
+    const floats = new Float32Array(bytes.buffer);
+    for (let index = 0; index < floats.length; index++) {
+      if (index % this.stride !== this.stride - 1) floats[index] = floats[index]! * scale;
+    }
+    return bytes;
+  }
+
   /** Direct typed-array views over the packed shape records (for zero-copy rendering in browsers and tests). */
   view(): { floats: Float32Array; uints: Uint32Array; count: number; stride: number } {
     return { floats: this.floats, uints: this.uints, count: this.count, stride: this.stride };

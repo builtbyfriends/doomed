@@ -6,6 +6,7 @@ import type { Element, Point } from "./feature";
 import { describeAll, outline, stateText, toMarkdown } from "./inspect";
 import { formatPerf } from "./perf";
 import { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./pointer";
+import { canvasScale } from "./positioning";
 import { allIn, findGroup, findLabeled, search, toShortText, type Where } from "./screen";
 import type { Surface } from "./surface";
 import { optionValue, pointsOf, usable } from "./use";
@@ -383,7 +384,8 @@ export class Drive {
       if (!box) throw new Error(`Canvas "${first}" is not laid out`);
       this.surface.point(canvas, true);
 
-      const startAbs = { x: box.x + fromPt.x, y: box.y + fromPt.y };
+      const scale = canvasScale(canvas.props.width, box.width);
+      const startAbs = { x: box.x + fromPt.x * scale, y: box.y + fromPt.y * scale };
       await this.glideToTarget(() => ({ x: startAbs.x - 16, y: startAbs.y - 16, width: 32, height: 32 }), pace, false);
 
       const dist = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y);
@@ -409,7 +411,7 @@ export class Drive {
         const s = minimumJerk(i / steps);
         const lx = fromPt.x + (toPt.x - fromPt.x) * s;
         const ly = fromPt.y + (toPt.y - fromPt.y) * s;
-        const abs = { x: box.x + lx, y: box.y + ly };
+        const abs = { x: box.x + lx * scale, y: box.y + ly * scale };
         trail.push(abs);
         if (trail.length > 6) trail.shift();
         this.surface.setAgentCursor({ x: abs.x, y: abs.y, pressed: true, trail });
@@ -421,7 +423,7 @@ export class Drive {
         }
         if (stepOutcomes.length > 0) lastOutcome = stepOutcomes.at(-1);
       }
-      const endAbs = { x: box.x + toPt.x, y: box.y + toPt.y };
+      const endAbs = { x: box.x + toPt.x * scale, y: box.y + toPt.y * scale };
       this.surface.setAgentCursor({ x: endAbs.x, y: endAbs.y, pressed: false });
       this.surface.draw();
       if (lastOutcome) this.saw(lastOutcome);

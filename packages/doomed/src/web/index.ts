@@ -15,7 +15,7 @@ import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } fr
 import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
 import { ICON_DATA, type IconName } from "../ui/icons";
 import { toMarkdown } from "../ui/inspect";
-import { computeAnchoredPosition } from "../ui/positioning";
+import { canvasScale, computeAnchoredPosition } from "../ui/positioning";
 import type { RouterFeature } from "../ui/router";
 import { optionsOf, textOf } from "../ui/screen";
 import { moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
@@ -1377,9 +1377,10 @@ function syncElement(
       }
       const pointOf = (e: DomEvent): Point => {
         const rect = node.getBoundingClientRect();
+        const scale = canvasScale(props.width, rect.width);
         return {
-          x: Math.max(0, Math.min(props.width, (e.clientX ?? 0) - rect.left)),
-          y: Math.max(0, Math.min(props.height, (e.clientY ?? 0) - rect.top)),
+          x: Math.max(0, Math.min(props.width, ((e.clientX ?? 0) - rect.left) / scale)),
+          y: Math.max(0, Math.min(props.height, ((e.clientY ?? 0) - rect.top) / scale)),
         };
       };
       setHandler(node, "pointerdown", (e) => {

@@ -39,4 +39,4 @@ Use `Bento` for an overview with cards of different sizes:
 
 ## Deterministic Motion & Canvas Batches
 - Motion helpers: `clamp`, `lerp`, `ease` (`linear|in|out|inOut`), `tween`, and closed-form `spring` (paired with `motion` tokens and `"frame"` timers). Inspect choreography with `doomed audit --motion`, `doomed motion`, and `doomed motion-gallery`.
-- `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`.
+- `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`. With less room than its `width`, a canvas is drawn smaller; `onStart` and `onMove` still get its own coordinates.
