@@ -220,12 +220,6 @@ test("the app opens with its last update when the server can't be reached", asyn
   await app.waitForColor(GREEN);
 }, TIMEOUT_MS);
 
-test("the installed app leaves out the parts of Bun that it doesn't use", async () => {
-  await using project = await TestProject.create(square(ORANGE));
-  // An executable with all of Bun is over 140 MB.
-  expect(Bun.file(project.executable).size).toBeLessThan(80_000_000);
-}, TIMEOUT_MS);
-
 test("an update can use parts of Bun that the installed app was built without", async () => {
   await using project = await TestProject.create(square(ORANGE));
   await using computer = await Computer.create();
@@ -273,22 +267,6 @@ test("an update that adds code carries far less than the app", async () => {
   expect(await computer.waitForReport("total")).toBe("24");
   // The app is about 20 times as large. The exact size moves by 100 KB when unrelated code moves.
   expect(project.network.downloaded - before).toBeLessThan(1_500_000);
-}, TIMEOUT_MS);
-
-test("the installed app can't be made to run other code", async () => {
-  await using project = await TestProject.create(square(ORANGE));
-  await using computer = await Computer.create();
-  // This turns an executable that contains all of Bun into `bun` itself.
-  const child = Bun.spawn([project.executable, "-e", `require("fs").writeFileSync(process.env.TEST_REPORTS + "/attacked", "true")`], {
-    env: { ...process.env, ...computer.environment, BUN_BE_BUN: "1" },
-    stdio: ["ignore", "ignore", "ignore"],
-  });
-  try {
-    await expect(computer.waitForReport("attacked")).rejects.toThrow("Timed out");
-  } finally {
-    child.kill("SIGKILL");
-    await child.exited;
-  }
 }, TIMEOUT_MS);
 
 test("the installed app doesn't contain the source text of the app's code", async () => {

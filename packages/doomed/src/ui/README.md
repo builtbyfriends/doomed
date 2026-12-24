@@ -12,5 +12,5 @@ Headless, deterministic UI engine composed in five layers (Tokens → Foundation
 
 ## Core root modules
 
-- **Model & tokens:** `tokens.ts` (design tokens, OKLCH, contrast), `fields.ts` (typed schemas & migrations), `feature.ts` (Layer 1 foundations, `feature()`, `app()`), `router.ts` (`screen()`, `createRouter()`).
-- **Execution & rendering:** `engine.ts` (deterministic state/sync engine), `components.ts` (prop memoization), `reuse.ts` (element-tree diffing), `layout.ts` / `bento.ts` / `fold.ts` (layout, bento packing & narrow-window sidebar folding), `focus.ts` (roving/overlay focus routing), `surface.ts` (screen interaction & compositing), `screen.ts` (semantic control tree), `start.ts` (desktop process runner), `tidy.ts` (idle GC).
+- **Model & tokens:** `tokens.ts` (design tokens, OKLCH, contrast), `fields.ts` (typed schemas & migrations), `feature.ts` (Layer 1 foundations, `feature()` with `derived`/`scoped`, `defineEvents()`, `app()`), `router.ts` (`screen()`, `createRouter()`).
+- **Execution & rendering:** `engine.ts` (deterministic state/sync engine, Salsa incremental `derived` with early-cutoff, field/collection/widget read tracking, scoped/widget GC, typed events, `revertOnReject`), `components.ts` (prop memoization), `reuse.ts` (keyed element-tree diffing), `layout.ts` / `bento.ts` / `fold.ts` (layout, bento packing & narrow-window sidebar folding), `focus.ts` (roving/overlay focus routing), `surface.ts` (screen interaction & compositing), `screen.ts` (semantic control tree), `start.ts` (desktop process runner), `tidy.ts` (idle GC).

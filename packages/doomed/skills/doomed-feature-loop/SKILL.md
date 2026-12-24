@@ -16,10 +16,10 @@ Use this playbook whenever implementing or modifying a feature in a Doomed app.
 
 ## 2. Implement Under Hard Boundaries
 - Keep 1 feature = 1 file under `src/` (**≤300 lines**); extract reusable pure JSX into `src/components/`.
-- Put shared records and optimistic writes in `defineSync` (`collections` + pure `mutators`).
+- Put shared records and optimistic writes in `defineSync` (`collections` + pure `mutators`), computed projections in `derived`, multi-instance panes in `scoped: true` features, and cross-feature pub/sub in `defineEvents`.
 - Add at least one `checks` invariant per feature covering optimistic & offline state.
 - If renaming/changing persisted fields or collections, add `was(...)` / `dropped` (`doomed guide evolution --json`).
-- Handle permanent server rejections in `onRejected` so drafts restore cleanly.
+- Bind optimistic local UI rollback via `sync.revertOnReject(mid, patch)` (plus `onRejected` for user-facing error banners).
 
 ## 3. Probe & Export Deterministic Tests
 - Exercise the flow headlessly (`doomed map`, `doomed press`, `doomed type`, `doomed assert`) or write `<feature>.test.ts` directly.

@@ -3,6 +3,7 @@
 `bun bench` opens the same app made with Doomed and with other frameworks, uses each one with real keys and scrolling, and times what the display shows. It only runs on a Mac.
 
 ```sh
+bun run bench:headless      # ~2s zero-window state, reactivity, sync & 5k-row benchmark (--save updates baseline)
 bun run bench:fast          # ~17s Doomed-only AOT benchmark (no Screen Recording needed)
 bun run bench:fast --save   # save current run as the fast-bench baseline
 bun bench                   # all frameworks (requires Screen Recording + Accessibility)

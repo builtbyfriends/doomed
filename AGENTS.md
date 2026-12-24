@@ -18,11 +18,13 @@ Native desktop & web app framework written in TypeScript for Bun. **This file is
 
 ```sh
 bun install
+bun run test:headless                         # fast zero-window suite (~12s)
+bun run test:window                           # OS-window (needs Screen Recording), native FFI/GPU & AOT binary suites
 bun test                                      # full suite (macOS opens hidden windows; DOOMED_HIDDEN=0 to show)
-bun test packages/doomed/test/surface.test.tsx # targeted inner loop
 bun run doc:lint                              # AGENTS.md, SKILL.md, and guide drift/budget/Unicode check
 bun run check:structure                       # folder-shape & doc-budget check (tools/docs-budget.tsv)
-bun run bench:fast                            # ~17s AOT benchmark (--save updates baseline)
+bun run bench:headless                        # ~2s zero-window state, reactivity, sync & 5k-row perf benchmark
+bun run bench:fast                            # ~17s AOT Metal benchmark (--save updates baseline)
 ```
 
 ## Folder-Shape & Progressive-Disclosure Invariants
