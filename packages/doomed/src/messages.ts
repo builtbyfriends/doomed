@@ -10,7 +10,8 @@ import type {
   SyncCookie,
   WireMutation,
 } from "./sync/protocol";
-import type { CursorKind, InputEvent, Page, Shape, Size } from "./window";
+import type { Fonts } from "./ui/tokens";
+import type { CursorKind, FileChoice, InputEvent, Page, Shape, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
 /** The environment variable that makes the app's executable run the app's code instead of opening the window. */
@@ -69,9 +70,12 @@ export type FromProgram =
   | { type: "animate"; active: boolean }
   | { type: "trackPointer"; active: boolean }
   | { type: "title"; title: string }
+  | { type: "fonts"; fonts: Fonts }
   | { type: "copy"; text: string }
   | { type: "cursor"; cursor: CursorKind }
   | { type: "openUrl"; url: string }
+  | { type: "chooseFiles"; choice: FileChoice }
+  | { type: "takeFiles"; active: boolean }
   | { type: "sync"; command: SyncCommand }
   | { type: "error"; error: string }
   /** Without a state if it couldn't be copied. */

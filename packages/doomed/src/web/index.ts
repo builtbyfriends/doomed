@@ -12,18 +12,23 @@ import { createAgent, registerWebMcpTools, type AgentStep, type DoomedAgent } fr
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../ui/bento";
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Ink, type Point } from "../ui/feature";
+import { Backdrop } from "../ui/backdrop";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point, type Space } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "../ui/kit/positioning";
 import type { RouterFeature } from "../ui/router";
-import { optionsOf, textOf } from "../ui/screen";
-import { moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
+import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
+import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
+import { isPart, partAt, placeOf } from "../ui/parts";
+import type { ChosenFile, FileChoice } from "../window";
+import { zoomOf } from "../window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
-import { lookOf, type Design, type Look } from "../ui/tokens";
+import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -34,8 +39,17 @@ interface DomNode {
   textContent: string | null;
   parentNode: DomNode | null;
 }
+/** What someone drags over the page. */
+interface DataFiles {
+  types: readonly string[];
+  dropEffect: string;
+  files: ArrayLike<ChosenFile>;
+  items?: ArrayLike<{ webkitGetAsEntry?(): { isDirectory: boolean } | null }>;
+}
 interface DomEvent {
   target: any;
+  relatedTarget?: any;
+  dataTransfer?: DataFiles | null;
   key?: string;
   shiftKey?: boolean;
   metaKey?: boolean;
@@ -45,8 +59,13 @@ interface DomEvent {
   clientX?: number;
   clientY?: number;
   buttons?: number;
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
   pointerId?: number;
   button?: number;
+  /** An element takes the files that are held over it. */
+  __dmTakesFiles?: boolean;
   /** The dragged element's own listener had it already. */
   __dmSeen?: boolean;
   preventDefault?(): void;
@@ -77,8 +96,13 @@ interface DomElement extends DomNode {
   value?: string;
   type?: string;
   scrollTop?: number;
+  scrollLeft?: number;
+  scrollWidth?: number;
   scrollHeight?: number;
   clientWidth?: number;
+  clientHeight?: number;
+  /** How wide the left border is. */
+  clientLeft?: number;
   isConnected?: boolean;
   focus?(options?: { preventScroll?: boolean }): void;
   children: ArrayLike<DomElement>;
@@ -91,15 +115,20 @@ interface DomElement extends DomNode {
   insertBefore(child: DomNode, ref: DomNode | null): DomNode;
   removeChild(child: DomNode): DomNode;
   replaceChild(next: DomNode, prev: DomNode): DomNode;
+  matches?(selector: string): boolean;
   addEventListener(type: string, listener: (event: DomEvent) => void): void;
   removeEventListener?(type: string, listener: (event: DomEvent) => void): void;
   getBoundingClientRect(): { left: number; top: number; width: number; height: number };
   setPointerCapture?(id: number): void;
   releasePointerCapture?(id: number): void;
+  contains?(other: DomElement | null): boolean;
+  click?(): void;
+  /** What someone chose, for an input of files. */
+  files?: ArrayLike<ChosenFile> | null;
+  __dmFilesOver?: boolean;
   __dmHandlers?: Record<string, ((event: DomEvent) => void) | undefined>;
-  __dmTag?: string;
+  __dmKind?: string;
   __dmKey?: string | number;
-  __dmCtx?: DomCtx2D | null;
   __dmDrawing?: boolean;
   __dmDrag?: DragState;
   __dmCancelDrag?(): void;
@@ -108,27 +137,59 @@ interface DomElement extends DomNode {
   __dmGlides?: boolean;
   /** What the app shows with this. */
   __dmElement?: Element;
+  __dmIsPart?: boolean;
+  /** The size that `onSize` got last. */
+  __dmRoom?: { width: number; height: number };
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
+  /** Paints a canvas again, with what it shows now. */
+  __dmPaint?: () => void;
+  /** The CSS variables that a surface with its own theme, or with glass, has on itself. */
+  __dmVars?: Map<string, string>;
+  /** Its height is known to what it's docked over. */
+  __dmIsDock?: boolean;
   __dmScroll?: { value?: number; told: number[] };
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
+  /** What the page last showed here. */
+  __dmShown?: { element: Element; look: Look; dpr: number; endClass: string; pageWidth: number | undefined };
   __dmBento?: { observer?: DomResizeObserver; place(): void };
+  __dmBackdrop?: DomBackdrop;
+}
+interface DomBackdrop {
+  canvas: DomCanvas;
+  isVisible: boolean;
+  observers: { disconnect(): void }[];
+  /** The size it was drawn for. */
+  width?: number;
+  height?: number;
+  /** Draws it with what the last render gave. */
+  paint?(onlyResized?: boolean): void;
 }
 interface DomResizeObserver {
   observe(node: DomElement): void;
   disconnect(): void;
 }
-declare const ResizeObserver: { new (changed: () => void): DomResizeObserver } | undefined;
+declare const IntersectionObserver:
+  | { new (seen: (entries: { isIntersecting: boolean }[]) => void): { observe(node: DomElement): void; disconnect(): void } }
+  | undefined;
+declare const getComputedStyle: (node: DomElement) => { paddingBottom: string };
+declare const ResizeObserver: { new (changed: (entries: { target: DomElement }[]) => void): DomResizeObserver } | undefined;
 interface DomCanvas extends DomElement {
   width: number;
   height: number;
-  getContext(kind: "2d"): DomCtx2D | null;
+  getContext?(kind: "2d"): DomCtx2D | null;
+}
+interface DomGradient {
+  addColorStop(at: number, color: string): void;
 }
 interface DomCtx2D {
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): DomGradient;
+  createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): DomGradient;
   save(): void;
   restore(): void;
   scale(x: number, y: number): void;
+  translate(x: number, y: number): void;
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   beginPath(): void;
@@ -140,13 +201,13 @@ interface DomCtx2D {
   fill(): void;
   stroke(): void;
   fillText(text: string, x: number, y: number): void;
-  fillStyle: string;
+  fillStyle: string | DomGradient;
   strokeStyle: string;
   lineWidth: number;
   lineCap: string;
   lineJoin: string;
   font: string;
-  textBaseline: string;
+  measureText?(text: string): { fontBoundingBoxAscent?: number };
   textAlign: string;
   globalAlpha: number;
   shadowColor: string;
@@ -154,9 +215,11 @@ interface DomCtx2D {
   shadowOffsetY: number;
 }
 interface DomDocument {
+  documentElement?: DomElement;
   title: string;
   activeElement: DomElement | null;
   body?: DomElement | null;
+  fonts?: { addEventListener(type: string, handler: () => void): void; removeEventListener(type: string, handler: () => void): void };
   createElement(tag: string): DomElement;
   createTextNode(text: string): DomNode;
   getElementById(id: string): DomElement | null;
@@ -176,8 +239,8 @@ interface DomWindow {
   scrollY?: number;
   matchMedia?(query: string): { matches: boolean; addEventListener?(type: string, fn: () => void): void; removeEventListener?(type: string, fn: () => void): void };
   localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
-  addEventListener?(type: string, fn: (e?: any) => void): void;
-  removeEventListener?(type: string, fn: (e?: any) => void): void;
+  addEventListener?(type: string, fn: (e?: any) => void, capture?: boolean): void;
+  removeEventListener?(type: string, fn: (e?: any) => void, capture?: boolean): void;
   requestAnimationFrame(fn: () => void): number;
   cancelAnimationFrame(id: number): void;
   __doomed?: {
@@ -254,6 +317,7 @@ function tokenVars(look: Look, colorsOnly = false): string {
     `  --tint-success: ${hex(look.tint.success.fill)};`,
     `  --tint-success-border: ${hex(look.tint.success.border)};`,
     `  --tint-success-ink: ${hex(look.tint.success.ink)};`,
+    ...codeColorNames.map((name) => `  --code-${name}: ${hex(look.code[name])};`),
     `  --contrast: ${hex(look.color.contrast)};`,
     `  --on-contrast: ${hex(look.color.onContrast)};`,
   ];
@@ -282,6 +346,99 @@ function tokenVars(look: Look, colorsOnly = false): string {
   ].join("\n");
 }
 
+/** The see-through color that looks like `solid` on `below`. */
+const overlayHex = (below: string, solid: string): string => {
+  const { color, alpha } = unmix(Number.parseInt(below.slice(1), 16), Number.parseInt(solid.slice(1), 16));
+  return `${hex(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+};
+
+const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
+
+/** What the app's own fonts are called in CSS. A browser passes over the ones that the app doesn't have. */
+const FAMILIES = {
+  sans: '"doomed-sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  mono: '"doomed-mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace',
+  serif: '"doomed-serif",Georgia,"Iowan Old Style","New York",ui-serif,serif',
+};
+
+/** Without the fonts, which are in the stylesheet, so the page doesn't load them twice. */
+export function withoutFonts(design?: Design): Design | undefined {
+  if (!design?.fonts) return design;
+  const { fonts: _, ...rest } = design;
+  return rest;
+}
+
+function fontFaces({ fonts = {} }: Design = {}): string {
+  return Object.entries(fonts)
+    .flatMap(([family, { regular, bold, italic, boldItalic }]) => {
+      const face = (src: string | undefined, weight: string, style: string) =>
+        src ? [`@font-face { font-family: "doomed-${family}"; font-weight: ${weight}; font-style: ${style}; src: url("${src}"); }`] : [];
+      // Without a bold file, bold text keeps the regular one, as in the window.
+      return [
+        ...face(regular, bold ? "1 500" : "1 1000", "normal"),
+        ...face(bold, "501 1000", "normal"),
+        ...face(italic, boldItalic ? "1 500" : "1 1000", "italic"),
+        ...face(boldItalic, "501 1000", "italic"),
+      ];
+    })
+    .join("\n");
+}
+
+/** What floats over the page is glass without saying so. */
+const FLOATS = ".dm-popover > .dm-surfaceHigh, .dm-toast > .dm-surfaceHigh, .dm-modal-card > .dm-surfaceHigh";
+
+/** How the glass of a color blurs what is behind it. */
+function glassVars(look: Look): string {
+  return Object.entries(look.glass)
+    .map(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
+      const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
+      return `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: ${opacity * 100}%; --glass-blur: blur(${blur}px)${colors.join("")}; --glass-room: ${3 * blur}px; }`;
+    })
+    .join("\n");
+}
+
+/**
+ * The glass is a layer of its own, because a surface with a `backdrop-filter` hides what is behind it from the glass in it.
+ * Browsers fade the blur near the edges, so the layer is larger than the surface, and a mask with round corners cuts it.
+ * At the sides it's only a little larger, because what is next to a pane can have other colors.
+ */
+const glassCss = (glass: string) => `@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+${glass} { position: relative; isolation: isolate; background: none; --glass-corner: var(--radius-md); --glass-line: 1px; --glass-side: 12px; }
+${glass}.dm-rad-sm { --glass-corner: var(--radius-sm); }
+${glass}.dm-rad-lg { --glass-corner: var(--radius-lg); }
+${glass}.dm-border-none { --glass-line: 0px; }
+${glass}::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--glass-room) - var(--glass-line)) calc(-1 * var(--glass-side) - var(--glass-line));
+  padding: var(--glass-room) var(--glass-side);
+  background: color-mix(in srgb, var(--glass-color) var(--glass), transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  pointer-events: none;
+  --cut: #000 calc(var(--glass-corner) - 0.5px), #0000 calc(var(--glass-corner) + 0.5px);
+  --shape: radial-gradient(circle at 100% 100%, var(--cut)) 0 0 / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 0 100%, var(--cut)) 100% 0 / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 100% 0, var(--cut)) 0 100% / var(--glass-corner) var(--glass-corner) no-repeat content-box, radial-gradient(circle at 0 0, var(--cut)) 100% 100% / var(--glass-corner) var(--glass-corner) no-repeat content-box, linear-gradient(#000 0 0) 50% 0 / calc(100% - 2 * var(--glass-corner)) 100% no-repeat content-box, linear-gradient(#000 0 0) 0 50% / 100% calc(100% - 2 * var(--glass-corner)) no-repeat content-box;
+  -webkit-mask: var(--shape);
+  mask: var(--shape);
+}
+${glass}.dm-rad-none { --glass-corner: 0px; }
+${glass}.dm-h-fill.dm-h-fill { overflow: visible; --glass-side: var(--glass-room); }
+${glass}:is(.dm-rad-full, .dm-modal-card > *)::after { inset: 0; padding: 0; border-radius: inherit; -webkit-mask: none; mask: none; }
+.dm-glass.dm-glass-clear::after { display: none; }
+.dm-surface { --glass-color: var(--surface); }
+.dm-surfaceLow { --glass-color: var(--surface-low); }
+.dm-surfaceHigh { --glass-color: var(--surface-high); }
+.dm-control { --glass-color: var(--control-solid); }
+}
+@media (prefers-reduced-transparency: reduce) {
+${glass}::after { background: var(--glass-color); }
+}`;
+
+/** The colors that surfaces and controls have on glass. */
+const ON_GLASS = /^--(control|border|border-strong|tint-\w+)$/;
+const ON_CONTENT_GLASS = /^--(surface-low|control|border|border-strong|tint-\w+)$/;
+
 /** Generates the standalone token-only stylesheet for a Doomed web build. */
 export function designCss(design?: Design): string {
   const light = lookOf(design, false);
@@ -294,6 +451,17 @@ export function designCss(design?: Design): string {
         ? `:root {\n  color-scheme: light;\n${tokenVars(light)}\n}`
         : `:root {\n  color-scheme: light dark;\n${tokenVars(light)}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${tokenVars(dark, true)}\n  }\n}`;
 
+  const paletteCss = (look: Look) =>
+    Object.keys(design?.palettes ?? {})
+      .map((name) => `.dm-palette-${name} {\n${tokenVars(scopedLook(look, { palette: name }), true)}\n  color: var(--text);\n}`)
+      .join("\n");
+  const palettes =
+    mode === "system" ? `${paletteCss(light)}\n@media (prefers-color-scheme: dark) {\n${paletteCss(dark)}\n}` : paletteCss(mode === "dark" ? dark : light);
+
+  const glass = !design?.glass
+    ? ""
+    : `${glassVars(mode === "dark" ? dark : light)}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n${glassVars(dark)}\n}\n` : ""}${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
+
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
   const lhSm = evenPx(light.textSize.sm * 1.4);
@@ -301,7 +469,8 @@ export function designCss(design?: Design): string {
   const lhLg = evenPx(light.textSize.lg * 1.3);
   const lhXl = evenPx(light.textSize.xl * 1.25);
   const fullBleed = design?.page === 0;
-  return `${vars}
+  return `${design?.fonts ? `${fontFaces(design)}\n` : ""}${vars}
+${design?.palettes ? palettes : ""}
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
@@ -309,7 +478,7 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: ${FAMILIES.sans};
   font-size: var(--text-md);
   line-height: ${lhMd}px;
   font-optical-sizing: auto;
@@ -331,13 +500,14 @@ html, body {
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
+.dm-stack.dm-row > .dm-btn, .dm-stack.dm-row > .dm-choice, .dm-stack.dm-row > .dm-link, .dm-stack.dm-row > .dm-surface.dm-pad-xs.dm-rad-full { align-self: auto; }
 .dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
 .dm-stack.dm-row.dm-has-end > :first-child { min-width: 0; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
 .dm-stack.dm-row > .dm-h-fill { align-self: stretch; height: auto; }
-.dm-surface.dm-h-fill > .dm-stack:only-child { flex: 1 1 0%; min-height: 0; }
+.dm-surface.dm-h-fill > .dm-stack:only-child, .dm-surface.dm-h-fill > .dm-stack:first-child:has(+ .dm-backdrop) { flex: 1 1 0%; min-height: 0; }
 .dm-full-bleed .dm-surface.dm-h-fill, .dm-full-bleed .dm-flex-row > .dm-surface.dm-w-fill { overflow-y: auto; }
 .dm-w-sidebar, .dm-stack.dm-row > .dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
 .dm-gap-none { gap: 0; }
@@ -345,15 +515,31 @@ html, body {
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
 .dm-gap-lg { gap: var(--space-lg); }
+.dm-gap-xl { gap: var(--space-xl); }
 .dm-justify-center { justify-content: safe center; }
 .dm-justify-end { justify-content: safe flex-end; }
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
+.dm-row.dm-flex-row.dm-align-center > :not(.dm-h-fill) { align-self: center; }
+.dm-row.dm-flex-row.dm-align-end > :not(.dm-h-fill) { align-self: flex-end; }
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
-.dm-divided > * + * { border-top: 1px solid var(--border); padding-top: var(--space-sm); }
-.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-align-end > .dm-btn, .dm-align-end > .dm-choice { align-self: flex-end; }
+.dm-stack.dm-row.dm-flex-row.dm-align-center { align-items: center; }
+.dm-stack.dm-row.dm-flex-row.dm-align-end { align-items: flex-end; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-w-fill { align-self: center; }
+.dm-stack:not(.dm-row).dm-align-end > .dm-w-fill { align-self: flex-end; }
+/* As much space above a line as below it. */
+.dm-divided { --divide: 0px; }
+.dm-divided.dm-gap-xs { --divide: var(--space-xs); }
+.dm-divided.dm-gap-sm { --divide: var(--space-sm); }
+.dm-divided.dm-gap-md { --divide: var(--space-md); }
+.dm-divided.dm-gap-lg { --divide: var(--space-lg); }
+.dm-divided[class*="dm-gap-"] { gap: calc(2 * var(--divide) + 1px); }
+.dm-divided > * + * { position: relative; }
+.dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
+.dm-stack.dm-row.dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
@@ -371,7 +557,10 @@ html, body {
 .dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
 .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
 .dm-surface.dm-pad-xs.dm-rad-full .dm-text { font-weight: 500; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-surface.dm-pad-xs.dm-rad-full { align-self: center; }
+.dm-stack:not(.dm-row).dm-align-end > .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-end; }
 .dm-surface.dm-pad-sm { padding: var(--space-sm); }
+.dm-surface.dm-pad-lg { padding: var(--space-lg); }
 .dm-surface.dm-rad-none { border-radius: 0; }
 .dm-surface.dm-rad-sm { border-radius: var(--radius-sm); }
 .dm-surface.dm-rad-lg { border-radius: var(--radius-lg); }
@@ -391,6 +580,11 @@ html, body {
 .dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
+${glass}
+.dm-docked { position: relative; }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
+.dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
+.dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
@@ -400,12 +594,19 @@ html, body {
 .dm-size-xl { font-size: var(--text-xl); line-height: ${lhXl}px; }
 .dm-heading, .dm-bold { font-weight: 700; }
 .dm-medium { font-weight: 600; }
-.dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.dm-serif { font-family: Georgia, "Iowan Old Style", "New York", ui-serif, serif; }
+.dm-regular { font-weight: 400; }
+.dm-mono { font-family: ${FAMILIES.mono}; }
+.dm-serif { font-family: ${FAMILIES.serif}; }
+.dm-italic { font-style: italic; }
+.dm-mark { border-radius: 3px; padding: 1px 0; }
+.dm-bar { position: relative; }
+.dm-bar::before { content: ""; position: absolute; left: -1px; top: calc(.6em - .5lh); width: 2px; height: 1lh; background: var(--bar); }
+.dm-line-under { text-decoration: underline; }
+.dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }
 .dm-text-align-center { text-align: center; }
 .dm-text-align-end { text-align: end; }
-.dm-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-truncate { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dm-clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .dm-color-muted { color: var(--muted); }
 .dm-color-accent { color: var(--tint-accent-ink); }
@@ -413,8 +614,14 @@ html, body {
 .dm-color-warning { color: var(--tint-warning-ink); }
 .dm-color-danger { color: var(--tint-danger-ink); }
 .dm-color-success { color: var(--tint-success-ink); }
-.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.dm-color-text { color: var(--text); }
+${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); }`).join("\n")}
+.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
+.dm-scroll:not([class*="dm-gap-"]) { gap: var(--space-sm); }
 .dm-scroll > * { flex-shrink: 0; }
+@property --dm-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes dm-fade { 0%, 95% { --dm-fade: 28px; } 100% { --dm-fade: 0px; } }
+.dm-scroll.dm-strip { flex-direction: row; align-items: center; min-width: 0; max-width: 100%; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - var(--dm-fade)), transparent); animation: dm-fade linear both; animation-timeline: scroll(self inline); }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
@@ -461,8 +668,10 @@ html, body {
   transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 .dm-btn-block { width: 100%; align-self: stretch; }
+.dm-strip > .dm-btn-block { width: auto; align-self: auto; }
 .dm-stack.dm-row > .dm-btn-block:not(.dm-w-fill) { width: auto; align-self: auto; }
-.dm-btn-block > .dm-stack { width: 100%; }
+.dm-stack:not(.dm-row).dm-align-center > .dm-btn-block:not(.dm-w-fill), .dm-stack:not(.dm-row).dm-align-end > .dm-btn-block:not(.dm-w-fill) { width: auto; max-width: 100%; }
+.dm-btn-block > .dm-stack, .dm-btn-block > .dm-surface { width: 100%; }
 .dm-btn:hover:not(:disabled) { filter: brightness(0.96); }
 .dm-btn:active:not(:disabled) { filter: brightness(0.92); }
 .dm-btn:focus-visible, .dm-input:focus-visible, .dm-option:focus-visible {
@@ -482,6 +691,11 @@ html, body {
 .dm-btn.dm-ghost.dm-color-success { color: var(--tint-success-ink); }
 .dm-btn.dm-ghost:hover:not(:disabled) { background: var(--control); filter: none; }
 .dm-btn.dm-ghost.dm-selected { background: var(--control); border-color: transparent; color: var(--text); }
+.dm-btn.dm-ghost.dm-selected.dm-color-accent { background: var(--tint-accent); color: var(--tint-accent-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-info { background: var(--tint-info); color: var(--tint-info-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-warning { background: var(--tint-warning); color: var(--tint-warning-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-danger { background: var(--tint-danger); color: var(--tint-danger-ink); }
+.dm-btn.dm-ghost.dm-selected.dm-color-success { background: var(--tint-success); color: var(--tint-success-ink); }
 .dm-btn.dm-outline { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn.dm-outline.dm-color-accent { color: var(--tint-accent-ink); }
 .dm-btn.dm-outline.dm-color-danger { color: var(--tint-danger-ink); }
@@ -489,11 +703,23 @@ html, body {
 .dm-btn.dm-solid.dm-color-accent { background: var(--accent); color: var(--on-accent); }
 .dm-btn.dm-solid.dm-color-danger { background: var(--danger); color: var(--on-accent); }
 .dm-btn.dm-solid.dm-color-success { background: var(--success); color: var(--on-accent); }
+.dm-btn.dm-line { background: none; border-color: color-mix(in srgb, currentColor 16%, transparent); color: var(--text); }
+.dm-btn.dm-line:hover:not(:disabled) { border-color: color-mix(in srgb, currentColor 40%, transparent); filter: none; }
+.dm-btn.dm-line.dm-selected { background: var(--contrast); border-color: var(--contrast); color: var(--on-contrast); }
 .dm-btn.dm-compact { padding: 4px 8px; }
+.dm-btn.dm-flush { padding: 0; border: 0; min-height: 0; }
+.dm-btn.dm-ghost.dm-flush:hover:not(:disabled) { background: none; }
+.dm-btn.dm-compact:has(> .dm-icon:only-child) { padding: 5px; }
+.dm-btn.dm-rad-full:has(> .dm-icon:only-child) { padding: 8px; }
+.dm-btn.dm-rad-full.dm-compact:has(> .dm-icon:only-child) { padding: 6px; }
+.dm-parts { position: relative; }
+.dm-parts > .dm-btn.dm-part { position: absolute; pointer-events: none; background: none; min-width: 0; }
+.dm-btn.dm-rad-none { border-radius: 0; }
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
 .dm-btn.dm-selected { background: var(--tint-accent); border-color: var(--tint-accent-border); color: var(--tint-accent-ink); }
+.dm-btn.dm-solid.dm-selected.dm-color-accent { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .dm-input {
@@ -508,8 +734,8 @@ html, body {
 }
 .dm-input.dm-w-fill { width: 100%; }
 .dm-stack:not(.dm-row) > .dm-input, .dm-surface > .dm-input { width: 100%; }
-.dm-textarea { width: 100%; resize: vertical; line-height: ${lhMd}px; }
-.dm-input.dm-plain { border: 0; background: transparent; }
+.dm-textarea { width: 100%; resize: none; line-height: ${lhMd}px; }
+.dm-input.dm-plain { border: 0; background: transparent; padding-inline: 2px; }
 .dm-input.dm-plain:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) {
   .dm-btn { transition: opacity var(--motion-fast) ease; }
@@ -537,6 +763,10 @@ html, body {
 .dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
 .dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
 .dm-canvas.dm-canvas-plain { border-radius: 0; pointer-events: none; }
+.dm-has-backdrop { position: relative; isolation: isolate; }
+/* A popover or toast can't come out above what follows, unless all of this does. */
+.dm-has-backdrop:has(.dm-overlay) { z-index: 1000; }
+.dm-has-backdrop > .dm-backdrop { position: absolute; top: 0; left: 0; z-index: -1; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; pointer-events: none; }
 .dm-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
 .dm-peer-cursor { position: absolute; top: 0; left: 0; will-change: transform; display: flex; align-items: flex-start; gap: 4px; }
 .dm-peer-dot { width: 12px; height: 12px; border-radius: 2px 9px 9px 9px; border: 1.5px solid var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
@@ -545,6 +775,8 @@ html, body {
 .dm-end-col { margin-top: auto; }
 `;
 }
+
+const spaceVar = (space: "none" | Space): string => (space === "none" ? "0" : `var(--space-${space})`);
 
 function inkHex(look: Look, ink: CanvasColor | undefined): string {
   if (typeof ink === "number") return hex(ink);
@@ -578,29 +810,97 @@ function applyCanvasShadow(ctx: DomCtx2D, shadow: "sm" | "md" | "lg" | undefined
   ctx.shadowOffsetY = s[2]!;
 }
 
-function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): void {
+/** Work for the end of a render. All of it is measured at once, because each measurement after a change lays out the whole page again. */
+const measures: (() => () => void)[] = [];
+
+function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): () => void {
   const { width, height, shapes } = element.props as { width: number; height: number; shapes: readonly Drawing[] };
-  canvas.style.width = `${width}px`;
-  canvas.style.height = "auto";
-  canvas.style.aspectRatio = `${width} / ${height}`;
-  const rect = canvas.getBoundingClientRect();
-  const cssW = rect.width > 0 ? Math.min(width, rect.width) : width;
-  const cssH = rect.width > 0 ? (cssW * height) / Math.max(1, width) : height;
+  const cssW = Math.min(width, canvas.getBoundingClientRect().width || width);
   const targetW = Math.max(1, Math.round(cssW * dpr));
-  const targetH = Math.max(1, Math.round(cssH * dpr));
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
+  const targetH = Math.max(1, Math.round((cssW * height * dpr) / Math.max(1, width)));
+  return () => {
+    const ctx = clearedContext(canvas, targetW, targetH);
+    if (!ctx) return;
+    ctx.save();
+    ctx.scale(targetW / Math.max(1, width), targetH / Math.max(1, height));
+    paintDrawings(ctx, shapes, look);
+    ctx.restore();
+  };
+}
+
+let canvasSizes: DomResizeObserver | undefined;
+/** Paints a canvas again when it gets another size without a new render, such as after a font loaded. */
+function watchSize(canvas: DomElement): void {
+  if (typeof ResizeObserver === "undefined") return;
+  canvasSizes ??= new ResizeObserver((entries) => {
+    const dpr = Math.max(1, (globalThis as unknown as DomWindow).devicePixelRatio ?? 1);
+    for (const { target } of entries) {
+      const width = Math.round(target.getBoundingClientRect().width * dpr);
+      if (width > 0 && Math.abs(width - (target as DomCanvas).width) > 1) target.__dmPaint?.();
+    }
+  });
+  canvasSizes.observe(canvas);
+}
+
+let rooms: DomResizeObserver | undefined;
+/** Tells `onSize` how large an element is, now and after each change. */
+function watchRoom(node: DomElement): void {
+  if (node.__dmRoom || typeof ResizeObserver === "undefined") return;
+  node.__dmRoom = { width: -1, height: -1 };
+  rooms ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const box = target.getBoundingClientRect();
+      const [width, height] = [Math.floor(box.width), Math.floor(box.height)];
+      if (target.__dmRoom?.width === width && target.__dmRoom.height === height) continue;
+      target.__dmRoom = { width, height };
+      target.__dmElement?.props.onSize?.({ width, height });
+    }
+  });
+  rooms.observe(node);
+}
+
+let docks: DomResizeObserver | undefined;
+/** Tells the `Scroll` below a `dock` how high that is. */
+function watchDock(node: DomElement): void {
+  const dock = Array.from(node.children).findLast(({ className }) => className !== "dm-backdrop");
+  if (!dock || dock.__dmIsDock || typeof ResizeObserver === "undefined") return;
+  dock.__dmIsDock = true;
+  docks ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const around = target.parentNode as DomElement | null;
+      around?.style?.setProperty?.("--dock", `${target.getBoundingClientRect().height}px`);
+      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
+    }
+  });
+  docks.observe(dock);
+}
+
+function clearedContext(canvas: DomCanvas, width: number, height: number): DomCtx2D | null | undefined {
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
   }
-  const ctx = (canvas.__dmCtx ??= typeof canvas.getContext === "function" ? canvas.getContext("2d") : null);
-  if (!ctx) return;
+  const ctx = canvas.getContext?.("2d");
+  ctx?.clearRect(0, 0, width, height);
+  return ctx;
+}
 
-  ctx.save();
-  ctx.scale(targetW / Math.max(1, width), targetH / Math.max(1, height));
-  ctx.clearRect(0, 0, width, height);
+/** The same line as in CSS: long enough for the corners to have the first and the last color. */
+function canvasGradient(ctx: DomCtx2D, { x, y, width, height }: { x: number; y: number; width: number; height: number }, first: string, last: string, { angle = 180, radial, toAlpha = 1 }: Gradient): DomGradient {
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const turn = (angle * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+  const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+  const made = radial ? ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(width, height) / 2) : ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+  made.addColorStop(0, first);
+  // Canvas mixes colors before it fades them, so a color that fades away has to stay the same color.
+  made.addColorStop(1, toAlpha <= 0 ? `${first}00` : `${last}${Math.round(toAlpha * 255).toString(16).padStart(2, "0")}`);
+  return made;
+}
+
+function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look): void {
   const palette = INKS.map((name) => hex(look.color[name]));
-
-  for (const drawing of shapes) {
+  for (const drawing of drawings) {
     if (isPackedBatch(drawing)) {
       const { floats, uints, count, stride } = drawing.view();
       if (drawing.kind === "rects") {
@@ -656,7 +956,11 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
         }
       };
       trace(0);
-      ctx.fillStyle = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+      const first = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+      const { gradient } = drawing;
+      ctx.fillStyle = gradient
+        ? canvasGradient(ctx, isCircle ? { x: drawing.x - drawing.radius, y: drawing.y - drawing.radius, width: drawing.radius * 2, height: drawing.radius * 2 } : drawing, first, inkHex(look, gradient.to), gradient)
+        : first;
       ctx.fill();
       if (drawing.border !== undefined) {
         ctx.shadowColor = "transparent";
@@ -672,12 +976,13 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
       ctx.save();
       if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
       const size = look.textSize[drawing.size ?? "md"];
-      const family = drawing.mono ? "ui-monospace,Menlo,monospace" : drawing.serif ? 'Georgia,"Iowan Old Style",serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
+      const family = FAMILIES[drawing.mono ? "mono" : drawing.serif ? "serif" : "sans"];
       ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${drawing.bold ? "700 " : ""}${size}px ${family}`;
-      ctx.textBaseline = "top";
+      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? "700 " : ""}${size}px ${family}`;
+      // As in a window, `y` is the top of the line, and not of its letters.
+      const ascent = Math.round(ctx.measureText?.("H").fontBoundingBoxAscent ?? size);
       ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
-      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
+      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y) + ascent);
       ctx.restore();
       continue;
     }
@@ -702,7 +1007,106 @@ function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: numbe
     }
     ctx.restore();
   }
-  ctx.restore();
+}
+
+/** Browsers show nothing in a canvas that is much larger. */
+const MAX_CANVAS = 8192;
+
+/** The elements with a `backdrop`, of all apps in the page. */
+const backdrops = new Set<DomElement>();
+
+/** Puts a canvas for the `backdrop` into an element, after its children, where it doesn't change which one is the first. */
+function syncBackdrop(doc: DomDocument, node: DomElement): void {
+  const { type, props } = node.__dmElement ?? {};
+  const wanted = (type === "Surface" || type === "Stack") && props.backdrop instanceof Backdrop;
+  const known = node.__dmBackdrop;
+  if (!wanted) {
+    if (known) dropBackdrop(node, known);
+    return;
+  }
+  // `className` is new at each render, but not when the element is the same as before.
+  if (!node.className.includes("dm-has-backdrop")) node.className += " dm-has-backdrop";
+  if (known) return;
+  const canvas = doc.createElement("canvas") as DomCanvas;
+  canvas.className = "dm-backdrop";
+  canvas.setAttribute("aria-hidden", "true");
+  const made: DomBackdrop = { canvas, isVisible: true, observers: [] };
+  node.__dmBackdrop = made;
+  backdrops.add(node);
+  node.appendChild(canvas);
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(() => made.paint?.(true));
+    observer.observe(node);
+    made.observers.push(observer);
+  }
+  if (typeof IntersectionObserver !== "undefined") {
+    const observer = new IntersectionObserver((entries) => {
+      made.isVisible = entries.at(-1)!.isIntersecting;
+      if (made.isVisible) made.paint?.();
+    });
+    observer.observe(node);
+    made.observers.push(observer);
+  }
+}
+
+function dropBackdrop(node: DomElement, { canvas, observers }: DomBackdrop): void {
+  for (const observer of observers) observer.disconnect();
+  if (canvas.parentNode === node) node.removeChild(canvas);
+  node.__dmBackdrop = undefined;
+  backdrops.delete(node);
+}
+
+/** Draws all backdrops in an app that are in view. */
+function paintBackdrops(root: DomElement, look: Look, dpr: number, isStill: () => boolean): void {
+  const paints: (() => void)[] = [];
+  for (const node of [...backdrops]) {
+    const known = node.__dmBackdrop!;
+    if (node.isConnected === false) dropBackdrop(node, known);
+    else if (isInside(node, root)) {
+      known.paint = (onlyResized) => measureBackdrop(node, known, look, dpr, isStill(), onlyResized)?.();
+      const paint = measureBackdrop(node, known, look, dpr, isStill());
+      if (paint) paints.push(paint);
+    }
+  }
+  for (const paint of paints) paint();
+}
+
+function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: number, isStill: boolean, onlyResized = false): (() => void) | undefined {
+  if (!known.isVisible) return;
+  const { props, type } = node.__dmElement!;
+  // In a `palette`, the colors are others than those of the page.
+  if (node.__dmShown) look = node.__dmShown.look;
+  const box = node.getBoundingClientRect();
+  const border = type === "Surface" ? (node.clientLeft ?? 0) : 0;
+  const width = box.width;
+  let height = box.height;
+  if (node.scrollHeight !== undefined && node.clientHeight !== undefined && node.scrollHeight > node.clientHeight + 1) {
+    // It scrolls, so its content is higher. The canvas is as high as that, so `scrollHeight` can't tell when there is less.
+    const last = node.children[node.children.length - 2]?.getBoundingClientRect() ?? box;
+    const padding = Number.parseFloat(getComputedStyle(node).paddingBottom) || 0;
+    height = Math.max(height, last.top + last.height - box.top + (node.scrollTop ?? 0) + padding + border);
+  }
+  const isHigher = height > box.height;
+  const { canvas } = known;
+  const [innerWidth, innerHeight] = [width - 2 * border, height - 2 * border];
+  if (innerWidth <= 0 || innerHeight <= 0) return;
+  if (onlyResized && known.width === width && known.height === height) return;
+  return () => {
+    known.width = width;
+    known.height = height;
+    const scale = Math.min(dpr, MAX_CANVAS / innerWidth, MAX_CANVAS / innerHeight);
+    canvas.style.height = isHigher ? `${innerHeight}px` : "";
+    const corner = type === "Surface" ? (props.radius ?? (props.width === "sidebar" ? "none" : "md")) : "none";
+    canvas.style.borderRadius = corner === "none" ? "" : `max(0px, var(--radius-${corner}) - ${border}px)`;
+    const ctx = clearedContext(canvas, Math.max(1, Math.round(innerWidth * scale)), Math.max(1, Math.round(innerHeight * scale)));
+    if (!ctx) return;
+    const drawings = (props.backdrop as Backdrop).drawings({ width, height }, isStill, (error) => console.error("Error in a backdrop:", error));
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(-border, -border);
+    paintDrawings(ctx, drawings, look);
+    ctx.restore();
+  };
 }
 
 function setHandler(el: DomElement, event: string, fn: ((e: DomEvent) => void) | undefined): void {
@@ -716,6 +1120,7 @@ function setHandler(el: DomElement, event: string, fn: ((e: DomEvent) => void) |
 const ARIA_PAIRS: readonly [string, string][] = [
   ["expanded", "aria-expanded"],
   ["checked", "aria-checked"],
+  ["selected", "aria-selected"],
   ["level", "aria-level"],
   ["valueMin", "aria-valuemin"],
   ["valueMax", "aria-valuemax"],
@@ -820,6 +1225,36 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
     node.__dmHandlers.pointerleave = undefined;
   }
 
+  const ratiosAt = (e: DomEvent) => {
+    const rect = node.getBoundingClientRect();
+    const ratio = (distance: number, size: number) => Math.max(0, Math.min(1, distance / Math.max(1, size)));
+    return { ratioX: ratio((e.clientX ?? 0) - rect.left, rect.width), ratioY: ratio((e.clientY ?? 0) - rect.top, rect.height) };
+  };
+  // Not `pointermove`, because dragging uses that. A finger doesn't hover.
+  if (props.onHoverMove && !props.disabled) {
+    setHandler(node, "mousemove", (e) => void (e.buttons || props.onHoverMove(ratiosAt(e))));
+    setHandler(node, "mouseleave", () => props.onHoverMove(null));
+  } else if (node.__dmHandlers) node.__dmHandlers.mousemove = node.__dmHandlers.mouseleave = undefined;
+
+  if (props.onWheel && !props.disabled) {
+    setHandler(node, "wheel", (e) => {
+      const isZoom = Boolean(e.ctrlKey || e.metaKey);
+      const group = node.__dmElement && node.parentNode;
+      const focused = doc.activeElement;
+      const hasFocus = focused === node || Boolean(focused && focused.parentNode === group && focused.__dmElement && isPart(focused.__dmElement));
+      if (!isZoom && !hasFocus) return;
+      e.preventDefault?.();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (node.clientHeight ?? 1) : 1;
+      const [dx, dy] = [(e.deltaX ?? 0) * unit, (e.deltaY ?? 0) * unit];
+      props.onWheel({ ...ratiosAt(e), dx: isZoom ? 0 : 0 - dx, dy: isZoom ? 0 : 0 - dy, zoom: isZoom ? zoomOf(dy) : 1 });
+    });
+  } else if (node.__dmHandlers) node.__dmHandlers.wheel = undefined;
+
+  syncFiles(node, props);
+
+  if (props.onFocus) setHandler(node, "focus", () => props.onFocus(isPartPress || node.matches?.(":focus-visible") === false ? "pointer" : "key"));
+  else if (node.__dmHandlers?.focus) node.__dmHandlers.focus = undefined;
+
   if (props.onContextMenu) {
     setHandler(node, "contextmenu", (e) => {
       e.preventDefault?.();
@@ -830,6 +1265,57 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
   }
 
   syncDrag(node, props, doc);
+}
+
+const hasFiles = (e: DomEvent): boolean => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files"));
+/** Only what the app may know about them. */
+const describeFiles = (files: ArrayLike<ChosenFile>): ChosenFile[] => Array.from(files, ({ name, size, type }) => ({ name, size, type }));
+
+/** The element takes files that are dropped on it. The innermost one gets them. */
+function syncFiles(node: DomElement, props: any): void {
+  const takes = props.onFiles && !props.disabled;
+  if (!takes && !node.__dmHandlers?.drop) return;
+  const hold = (over: boolean) => {
+    if (Boolean(node.__dmFilesOver) === over) return;
+    node.__dmFilesOver = over;
+    props.onFilesOver?.(over);
+  };
+  setHandler(node, "dragover", takes && ((e) => {
+    if (!hasFiles(e)) return;
+    const isTaken = Boolean(e.__dmTakesFiles);
+    e.__dmTakesFiles = true;
+    if (!isTaken) e.dataTransfer!.dropEffect = "copy";
+    hold(!isTaken);
+  }));
+  setHandler(node, "dragleave", takes && ((e) => void (node.contains?.(e.relatedTarget ?? null) || hold(false))));
+  setHandler(node, "drop", takes && ((e) => {
+    hold(false);
+    if (!hasFiles(e) || e.__dmTakesFiles) return;
+    e.__dmTakesFiles = true;
+    const { files, items } = e.dataTransfer!;
+    const chosen = describeFiles(files).filter((_, i) => !items?.[i]?.webkitGetAsEntry?.()?.isDirectory);
+    if (chosen.length > 0) props.onFiles(chosen);
+  }));
+}
+
+/** Opens the browser's file dialog, which only works during a click. */
+function openFileDialog(node: DomElement, doc: DomDocument, { accept, multiple }: FileChoice): void {
+  const input = doc.createElement("input");
+  input.setAttribute("type", "file");
+  if (accept?.length) input.setAttribute("accept", accept.join(","));
+  if (multiple) input.setAttribute("multiple", "");
+  input.style.display = "none";
+  const close = () => void doc.body?.removeChild(input);
+  input.addEventListener("cancel", close);
+  input.addEventListener("change", () => {
+    const files = describeFiles(input.files ?? []);
+    close();
+    const { props } = node.__dmElement ?? {};
+    if (files.length > 0 && !props?.disabled) props?.onFiles?.(files);
+  });
+  // Safari needs it in the page.
+  doc.body?.appendChild(input);
+  input.click?.();
 }
 
 /** Dragging. The listeners are on the window during a drag, because moving an element in the page ends its pointer capture. */
@@ -994,6 +1480,8 @@ function tagFor(element: Element): string {
       return "div";
     case "Canvas":
       return "canvas";
+    case "Sound":
+      return "audio";
     case "Scroll":
     case "Grid":
     case "Overlay":
@@ -1005,6 +1493,31 @@ function tagFor(element: Element): string {
   }
 }
 
+/** What each element would do if the page skipped it. The same element object always gives the same answer. */
+let pageWidth: number | undefined;
+/** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
+let hasOwnTheme = false;
+/** While a press on a drawing gives the focus to one of its parts. */
+let isPartPress = false;
+const skippable = new WeakMap<Element, boolean>();
+
+/**
+ * Whether the page can leave this element alone when the app shows the same one again.
+ * Not if the page can change it without the app (typed text), or if it depends on where the focus or something else is.
+ */
+function canSkip(element: Element): boolean {
+  const known = skippable.get(element);
+  if (known !== undefined) return known;
+  const { type, props } = element;
+  const depends = type === "Input" || type === "TextArea" || type === "Overlay" || props.roving || props.stickToBottom;
+  const answer = !depends && (!Array.isArray(props.children) || props.children.every(canSkip));
+  skippable.set(element, answer);
+  return answer;
+}
+
+/** The glass that the element which is now made is in. */
+let glassBelow: { tone: string; opacity: number } | undefined;
+
 function syncElement(
   doc: DomDocument,
   node: DomElement,
@@ -1015,6 +1528,9 @@ function syncElement(
 ): void {
   const { type, props } = element;
   node.__dmElement = element;
+  const shown = node.__dmShown;
+  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && canSkip(element)) return;
+  node.__dmShown = { element, look, dpr, endClass, pageWidth };
   switch (type) {
     case "text":
       node.className = endClass;
@@ -1044,7 +1560,7 @@ function syncElement(
         }
         const pts: string[] = [];
         for (let i = 0; i < (p.points?.length ?? 0); i += 2) pts.push(`${p.points![i]},${p.points![i + 1]}`);
-        return `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="${p.stroke ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        return `<polyline points="${pts.join(" ")}" fill="${p.fill ? col : "none"}" stroke="${col}" stroke-width="${p.stroke ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"/>`;
       });
       (node as any).innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none">${svgParts.join("")}</svg>`;
       return;
@@ -1061,6 +1577,13 @@ function syncElement(
       node.style.width = `${props.width}px`;
       node.style.height = `${props.height}px`;
       node.style.objectFit = props.fit ?? "cover";
+      return;
+    }
+    case "Sound": {
+      const audio = node as unknown as AudioNode;
+      if (typeof audio.play !== "function") return;
+      if (!audio.__dmSound) pauseWhenHidden(audio, doc as Parameters<typeof pauseWhenHidden>[1]);
+      followSound(audio, props as SoundProps);
       return;
     }
     case "Link": {
@@ -1096,6 +1619,8 @@ function syncElement(
       else if (props.weight === "medium") classes.push("dm-medium");
       if (props.mono) classes.push("dm-mono");
       if (props.serif) classes.push("dm-serif");
+      if (props.italic) classes.push("dm-italic");
+      if (props.line) classes.push(`dm-line-${props.line}`);
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
       if (props.maxLines) {
@@ -1104,7 +1629,7 @@ function syncElement(
       } else if (node.style.webkitLineClamp) {
         node.style.webkitLineClamp = "";
       }
-      if (props.color && props.color !== "text") classes.push(`dm-color-${props.color}`);
+      if (props.color) classes.push(`dm-color-${props.color}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       if (props.role === "status") {
@@ -1117,11 +1642,17 @@ function syncElement(
         node.removeAttribute("role");
         node.removeAttribute("aria-live");
       }
+      const runs = runsOf(element);
+      if (runs) return syncRuns(doc, node, runs);
       const content = textOf(element);
-      if (node.textContent !== content) node.textContent = content;
+      if (node.children.length > 0 || node.textContent !== content) node.textContent = content;
       return;
     }
     case "Press": {
+      const at = props.at && placeOf(props.at);
+      const place = at ? [at.x, at.y, at.width, at.height].map((ratio: number) => `${ratio * 100}%`) : ["", "", "", ""];
+      if (at || node.__dmIsPart) [node.style.left, node.style.top, node.style.width, node.style.height] = place as [string, string, string, string];
+      node.__dmIsPart = Boolean(at);
       const isRichButton = props.children.length > 0 && !props.children.every((c: Element) => c.type === "text");
       const classes = ["dm-btn"];
       if (isRichButton || props.width === "fill") classes.push("dm-btn-block");
@@ -1129,7 +1660,10 @@ function syncElement(
       if (props.variant === "ghost") classes.push("dm-ghost");
       else if (props.variant === "solid") classes.push("dm-solid");
       else if (props.variant === "outline") classes.push("dm-outline");
+      else if (props.variant === "line") classes.push("dm-line");
       if (props.compact) classes.push("dm-compact");
+      if (props.flush) classes.push("dm-flush");
+      if (at) classes.push("dm-part");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
       if (props.color) classes.push(`dm-color-${props.color}`);
@@ -1152,10 +1686,28 @@ function syncElement(
             mod: Boolean(e.metaKey || e.ctrlKey),
             alt: Boolean(e.altKey),
           });
+          if (props.chooseFiles) openFileDialog(node, doc, props.chooseFiles);
         }
       });
       syncInteractiveAttrs(node, props, doc);
-      if (props.children.length === 0) {
+      if (props.skipTab || props.keepFocus) node.setAttribute("tabindex", "-1");
+      else if (node.getAttribute("tabindex") === "-1") node.removeAttribute("tabindex");
+      // A press on a drawing gives the focus to the part that is there.
+      setHandler(node, "mousedown", (e) => {
+        if (props.keepFocus) return e.preventDefault?.();
+        const siblings = Array.from((node.parentNode as DomElement).children);
+        const elements = siblings.map((other) => other.__dmElement!);
+        if (at || !elements.some((other) => other && isPart(other))) return;
+        const rect = node.getBoundingClientRect();
+        const part = partAt(elements, ((e.clientX ?? 0) - rect.left) / Math.max(1, rect.width), ((e.clientY ?? 0) - rect.top) / Math.max(1, rect.height));
+        e.preventDefault?.();
+        isPartPress = true;
+        (part ? siblings[elements.indexOf(part)]! : node).focus?.({ preventScroll: true });
+        isPartPress = false;
+      });
+      if (at) {
+        if (node.textContent) node.textContent = "";
+      } else if (props.children.length === 0) {
         if (node.childNodes.length !== 1 || node.firstChild?.nodeType !== 3 || node.textContent !== props.label) {
           node.textContent = props.label;
         }
@@ -1203,7 +1755,8 @@ function syncElement(
           }
         }
         if (e.key === "Enter" && (!multiline || (!e.shiftKey && props.onSubmit))) {
-          if (multiline) e.preventDefault?.();
+          // Without this, a button that gets the focus here would be pressed by the same Enter.
+          e.preventDefault?.();
           props.onSubmit?.();
         }
       });
@@ -1216,7 +1769,9 @@ function syncElement(
       if (props.gap) classes.push(`dm-gap-${props.gap}`);
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
-      if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
+      const isStrip = props.direction === "row";
+      if (isStrip) classes.push("dm-strip");
+      else if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
@@ -1231,9 +1786,10 @@ function syncElement(
       syncInteractiveAttrs(node, props, doc);
       if (props.onScroll) {
         setHandler(node, "scroll", () => {
-          const top = node.scrollTop ?? 0;
+          const top = (isStrip ? node.scrollLeft : node.scrollTop) ?? 0;
           if (node.__dmScroll) node.__dmScroll.told = [...node.__dmScroll.told.slice(-30), top];
-          props.onScroll(top);
+          const [all, shown] = isStrip ? [node.scrollWidth, node.clientWidth] : [node.scrollHeight, node.clientHeight];
+          props.onScroll(top, top >= (all ?? 0) - (shown ?? 0) - 4);
         });
       } else if (node.__dmHandlers) {
         node.__dmHandlers.scroll = undefined;
@@ -1244,7 +1800,13 @@ function syncElement(
       if (node.__dmScroll ? node.__dmScroll.value !== props.scrollTop : props.scrollTop !== undefined) {
         const told = node.__dmScroll?.told ?? [];
         node.__dmScroll = { value: props.scrollTop, told };
-        if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) node.scrollTop = props.scrollTop;
+        if (props.scrollTop !== undefined && !told.includes(props.scrollTop)) {
+          const top = props.scrollTop;
+          const scroll = () => void (node[isStrip ? "scrollLeft" : "scrollTop"] = top);
+          scroll();
+          // An element that isn't on the page yet can't scroll.
+          if (node.isConnected === false) queueMicrotask(scroll);
+        }
       }
       if (props.stickToBottom && node.scrollHeight !== undefined) {
         node.scrollTop = node.scrollHeight;
@@ -1277,6 +1839,9 @@ function syncElement(
       const kind: "modal" | "popover" | "toast" = props.kind ?? "modal";
       const side = kind === "modal" && props.side ? ` dm-side-${props.side}` : "";
       node.className = `dm-overlay dm-${kind}${side}`;
+      // It's over the page, not in the glass that it's written in.
+      const around = glassBelow;
+      glassBelow = undefined;
       if (kind === "modal") {
         setHandler(node, "click", (e) => {
           if (e.target === node && props.dismissOnOutsidePress !== false) props.onDismiss?.();
@@ -1292,40 +1857,17 @@ function syncElement(
         card.setAttribute("aria-modal", "true");
         if (props.label) card.setAttribute("aria-label", props.label);
         patchChildren(doc, card, props.children, look, dpr, -1, false);
-      } else if (kind === "popover") {
-        node.setAttribute("role", "dialog");
-        if (props.label) node.setAttribute("aria-label", props.label);
-        syncInteractiveAttrs(node, props, doc);
-        patchChildren(doc, node, props.children, look, dpr, -1, false);
-        const win = globalThis as unknown as DomWindow;
-        let anchorRect: { x: number; y: number; width: number; height: number } | undefined;
-        if (props.anchor) {
-          const anchorEl = doc.getElementById(String(props.anchor));
-          if (anchorEl) {
-            const r = anchorEl.getBoundingClientRect();
-            anchorRect = { x: r.left, y: r.top, width: r.width, height: r.height };
-          }
-        } else if (props.anchorPoint) {
-          anchorRect = { x: props.anchorPoint.x, y: props.anchorPoint.y, width: 0, height: 0 };
-        }
-        if (anchorRect) {
-          const popRect = node.getBoundingClientRect();
-          const pos = computeAnchoredPosition(
-            anchorRect,
-            { width: popRect.width || 200, height: popRect.height || 120 },
-            { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
-            { placement: props.placement ?? "bottom-start", offset: props.offset ?? 6 },
-          );
-          node.style.left = `${Math.round(pos.x)}px`;
-          node.style.top = `${Math.round(pos.y)}px`;
-        }
       } else {
-        node.setAttribute("role", "status");
-        node.setAttribute("aria-live", "polite");
+        const isPopover = kind === "popover";
+        node.setAttribute("role", isPopover ? "dialog" : "status");
+        if (isPopover) node.style.maxWidth = props.maxWidth ? `min(${props.maxWidth}px, calc(100vw - 32px))` : "";
+        else node.setAttribute("aria-live", "polite");
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
+        if (isPopover && (props.anchor || props.anchorPoint)) measures.push(() => () => placePopover(doc, node, props));
       }
+      glassBelow = around;
       return;
     }
     case "Choice": {
@@ -1407,7 +1949,12 @@ function syncElement(
         node.__dmDrawing = false;
         if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
       });
-      paintCanvas(node as DomCanvas, element, look, dpr);
+      node.style.width = `${props.width}px`;
+      node.style.height = "auto";
+      node.style.aspectRatio = `${props.width} / ${props.height}`;
+      measures.push(() => paintCanvas(node as DomCanvas, element, look, dpr));
+      if (!node.__dmPaint) watchSize(node);
+      node.__dmPaint = () => paintCanvas(node as DomCanvas, element, look, dpr)();
       return;
     }
     case "Surface": {
@@ -1417,7 +1964,8 @@ function syncElement(
       const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
       if (color && color !== "surface") classes.push(`dm-${color}`);
-      if (props.padding && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
+      if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
+      if (typeof props.padding === "string" && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
       if (border === "none") classes.push("dm-border-none");
       else if (border === "strong") classes.push("dm-border-strong");
@@ -1426,12 +1974,34 @@ function syncElement(
       else if (isSidebar) classes.push("dm-w-sidebar");
       if (props.height === "fill" || isSidebar) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
+      const scoped = scopedLook(look, props);
+      const glass = props.glass ? scoped.glass[color as GlassTone] : undefined;
+      const around = glassBelow;
+      const isClear = around?.tone === color;
+      if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
-      node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
+      node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      patchChildren(doc, node, props.children, look, dpr, -1, false);
+      // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
+      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
+      const vars = new Map(own && cssColors(own));
+      if (glass) {
+        const below = hex(scoped.color[color as GlassTone]);
+        // Together with the glass below, it covers as much as it would alone.
+        if (around && !isClear) vars.set("--glass", `${glass.opacity === 1 ? 100 : Math.round((1 - (1 - glass.opacity) / (1 - Math.min(around.opacity, glass.opacity))) * 100)}%`);
+        if (color === "control") vars.set("--control-solid", below);
+        for (const [name, value] of cssColors(scoped)) if ((color === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name)) vars.set(name, overlayHex(below, value));
+      }
+      for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
+      for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
+      node.__dmVars = vars;
+      node.style.color = own ? "var(--text)" : "";
+      glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
+      patchChildren(doc, node, props.children, scoped, dpr, -1, false);
+      glassBelow = around;
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
       return;
     }
@@ -1441,6 +2011,7 @@ function syncElement(
       const gap = props.gap ?? (hasSidebar ? "none" : "sm");
       const divided = props.divided !== undefined ? props.divided : hasSidebar;
       const classes = ["dm-stack", `dm-gap-${gap}`];
+      if (props.children.some(isPart)) classes.push("dm-parts");
       if (isRow) {
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
@@ -1450,13 +2021,14 @@ function syncElement(
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (props.height === "fill" || hasSidebar) classes.push("dm-h-fill");
+      if (props.isDocked) classes.push("dm-docked");
       if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
       if (props.align) classes.push(`dm-align-${props.align}`);
       if (!isRow && props.divided) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
-      node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
+      node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
@@ -1467,9 +2039,11 @@ function syncElement(
             ? 1
             : -1
         : props.endCount > 0
-          ? props.children.length - props.endCount
+          ? props.children.length - props.endCount - (props.isDocked ? 1 : 0)
           : -1;
+      if (props.onSize) watchRoom(node);
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
+      if (props.isDocked) watchDock(node);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
     }
   }
@@ -1535,6 +2109,15 @@ function domOf(root: DomElement, element: Element): DomElement | undefined {
   return undefined;
 }
 
+function tabStopIn(node: DomElement): DomElement | undefined {
+  if (node.tagName === "BUTTON" && !node.disabled && node.getAttribute("tabindex") === "0") return node;
+  for (let i = 0; i < node.children.length; i++) {
+    const found = tabStopIn(node.children[i]!);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: string | null): void {
   const focusables: DomElement[] = [];
   const collect = (n: DomElement) => {
@@ -1542,7 +2125,8 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
       const c = n.children[i]!;
       if (c.tagName === "BUTTON" || c.tagName === "INPUT" || c.tagName === "TEXTAREA" || c.tagName === "A") {
         focusables.push(c);
-      } else {
+      } else if (c.__dmElement?.type !== "Overlay") {
+        // A submenu is a group of its own.
         collect(c);
       }
     }
@@ -1560,6 +2144,7 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
     focusables.find((c) => !c.disabled && (c.getAttribute("aria-pressed") === "true" || c.className.includes("dm-selected"))) ??
     focusables.find((c) => !c.disabled);
   for (const c of focusables) {
+    if (c.__dmElement?.props.skipTab || c.__dmElement?.props.keepFocus) continue;
     c.setAttribute("tabindex", c === active ? "0" : "-1");
   }
 }
@@ -1574,6 +2159,42 @@ function reconcileKeyOf(element: Element): string | undefined {
   return undefined;
 }
 
+/** Only once all of a render is in the document, because before that a popover has no size. */
+function placePopover(doc: DomDocument, node: DomElement, props: any): void {
+  const win = globalThis as unknown as DomWindow;
+  const at = props.anchor && doc.getElementById(props.anchor)?.getBoundingClientRect();
+  if (props.anchor && !at) return;
+  // Where it was before can leave it less room than it needs.
+  node.style.left = "0";
+  const { x, y } = computeAnchoredPosition(
+    at ? { x: at.left, y: at.top, width: at.width, height: at.height } : { ...props.anchorPoint, width: 0, height: 0 },
+    node.getBoundingClientRect(),
+    { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
+    props,
+  );
+  node.style.left = `${Math.round(x)}px`;
+  node.style.top = `${Math.round(y)}px`;
+}
+
+/** Each is also the name of a class, after `dm-`. */
+const RUN_FLAGS = ["mono", "serif", "italic", "mark", "bar"] as const;
+
+/** One element for each part of a `Text` that looks different. */
+function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
+  if (node.children.length === 0) node.textContent = "";
+  while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
+  runs.forEach((run, index) => {
+    const { text, color, weight, mark, bar } = run;
+    let part = node.children[index];
+    if (!part) node.appendChild((part = doc.createElement("span")));
+    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, ...RUN_FLAGS.map((name) => run[name] && `dm-${name}`)].filter(Boolean).join(" ");
+    if (part.className !== classes) part.className = classes;
+    part.style.background = mark ? `var(--tint-${mark})` : "";
+    if (bar) part.style.setProperty?.("--bar", `var(--tint-${bar}-ink)`);
+    if (part.textContent !== text) part.textContent = text;
+  });
+}
+
 function patchChildren(
   doc: DomDocument,
   parent: DomElement,
@@ -1584,7 +2205,7 @@ function patchChildren(
   parentIsRow: boolean,
 ): void {
   const oldNodes: DomElement[] = [];
-  for (let i = 0; i < parent.children.length; i++) oldNodes.push(parent.children[i]!);
+  for (let i = 0; i < parent.children.length; i++) if (parent.children[i] !== parent.__dmBackdrop?.canvas) oldNodes.push(parent.children[i]!);
 
   const keyed = new Map<string, DomElement>();
   for (const old of oldNodes) {
@@ -1599,22 +2220,24 @@ function patchChildren(
   for (let i = 0; i < elements.length; i++) {
     const element = elements[i]!;
     const tag = tagFor(element);
+    // Only an element of the same type takes over a node, so nothing that the other type set stays on it.
+    const kind = `${element.type} ${tag}`;
     const rkey = reconcileKeyOf(element);
     let child: DomElement | undefined;
 
     if (rkey !== undefined) {
       const match = keyed.get(rkey);
-      if (match && !used.has(match) && match.__dmTag === tag) child = match;
+      if (match && !used.has(match) && match.__dmKind === kind) child = match;
     }
     if (!child) {
       const positional = oldNodes[i];
-      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmTag === tag) {
+      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmKind === kind) {
         child = positional;
       }
     }
     if (!child) {
       child = doc.createElement(tag);
-      child.__dmTag = tag;
+      child.__dmKind = kind;
     }
 
     child.__dmKey = rkey;
@@ -1622,6 +2245,7 @@ function patchChildren(
     nextNodes[i] = child;
     const endClass = i === endStart ? (parentIsRow ? "dm-end-first" : "dm-end-col") : "";
     syncElement(doc, child, element, look, dpr, endClass);
+    syncBackdrop(doc, child);
   }
 
   for (const old of oldNodes) {
@@ -1672,7 +2296,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let userToggledTheme = false;
   const resolvedDark = () => (themeOverride === "system" ? Boolean(media?.matches) : themeOverride === "dark");
   const resolvedDesign = () => (currentDesign || themeOverride !== "system" ? { ...currentDesign, theme: themeOverride } : undefined);
-  let look = lookOf(resolvedDesign(), resolvedDark());
+  let look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
   let elements: Element[] = [];
   let renderQueued = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1695,6 +2319,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     return undefined;
   };
 
+  let askedFocus: string | undefined;
   const uiControls = {
     copy: (text: string) => {
       try {
@@ -1708,7 +2333,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       if (themeOverride === theme) return;
       userToggledTheme = true;
       themeOverride = theme;
-      look = lookOf(resolvedDesign(), resolvedDark());
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      // The stylesheet has the theme that the page started with.
+      hasOwnTheme = true;
+      const page = doc.documentElement?.style;
+      for (const [name, value] of cssColors(look)) page?.setProperty?.(name, value);
+      page?.setProperty?.("color-scheme", resolvedDark() ? "dark" : "light");
       scheduleRender();
       paintCursorOverlay();
     },
@@ -1716,7 +2346,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       return themeOverride;
     },
     focus: (label: string) => {
-      findDomByLabel(options.root, label)?.focus?.();
+      // What it names is often only there once the page shows what the action changed.
+      askedFocus = label;
+      scheduleRender();
     },
   };
   engine.setUi(uiControls);
@@ -1749,9 +2381,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }, 150);
   }
 
+  const isStill = () => look.reducedMotion || Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   doc.__dmGlide ??= createGlide({
     look: () => look,
-    reduced: () => look.reducedMotion || Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+    reduced: isStill,
     frame: (run) => win.requestAnimationFrame(run),
     cancel: (id) => win.cancelAnimationFrame(id),
     now: () => performance.now(),
@@ -1810,25 +2443,53 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const fold = new SidebarFold(scheduleRender);
 
+  /** What the page shows. */
+  let shown: { elements: Element[]; look: Look } | undefined;
+
+  /** After a `"frame"` timer, often only a `backdrop` changed. Then the rest of the page stays as it is. */
+  function renderFrame(): void {
+    if (!shown || disposed) return renderNow();
+    const next = fold.fit(engine.render(act, widgetAct), win.innerWidth ?? 1024, look.layout.sidebar);
+    if (next !== shown.elements || look !== shown.look || routerFeat()) return renderNow();
+    renderQueued = false;
+    paintBackdrops(options.root, look, Math.max(1, win.devicePixelRatio ?? 1), isStill);
+  }
+
   function renderNow(): void {
     renderQueued = false;
     if (disposed) return;
     elements = fold.fit(engine.render(act, widgetAct), win.innerWidth ?? 1024, look.layout.sidebar);
+    shown = { elements, look };
     const fullBleed = isRootFullBleed(elements);
     const rootClasses = (options.root.className || "").split(/\s+/).filter((c) => c && c !== "dm-full-bleed");
     if (fullBleed) rootClasses.push("dm-full-bleed");
     options.root.className = rootClasses.join(" ");
     const focusedBefore = doc.activeElement;
+    const focusedId = focusedBefore?.getAttribute?.("id");
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     nextFocus = undefined;
-    const patch = () => patchChildren(doc, options.root, elements, look, dpr, -1, false);
+    let group = focusedBefore as DomNode | null;
+    while (group && group !== options.root && (group as DomElement).__dmActive === undefined) group = group.parentNode;
+    const patch = () => {
+      // In another width, canvases can get another size.
+      pageWidth = win.innerWidth;
+      patchChildren(doc, options.root, elements, look, dpr, -1, false);
+      for (const finish of measures.splice(0).map((measure) => measure())) finish();
+      paintBackdrops(options.root, look, dpr, isStill);
+    };
     if (doc.__dmGlide) doc.__dmGlide.around(patch);
     else patch();
     doc.__dmDragged?.__dmFollow?.();
     // An element that changed place loses the focus.
     if (hasNoFocus() && focusedBefore && focusedBefore !== doc.body && isInside(focusedBefore, options.root)) focusedBefore.focus?.({ preventScroll: true });
+    // One that went into another part of the page is a new element there, with the same id.
+    if (hasNoFocus() && focusedBefore?.isConnected === false && focusedId) doc.getElementById(focusedId)?.focus?.({ preventScroll: true });
     (nextFocus as DomElement | undefined)?.focus?.();
     nextFocus = undefined;
+    // It went away, such as a removed row. The Tab stop of its group gets the focus.
+    if (group && group !== options.root && hasNoFocus() && focusedBefore?.isConnected === false) tabStopIn(group as DomElement)?.focus?.();
+    if (askedFocus !== undefined) findDomByLabel(options.root, askedFocus)?.focus?.();
+    askedFocus = undefined;
     followOverlays(focusedBefore);
     const rf = routerFeat();
     if (rf) {
@@ -1911,7 +2572,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (disposed) return;
     if (frameTimers.length > 0) {
       for (const name of [...frameTimers]) apply({ type: "timer", name });
-      renderNow();
+      renderFrame();
     }
     if (cursorOverlay.isMoving) {
       cursorOverlay.step(performance.now());
@@ -2022,6 +2683,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       scheduleRender();
       scheduleSave();
     }
+    if (entry.type === "timer") engine.timerRan(entry.name);
     return outcome;
   }
 
@@ -2122,11 +2784,20 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   syncCursorListeners();
 
   const onTheme = () => {
-    look = lookOf(resolvedDesign(), resolvedDark());
+    look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
     scheduleRender();
     paintCursorOverlay();
   };
   media?.addEventListener?.("change", onTheme);
+  // A canvas doesn't change on its own when a font of the app arrives.
+  const onFonts = () => {
+    const repaint = (node: DomElement) => {
+      node.__dmPaint?.();
+      for (let i = 0; i < node.children.length; i++) repaint(node.children[i]!);
+    };
+    repaint(options.root);
+  };
+  doc.fonts?.addEventListener("loadingdone", onFonts);
 
   /** Tab stays in an open modal. */
   const trapTab = (e: DomEvent): void => {
@@ -2148,6 +2819,12 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     (e.shiftKey ? stops.at(-1) : stops[0])?.focus?.();
   };
 
+  /** Without this, files that miss their place open instead of the app. */
+  const onStrayFiles = (e: DomEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault?.();
+    if (!e.__dmTakesFiles) e.dataTransfer!.dropEffect = "none";
+  };
   const onKeyDown = (e: DomEvent) => {
     if (!e?.key) return;
     if (e.key === "Tab") return trapTab(e);
@@ -2172,6 +2849,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (member) {
       e.preventDefault?.();
       domOf(options.root, member)?.focus?.();
+      if (choosesOnArrow(member, e.key)) member.props.onPress({ shift: false, mod: false, alt: false });
       return;
     }
     const parts: string[] = [];
@@ -2181,6 +2859,35 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     parts.push(e.key.toLowerCase());
     const combo = normalizeShortcut(parts.join("+"));
     if (engine.handleShortcut(combo, act)) e.preventDefault?.();
+  };
+
+  /** A press outside of the open popover closes it, and does nothing else, as in the window. */
+  let pressDismissed = false;
+  const onPressOutside = (e: DomEvent): void => {
+    pressDismissed = false;
+    if (!isInside(e.target, options.root)) return;
+    const open = blockingOverlays(elements);
+    const top = open.at(-1);
+    if (!top || top.props.kind !== "popover") return;
+    for (const overlay of open.toReversed()) {
+      const node = domOf(options.root, overlay);
+      if (!node || isInside(e.target, node)) return;
+      if (!overlay.props.attached) break;
+    }
+    pressDismissed = true;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    if (top.props.dismissOnOutsidePress !== false) top.props.onDismiss?.();
+  };
+  /** Without this, what is under the pointer gets the focus. */
+  const onMouseOutside = (e: DomEvent): void => {
+    if (!pressDismissed) return;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+  };
+  const onClickOutside = (e: DomEvent): void => {
+    onMouseOutside(e);
+    pressDismissed = false;
   };
 
   const onOnline = () => {
@@ -2212,6 +2919,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     scheduleRender();
   };
   win.addEventListener?.("keydown", onKeyDown);
+  win.addEventListener?.("dragover", onStrayFiles);
+  win.addEventListener?.("drop", onStrayFiles);
+  win.addEventListener?.("pointerdown", onPressOutside, true);
+  win.addEventListener?.("mousedown", onMouseOutside, true);
+  win.addEventListener?.("click", onClickOutside, true);
   win.addEventListener?.("popstate", onPopState);
   win.addEventListener?.("online", onOnline);
   win.addEventListener?.("offline", onOffline);
@@ -2250,7 +2962,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (nextDesign !== undefined) {
       currentDesign = nextDesign;
       if (!userToggledTheme) themeOverride = nextDesign.theme ?? "system";
-      look = lookOf(resolvedDesign(), resolvedDark());
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
     }
     hasSync = Boolean(engine.syncSchema);
     hasCursors = Boolean(engine.syncSchema?.presence.cursors);
@@ -2339,11 +3051,18 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    for (const node of [...backdrops]) if (isInside(node, options.root)) dropBackdrop(node, node.__dmBackdrop!);
     if (doc.__dmDragged && isInside(doc.__dmDragged, options.root)) doc.__dmDragged.__dmCancelDrag?.();
     doc.__dmGlide?.forget(options.root);
     disposeWebMcp();
     media?.removeEventListener?.("change", onTheme);
+    doc.fonts?.removeEventListener("loadingdone", onFonts);
     win.removeEventListener?.("keydown", onKeyDown);
+    win.removeEventListener?.("dragover", onStrayFiles);
+    win.removeEventListener?.("drop", onStrayFiles);
+    win.removeEventListener?.("pointerdown", onPressOutside, true);
+    win.removeEventListener?.("mousedown", onMouseOutside, true);
+    win.removeEventListener?.("click", onClickOutside, true);
     win.removeEventListener?.("popstate", onPopState);
     win.removeEventListener?.("online", onOnline);
     win.removeEventListener?.("offline", onOffline);

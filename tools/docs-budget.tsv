@@ -5,6 +5,7 @@ bench/README.md	3500
 docs/README.md	2000
 examples/README.md	2000
 examples/vein/AGENTS.md	2500
+packages/code/README.md	2500
 packages/doomed/AGENTS.md	9500
 packages/doomed/README.md	2000
 packages/doomed/cli/README.md	2000
@@ -18,7 +19,7 @@ packages/doomed/docs/guide/interactions.md	8000
 packages/doomed/docs/guide/mcp.md	3000
 packages/doomed/docs/guide/sync.md	4000
 packages/doomed/docs/guide/testing.md	3500
-packages/doomed/docs/guide/ui.md	6000
+packages/doomed/docs/guide/ui.md	7500
 packages/doomed/skills/doomed-feature-loop/SKILL.md	3500
 packages/doomed/skills/doomed-incident-triage/SKILL.md	3500
 packages/doomed/skills/doomed-interactions/SKILL.md	5500

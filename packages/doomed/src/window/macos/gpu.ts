@@ -4,8 +4,9 @@ import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { SHADOW_SPEC } from "./draw";
 import { GlyphAtlas, type ShapedGlyph } from "./glyphs";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
+import { isSameRound } from "../clip";
 import type { ShmHost } from "../shm";
-import type { Area, BatchShape, Box, Line, Shape, Size, TextLine } from "..";
+import type { Area, BatchShape, Box, Clip, Line, Shape, Size, TextLine } from "..";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
@@ -29,6 +30,7 @@ const drawInstances = message({ args: ["ptr", "ptr", "u64", "u64", "u64", "u64"]
 const BGRA8 = 80;
 const USAGE_SHADER_READ = 1;
 const USAGE_RENDER_TARGET = 4;
+const BLEND_ZERO = 0;
 const BLEND_ONE = 1;
 const BLEND_ONE_MINUS_ALPHA = 5;
 const LOAD = 1;
@@ -39,7 +41,7 @@ const STORAGE_SHARED = 0;
 /** With more points, the CPU draws it. The GPU looks at each of them for each pixel. */
 const MAX_POINTS = 32;
 const LINE_WORDS = 16;
-const BOX_WORDS = 16;
+const BOX_WORDS = 20;
 const GLYPH_WORDS = 12;
 /** Required buffer offset alignment on all macOS GPUs. */
 const BUFFER_ALIGN = 256;
@@ -52,6 +54,27 @@ using namespace metal;
 
 float3 rgb(uint color) {
   return float3((color >> 16) & 255, (color >> 8) & 255, color & 255) / 255;
+}
+
+float boxAlpha(float2 at, float4 rect, float radius) {
+  float2 halfSize = (rect.zw - rect.xy) * 0.5;
+  float2 center = (rect.xy + rect.zw) * 0.5;
+  float r = max(0.0, min(radius, min(halfSize.x, halfSize.y)));
+  float2 q = abs(at - center) - (halfSize - r);
+  float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  return saturate(0.5 - dist);
+}
+
+// --- A box with round corners that cuts off what is drawn. Without a radius it cuts off nothing. ---
+
+struct Round {
+  float4 rect;
+  float radius;
+  float unused[3];
+};
+
+float inRound(float2 at, constant Round &round) {
+  return round.radius > 0.0 ? boxAlpha(at, round.rect, round.radius) : 1.0;
 }
 
 // --- General polylines ---
@@ -77,7 +100,7 @@ vertex Corner corner(uint index [[vertex_id]], uint line [[instance_id]], consta
   return { float4(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2, 0, 1), line };
 }
 
-fragment float4 pixel(Corner in [[stage_in]], constant Line *lines [[buffer(0)]], constant float2 *points [[buffer(1)]]) {
+fragment float4 pixel(Corner in [[stage_in]], constant Line *lines [[buffer(0)]], constant float2 *points [[buffer(1)]], constant Round &round [[buffer(3)]]) {
   constant Line &line = lines[in.line];
   float2 at = in.position.xy;
   float toLine = INFINITY, toEdge = INFINITY;
@@ -98,7 +121,7 @@ fragment float4 pixel(Corner in [[stage_in]], constant Line *lines [[buffer(0)]]
   float fill = line.filled ? saturate(0.5 + (winding ? 1 : -1) * sqrt(toEdge)) : 0;
   float2 cut = saturate(min(at - line.clip.xy, line.clip.zw - at) + 0.5);
   float4 color = float4(rgb(line.color), 1) * stroke + float4(rgb(line.fill), 1) * fill * (1 - stroke);
-  return color * (cut.x * cut.y * line.alpha);
+  return color * (cut.x * cut.y * line.alpha * inRound(at, round));
 }
 
 // --- Shared params for packed batches (rects, circles, segments) ---
@@ -143,6 +166,10 @@ fragment half4 rectFragment(RectOut in [[stage_in]]) {
   return in.color;
 }
 
+fragment half4 roundRectFragment(RectOut in [[stage_in]], constant Round &round [[buffer(3)]]) {
+  return in.color * half(inRound(in.position.xy, round));
+}
+
 // --- Packed anti-aliased circles ---
 
 struct Circle {
@@ -173,11 +200,11 @@ vertex CircleOut circleVertex(uint index [[vertex_id]], uint id [[instance_id]],
   return { float4(at.x / p.size.x * 2.0 - 1.0, 1.0 - at.y / p.size.y * 2.0, 0, 1), center, r, rgbCol };
 }
 
-fragment half4 circleFragment(CircleOut in [[stage_in]], constant BatchParams &p [[buffer(1)]]) {
+fragment half4 circleFragment(CircleOut in [[stage_in]], constant BatchParams &p [[buffer(1)]], constant Round &round [[buffer(3)]]) {
   float2 at = in.position.xy;
   float alpha = saturate(in.radius - length(at - in.center) + 0.5);
   float2 cut = saturate(min(at - p.clip.xy, p.clip.zw - at) + 0.5);
-  return half4(in.color, 1.0h) * half(alpha * cut.x * cut.y);
+  return half4(in.color, 1.0h) * half(alpha * cut.x * cut.y * inRound(at, round));
 }
 
 // --- Packed anti-aliased line segments ---
@@ -212,14 +239,14 @@ vertex SegmentOut segmentVertex(uint index [[vertex_id]], uint id [[instance_id]
   return { float4(at.x / p.size.x * 2.0 - 1.0, 1.0 - at.y / p.size.y * 2.0, 0, 1), a, b, r, rgbCol };
 }
 
-fragment half4 segmentFragment(SegmentOut in [[stage_in]], constant BatchParams &p [[buffer(1)]]) {
+fragment half4 segmentFragment(SegmentOut in [[stage_in]], constant BatchParams &p [[buffer(1)]], constant Round &round [[buffer(3)]]) {
   float2 at = in.position.xy;
   float2 ab = in.b - in.a;
   float t = saturate(dot(at - in.a, ab) / max(dot(ab, ab), 1e-6));
   float dist = length((at - in.a) - ab * t);
   float alpha = min(saturate(in.radius - dist + 0.5), 2.0 * in.radius);
   float2 cut = saturate(min(at - p.clip.xy, p.clip.zw - at) + 0.5);
-  return half4(in.color, 1.0h) * half(alpha * cut.x * cut.y);
+  return half4(in.color, 1.0h) * half(alpha * cut.x * cut.y * inRound(at, round));
 }
 
 // --- Rounded boxes ---
@@ -236,6 +263,10 @@ struct BoxData {
   float alpha;
   /** For a shadow, which has flag 4: how far it reaches. */
   float blur;
+  /** For a gradient, which has flag 8, or 24 from the middle: what it goes to, and which way, divided by its length. */
+  uint toColor;
+  float toAlpha;
+  float2 way;
 };
 
 struct BoxOut {
@@ -254,15 +285,6 @@ vertex BoxOut boxVertex(uint index [[vertex_id]], uint box [[instance_id]], cons
   if (x1 <= x0 || y1 <= y0) return { float4(2, 2, 0, 1), box };
   float2 at = float2((index & 1) ? x1 : x0, (index & 2) ? y1 : y0);
   return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1), box };
-}
-
-float boxAlpha(float2 at, float4 rect, float radius) {
-  float2 halfSize = (rect.zw - rect.xy) * 0.5;
-  float2 center = (rect.xy + rect.zw) * 0.5;
-  float r = max(0.0, min(radius, min(halfSize.x, halfSize.y)));
-  float2 q = abs(at - center) - (halfSize - r);
-  float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-  return saturate(0.5 - dist);
 }
 
 /** The integral of a Gaussian from the middle to each of two points, from -0.5 to 0.5. */
@@ -291,12 +313,22 @@ float shadowAlpha(float2 at, float4 rect, float radius, float sigma) {
   return sum / (2.50662827 * sigma);
 }
 
-fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buffer(0)]]) {
+/** The color of a box at a point, multiplied with its alpha. */
+float4 boxFill(constant BoxData &b, float2 at) {
+  float3 first = rgb(b.color);
+  if (!(b.flags & 8u)) return float4(first, 1.0);
+  float2 from = at - (b.rect.xy + b.rect.zw) * 0.5;
+  float t = (b.flags & 16u) ? length(from) / max(max(b.rect.z - b.rect.x, b.rect.w - b.rect.y) * 0.5, 1e-3) : dot(from, b.way) + 0.5;
+  return mix(float4(first, 1.0), float4(rgb(b.toColor), 1.0) * b.toAlpha, saturate(t));
+}
+
+fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buffer(0)]], constant Round &round [[buffer(3)]]) {
   constant BoxData &b = boxes[in.box];
   float2 at = in.position.xy;
+  float seen = b.alpha * inRound(at, round);
   if (b.flags & 4u) {
     float2 cut = saturate(min(at - b.clip.xy, b.clip.zw - at) + 0.5);
-    return half4(half3(rgb(b.color)), 1.0h) * half(shadowAlpha(at, b.rect, b.radius, b.blur * 0.5) * cut.x * cut.y * b.alpha);
+    return half4(half3(rgb(b.color)), 1.0h) * half(shadowAlpha(at, b.rect, b.radius, b.blur * 0.5) * cut.x * cut.y * seen);
   }
   float2 halfSize = (b.rect.zw - b.rect.xy) * 0.5;
   float2 center = (b.rect.xy + b.rect.zw) * 0.5;
@@ -304,23 +336,23 @@ fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buf
   float2 d = abs(at - center);
   if (d.x < halfSize.x - margin && d.y < halfSize.y - margin) {
     if ((b.flags & 2u) || (at.x >= b.clip.x + 0.5 && at.x <= b.clip.z - 0.5 && at.y >= b.clip.y + 0.5 && at.y <= b.clip.w - 0.5)) {
-      return half4(half3(rgb(b.color)), 1.0h) * half(b.alpha);
+      return half4(boxFill(b, at)) * half(seen);
     }
   }
   float outer = boxAlpha(at, b.rect, b.radius);
-  float3 fillRgb = rgb(b.color);
-  float3 col = fillRgb;
+  float4 fillColor = boxFill(b, at);
+  float4 col = fillColor;
   if (b.flags & 1u) {
     float bw = b.borderWidth;
     float4 innerRect = float4(b.rect.xy + bw, b.rect.zw - bw);
     float inner = (innerRect.z > innerRect.x && innerRect.w > innerRect.y) ? boxAlpha(at, innerRect, max(0.0, b.radius - bw)) : 0.0;
-    col = mix(rgb(b.borderColor), fillRgb, inner);
+    col = mix(float4(rgb(b.borderColor), 1.0), fillColor, inner);
   }
   if (b.flags & 2u) {
-    return half4(half3(mix(rgb(b.outsideColor), col, outer)), 1.0h);
+    return half4(half3(mix(rgb(b.outsideColor), col.rgb, outer)), 1.0h);
   }
   float2 cut = saturate(min(at - b.clip.xy, b.clip.zw - at) + 0.5);
-  return half4(half3(col), 1.0h) * half(outer * cut.x * cut.y * b.alpha);
+  return half4(col) * half(outer * cut.x * cut.y * seen);
 }
 
 // --- CoreText glyph atlas text ---
@@ -355,12 +387,12 @@ vertex GlyphOut glyphVertex(uint index [[vertex_id]], uint id [[instance_id]], c
   return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1), uv, g.clip, col, half(g.alpha) };
 }
 
-fragment half4 glyphFragment(GlyphOut in [[stage_in]], texture2d<half> atlas [[texture(0)]]) {
+fragment half4 glyphFragment(GlyphOut in [[stage_in]], texture2d<half> atlas [[texture(0)]], constant Round &round [[buffer(3)]]) {
   constexpr sampler s(coord::pixel, filter::nearest);
   half a = atlas.sample(s, in.uv).r;
   float2 at = in.position.xy;
   float2 cut = saturate(min(at - in.clip.xy, in.clip.zw - at) + 0.5);
-  return half4(in.color, 1.0h) * (a * in.alpha * half(cut.x * cut.y));
+  return half4(in.color, 1.0h) * (a * in.alpha * half(cut.x * cut.y * inRound(at, round)));
 }
 
 // --- Scroll blit (copies shifted pixels from previous shown texture without CPU memmove) ---
@@ -409,15 +441,17 @@ interface Prepared {
   device: ObjectPointer;
   lineState: ObjectPointer;
   rectState: ObjectPointer;
+  roundRectState: ObjectPointer;
   circleState: ObjectPointer;
   segmentState: ObjectPointer;
   boxState: ObjectPointer;
   opaqueBoxState: ObjectPointer;
+  cutState: ObjectPointer;
   glyphState: ObjectPointer;
   blitState: ObjectPointer;
 }
 
-function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: string, fragment: string, blend: boolean): ObjectPointer {
+function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: string, fragment: string, blend: boolean, cuts = false): ObjectPointer {
   const problem = new BigUint64Array(1);
   const description = get(getClass("MTLRenderPipelineDescriptor"), selector("new"))!;
   const vertexFn = getObject(library, selector("newFunctionWithName:"), nsString(vertex))!;
@@ -429,7 +463,7 @@ function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: st
   if (blend) {
     setBool(color, selector("setBlendingEnabled:"), true);
     for (const part of ["RGB", "Alpha"]) {
-      setInteger(color, selector(`setSource${part}BlendFactor:`), BLEND_ONE);
+      setInteger(color, selector(`setSource${part}BlendFactor:`), cuts ? BLEND_ZERO : BLEND_ONE);
       setInteger(color, selector(`setDestination${part}BlendFactor:`), BLEND_ONE_MINUS_ALPHA);
     }
   }
@@ -457,10 +491,12 @@ export function prepareGpu(): Prepared | undefined {
         device,
         lineState: buildPipeline(device, library, "corner", "pixel", true),
         rectState: buildPipeline(device, library, "rectVertex", "rectFragment", false),
+        roundRectState: buildPipeline(device, library, "rectVertex", "roundRectFragment", true),
         circleState: buildPipeline(device, library, "circleVertex", "circleFragment", true),
         segmentState: buildPipeline(device, library, "segmentVertex", "segmentFragment", true),
         boxState: buildPipeline(device, library, "boxVertex", "boxFragment", true),
         opaqueBoxState: buildPipeline(device, library, "boxVertex", "boxFragment", false),
+        cutState: buildPipeline(device, library, "boxVertex", "boxFragment", true, true),
         glyphState: buildPipeline(device, library, "glyphVertex", "glyphFragment", true),
         blitState: buildPipeline(device, library, "blitVertex", "blitFragment", false),
       };
@@ -484,11 +520,12 @@ export async function startGpu(shm?: ShmHost): Promise<Gpu | undefined> {
   }
 }
 
-type Op =
-  | { kind: "boxes"; byteOffset: number; count: number; opaque: boolean }
+type Op = { round: Clip["round"] } & (
+  | { kind: "boxes"; byteOffset: number; count: number; how: "blend" | "opaque" | "cut" }
   | { kind: "glyphs"; byteOffset: number; count: number }
   | { kind: "batch"; buffer: ObjectPointer; byteOffset: number; shape: BatchShape; area: Area }
-  | { kind: "lines"; lineByteOffset: number; pointByteOffset: number; count: number };
+  | { kind: "lines"; lineByteOffset: number; pointByteOffset: number; count: number }
+);
 
 export interface ScrollCopy {
   source: ObjectPointer;
@@ -499,10 +536,13 @@ export class Gpu {
   private readonly device: ObjectPointer;
   private readonly lineState: ObjectPointer;
   private readonly rectState: ObjectPointer;
+  private readonly roundRectState: ObjectPointer;
   private readonly circleState: ObjectPointer;
   private readonly segmentState: ObjectPointer;
   private readonly boxState: ObjectPointer;
   private readonly opaqueBoxState: ObjectPointer;
+  /** Takes away what is there, as much as a box would cover. */
+  private readonly cutState: ObjectPointer;
   private readonly glyphState: ObjectPointer;
   private readonly blitState: ObjectPointer;
   private queue: ObjectPointer | undefined;
@@ -513,19 +553,22 @@ export class Gpu {
   private slotIndex = 0;
   private readonly sizeBytes = new Float32Array(2);
   private readonly blitBytes = new Float32Array(6);
+  private readonly roundBytes = new Float32Array(8);
   private readonly batchParamsBuf = new ArrayBuffer(80);
   private readonly batchParamsFloats = new Float32Array(this.batchParamsBuf);
   private readonly batchParamsUints = new Uint32Array(this.batchParamsBuf);
   private readonly batchParamsBytes = new Uint8Array(this.batchParamsBuf);
 
-  constructor({ device, lineState, rectState, circleState, segmentState, boxState, opaqueBoxState, glyphState, blitState }: Prepared, shm?: ShmHost) {
+  constructor({ device, lineState, rectState, roundRectState, circleState, segmentState, boxState, opaqueBoxState, cutState, glyphState, blitState }: Prepared, shm?: ShmHost) {
     this.device = device;
     this.lineState = lineState;
     this.rectState = rectState;
+    this.roundRectState = roundRectState;
     this.circleState = circleState;
     this.segmentState = segmentState;
     this.boxState = boxState;
     this.opaqueBoxState = opaqueBoxState;
+    this.cutState = cutState;
     this.glyphState = glyphState;
     this.blitState = blitState;
     this.shm = shm;
@@ -593,6 +636,7 @@ export class Gpu {
     const pointShared = (slot.points = this.withRoom(slot.points, numbers * 4));
     this.packLines(lineShared, 0, pointShared, 0, lines, area, scale);
     this.encode(texture, slot, true, (encoder) => {
+      this.setRound(encoder, lines[0]?.clip?.round, scale);
       this.sizeBytes[0] = size.width;
       this.sizeBytes[1] = size.height;
       setObject(encoder, selector("setRenderPipelineState:"), this.lineState);
@@ -621,7 +665,8 @@ export class Gpu {
       buffer = batchShared.buffer;
     } else return;
     this.encode(texture, slot, true, (encoder) => {
-      setObject(encoder, selector("setRenderPipelineState:"), this.batchPipeline(shape.batch));
+      this.setRound(encoder, shape.clip?.round, scale);
+      setObject(encoder, selector("setRenderPipelineState:"), this.batchPipeline(shape));
       this.encodeBatch(encoder, buffer, byteOffset, shape, size, area, scale);
     });
   }
@@ -659,6 +704,8 @@ export class Gpu {
       totalBoxes++; // background or firstBox
       for (let i = 0; i < shapes.length; i++) {
         const shape = shapes[i]!;
+        // One before it and one after it.
+        if (shape.clip?.round) flushes += 2;
         if ("text" in shape) {
           atlas ??= this.ensureAtlas();
           let layout = shapedTexts.get(shape);
@@ -680,6 +727,7 @@ export class Gpu {
           return false;
         } else {
           totalBoxes += shape.shadow ? 2 : 1;
+          if (shape.cuts) flushes += 2;
         }
       }
     }
@@ -706,6 +754,8 @@ export class Gpu {
     let lineOffset = 0;
     let pointOffset = 0;
     let lineRun: Line[] = [];
+    /** What cuts off everything since the last flush. */
+    let round: Clip["round"];
     // Clipped pixel bounding boxes [x0, y0, x1, y1, ...] of TextLines currently buffered in glyphLayer.
     const glyphBounds: number[] = [];
 
@@ -716,14 +766,14 @@ export class Gpu {
       return false;
     };
 
-    const flushLayer = (opaqueBoxes = false) => {
+    const flushLayer = (how: "blend" | "opaque" | "cut" = "blend") => {
       if (boxCount > 0) {
-        ops.push({ kind: "boxes", byteOffset: boxStart, count: boxCount, opaque: opaqueBoxes });
+        ops.push({ kind: "boxes", round, byteOffset: boxStart, count: boxCount, how });
         boxStart = align(boxStart + boxCount * BOX_WORDS * 4);
         boxCount = 0;
       }
       if (glyphCount > 0) {
-        ops.push({ kind: "glyphs", byteOffset: glyphStart, count: glyphCount });
+        ops.push({ kind: "glyphs", round, byteOffset: glyphStart, count: glyphCount });
         glyphStart = align(glyphStart + glyphCount * GLYPH_WORDS * 4);
         glyphCount = 0;
         glyphBounds.length = 0;
@@ -754,6 +804,7 @@ export class Gpu {
         flags: number,
         alpha = 1,
         blur = 0,
+        gradient?: Box["gradient"],
       ) => {
         if (!boxShared) return;
         const word = (boxStart + boxCount * BOX_WORDS * 4) >> 2;
@@ -773,10 +824,19 @@ export class Gpu {
         boxShared.integers[word + 13] = flags;
         boxShared.floats[word + 14] = alpha;
         boxShared.floats[word + 15] = blur;
+        if (gradient) {
+          const turn = ((gradient.angle ?? 180) * Math.PI) / 180;
+          const [dx, dy] = [Math.sin(turn), -Math.cos(turn)];
+          const length = Math.max(Math.abs((x1 - x0) * dx) + Math.abs((y1 - y0) * dy), 1e-3);
+          boxShared.integers[word + 16] = gradient.to;
+          boxShared.floats[word + 17] = gradient.toAlpha ?? 1;
+          boxShared.floats[word + 18] = dx / length;
+          boxShared.floats[word + 19] = dy / length;
+        }
         boxCount++;
       };
       const pushBox = (box: Box, opaqueOutside?: number) => {
-        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip } = box;
+        const { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip, gradient } = box;
         if (alpha <= 0.001) return;
         const cx0 = clip ? Math.max(clipLeft, clip.x * scale) : clipLeft;
         const cy0 = clip ? Math.max(clipTop, clip.y * scale) : clipTop;
@@ -798,8 +858,8 @@ export class Gpu {
         }
         if (spec) writeBox(x0, y0 + down, x1, y1 + down, cx0, cy0, cx1, cy1, radius * scale, 0, 0, 0, 0, 4, alpha * spec.alpha, blur);
         const isOpaque = opaqueOutside !== undefined && alpha >= 0.999 && !clip;
-        const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0);
-        writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha);
+        const flags = (hasBorder ? 1 : 0) | (isOpaque ? 2 : 0) | (gradient ? (gradient.radial ? 24 : 8) : 0);
+        writeBox(x0, y0, x1, y1, cx0, cy0, cx1, cy1, radius * scale, color, border ?? 0, borderWidth * scale, opaqueOutside ?? 0, flags, alpha, 0, gradient);
       };
       const pushText = (text: TextLine) => {
         if (!glyphShared) return;
@@ -851,30 +911,36 @@ export class Gpu {
       const flushLines = () => {
         if (lineRun.length === 0 || !lineShared || !pointShared) return;
         const usedPoints = this.packLines(lineShared, lineOffset >> 2, pointShared, pointOffset >> 2, lineRun, area, scale);
-        ops.push({ kind: "lines", lineByteOffset: lineOffset, pointByteOffset: pointOffset, count: lineRun.length });
+        ops.push({ kind: "lines", round, lineByteOffset: lineOffset, pointByteOffset: pointOffset, count: lineRun.length });
         lineOffset = align(lineOffset + lineRun.length * LINE_WORDS * 4);
         pointOffset = align(pointOffset + usedPoints * 4);
         lineRun = [];
       };
 
       const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
-      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow ? rawFirst : undefined;
+      const firstBox = rawFirst && !rawFirst.cuts && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
+      round = undefined;
       if (firstBox) pushBox(firstBox, background);
       else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2, 1);
-      flushLayer(true);
+      flushLayer("opaque");
 
       for (let index = startIndex; index < shapes.length; index++) {
         const shape = shapes[index]!;
+        if (!isSameRound(round, shape.clip?.round)) {
+          flushLines();
+          flushLayer();
+          round = shape.clip?.round;
+        }
         if ("batch" in shape) {
           flushLines();
           flushLayer();
           if (shape.count <= 0) continue;
           if (shape.shm && shmBuf) {
-            ops.push({ kind: "batch", buffer: shmBuf, byteOffset: shape.shm.offset, shape, area });
+            ops.push({ kind: "batch", round, buffer: shmBuf, byteOffset: shape.shm.offset, shape, area });
           } else if (shape.data && batchShared) {
             batchShared.raw.set(shape.data, batchOffset);
-            ops.push({ kind: "batch", buffer: batchShared.buffer, byteOffset: batchOffset, shape, area });
+            ops.push({ kind: "batch", round, buffer: batchShared.buffer, byteOffset: batchOffset, shape, area });
             batchOffset = align(batchOffset + shape.data.byteLength);
           }
         } else if ("points" in shape) {
@@ -887,7 +953,9 @@ export class Gpu {
           return false;
         } else {
           flushLines();
+          if (shape.cuts) flushLayer();
           pushBox(shape);
+          if (shape.cuts) flushLayer("cut");
         }
       }
       flushLines();
@@ -900,6 +968,8 @@ export class Gpu {
     this.encode(texture, slot, false, (encoder) => {
       let pipeline: ObjectPointer | undefined;
       let boundAtlas = false;
+      let boundRound: Clip["round"];
+      this.setRound(encoder, undefined, scale);
 
       if (scrollCopy) {
         const y0 = Math.max(0, scrollCopy.shiftY);
@@ -918,8 +988,9 @@ export class Gpu {
       }
 
       for (const op of ops) {
+        if (!isSameRound(boundRound, op.round)) this.setRound(encoder, (boundRound = op.round), scale);
         if (op.kind === "boxes") {
-          const wanted = op.opaque ? this.opaqueBoxState : this.boxState;
+          const wanted = op.how === "opaque" ? this.opaqueBoxState : op.how === "cut" ? this.cutState : this.boxState;
           if (pipeline !== wanted) {
             setObject(encoder, selector("setRenderPipelineState:"), (pipeline = wanted));
             setBytes(encoder, selector("setVertexBytes:length:atIndex:"), this.sizeBytes, 8, 1);
@@ -939,7 +1010,7 @@ export class Gpu {
           setBuffer(encoder, selector("setVertexBuffer:offset:atIndex:"), glyphShared!.buffer, op.byteOffset, 0);
           drawInstances(encoder, selector("drawPrimitives:vertexStart:vertexCount:instanceCount:"), TRIANGLE_STRIP, 0, 4, op.count);
         } else if (op.kind === "batch") {
-          const wanted = this.batchPipeline(op.shape.batch);
+          const wanted = this.batchPipeline(op.shape);
           if (pipeline !== wanted) setObject(encoder, selector("setRenderPipelineState:"), (pipeline = wanted));
           this.encodeBatch(encoder, op.buffer, op.byteOffset, op.shape, size, op.area, scale);
         } else {
@@ -982,8 +1053,19 @@ export class Gpu {
     });
   }
 
-  private batchPipeline(kind: BatchShape["batch"]): ObjectPointer {
-    return kind === "rects" ? this.rectState : kind === "circles" ? this.circleState : this.segmentState;
+  /** What is drawn next only shows in this box with round corners. */
+  private setRound(encoder: ObjectPointer, round: Clip["round"], scale: number): void {
+    const { roundBytes } = this;
+    roundBytes[0] = (round?.x ?? 0) * scale;
+    roundBytes[1] = (round?.y ?? 0) * scale;
+    roundBytes[2] = ((round?.x ?? 0) + (round?.width ?? 0)) * scale;
+    roundBytes[3] = ((round?.y ?? 0) + (round?.height ?? 0)) * scale;
+    roundBytes[4] = (round?.radius ?? 0) * scale;
+    setBytes(encoder, selector("setFragmentBytes:length:atIndex:"), roundBytes, 32, 3);
+  }
+
+  private batchPipeline({ batch: kind, clip }: BatchShape): ObjectPointer {
+    return kind === "rects" ? (clip?.round ? this.roundRectState : this.rectState) : kind === "circles" ? this.circleState : this.segmentState;
   }
 
   private encodeBatch(

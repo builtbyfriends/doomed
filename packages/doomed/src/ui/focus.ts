@@ -1,17 +1,23 @@
 // Which control has the focus next: in groups with one Tab stop, and when something opens above the screen.
 import type { Element, RovingOrientation } from "./feature";
+import { isPart, partTowards } from "./parts";
 import { controls, pathTo } from "./screen";
 
-const enabled = (elements: Element[]): Element[] => controls(elements).filter(({ props }) => !props.disabled);
+const isStop = ({ props }: Element): boolean => !props.disabled && !props.skipTab && !props.keepFocus;
+const enabled = (elements: Element[]): Element[] => controls(elements).filter(isStop);
 
-/** The outermost `roving` group around a control. All its controls are one Tab stop together. */
+/** The outermost `roving` group around a control. All its controls are one Tab stop together. A submenu is a group of its own. */
 export function groupOf(elements: Element[], control: Element): Element | undefined {
-  return pathTo(elements, control)?.find((element) => element !== control && Boolean(element.props?.roving));
+  const path = pathTo(elements, control);
+  return path?.slice(path.findLastIndex(({ type }) => type === "Overlay") + 1).find((element) => element !== control && Boolean(element.props?.roving));
 }
+
+/** The controls of a group, without those of a submenu that is open in it. */
+const membersOf = (group: Element): Element[] => controls(group.props.children ?? [], [], false).filter(isStop);
 
 /** The control of a group that Tab goes to: the one with the focus, the `active` one, the selected one, or the first. */
 export function tabStopOf(group: Element, focused?: Element): Element | undefined {
-  const members = enabled([group]);
+  const members = membersOf(group);
   const active = activeOf(group);
   return (
     members.find((member) => member === focused) ??
@@ -28,7 +34,7 @@ export function tabStops(elements: Element[], focused?: Element): Element[] {
   const walk = (inside: Element[], group: Element | undefined) => {
     for (const element of inside) {
       if (group) groups.set(element, group);
-      if (element.props.children) walk(element.props.children, group ?? (element.props.roving ? element : undefined));
+      if (element.props.children) walk(element.props.children, element.type === "Overlay" ? undefined : (group ?? (element.props.roving ? element : undefined)));
     }
   };
   walk(elements, undefined);
@@ -57,14 +63,19 @@ const STEPS: Record<RovingOrientation, Record<string, number>> = {
 export function moveInGroup(elements: Element[], from: Element, key: string): Element | undefined {
   const group = groupOf(elements, from);
   if (!group) return undefined;
-  const members = enabled([group]);
+  const members = membersOf(group);
+  if (isPart(from) && key.startsWith("Arrow")) return partTowards(members, from, key);
   const at = members.indexOf(from);
   if (key === "Home") return members[0];
   if (key === "End") return members.at(-1);
+  if (from.props.skipTab && key.startsWith("Arrow")) return tabStopOf(group);
   const step = STEPS[group.props.roving as RovingOrientation]?.[key];
   if (step === undefined || at < 0) return undefined;
   return members[(at + step + members.length) % members.length];
 }
+
+/** Whether an arrow key also chooses what it goes to, as in every radio group. */
+export const choosesOnArrow = ({ type, props }: Element, key: string): boolean => type === "Press" && props.a11y?.role === "radio" && key.startsWith("Arrow");
 
 export const overlayKey = ({ props }: Element): string => String(props.id ?? props.key ?? props.label);
 

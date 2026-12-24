@@ -1,6 +1,7 @@
 import type { AppContext } from ".";
 import { DRIVE, RUN_APP_CODE, type FromProgram, type Input, type SyncCommand, type ToProgram } from "./messages";
-import type { CursorKind, Size } from "./window";
+import type { Fonts } from "./ui/tokens";
+import type { CursorKind, FileChoice, Size } from "./window";
 import type { ShmInfo } from "./window/shm";
 
 declare const __DOOMED_STRIP_CHECKS__: boolean | undefined;
@@ -15,9 +16,12 @@ export interface AppProcessEvents {
   onAnimate?(active: boolean): void;
   onTrackPointer?(active: boolean): void;
   onTitle: AppContext["window"]["setTitle"];
+  onFonts?(fonts: Fonts): void;
   onCopy: AppContext["window"]["copy"];
   onCursor?(cursor: CursorKind): void;
   onOpenUrl?(url: string): void;
+  onChooseFiles?(choice: FileChoice): void;
+  onTakeFiles?(active: boolean): void;
   onSync(command: SyncCommand): void;
   /** The app's code had an error that it didn't catch. It is still running. */
   onError(error: string): void;
@@ -116,9 +120,12 @@ export class AppProcess {
     }
     if (message.type === "animate") this.events.onAnimate?.(message.active);
     if (message.type === "trackPointer") this.events.onTrackPointer?.(message.active);
+    if (message.type === "fonts") this.events.onFonts?.(message.fonts);
     if (message.type === "copy") this.events.onCopy(message.text);
     if (message.type === "cursor") this.events.onCursor?.(message.cursor);
     if (message.type === "openUrl") this.events.onOpenUrl?.(message.url);
+    if (message.type === "chooseFiles") this.events.onChooseFiles?.(message.choice);
+    if (message.type === "takeFiles") this.events.onTakeFiles?.(message.active);
     if (message.type === "sync") this.events.onSync(message.command);
     if (message.type === "title") this.events.onTitle(message.title);
     if (message.type === "error") {

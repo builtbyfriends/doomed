@@ -4,7 +4,7 @@
 
 ```sh
 bun run bench:headless      # ~2s zero-window state, reactivity, sync & 5k-row benchmark (--save updates baseline)
-bun run bench:fast          # ~17s Doomed-only AOT benchmark (no Screen Recording needed)
+bun run bench:fast          # ~17s Doomed-only AOT benchmark (no Screen Recording needed, opens a window)
 bun run bench:fast --save   # save current run as the fast-bench baseline
 bun bench                   # all frameworks (requires Screen Recording + Accessibility)
 bun bench doomed control    # only these

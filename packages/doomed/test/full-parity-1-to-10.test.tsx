@@ -620,7 +620,7 @@ describe("Items 5–7: CLI rules, AI guide/skill + doc-lint, and MCP interact/na
       method: "tools/call",
       params: { name: "doomed_inspect", arguments: { op: "screen" } },
     });
-    expect(screenRes.result.content[0].text).toContain("Workspace Settings");
+    expect(screenRes.result.content[0].text).toContain("Points in a sprint");
 
     // Drive a defineInteraction widget transition via doomed_act(op="interact")
     const interRes: any = await handleMcpRequest(project, {
@@ -636,7 +636,7 @@ describe("Items 5–7: CLI rules, AI guide/skill + doc-lint, and MCP interact/na
       method: "tools/call",
       params: { name: "doomed_inspect", arguments: { op: "screen" } },
     });
-    expect(afterDrawer.result.content[0].text).toContain("Keyboard Shortcuts");
+    expect(afterDrawer.result.content[0].text).toContain("Keyboard shortcuts");
   });
 });
 

@@ -1,6 +1,7 @@
-// Custom Layer 2 interactive primitive composed in src/components/ with zero feature boilerplate.
+// A menu for the priority, made with `defineInteraction`.
 import {
   defineInteraction,
+  Icon,
   Overlay,
   popupFields,
   Press,
@@ -58,14 +59,14 @@ export const PriorityPicker = defineInteraction("priority-picker", {
       <Stack id={props.id} gap="xs">
         <Press
           id={`${props.id}-trigger`}
-          label={props.label}
+          label={`${props.label}: ${current}`}
           variant="outline"
           a11y={{ role: "combobox", expanded: s.open, ...(s.open && { controls: `${props.id}-list` }) }}
           onPress={() => send.toggle({ current: props.value })}
         >
           <Stack direction="row" gap="sm" align="center">
-            <Text size="sm">{`Priority: ${current}`}</Text>
-            <Text size="xs" color="muted">{s.open ? "▴" : "▾"}</Text>
+            <Text size="sm">{current}</Text>
+            <Icon name={s.open ? "chevronUp" : "chevronDown"} size={12} color="muted" />
           </Stack>
         </Press>
         <Overlay
@@ -103,13 +104,17 @@ export const PriorityPicker = defineInteraction("priority-picker", {
                 id={`${props.id}-opt-${p.id}`}
                 label={p.label}
                 variant="ghost"
+                compact
+                width="fill"
                 selected={p.id === (s.activeId ?? props.value)}
                 a11y={{ role: "option" }}
                 onPress={() => {
                   props.onChange(p.id);
                   send.close({});
                 }}
-              />
+              >
+                <Text size="sm">{p.label}</Text>
+              </Press>
             ))}
           </Surface>
         </Overlay>

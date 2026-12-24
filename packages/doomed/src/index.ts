@@ -11,8 +11,8 @@ import type {
 } from "./sync/keychain-macos";
 import { Field as FieldComponent } from "./ui/kit";
 import type { Field as FieldSchema } from "./ui/fields";
-import type { Design } from "./ui/tokens";
-import type { AppWindow, CursorKind, InputEvent } from "./window";
+import type { Design, Fonts } from "./ui/tokens";
+import type { AppWindow, CursorKind, FileChoice, InputEvent } from "./window";
 
 export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "./ui/fields";
 export {
@@ -27,6 +27,7 @@ export {
   Grid,
   Icon,
   Image,
+  Sound,
   Input,
   Lines,
   lines,
@@ -41,7 +42,7 @@ export {
   Text,
   TextArea,
 } from "./ui/feature";
-export { registerIcon } from "./ui/kit/icons";
+export { iconDrawing, registerIcon } from "./ui/kit/icons";
 export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/inspect/audit";
 export type { TileSize } from "./ui/bento";
 export { checkPattern } from "./ui/inspect/conformance";
@@ -70,6 +71,7 @@ export {
   flattenTree,
   isExpanded,
   isSelected,
+  moveTreeRow,
   openPopup,
   popupFields,
   rangeFields,
@@ -99,6 +101,7 @@ export {
   transferItem,
   treeFields,
   treeKey,
+  treeRowBlock,
   typeaheadFields,
   typeaheadKey,
   clampRange,
@@ -124,13 +127,26 @@ export type {
   SpatialItem,
   TransitionFn,
   TreeNode,
+  TreeRow,
   TreeState,
   TypeaheadItem,
   TypeaheadResult,
   TypeaheadState,
   VirtualWindow,
 } from "./ui/kit/behaviors";
+export { boxPartAt, resizeBox } from "./ui/kit/boxes";
+export type { ResizableBox, ResizeLimits } from "./ui/kit/boxes";
+export { colorArea, hsvToRgb, parseHex, rgbToHsv, toHex } from "./ui/kit/color";
+export type { Hsv } from "./ui/kit/color";
+export { matchLetters, matchPieces, matchScore } from "./ui/kit/match";
+export type { MatchMode } from "./ui/kit/match";
+export { Board, HoldPress, Pad, RepeatPress, SegmentedControl, SuggestList, suggestKey, WheelPicker } from "./ui/kit/pointer-controls";
+export { cropShapes, type CropFrame, type CropPicture, type CropShapes } from "./ui/kit/picture-frames";
+export { fitView, inView, revealView, toContent, type View, wheelView, type ZoomLimits, zoomView } from "./ui/kit/viewport";
+export type { BoardItem, BoardProps, HoldPressProps, PadHover, PadPart, PadPoint, PadProps, PadWheel, RepeatPressProps, SegmentedControlProps, Suggestion, SuggestListProps, WheelPickerProps } from "./ui/kit/pointer-controls";
 export { computeAnchoredPosition } from "./ui/kit/positioning";
+export { dragSpan, grabSpan, isSpanFree, nextSpan, nudgeSpan, removeActiveSpan, spanFields, spanLanes } from "./ui/kit/spans";
+export type { Span, SpanRules, SpanState } from "./ui/kit/spans";
 export {
   Accordion,
   AlertDialog,
@@ -141,6 +157,7 @@ export {
   Bento,
   BentoCard,
   Breadcrumb,
+  Button,
   Calendar,
   Card,
   Carousel,
@@ -161,8 +178,10 @@ export {
   FieldRow,
   FileInput,
   HoverCard,
+  IconButton,
   ImageCropper,
   Kbd,
+  ListRow,
   Listbox,
   Menu,
   Menubar,
@@ -199,6 +218,9 @@ export {
   VirtualList,
 } from "./ui/kit";
 export type {
+  ButtonProps,
+  IconButtonProps,
+  ListRowProps,
   AccordionItem,
   AccordionProps,
   AlertDialogProps,
@@ -217,6 +239,7 @@ export type {
   ConfirmPressProps,
   CommandGroup,
   CommandItem,
+  CommandPage,
   CommandPaletteProps,
   ContextMenuProps,
   CropRect,
@@ -291,6 +314,8 @@ export type {
 export { clamp, ease, lerp, lerpColor, spring, stepSpring, tween } from "./ui/motion";
 export { createVelocityTracker, projectDistance, rubberBand } from "./ui/motion/gesture";
 export type { DragAxis, VelocityTracker } from "./ui/motion/gesture";
+export { springFields, springPlace, springStep, springTo } from "./ui/motion/spring-point";
+export type { SpringPoint } from "./ui/motion/spring-point";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
 export type { PlannedPointerPath } from "./ui/motion/pointer";
 export { MOTION_PERSONALITIES, oklch, oklchOver } from "./ui/tokens";
@@ -313,6 +338,7 @@ export type {
   Align,
   App,
   CanvasColor,
+  Gradient,
   DragEvent,
   Drawing,
   Element,
@@ -324,6 +350,7 @@ export type {
   Ink,
   KeyEvent,
   Node,
+  Padding,
   Placement,
   Point,
   PressEvent,
@@ -351,7 +378,7 @@ export type { Infer } from "./ui/fields";
 export const Field = FieldComponent;
 export type Field<T> = FieldSchema<T>;
 export type { Easing, MotionPreset, SpringStep } from "./ui/motion";
-export type { Color, Design, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
+export type { CodeColor, Color, Design, FontFiles, Fonts, Glass, GlassTone, MotionName, MotionPersonality, RadiusName, Signal, SpringToken, SurfaceTone, TextSize } from "./ui/tokens";
 export type {
   MacCodeSignatureInfo,
   MacKeychainBackend,
@@ -360,7 +387,7 @@ export type {
   MacKeychainMode,
   MacKeychainPlan,
 } from "./sync/keychain-macos";
-export type { CursorKind, ImageShape, InputEvent, ShadowSize, Shape } from "./window";
+export type { ChosenFile, CursorKind, FileChoice, ImageShape, InputEvent, ShadowSize, Shape } from "./window";
 export type {
   AuthCredentials,
   CursorAnchor,
@@ -410,6 +437,12 @@ export interface AppContext {
     setCursor?(cursor: CursorKind): void;
     /** Opens a safe external URL in the OS default browser/handler. */
     openUrl?(url: string): void;
+    /** Opens the file dialog. What someone chooses comes as a `files` event. */
+    chooseFiles?(choice: FileChoice): void;
+    /** Whether files can be dropped where they are now. */
+    takeFiles?(active: boolean): void;
+    /** Gives the window the app's own fonts, as `data:` URLs. */
+    setFonts?(fonts: Fonts): void;
   };
   sync: {
     /** Sends a sync/presence command to the long-lived window-process transport. */

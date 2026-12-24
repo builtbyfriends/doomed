@@ -20,6 +20,7 @@ import { explore, replayExplore, stepsToTestSnippet } from "./explore";
 import {
   buildSignedCheckReceipt,
   computeDoomedTestSuiteSha,
+  computeSharedCodeSha,
   computeTestFileConeHash,
   exploreCacheKey,
   inspectSavedShapeCompatibility,
@@ -60,7 +61,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   push / pull                    Manually trigger a sync push or pull
   reject mutator "code" "msg"    Inject a permanent server rejection on the next push of a mutator
   open [file]                    Load the recording of the app's last run on this computer, or another recording
-  shot file.png|jpg [--theme dark] Picture of the screen (macOS). Also takes --at N
+  shot file.png|jpg [--theme dark] Picture of the screen. Also takes --at N
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
   motion [file.png] [--at N] [--theme dark] [--json]  Motion X-Ray chronophotograph + choreography report
   motion-gallery [file.png] [--at N] [--theme dark] [--json]  Compare crisp, balanced, expressive, reduced presets
@@ -200,7 +201,7 @@ async function runExplore({ loaded, session, options }: Context): Promise<boolea
   return false;
 }
 
-async function runTests({ loaded, args: [only = ""], options }: Context): Promise<boolean> {
+async function runTests({ project, loaded, args: [only = ""], options }: Context): Promise<boolean> {
   cases.length = 0;
   const files = readdirSync(loaded.directory, { recursive: true }).map(String);
   for (const file of files.filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules")).sort()) {
@@ -210,7 +211,7 @@ async function runTests({ loaded, args: [only = ""], options }: Context): Promis
   const failures: { name: string; error: string }[] = [];
   for (const { name, run } of picked) {
     try {
-      run(new AppTest(loaded.app, loaded.createServer));
+      run(new AppTest(loaded.app, loaded.createServer, { design: project.config.design }));
     } catch (error) {
       const msg = (error as Error).message;
       failures.push({ name, error: msg });
@@ -535,12 +536,14 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const audit = runAudit(context);
     const savedShape = await inspectSavedShapeCompatibility(project, loaded);
 
-    // Run tests with feature-cone incremental caching (invalidated automatically when testSuiteSha changes).
+    // Run tests with feature-cone incremental caching (invalidated when the test suite or shared code changes).
     const testFiles = readdirSync(loaded.directory, { recursive: true })
       .map(String)
       .map((f) => f.replaceAll("\\", "/"))
       .filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules"))
       .sort();
+    // Verdicts are only for the code that they were made with.
+    const codeSha = `${doomedTestSuiteSha}:${computeSharedCodeSha(project, loaded, analysis, testFiles)}`;
 
     const testFailures: { name: string; error: string }[] = [];
     let totalTests = 0;
@@ -549,7 +552,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const cachedFeatures = new Set<string>();
 
     for (const file of testFiles) {
-      const { coneHash, coveredFeatures } = computeTestFileConeHash(project, loaded.directory, file, analysis, doomedTestSuiteSha);
+      const { coneHash, coveredFeatures } = computeTestFileConeHash(project, loaded.directory, file, analysis, codeSha);
       const cached = useCache ? cache.tests[file] : undefined;
       if (cached && cached.coneHash === coneHash && cached.passed === cached.total) {
         totalTests += cached.total;
@@ -566,7 +569,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
       const fileTotal = cases.length;
       for (const { name, run } of cases) {
         try {
-          run(new AppTest(loaded.app, loaded.createServer));
+          run(new AppTest(loaded.app, loaded.createServer, { design: project.config.design }));
         } catch (error) {
           fileFailures++;
           const msg = (error as Error).message;
@@ -585,7 +588,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     }
 
     const exploreRuns = options.runs ?? 300;
-    const expKey = exploreCacheKey(analysis, doomedTestSuiteSha, exploreRuns);
+    const expKey = exploreCacheKey(analysis, codeSha, exploreRuns);
     let exploreCached = false;
     let exploreFound: Awaited<ReturnType<typeof explore>> = undefined;
     if (useCache && cache.explore?.key === expKey && cache.explore.runs >= exploreRuns) {

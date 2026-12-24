@@ -37,7 +37,14 @@ export class Computer {
   }
 
   get environment(): Record<string, string> {
-    return { HOME: this.home, XDG_DATA_HOME: this.home, LOCALAPPDATA: this.home, TEST_REPORTS: this.home, DOOMED_HIDDEN: process.env.DOOMED_HIDDEN! };
+    return {
+      HOME: this.home,
+      XDG_DATA_HOME: this.home,
+      LOCALAPPDATA: this.home,
+      TEST_REPORTS: this.home,
+      DOOMED_TEST_INPUT: "1",
+      DOOMED_KEYCHAIN_MODE: "file",
+    };
   }
 
   /** Waits for what the app's code wrote with `report`. */
@@ -92,7 +99,7 @@ export class RunningApp {
     private readonly process?: Bun.Subprocess<"pipe", "ignore", "pipe">,
   ) {}
 
-  /** Puts clicks and keys in the window's own queue, because a hidden window can't get them from the mouse and keyboard. */
+  /** Puts clicks and keys in the window's own queue, so that the tests don't move the real mouse or need the Accessibility permission. */
   async post(...events: InputEvent[]): Promise<void> {
     for (const event of events) this.process!.stdin.write(`${JSON.stringify(event)}\n`);
     await this.process!.stdin.flush();

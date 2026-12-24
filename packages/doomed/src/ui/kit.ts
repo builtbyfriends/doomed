@@ -137,6 +137,7 @@ export function BentoCard({
   detail,
   tags = [],
   color = "surface",
+  palette,
   motion,
   label,
   children,
@@ -150,6 +151,8 @@ export function BentoCard({
   detail?: string;
   tags?: readonly string[];
   color?: SurfaceTone | Signal | "control" | "contrast";
+  /** Other colors for the card and everything in it: a name from `design.palettes`. */
+  palette?: string;
   motion?: MotionPreset;
   /** Names the card for agents and screen readers (default `title`). */
   label?: string;
@@ -161,6 +164,7 @@ export function BentoCard({
     id,
     tile: size,
     color,
+    palette,
     radius: "lg",
     shadow: color === "surface" ? "sm" : undefined,
     motion,
@@ -333,12 +337,13 @@ export function EmptyState({
   });
 }
 
-/** Key-value metadata row placing the label at the start and value at the end. */
-export function FieldRow({ label, value, muted = false }: { label: string; value: string; muted?: boolean }) {
+/** A name at the start of a row, and at its end the value, or what changes it, such as a `Switch`. */
+export function FieldRow({ label, value, muted = false }: { key?: string | number; label: string; value: Node; muted?: boolean }) {
   return jsx(Stack, {
     direction: "row",
+    ...(typeof value !== "string" && { align: "center" }),
     start: jsx(Text, { color: "muted", children: label }),
-    end: jsx(Text, { color: muted ? "muted" : "text", children: value }),
+    end: typeof value === "string" ? jsx(Text, { color: muted ? "muted" : "text", children: value }) : value,
   });
 }
 
@@ -521,6 +526,8 @@ export function Toast({
 }
 
 export { Divider };
+export { Button, IconButton, ListRow } from "./kit/buttons";
+export type { ButtonProps, IconButtonProps, ListRowProps } from "./kit/buttons";
 export {
   Accordion,
   Calendar,
@@ -556,6 +563,7 @@ export type {
   ComboboxProps,
   CommandGroup,
   CommandItem,
+  CommandPage,
   CommandPaletteProps,
   ContextMenuProps,
   DataTableColumn,

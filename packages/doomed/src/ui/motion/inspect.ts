@@ -2,7 +2,8 @@
 // Operates strictly on Doomed's virtual clock, Animator snapshots, and pure Shape[] trees (zero OS dependencies).
 import type { DoomedConfig } from "../..";
 import { estimatedMetrics, type TextMetrics } from "../../text";
-import { isBox, type Area, type BatchShape, type Box, type Line, type Shape, type TextLine } from "../../window";
+import { isBox, type Area, type BatchShape, type Box, type Clip, type Line, type Shape, type TextLine } from "../../window";
+import { withoutBackdrops } from "../../window/clip";
 import type { AnimatorSegmentState } from "./animator";
 import { Engine, FRAME_MS } from "../engine";
 import { CIRCLE_STRIDE, LINE_STRIDE, RECT_STRIDE } from "../feature";
@@ -137,6 +138,9 @@ function segmentIntersection(
   }
   return undefined;
 }
+
+/** A backdrop can move all the time, and isn't part of a transition. */
+const contentOf = (surface: Surface): Shape[] => withoutBackdrops(surface.shapes());
 
 /** Extracts trackable centroids from Canvas packed batches so imperative frame-timer animations are first-class movers. */
 function extractCanvasTracks(surface: Surface, shapes: readonly Shape[]): { id: string; rect: Area }[] {
@@ -293,7 +297,7 @@ export function captureMotionTrace(
   const vpArea = Math.max(1, vpW * vpH);
 
   surface.draw();
-  const initialShapes = surface.shapes();
+  const initialShapes = contentOf(surface);
   const initialTexts = new Map<string, { x: number; y: number }>();
   const textCounts = new Map<string, number>();
   for (const s of initialShapes) {
@@ -325,7 +329,7 @@ export function captureMotionTrace(
   let peakViewportMovingRatio = 0;
 
   const sample = (tMs: number, frameIndex: number, recordFrame = true) => {
-    const shapes = surface.shapes();
+    const shapes = contentOf(surface);
     if (recordFrame) frames.push({ t: tMs, shapes });
 
     // 1. Track TextLine jitter/jumps (existing invariant coverage)
@@ -421,7 +425,7 @@ export function captureMotionTrace(
   let interruptedAtMs: number | undefined;
   let interruptFrameIndex = -1;
   let stableShapesStreak = 0;
-  let prevShapes = surface.shapes();
+  let prevShapes = contentOf(surface);
   const hasExternalStepper = Boolean(options.onStep);
 
   while (frame <= maxSteps) {
@@ -444,7 +448,7 @@ export function captureMotionTrace(
       surface.draw();
     }
     surface.advance(dtMs);
-    const curShapes = surface.shapes();
+    const curShapes = contentOf(surface);
     if (Bun.deepEquals(prevShapes, curShapes)) stableShapesStreak++;
     else stableShapesStreak = 0;
     prevShapes = curShapes;
@@ -456,12 +460,12 @@ export function captureMotionTrace(
   const settled = !surface.animating;
   let idleMutated = false;
   if (settled && !hasExternalStepper) {
-    const settledShapes = surface.shapes();
+    const settledShapes = contentOf(surface);
     const beforeDraws = surface.perfReport().frames;
     for (let i = 0; i < idleFrames; i++) {
       if (surface.advance(dtMs)) idleMutated = true;
     }
-    if (surface.perfReport().frames > beforeDraws || !Bun.deepEquals(settledShapes, surface.shapes())) {
+    if (surface.perfReport().frames > beforeDraws || !Bun.deepEquals(settledShapes, contentOf(surface))) {
       idleMutated = true;
     }
   }
@@ -822,13 +826,13 @@ export function formatMotionReport(report: MotionReport): string {
 
 function transformShape(shape: Shape, ox: number, oy: number, scale: number, alphaMul: number, clip: Area): Shape {
   const nextAlpha = (("alpha" in shape ? shape.alpha : undefined) ?? 1) * alphaMul;
-  const mapClip = (c?: Area): Area => {
+  const mapClip = (c?: Clip): Clip => {
     if (!c) return clip;
     const x1 = Math.max(clip.x, ox + c.x * scale);
     const y1 = Math.max(clip.y, oy + c.y * scale);
     const x2 = Math.min(clip.x + clip.width, ox + (c.x + c.width) * scale);
     const y2 = Math.min(clip.y + clip.height, oy + (c.y + c.height) * scale);
-    return { x: x1, y: y1, width: Math.max(0, x2 - x1), height: Math.max(0, y2 - y1) };
+    return { x: x1, y: y1, width: Math.max(0, x2 - x1), height: Math.max(0, y2 - y1), ...(c.round && { round: { x: ox + c.round.x * scale, y: oy + c.round.y * scale, width: c.round.width * scale, height: c.round.height * scale, radius: c.round.radius * scale } }) };
   };
   if ("text" in shape) {
     return {

@@ -1,5 +1,6 @@
 // The part of the app's content that the window shows. Scrolling only moves this, so it doesn't wait for the app's code.
 import type { A11yNode, InputEvent, Page, Shape } from ".";
+import { movedClip } from "./clip";
 
 export class Viewport {
   private content: Shape[] | undefined;
@@ -42,6 +43,12 @@ export class Viewport {
     return this.page !== undefined && this.page.height > height + 0.5;
   }
 
+  /** Whether the app has to know about the wheel, because it's over a list or a strip in the page. */
+  takesWheel({ by, byX = 0, x = -1, y = -1 }: { by: number; byX?: number; x?: number; y?: number }): boolean {
+    const down = y + this.position;
+    return Boolean(this.page?.wheels?.some((area) => x >= area.x && x < area.x + area.width && down >= area.y && down < area.y + area.height && (!area.isStrip || Math.abs(byX) > Math.abs(by))));
+  }
+
   /** Returns whether the window has to show something else. */
   scrollBy(by: number, height: number): boolean {
     if (!this.page) {
@@ -71,7 +78,7 @@ export class Viewport {
     for (const shape of content) {
       const y = shape.y - position;
       if (y >= height || y + ("text" in shape ? shape.size * 2 : shape.height) <= 0) continue;
-      shown.push("clip" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
+      shown.push(shape.clip ? { ...shape, y, clip: movedClip(shape.clip, 0, -position) } : { ...shape, y });
     }
     return shown;
   }

@@ -13,6 +13,7 @@ import type {
 import { deterministicUid, type SyncSchema } from "../sync/schema";
 import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot } from "../sync/store";
 import type { InteractionDefinition, InteractionInfo } from "./kit/behaviors";
+import { Backdrop } from "./backdrop";
 import { Components } from "./components";
 import type { App, Element, EventSchema, Feature, Node, UiControls } from "./feature";
 import { carryShape, deepEquals, firstValues, problem, shapeProblem, type Shape } from "./fields";
@@ -97,6 +98,8 @@ interface WidgetExpandHost {
     definition: InteractionDefinition<any, any, any>,
     label?: string,
   ): { state: any; send: Record<string, (input?: any) => void>; version: number };
+  /** The props that its view got. Their functions always call the newest ones. */
+  got(id: string, props: any): void;
 }
 
 /** Fine-grained sync/presence dependencies observed while rendering a feature's view or derived selector. */
@@ -283,6 +286,7 @@ export class Engine {
   };
   /** Serializable keyed session state for `defineInteraction` widgets (zero hooks, instant replay). */
   private readonly widgets: Record<string, Record<string, any>> = {};
+  private readonly widgetProps = new Map<string, any>();
   private readonly widgetDefs = new Map<string, InteractionDefinition<any, any, any>>();
   private readonly widgetMeta = new Map<string, { id: string; name: string; label?: string; description?: string }>();
   private readonly widgetChanges = new Map<string, number>();
@@ -1264,6 +1268,22 @@ export class Engine {
     return failed;
   }
 
+  /**
+   * Call it after a timer ran live. It lets the timer of an interaction call the functions in its props.
+   * What they do gets entries of its own, so a replay must not call it.
+   */
+  timerRan(name: string): void {
+    if (!name.startsWith(WIDGET_TIMER)) return;
+    const [id, part] = splitWidgetTimer(name);
+    const tell = this.widgetDefs.get(id)?.timers?.[part]?.tell;
+    if (!tell) return;
+    // Another timer can have run since the last render, and its functions would then have an old state.
+    this.render(this.lastCall ?? this.noopCall, this.lastWidgetCall);
+    const state = this.widgets[id];
+    const props = this.widgetProps.get(id);
+    if (state && props) tell(readOnly(state, "WidgetState", this.readable) as any, props);
+  }
+
   /** The timers that run now. */
   timers(): { name: string; every: number | "frame"; key: string }[] {
     const out: { name: string; every: number | "frame"; key: string }[] = [];
@@ -1291,7 +1311,7 @@ export class Engine {
       for (const [timer, { every: due }] of Object.entries(definition.timers ?? {})) {
         const state = this.widgets[id];
         const every = state && due(readOnly(state, "WidgetState", this.readable) as any);
-        if (typeof every === "number") {
+        if (typeof every === "number" || every === "frame") {
           const name = `${WIDGET_TIMER}${id}#${timer}`;
           out.push({ name, every, key: name });
         }
@@ -1342,6 +1362,7 @@ export class Engine {
         );
         return { state, send, version: this.widgetChanges.get(id) ?? 0 };
       },
+      got: (id, props) => void this.widgetProps.set(id, props),
     };
   }
 
@@ -1545,6 +1566,15 @@ export class Engine {
   }
 }
 
+/** What a `Text` inside a `Text` can have. The rest is for the whole paragraph. */
+const PART_PROPS = ["key", "children", "color", "weight", "mono", "serif", "italic", "mark", "bar"];
+
+function checkPart({ type, props }: Element): void {
+  if (type !== "Text") return;
+  const wrong = Object.keys(props).find((name) => props[name] !== undefined && !PART_PROPS.includes(name));
+  if (wrong) throw new Error(`A <Text> inside a <Text> can't have ${wrong}. Put it on the outer <Text>. The inner one can have ${PART_PROPS.slice(2).join(", ")}`);
+}
+
 /** Runs components, and leaves foundations, plain text and features. */
 function expand(node: Node, components: Components, by: object = components, elements: Element[] = [], host?: WidgetExpandHost): Element[] {
   if (node === null || node === undefined || typeof node === "boolean" || node === "") return elements;
@@ -1563,19 +1593,22 @@ function expand(node: Node, components: Components, by: object = components, ele
     if (type.foundation === "Overlay" && !props.open) {
       return elements;
     }
-    if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined)) {
-      const { start, end, children, ...rest } = props;
+    if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined || props.dock !== undefined)) {
+      const { start, end, dock, children, ...rest } = props;
       const startItems = expand(start, components, by, [], host);
       const bodyItems = expand(children, components, by, [], host);
       const endItems = expand(end, components, by, [], host);
-      const combined = [...startItems, ...bodyItems, ...endItems];
+      const docked = expand(dock, components, by, [], host);
+      const combined = [...startItems, ...bodyItems, ...endItems, ...(docked.length > 0 ? [{ type: "Stack", props: { gap: "none", children: docked }, by }] : [])];
       elements.push({
         type: type.foundation,
-        props: { ...rest, children: combined, ...(endItems.length > 0 && { endCount: endItems.length }) },
+        props: { ...ownProps(rest), children: combined, ...(endItems.length > 0 && { endCount: endItems.length }), ...(docked.length > 0 && { isDocked: true }) },
         by,
       });
     } else {
-      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by, [], host) }, by });
+      const children = expand(props.children, components, by, [], host);
+      if (type.foundation === "Text") for (const child of children) checkPart(child);
+      elements.push({ type: type.foundation, props: { ...ownProps(props), children }, by });
     }
   } else if (type.interaction && host) {
     const { name, definition } = type.interaction;
@@ -1583,25 +1616,35 @@ function expand(node: Node, components: Components, by: object = components, ele
     const { state, send, version } = host.prepare(instanceId, name, definition, props.label);
     components.recordWidget(instanceId, version);
     const cacheProps = { ...props, __dmWidgetVersion: version };
-    const shown = components.elements(type, cacheProps, (p, before, b) =>
-      reuse(before, expand(definition.view(state, send, p), components, b, [], host)),
-    );
+    const shown = components.elements(type, cacheProps, (p, before, b) => {
+      host.got(instanceId, p);
+      return reuse(before, expand(definition.view(state, send, p), components, b, [], host));
+    });
     for (const element of shown) elements.push(element);
   } else if (typeof type === "function") {
     const shown = components.elements(type, props, (p, before, b) => reuse(before, expand(type(p), components, b, [], host)));
     for (const element of shown) elements.push(element);
-  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Canvas`);
+  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Sound, Canvas`);
   return elements;
 }
 
+/** The props of a foundation. A backdrop is an object, so that it can stay the same when the function changes. */
+const ownProps = (props: any): any => (typeof props.backdrop === "function" ? { ...props, backdrop: new Backdrop(props.backdrop) } : props);
+
 const copy = (elements: Element[]): Element[] =>
-  elements.map(({ type, props, by }) => ({ type, by, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
+  elements.map(({ type, props, by }) => ({
+    type,
+    by,
+    props: { ...props, ...(props.children && { children: copy(props.children) }), ...(props.backdrop && { backdrop: props.backdrop.copy() }) },
+  }));
 
 /** Always gives the same numbers for the same seed, so that a replay does what the app did. */
 
 /** Normalizes shortcut strings (e.g. `"Shift+Mod+Z"` -> `"mod+shift+z"`). */
 export function normalizeShortcut(combo: string): string {
+  // The key of the space bar is a space, which would be cut off below.
   const parts = combo
+    .replace(/ $/, "space")
     .toLowerCase()
     .split("+")
     .map((p) => p.trim())

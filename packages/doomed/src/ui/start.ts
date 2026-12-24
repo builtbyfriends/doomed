@@ -90,13 +90,16 @@ function run(
   persistedSync?: PersistedSyncData,
 ): () => void {
   const { id, version, design } = options;
+  metrics.useFonts?.(design?.fonts);
+  window.setFonts?.(design?.fonts ?? {});
   const engine = new Engine(app, from, false, driving, persistedSync);
   let isOpen = false;
-  engine.onViewError = (error, feature) => {
+  const onDrawError = (what: string, error: unknown) => {
     if (viewsMustWork && !isOpen) throw error;
-    console.error(`View error in feature "${feature}":`, error);
+    console.error(`${what}:`, error);
     if (isOpen) reportError(error);
   };
+  engine.onViewError = (error, feature) => onDrawError(`View error in feature "${feature}"`, error);
   const syncUrl = resolveSyncUrl(options);
   const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
 
@@ -229,6 +232,7 @@ function run(
       scheduleFeatureStateSave();
     }
     updateAnimation();
+    if (entry.type === "timer") engine.timerRan(entry.name);
     return outcome;
   }
 
@@ -342,10 +346,13 @@ function run(
       tidy.soon();
     },
     copy: window.copy,
+    onBackdropError: (error) => onDrawError("Error in a backdrop", error),
     onOpenUrl: (url) => {
       if (isSafeUrl(url)) window.openUrl?.(url);
     },
     onCursor: (cursor) => window.setCursor?.(cursor),
+    onChooseFiles: (choice) => window.chooseFiles?.(choice),
+    onTakeFiles: (active) => window.takeFiles?.(active),
     onShortcut: (combo) => engine.handleShortcut(combo, act),
     ...(hasCursors && {
       onPointer: handleLocalPointer,
@@ -361,7 +368,7 @@ function run(
     get theme() {
       return surface.theme;
     },
-    focus: (label) => surface.focusByLabel(label),
+    focus: (label) => surface.askFocus(label),
   });
   const drive = new Drive(engine, surface, (name, input) => void apply({ type: "action", name, input, by: "agent" }));
 

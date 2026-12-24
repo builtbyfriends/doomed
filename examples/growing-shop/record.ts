@@ -1,6 +1,6 @@
 // Builds version 1 of the shop, opens it once, and pushes the other versions to it while it is in use.
-// Usage: bun record.ts <directory>. On macOS the directory gets each different picture of the window. Its window is far
-// off screen, as in the tests. `events.json` has when everything happened, and the process and window at each version.
+// Usage: bun record.ts <directory>. On macOS the directory gets each different picture of the window. The window
+// opens in front. `events.json` has when everything happened, and the process and window at each version.
 import { cp, mkdir, rm, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { startApi } from "./api-server";
@@ -40,7 +40,7 @@ const write = (version: number) => Bun.write(join(directory, "src", "shop.tsx"),
 
 const home = join(output, "home");
 await mkdir(home);
-const env = { ...process.env, HOME: home, XDG_DATA_HOME: home, DOOMED_HIDDEN: "1", DOOMED_DRIVE: "1" };
+const env = { ...process.env, HOME: home, XDG_DATA_HOME: home, DOOMED_DRIVE: "1" };
 const spawn = (command: string[]) => Bun.spawn(command, { cwd: directory, env, stdout: "pipe", stderr: "pipe" });
 const doomed = (...args: string[]) => spawn([process.execPath, join(FRAMEWORK, "cli", "index.ts"), ...args]);
 async function run(...args: string[]): Promise<string> {

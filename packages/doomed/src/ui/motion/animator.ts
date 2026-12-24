@@ -1,7 +1,8 @@
 // Post-layout inertialized spring compositor: 120 FPS layout moves, analytic SDF box morphs,
 // OKLab hover/selection color glides, non-interactive exit ghosts, and WCAG 2.3.3 reduced-motion support.
 // Runs strictly after Layout on cached Shape[] with zero JSX/layout re-runs and auto-sleeps at 0% idle CPU.
-import type { Area, Box, ImageShape, Line, Shape, TextLine } from "../../window";
+import type { Area, Box, Clip, ImageShape, Line, Shape, TextLine } from "../../window";
+import { intersectClip, movedClip } from "../../window/clip";
 import type { Element } from "../feature";
 import { clamp, lerpColor, stepSpring, type MotionPreset } from "../motion";
 import type { Look } from "../tokens";
@@ -99,25 +100,12 @@ const ALPHA_VEL_EPS = 0.05;
 
 const zero = (value = 0): SpringScalar => ({ value, velocity: 0 });
 
-function intersectClip(a: Area | undefined, b: Area): Area {
-  if (!a) return b;
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
-}
-
-function shiftArea(area: Area, dx: number, dy: number): Area {
-  return { x: area.x + dx, y: area.y + dy, width: area.width, height: area.height };
-}
-
 function applyShapeTransform(
   shape: Shape,
   dx: number,
   dy: number,
   alpha: number,
-  clip?: Area,
+  clip?: Clip,
   boxOverride?: { dw?: number; dh?: number; color?: number; border?: number },
 ): Shape {
   const moved = Math.abs(dx) > 1e-3 || Math.abs(dy) > 1e-3;
@@ -126,11 +114,11 @@ function applyShapeTransform(
   if (!moved && !faded && !clip && !hasOverride) return shape;
 
   if ("batch" in shape) {
-    const nextClip = clip ? intersectClip(shape.clip ? shiftArea(shape.clip, dx, dy) : undefined, clip) : shape.clip ? shiftArea(shape.clip, dx, dy) : undefined;
+    const nextClip = clip ? intersectClip(shape.clip ? movedClip(shape.clip, dx, dy) : undefined, clip) : shape.clip ? movedClip(shape.clip, dx, dy) : undefined;
     return { ...shape, x: shape.x + dx, y: shape.y + dy, ...(nextClip && { clip: nextClip }) };
   }
   if ("text" in shape) {
-    const baseClip = shape.clip ? (moved ? shiftArea(shape.clip, dx, dy) : shape.clip) : undefined;
+    const baseClip = shape.clip ? (moved ? movedClip(shape.clip, dx, dy) : shape.clip) : undefined;
     const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
     const nextAlpha = (shape.alpha ?? 1) * alpha;
     const out: TextLine = {
@@ -143,7 +131,7 @@ function applyShapeTransform(
     return out;
   }
   if ("image" in shape) {
-    const baseClip = shape.clip ? (moved ? shiftArea(shape.clip, dx, dy) : shape.clip) : undefined;
+    const baseClip = shape.clip ? (moved ? movedClip(shape.clip, dx, dy) : shape.clip) : undefined;
     const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
     const nextAlpha = (shape.alpha ?? 1) * alpha;
     const out: ImageShape = {
@@ -156,7 +144,7 @@ function applyShapeTransform(
     return out;
   }
   if ("points" in shape) {
-    const baseClip = shape.clip ? (moved ? shiftArea(shape.clip, dx, dy) : shape.clip) : undefined;
+    const baseClip = shape.clip ? (moved ? movedClip(shape.clip, dx, dy) : shape.clip) : undefined;
     const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
     const nextAlpha = (shape.alpha ?? 1) * alpha;
     const out: Line = {
@@ -168,7 +156,7 @@ function applyShapeTransform(
     };
     return out;
   }
-  const baseClip = shape.clip ? (moved ? shiftArea(shape.clip, dx, dy) : shape.clip) : undefined;
+  const baseClip = shape.clip ? (moved ? movedClip(shape.clip, dx, dy) : shape.clip) : undefined;
   const nextClip = clip ? intersectClip(baseClip, clip) : baseClip;
   const nextAlpha = (shape.alpha ?? 1) * alpha;
   const dw = boxOverride?.dw ?? 0;
@@ -599,7 +587,7 @@ export class Animator {
     const dxArr = new Float64Array(n);
     const dyArr = new Float64Array(n);
     const alphaArr = new Float64Array(n).fill(1);
-    const clipArr: (Area | undefined)[] = new Array(n);
+    const clipArr: (Clip | undefined)[] = new Array(n);
     const boxOverrides = new Map<number, { dw?: number; dh?: number; color?: number; border?: number }>();
     const onTop = new Set<number>();
 

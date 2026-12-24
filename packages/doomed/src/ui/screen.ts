@@ -1,5 +1,6 @@
 // The screen as an agent reads it.
 import { isPackedBatch, type Drawing, type Element } from "./feature";
+import type { Signal } from "./tokens";
 
 const CONTROLS = ["Press", "Link", "Input", "TextArea", "Choice"];
 /** A drawing isn't for the keyboard. */
@@ -16,11 +17,11 @@ export const optionsOf = ({ props }: Element): Option[] =>
   props.options.map((option: string | Option) => (typeof option === "string" ? { value: option, label: option } : option));
 
 /** What someone can use on the screen, in the order in which it is shown. */
-export function controls(elements: Element[], found: Element[] = []): Element[] {
+export function controls(elements: Element[], found: Element[] = [], withOverlays = true): Element[] {
   // One list for all, because `explore` asks after every step, and a long list has thousands of elements.
   for (const element of elements) {
     if (CONTROLS.includes(element.type)) found.push(element);
-    else if (element.props.children) controls(element.props.children, found);
+    else if (element.props.children && (withOverlays || element.type !== "Overlay")) controls(element.props.children, found, withOverlays);
   }
   return found;
 }
@@ -184,6 +185,50 @@ export function pathTo(elements: Element[], target: Element): Element[] | undefi
   }
 }
 
+/** A part of a `Text` that looks the same from start to end. Without a color, it has the one around the text. */
+export interface TextRun {
+  text: string;
+  color?: string;
+  weight?: string;
+  mono?: boolean;
+  serif?: boolean;
+  italic?: boolean;
+  mark?: Signal;
+  /** Only the first part of a `Text` with a `bar` has it. */
+  bar?: Signal;
+}
+
+/** What a part has from the text around it, unless it has its own. */
+const LOOKS = ["color", "weight", "mono", "serif", "italic", "mark"] as const;
+
+/** The parts of a `Text`, or nothing if all of it looks the same. */
+export function runsOf(element: Element): TextRun[] | undefined {
+  const { mark, bar, children } = element.props;
+  if (!mark && !bar && !children.some(({ type }: Element) => type === "Text")) return undefined;
+  const runs: TextRun[] = [];
+  let nextBar: Signal | undefined;
+  const add = ({ type, props }: Element, from: Omit<TextRun, "text">): void => {
+    if (type !== "Text") {
+      const text = textOf({ type, props });
+      const last = runs.at(-1);
+      if (!text) return;
+      if (last && !nextBar && LOOKS.every((name) => last[name] === from[name])) last.text += text;
+      else runs.push({ ...from, bar: nextBar, text });
+      nextBar = undefined;
+      return;
+    }
+    const outerBar = nextBar;
+    nextBar = props.bar ?? nextBar;
+    const own: Omit<TextRun, "text"> = {};
+    for (const name of LOOKS) own[name] = props[name] ?? from[name];
+    for (const child of props.children) add(child, own);
+    // Without text there was nothing to put it before, and it isn't for the words after.
+    if (nextBar) nextBar = outerBar;
+  };
+  add(element, { weight: element.props.role === "heading" ? "bold" : undefined });
+  return runs;
+}
+
 export const textOf = ({ type, props }: Element): string => (type === "text" ? props.value : props.children.map(textOf).join(""));
 
 /** The same with a line for each row, and a line for each group that has only one. That is less to read. */
@@ -231,6 +276,7 @@ export function toText(elements: Element[], depth = 0): string {
       const after = (props.disabled ? " (disabled)" : "") + styleText(element);
       switch (type) {
         case "Divider":
+        case "Sound":
           return "";
         case "Icon":
           return props.label ? indent + props.label : "";

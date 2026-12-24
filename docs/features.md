@@ -120,7 +120,7 @@
 
 | | |
 | --- | --- |
-| `Text` | Text, headings, statuses and alerts |
+| `Text` | Text, headings, statuses, alerts, styled parts |
 | `Stack` | Rows and columns with gaps, `align`, `divided`, `spread`, and `start`/`end` slots |
 | `Divider` | 1px horizontal rule between sections |
 | `Surface` | Box with background and border |
@@ -128,14 +128,25 @@
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
+| `Sound` | Sound files in browsers |
+| `backdrop` | Moving shapes behind content |
+| `glass` | Surfaces that show what is behind them, blurred |
+| `dock` | Content that stays at the bottom, over a list |
 
-Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
+Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Button`, `Card`, `IconButton`, `ListRow`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).
 
 - Fixed colors, spacing, sizes, and motion tokens
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
+- Padding per side pair
+- Named palettes for one surface
+- Apps bring their own fonts
+- Italic text
+- Gradients in drawings
+- Each app chooses its contrast
+- Own theme for one surface
 - Unreadable colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
@@ -156,12 +167,48 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Lists and tabs reorder live
 - Dialogs keep and return focus
 - Press twice to confirm (`ConfirmPress`)
+- Hold to confirm (`HoldPress`)
+- Buttons repeat while held (`RepeatPress`)
+- Drawings take pointer and keys (`Pad`)
+- Parts of drawings get focus
+- Drawings preview what's hovered
+- Wheel and pinch zoom drawings
+- Command palettes with pages
+- Menus open submenus
+- Strips that scroll sideways
+- Lists know when they end
+- Round crops that turn
+- Carousels with many slides visible
+- Cards move between columns (`Board`)
+- Wheels to pick values (`WheelPicker`)
+- Suggestions under a field (`SuggestList`)
+- Half stars in ratings
+- Any color from an area
+- Slides change with a flick
+- Buttons open the file dialog
+- Drop files on elements
+- File inputs check type, size
+- Drawers and toasts drag away
+- Time blocks move and resize
+- Tree rows change their level
 - Select, copy, cut and paste
 - Double click selects a word
 - Word and line cursor shortcuts
 - Emoji count as one character
 - Page scrolls when it's long
 - Only visible rows are measured
+
+### Code (`@doomed/code`)
+
+| | |
+| --- | --- |
+| `Diff` | File changes, unified or split |
+| `FileTree` | Folders, search and Git status |
+| `highlighter` | Colors for named languages |
+
+- Unchanged lines fold and open
+- Comments between lines
+- Reads files or Git patches
 
 ## Window
 
@@ -178,7 +225,6 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Each refresh scrolls equally far
 - Resizes with the layout
 - Quits with Cmd-Q
-- Hidden windows for tests
 - Requests sent from window process
 - Frozen app code gets stopped
 - Custom drawing without features
@@ -199,7 +245,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
-| `audit` | Audits rendered layout, a11y, contrast, hover/focus shift, and `--motion` stability |
+| `audit` | Audits rendered layout, table columns, a11y, contrast, hover/focus shift, and `--motion` stability |
 | `log` | Shows steps and their changes |
 | `do` | Runs an action by name |
 | `press` | Presses a button by label |
@@ -220,7 +266,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `fail` | Makes server replies fail |
 | `succeed` | Ends holds and failures |
 | `open` | Replays the app's last run |
-| `shot` | Saves a PNG or JPEG snapshot at any tick (macOS) |
+| `shot` | Saves a PNG or JPEG snapshot at any tick |
 | `clip` | Saves an animated GIF across recorded ticks (macOS) |
 | `mcp` | Runs a zero-dependency MCP stdio server for agents |
 | `explore` | Uses the app at random |
@@ -252,13 +298,14 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `drive goto` | Jumps to any item instantly |
 | `drive flash` | Points out one element |
 | `drive style` | Changes how one element looks |
-| `drive shot` | Pictures the open window as PNG or JPEG (macOS) |
+| `drive shot` | Pictures the open window as PNG or JPEG |
 
 ### Tests and checks
 
 - Tests use labels like people
 - Tests run in milliseconds
 - Tests click, drag and type
+- Tests choose and drop files
 - Recorded agent sessions export straight to `.test.ts`
 - Tests simulate slow, failed replies
 - Failed checks fail the test

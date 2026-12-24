@@ -5,6 +5,7 @@ import type { DriveCommand, DriveReply } from "../../src/ui/inspect/drive";
 import { Viewport } from "../../src/window/viewport";
 import type { Project } from "../project";
 import { linesOf } from "./path";
+import { openPictures } from "./picture";
 
 export const DRIVE_USAGE = `  drive screen                   What the window shows. With --in "Group", all of that group
   drive map                      Semantic Markdown UI map of the running app
@@ -40,6 +41,8 @@ export interface DriveOptions {
 /** An update replaces the process that listens. */
 const RECONNECT_MS = 5_000;
 const RETRY_MS = 50;
+/** An update takes less than this, so a longer wait probably means that no app is open. */
+const SILENT_MS = 500;
 
 class Connection {
   private rest = "";
@@ -59,14 +62,20 @@ class Connection {
   }
 
   static async open(project: Project): Promise<Connection> {
-    const end = performance.now() + RECONNECT_MS;
+    const start = performance.now();
+    let isTold = false;
     for (;;) {
       const socket = createConnection(drivePath(project.config.id));
       const { promise, resolve } = Promise.withResolvers<boolean>();
       socket.once("connect", () => resolve(true));
       socket.once("error", () => resolve(false));
       if (await promise) return new Connection(socket);
-      if (performance.now() > end) throw new Error(`${project.config.name} isn't open to agents. Open it with: doomed start`);
+      const waited = performance.now() - start;
+      if (waited > RECONNECT_MS) throw new Error(`${project.config.name} isn't open to agents. Open it with: doomed start`);
+      if (waited > SILENT_MS && !isTold) {
+        isTold = true;
+        console.error(`${project.config.name} isn't open. Waiting up to ${RECONNECT_MS / 1000} seconds for it`);
+      }
       await Bun.sleep(RETRY_MS);
     }
   }
@@ -118,13 +127,12 @@ export async function driveOnce(project: Project, args: string[], options: Drive
   }
 }
 
-/** Renders a `DriveReply["picture"]` payload into PNG or JPEG bytes (macOS). */
+/** Renders a `DriveReply["picture"]` payload into PNG or JPEG bytes. */
 export async function renderPictureBytes(
   { shapes, page, size }: NonNullable<DriveReply["picture"]>,
   format: "png" | "jpeg" = "png",
 ): Promise<Uint8Array> {
-  if (process.platform !== "darwin") throw new Error("shot only works on macOS. Use screen instead");
-  const { shapesToImage } = await import("../../src/window/macos/draw");
+  const { shapesToImage } = await openPictures();
   // Restore packed Canvas batch byte arrays that crossed JSON IPC as plain objects/arrays.
   const hydrated = shapes.map((s) => {
     if ("batch" in s && s.data && !(s.data instanceof Uint8Array)) {

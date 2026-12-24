@@ -368,5 +368,41 @@ test("agents can't reach an app that isn't opened for them", async () => {
   // Whatever the environment says.
   await using app = await computer.launch(project, { DOOMED_DRIVE: "1" });
   await app.waitForColor(SURFACE, 100, 120);
-  expect(await project.command(["drive", "screen"], { env: computer.environment })).toContain("isn't open to agents");
+  const said = await project.command(["drive", "screen"], { env: computer.environment });
+  expect(said).toContain("isn't open. Waiting up to 5 seconds for it");
+  expect(said).toContain("isn't open to agents. Open it with: doomed start");
+}, TIMEOUT_MS);
+
+test("a press never opens the real file dialog in a test, which gives the files itself", async () => {
+  const picker = `
+    import { app, feature, flag, Input, Press, Stack, Surface, Text, text } from "doomed";
+    const Picker = feature("picker", {
+      state: { asked: flag(), got: flag(), name: text() },
+      actions: {
+        ask: { run: (s) => { s.asked = true; } },
+        take: { run: (s) => { s.got = true; } },
+        name: { input: { name: text() }, run: (s, { name }) => { s.name = name; } },
+      },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Save" selected={s.asked} chooseFiles={{ accept: [".pdf"] }} onPress={() => a.ask()} onFiles={() => a.take()} />
+          <Input label="Name" value={s.name} onChange={(name) => a.name({ name })} />
+          <Surface color={s.got ? "accent" : "surface"}><Text>{s.name || "Nobody"}</Text></Surface>
+        </Stack>
+      ),
+    });
+    export default app({ title: "Picker", features: [Picker], view: () => <Picker /> });
+  `;
+  await using project = await TestProject.create(picker, { entry: "src/app.tsx" });
+  await using computer = await Computer.create();
+  await using app = await computer.launch(project);
+  await app.waitForColor(CONTROL, ...BUTTON);
+  await app.click(...BUTTON);
+  await app.waitForColor(SELECTED, ...BUTTON);
+  // An open dialog would get these instead of the window.
+  await app.click(...INPUT);
+  await app.type("Ada");
+  await waitFor("the typed name", async () => (await computer.recording(APP)).entries.some((entry: any) => entry.input?.name === "Ada") || undefined);
+  await app.post({ type: "files", files: [{ name: "scan.pdf", size: 193, type: "application/pdf" }] });
+  await app.waitForColor(ACCENT_SURFACE, ...BOX_END);
 }, TIMEOUT_MS);

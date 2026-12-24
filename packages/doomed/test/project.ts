@@ -12,9 +12,6 @@ const FRAMEWORK = join(import.meta.dir, "..");
 
 export const APP_NAME = "Sample";
 
-// On macOS nothing shows up while the tests run, unless they are started with DOOMED_HIDDEN=0.
-process.env.DOOMED_HIDDEN ??= "1";
-
 async function freePort(): Promise<number> {
   const server = Bun.serve({ port: 0, hostname: "localhost", fetch: () => new Response() });
   const port = server.port!;

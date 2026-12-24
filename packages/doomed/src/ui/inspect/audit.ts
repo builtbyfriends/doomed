@@ -3,12 +3,32 @@
 import type { DoomedConfig } from "../..";
 import { estimatedMetrics, type TextMetrics } from "../../text";
 import { isBox, type Area, type Box, type Shape, type TextLine } from "../../window";
+import { withoutBackdrops } from "../../window/clip";
 import { FRAME_MS, type Engine } from "../engine";
 import type { Element } from "../feature";
 import type { Target } from "../layout";
 import { captureMotionTrace } from "../motion/inspect";
+import { isPart } from "../parts";
 import { Surface } from "../surface";
-import { contrast } from "../tokens";
+import { contrast, READABLE } from "../tokens";
+import { raggedColumns } from "./columns";
+
+/** The color of a box at a place, for one with a gradient from edge to edge. */
+function colorAt(box: Box, x: number, y: number): number {
+  const { color, gradient } = box;
+  if (!gradient || gradient.toAlpha !== undefined) return color;
+  const [dx, dy] = [x - box.x - box.width / 2, y - box.y - box.height / 2];
+  const turn = ((gradient.angle ?? 180) * Math.PI) / 180;
+  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  const along = gradient.radial
+    ? Math.hypot(dx, dy) / (Math.max(box.width, box.height) / 2)
+    : 0.5 + (dx * sin - dy * cos) / (box.width * Math.abs(sin) + box.height * Math.abs(cos));
+  const part = Math.min(1, Math.max(0, along));
+  return [16, 8, 0].reduce((rgb, shift) => {
+    const [from, to] = [(color >> shift) & 255, (gradient.to >> shift) & 255];
+    return rgb | (Math.round(from + (to - from) * part) << shift);
+  }, 0);
+}
 
 export type AuditRule =
   | "non-finite-shape"
@@ -19,6 +39,7 @@ export type AuditRule =
   | "missing-label"
   | "ambiguous-label"
   | "low-contrast"
+  | "ragged-columns"
   | "hover-layout-shift"
   | "focus-layout-shift"
   | "motion-pixel-jitter"
@@ -139,7 +160,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
 
   surface.draw();
-  const shapes = surface.shapes();
+  const shapes = withoutBackdrops(surface.shapes());
   const targets = surface.targets();
   const { width: viewW } = surface.size;
   const bg = surface.look.color.background;
@@ -189,6 +210,8 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   const overlapTol = options.overlapTolerancePx2 ?? 1;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!;
+    // The pointer goes through the parts of a drawing.
+    if (isPart(t.element)) continue;
     const name = targetName(t);
     const rect: Area = { x: t.x, y: t.y, width: t.width, height: t.height };
     if (t.width <= 0 || t.height <= 0) {
@@ -230,7 +253,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
       const other = targets[j]!;
       // Interactive wrapper containers (e.g. Tooltip hover Stack / ContextMenu Stack) intentionally enclose their child controls.
       const isContainer = (el: Element) => el.type === "Stack" || el.type === "Surface" || el.type === "Scroll" || el.type === "Grid";
-      if (isContainer(t.element) || isContainer(other.element)) continue;
+      if (isContainer(t.element) || isContainer(other.element) || isPart(other.element)) continue;
       const area = overlapArea(rect, other);
       if (area > overlapTol) {
         const otherRect: Area = { x: other.x, y: other.y, width: other.width, height: other.height };
@@ -282,11 +305,14 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     if (checkContrast && !disabledRects.some((r) => pointInArea(cx, cy, r))) {
       let effectiveBg = bg;
       for (const box of boxes) {
-        if (pointInArea(cx, cy, box)) effectiveBg = box.color;
+        if (!pointInArea(cx, cy, box)) continue;
+        // Of a gradient, the color behind the text that the text shows least on.
+        const behind = [t.x, t.x + tw].flatMap((x) => [t.y, t.y + th].map((y) => colorAt(box, x, y)));
+        effectiveBg = behind.reduce((worst, end) => (contrast(t.color, end) < contrast(t.color, worst) ? end : worst));
       }
       const ratio = contrast(t.color, effectiveBg);
       const isLarge = t.size >= 20 || (t.bold && t.size >= 18);
-      const needed = isLarge ? 3.0 : 4.5;
+      const needed = Math.min(isLarge ? 3 : READABLE, surface.look.design.minContrast ?? READABLE);
       if (ratio < needed - 0.05) {
         push({
           rule: "low-contrast",
@@ -299,7 +325,18 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
   }
 
-  // 5. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
+  // 5. Rows of texts that don't line up
+  for (const { text, column, spread, rows, isGrid, area } of raggedColumns(surface.elements, (element) => surface.placeOf(element))) {
+    push({
+      rule: "ragged-columns",
+      severity: isGrid ? "error" : "warning",
+      label: text,
+      detail: `Column ${column} ("${text}") starts at places ${spread} px apart in ${rows} rows. Use DataTable, or give each cell a Stack with width="fill"`,
+      rect: area,
+    });
+  }
+
+  // 6. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
   const idCounts = new Map<string, number>();
   const collectIds = (list: Element[]) => {
     for (const el of list) {
@@ -394,7 +431,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
   walkAria(surface.elements, new Set());
 
-  // 6. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
+  // 7. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
   if ((options.checkLayoutShift ?? true) && targets.length > 0) {
     const tol = options.shiftTolerancePx ?? 0.5;
     const limit = options.maxShiftProbes ?? 16;
@@ -407,19 +444,21 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
       if (probes.length >= limit) break;
     }
 
+    // Without messages and other overlays, which the probes leave out too.
+    const still = surface.inspectAttentionShift(undefined, "hover");
     const checkShift = (mode: "hover" | "focus", rule: "hover-layout-shift" | "focus-layout-shift", el: Element) => {
       const shifted = surface.inspectAttentionShift(el, mode);
-      if (shifted.length !== targets.length) {
+      if (shifted.length !== still.length) {
         push({
           rule,
           severity: "error",
           label: String(el.props?.label ?? el.type),
-          detail: `${mode} on "${el.props?.label ?? el.type}" changed target count (${targets.length} → ${shifted.length})`,
+          detail: `${mode} on "${el.props?.label ?? el.type}" changed target count (${still.length} → ${shifted.length})`,
         });
         return;
       }
-      for (let i = 0; i < targets.length; i++) {
-        const a = targets[i]!;
+      for (let i = 0; i < still.length; i++) {
+        const a = still[i]!;
         const b = shifted[i]!;
         const delta = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
         if (delta > tol) {
@@ -569,7 +608,7 @@ export function auditMotion(
     }
   }
 
-  // 6. Mid-flight interruption C¹ continuity
+  // 7. Mid-flight interruption C¹ continuity
   if (interruption?.hasKink) {
     findings.push({
       rule: "motion-interruption-kink",

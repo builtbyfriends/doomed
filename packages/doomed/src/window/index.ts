@@ -1,10 +1,14 @@
+import type { Fonts } from "../ui/tokens";
 import type { ShmHost } from "./shm";
+
 export interface WindowOptions {
   title: string;
   width: number;
   height: number;
   /** Until the app draws a page. That can have another one. */
   background: { light: number; dark: number };
+  /** Some surfaces show what is behind the window. */
+  glass?: boolean;
 }
 
 export interface Size {
@@ -17,10 +21,36 @@ export interface Area extends Size {
   y: number;
 }
 
+/** An area that cuts off shapes. */
+export interface Clip extends Area {
+  /** A box with round corners that cuts them off too. */
+  round?: Area & { radius: number };
+}
+
+/** What all shapes can have. */
+interface Drawn {
+  /** Only the part in this area shows. */
+  clip?: Clip;
+  /** It's decoration behind the content, so nothing checks if it can be read. */
+  backdrop?: true;
+}
+
 export type ShadowSize = "sm" | "md" | "lg";
 
-export interface Box extends Area {
+/** From the color of a box to another one, across it. */
+export interface BoxGradient {
+  to: number;
+  /** How much of the second color shows, from 0 to 1. */
+  toAlpha?: number;
+  /** In degrees: 0 is up, 90 is right, 180 is down. That is also what happens without this. */
+  angle?: number;
+  /** From the middle to the edges. */
+  radial?: boolean;
+}
+
+export interface Box extends Area, Drawn {
   color: number;
+  gradient?: BoxGradient;
   /** Rounds the corners. */
   radius?: number;
   /** The color of a line along the inside of the edge. */
@@ -30,12 +60,14 @@ export interface Box extends Area {
   shadow?: ShadowSize;
   /** Opacity in `[0, 1]` (defaults to `1`, composited with premultiplied alpha). */
   alpha?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
+  /** Its opacity where the window can show what is behind it. It's solid in other windows, and over other shapes. */
+  glass?: number;
+  /** Takes away what is there, so that what is behind the window shows. */
+  cuts?: boolean;
 }
 
 /** One line of text. `x` and `y` are its top left. */
-export interface TextLine {
+export interface TextLine extends Drawn {
   x: number;
   y: number;
   text: string;
@@ -45,18 +77,18 @@ export interface TextLine {
   mono?: boolean;
   /** Uses an editorial serif font when true. */
   serif?: boolean;
+  /** Slanted. */
+  italic?: boolean;
   color: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
   /** The room that it takes. With this, a change to it only draws that part of the window again. */
   width?: number;
   height?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** Lines from point to point, with round ends. They can enclose a filled area. */
-export interface Line extends Area {
+export interface Line extends Area, Drawn {
   /** Each x is followed by its y. They start from the top left of the area, which has all of the line in it. */
   points: number[];
   /** How thick it is. */
@@ -65,8 +97,6 @@ export interface Line extends Area {
   fill?: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** A zero-copy slice inside the shared memory region mapped by both processes. */
@@ -78,7 +108,7 @@ export interface ShmRef {
 }
 
 /** Many filled rectangles, circles, or line segments stored as packed binary numbers. */
-export interface BatchShape extends Area {
+export interface BatchShape extends Area, Drawn {
   batch: "rects" | "circles" | "lines";
   /** Inline bytes (tests, screenshots, non-shm fallback) or zero-copy shared memory slice (`shm`). */
   data?: Uint8Array;
@@ -86,17 +116,14 @@ export interface BatchShape extends Area {
   count: number;
   /** 0xRRGGBB colors indexed by each shape's color index. */
   palette: readonly number[];
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** A bitmap image rendered from a file path, `data:` URI, or URL. */
-export interface ImageShape extends Area {
+export interface ImageShape extends Area, Drawn {
   image: string;
   fit: "cover" | "contain";
   radius?: number;
   alpha?: number;
-  clip?: Area;
 }
 
 export type Shape = Box | TextLine | Line | BatchShape | ImageShape;
@@ -174,6 +201,11 @@ export interface A11yNode extends Area {
 }
 
 /** Content that can be taller than the window. Its shapes are where they are when nothing is scrolled. */
+export interface WheelArea extends Area {
+  /** Only takes what goes sideways. */
+  isStrip?: boolean;
+}
+
 export interface Page {
   height: number;
   /** The shapes are all that is between these two. That is more than the window shows, so that it can scroll on its own. */
@@ -185,8 +217,25 @@ export interface Page {
   jump: boolean;
   /** The color behind the shapes. */
   background?: number;
+  /** Where the wheel is for something in the page, such as a list, and not for the page. In the page, as the shapes are. */
+  wheels?: WheelArea[];
   /** Accessible elements in `[from, to]`. Omitted when unchanged from the previous frame. */
   a11y?: A11yNode[];
+}
+
+/** A file that a person chose or dropped. */
+export interface ChosenFile {
+  name: string;
+  /** In bytes. */
+  size: number;
+  /** Such as "image/png", or empty if the computer doesn't know it. */
+  type: string;
+}
+/** What the file dialog offers. */
+export interface FileChoice {
+  /** Such as `[".pdf", "image/*"]`. Without it, all files. */
+  accept?: readonly string[];
+  multiple?: boolean;
 }
 
 export type InputEvent =
@@ -200,7 +249,7 @@ export type InputEvent =
   | { type: "pointerLeave" }
   | { type: "up"; x: number; y: number }
   /** `by` is how far the content moves up. Optional `(x, y)` identifies a nested `<Scroll>` container under the pointer. */
-  | { type: "scroll"; by: number; x?: number; y?: number }
+  | { type: "scroll"; by: number; byX?: number; x?: number; y?: number; /** From a pinch, or the wheel with Command. More than 1 is closer. */ zoom?: number }
   /** The window scrolled to this position of a `Page`. */
   | { type: "scrolled"; to: number }
   | {
@@ -217,6 +266,10 @@ export type InputEvent =
     }
   | { type: "composition"; phase: "start" | "update" | "end"; text: string }
   | { type: "paste"; text: string }
+  /** Files that were dropped at a place, or without one, chosen in the dialog of `chooseFiles`. */
+  | { type: "files"; files: ChosenFile[]; x?: number; y?: number }
+  /** Someone holds files over the window, or without a place, no longer. The answer is `takeFiles`. */
+  | { type: "filesOver"; x?: number; y?: number }
   /** Someone changed the computer to its light or dark theme. */
   | { type: "theme"; isDark: boolean }
   /** Someone toggled the OS Reduce Motion accessibility preference. */
@@ -234,7 +287,13 @@ export interface AppWindow {
   setCursor?(cursor: CursorKind): void;
   /** Opens a safe external URL (`https:`, `http:`, `mailto:`) in the OS default handler. */
   openUrl?(url: string): void;
+  /** Opens the file dialog. What someone chooses comes as a `files` event. */
+  chooseFiles?(choice: FileChoice): void;
+  /** Whether files can be dropped where they are now. */
+  takeFiles?(active: boolean): void;
   setTitle(title: string): void;
+  /** Draws text with the app's own fonts, as `data:` URLs, from the next picture on. */
+  setFonts?(fonts: Fonts): void;
   size(): Size;
   /** Puts text on the clipboard. */
   copy(text: string): void;

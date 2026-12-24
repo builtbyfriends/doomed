@@ -1,8 +1,8 @@
 // Feature-hashed incremental test/explore verdict cache and signed check receipt builder.
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import {
   receiptSigningPayload,
   type DoomedCheckReceipt,
@@ -69,6 +69,42 @@ export function computeDoomedTestSuiteSha(project: Project, loaded: LoadedApp): 
     parts.push(`checks:${f.feature}:${sha256(checks.join("\n"))}`);
   }
   return `sha256:${sha256(parts.join("\n"))}`;
+}
+
+const SCRIPTS = { ".ts": "ts", ".tsx": "tsx", ".mts": "ts", ".cts": "ts", ".js": "js", ".jsx": "jsx", ".mjs": "js", ".cjs": "js" } as const;
+
+/**
+ * Hashes the code that the app, its tests and its config import, except for the files with features, which have their own hashes.
+ * So it changes with a component, the app's own file, a package of the workspace, or Doomed itself.
+ */
+export function computeSharedCodeSha(project: Project, loaded: LoadedApp, analysis: AppAnalysis, testFiles: string[]): string {
+  // `Bun.resolveSync` follows links, so these do too. Otherwise one file has two paths.
+  const real = (...path: string[]) => [resolve(...path)].filter((file) => existsSync(file)).map((file) => realpathSync(file));
+  const featureFiles = new Set(analysis.features.flatMap(({ file }) => (file ? real(project.directory, file) : [])));
+  const entry = resolve(project.directory, project.config.entry);
+  const seen = new Set([...real(entry), ...real(dirname(entry), "api.ts"), ...real(project.directory, "doomed.config.ts"), ...testFiles.flatMap((file) => real(loaded.directory, file))]);
+  const waiting = [...seen];
+  const parts: string[] = [];
+  for (let file = waiting.pop(); file; file = waiting.pop()) {
+    const content = readFileSync(file);
+    if (!featureFiles.has(file)) parts.push(`${file}:${createHash("sha256").update(content).digest("hex")}`);
+    const loader = SCRIPTS[extname(file) as keyof typeof SCRIPTS];
+    if (!loader) continue;
+    for (const { path } of new Bun.Transpiler({ loader }).scanImports(content)) {
+      let found: string;
+      try {
+        found = Bun.resolveSync(path, dirname(file));
+      } catch {
+        // It isn't on this computer, such as code for another platform.
+        continue;
+      }
+      // Modules of Bun and Node have no file.
+      if (seen.has(found) || !existsSync(found)) continue;
+      seen.add(found);
+      waiting.push(found);
+    }
+  }
+  return sha256(parts.sort().join("\n"));
 }
 
 /**

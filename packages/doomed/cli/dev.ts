@@ -22,7 +22,9 @@ import { createDesktopAuthStorage } from "../src/sync/storage/sqlite";
 import { SyncTransport } from "../src/sync/transport";
 import type { AppOptions } from "../src/ui/start";
 import { backgroundOf } from "../src/ui/tokens";
-import { designCss } from "../src/web";
+import type { Fonts } from "../src/ui/tokens";
+import { designCss, withoutFonts } from "../src/web";
+import { withFontData } from "./fonts";
 import { openWindow, type AppWindow, type Shape, type Size } from "../src/window";
 import { ShmHost, type ShmInfo } from "../src/window/shm";
 import { outputPath, type Project } from "./project";
@@ -52,7 +54,7 @@ export async function reloadProject(directory: string): Promise<Project> {
   const url = pathToFileURL(file);
   url.searchParams.set("doomed_dev", `${Date.now()}-${++configNonce}`);
   const { default: config } = (await import(url.href)) as { default: DoomedConfig };
-  return { directory: dir, config };
+  return { directory: dir, config: await withFontData(config, dir) };
 }
 
 function formatError(error: unknown): string {
@@ -251,8 +253,17 @@ export class DevHost {
         onCursor: (cursor) => {
           if (this.process === proc) this.events.onCursor?.(cursor);
         },
+        onFonts: (fonts) => {
+          if (this.process === proc) this.events.onFonts?.(fonts);
+        },
         onOpenUrl: (url) => {
           if (this.process === proc) this.events.onOpenUrl?.(url);
+        },
+        onChooseFiles: (choice) => {
+          if (this.process === proc) this.events.onChooseFiles?.(choice);
+        },
+        onTakeFiles: (active) => {
+          if (this.process === proc) this.events.onTakeFiles?.(active);
         },
         onSync: (command) => {
           if (this.process === proc) this.events.onSync(command);
@@ -421,6 +432,7 @@ export async function devDesktop(project: Project): Promise<void> {
     title: config.name,
     ...size,
     background: background === undefined ? backgroundOf(config.design) : { light: background, dark: background },
+    ...(config.design?.glass && { glass: true }),
   };
 
   let window: AppWindow | undefined;
@@ -429,6 +441,7 @@ export async function devDesktop(project: Project): Promise<void> {
   let trackingPointer = false;
   let showing = false;
   let title = config.name;
+  let fonts: Fonts | undefined;
   const shm = ShmHost.create();
   const syncTransport = new SyncTransport(
     (event) => host.input({ type: "sync", event }),
@@ -451,6 +464,12 @@ export async function devDesktop(project: Project): Promise<void> {
       onCopy: (text) => window?.copy(text),
       onCursor: (cursor) => window?.setCursor?.(cursor),
       onOpenUrl: (url) => window?.openUrl?.(url),
+      onChooseFiles: (choice) => window?.chooseFiles?.(choice),
+      onTakeFiles: (active) => window?.takeFiles?.(active),
+      onFonts: (own) => {
+        fonts = own;
+        window?.setFonts?.(own);
+      },
       onSync: (command) => syncTransport.handle(command),
       onTitle: (nextTitle) => {
         title = nextTitle;
@@ -475,6 +494,7 @@ export async function devDesktop(project: Project): Promise<void> {
   const started = host.start();
   window = await openWindow(windowOptions, (event) => host.input({ type: "event", event }), () => host.frame(), shm);
   window.setTitle(title);
+  if (fonts) window.setFonts?.(fonts);
   if (animating) window.animate(true);
   if (trackingPointer) window.trackPointer?.(true);
   const actual = window.size();
@@ -553,7 +573,7 @@ function formatBuildLogs(logs: Array<{ message?: string; position?: { file?: str
 
 function renderDevHtml(config: DoomedConfig, initialVersion: number): string {
   const boot = JSON.stringify({
-    design: config.design,
+    design: withoutFonts(config.design),
     server: config.server,
     sync: config.sync,
     storageKey: config.id,
@@ -812,7 +832,7 @@ export async function startWebDevServer(initialProject: Project, options: WebDev
         version,
         files: change?.files ?? [],
         cssChanged,
-        design: change?.configChanged ? project.config.design : undefined,
+        design: change?.configChanged ? withoutFonts(project.config.design) : undefined,
         ms,
       });
       options.onBuild?.({ ok: true, version, ms, files: change?.files });

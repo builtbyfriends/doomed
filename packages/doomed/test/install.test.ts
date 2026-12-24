@@ -55,10 +55,10 @@ test.if(process.platform === "darwin")("an app installed from the .dmg updates w
   await Bun.$`codesign --verify --strict ${installed}`;
 }, 120_000);
 
-/** Opens the app the way Finder does, but without bringing it to the front. */
+/** Opens the app the way Finder does. */
 async function openInstalled(path: string, computer: Computer): Promise<RunningApp> {
   const environment = Object.entries(computer.environment).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
-  await Bun.$`open -n -g ${environment} ${path}`;
+  await Bun.$`open -n ${environment} ${path}`;
   return waitFor("the window to open", async () => {
     // The app may have more than one process. The one with the window is the app to the user.
     const pids = await Bun.$`pgrep -f ${join(computer.home, `.*${APP_NAME}.app`, "Contents", "MacOS", APP_NAME)}`.nothrow().text();

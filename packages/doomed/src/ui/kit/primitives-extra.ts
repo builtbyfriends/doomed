@@ -22,16 +22,22 @@ import {
   Stack,
   Surface,
   Text,
+  type DragEvent,
+  type CanvasColor,
   type Drawing,
   type KeyEvent,
   type Node,
   type Placement,
   type Point,
 } from "../feature";
+import { colorArea, type Hsv, hsvToRgb, parseHex, rgbToHsv, toHex } from "./color";
+import { projectDistance } from "../motion/gesture";
 import type { IconName } from "./icons";
+import { Pad, type PadHover, type PadPoint, type PadWheel } from "./pointer-controls";
+import { type CropFrame, type CropPicture, FrameCropper, Strip } from "./picture-frames";
 import { flag, list, number, optional, record, text } from "../fields";
-import { Checkbox, type MenuItem } from "./primitives";
-import type { Signal, SurfaceTone } from "../tokens";
+import { Checkbox, firstLine, menuCard, menuFields, menuTransitions, type MenuItem } from "./primitives";
+import { inkOn, type Signal, type SurfaceTone } from "../tokens";
 
 // Pure deterministic Gregorian calendar helpers (zero `new Date()` dependencies)
 function isLeapYear(y: number): boolean {
@@ -241,6 +247,8 @@ export interface OtpInputProps {
   key?: string | number;
   label: string;
   length?: number;
+  /** Puts a dash after each group of so many fields, such as 3 for `123-456`. */
+  groupSize?: number;
   value?: string;
   defaultValue?: string;
   masked?: boolean;
@@ -291,18 +299,31 @@ export const OtpInput = /* @__PURE__ */ (() =>
         direction: "row",
         gap: "xs",
         align: "center",
-        children: slots.map((digit, idx) =>
-          jsx(Input, {
+        // The focus goes to the first empty box, also after each digit.
+        roving: "horizontal",
+        active: `${props.id}-slot-${Math.min(current.length, len - 1)}`,
+        children: slots.flatMap((digit, idx) => [
+          props.groupSize && idx > 0 && idx % props.groupSize === 0 ? jsx(Text, { key: `dash-${idx}`, color: "muted", children: "–" }) : null,
+          jsx(Stack, {
             key: `slot-${idx}`,
-            id: `${props.id}-slot-${idx}`,
-            label: `${props.label} digit ${idx + 1}`,
-            value: digit,
-            placeholder: "•",
-            mask: props.masked,
-            disabled: props.disabled,
-            onChange: (raw: string) => handleSlotChange(idx, raw),
+            width: "fill",
+            children: jsx(Input, {
+              id: `${props.id}-slot-${idx}`,
+              label: `${props.label} digit ${idx + 1}`,
+              value: digit,
+              placeholder: "",
+              secure: props.masked,
+              width: "fill",
+              disabled: props.disabled,
+              onChange: (raw: string) => handleSlotChange(idx, raw),
+              onKey: (e: KeyEvent) => {
+                if (e.key !== "Backspace" || digit || idx === 0) return;
+                handleSlotChange(idx - 1, "");
+                return true;
+              },
+            }),
           }),
-        ),
+        ]),
       });
     },
   }))();
@@ -319,9 +340,26 @@ export interface DateInputProps {
   label: string;
   value?: string;
   defaultValue?: string;
+  /** The order that people read: `ymd` 2026-11-20, `mdy` 11/20/2026 or `dmy` 20.11.2026. */
+  order?: "ymd" | "mdy" | "dmy";
   disabled?: boolean;
   onChange?: (isoDate: string) => void;
 }
+
+/** The parts of a date or a time in one field. */
+const partField = (id: string, label: string, parts: Node[], mark: string, end?: Node): Node =>
+  jsx(Surface, {
+    id,
+    label,
+    radius: "sm",
+    padding: "xs",
+    children: jsx(Stack, {
+      direction: "row",
+      gap: "none",
+      align: "center",
+      children: [...parts.flatMap((part, index) => (index === 0 ? [part] : [jsx(Text, { key: `mark-${index}`, size: "sm", color: "muted", mono: true, children: mark }), part])), end],
+    }),
+  });
 
 export const DateInput = /* @__PURE__ */ (() =>
   defineInteraction("date-input", {
@@ -361,10 +399,11 @@ export const DateInput = /* @__PURE__ */ (() =>
 
       const segButton = (seg: "year" | "month" | "day", display: string, minVal: number, maxVal: number, nowVal: number) =>
         jsx(Press, {
+          key: seg,
           id: `${props.id}-${seg}`,
           label: `${props.label} ${seg}`,
           compact: true,
-          variant: "outline",
+          variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: minVal, valueMax: maxVal, valueNow: nowVal },
           onPress: () => spinSegment(seg, 1),
@@ -393,20 +432,13 @@ export const DateInput = /* @__PURE__ */ (() =>
           children: jsx(Text, { size: "sm", mono: true, children: display }),
         });
 
-      return jsx(Stack, {
-        id: props.id,
-        label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        children: [
-          segButton("year", String(year).padStart(4, "0"), 1900, 2200, year),
-          jsx(Text, { color: "muted", mono: true, children: "-" }),
-          segButton("month", String(month).padStart(2, "0"), 1, 12, month),
-          jsx(Text, { color: "muted", mono: true, children: "-" }),
-          segButton("day", String(day).padStart(2, "0"), 1, maxDay, day),
-        ],
-      });
+      const parts = {
+        y: segButton("year", String(year).padStart(4, "0"), 1900, 2200, year),
+        m: segButton("month", String(month).padStart(2, "0"), 1, 12, month),
+        d: segButton("day", String(day).padStart(2, "0"), 1, maxDay, day),
+      };
+      const order = props.order ?? "ymd";
+      return partField(props.id, props.label, [...order].map((part) => parts[part as "y" | "m" | "d"]), { ymd: "-", mdy: "/", dmy: "." }[order]);
     },
   }))();
 
@@ -421,6 +453,8 @@ export interface TimeInputProps {
   value?: string;
   defaultValue?: string;
   stepMinutes?: number;
+  /** Shows 1 to 12 with AM or PM. The value stays in 24 hours. */
+  hour12?: boolean;
   disabled?: boolean;
   onChange?: (hhmm: string) => void;
 }
@@ -451,10 +485,11 @@ export const TimeInput = /* @__PURE__ */ (() =>
 
       const segBtn = (seg: "hour" | "minute", val: number, maxVal: number, deltaUnit: number) =>
         jsx(Press, {
+          key: seg,
           id: `${props.id}-${seg}`,
           label: `${props.label} ${seg}`,
           compact: true,
-          variant: "outline",
+          variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: 0, valueMax: maxVal, valueNow: val },
           onPress: () => (seg === "hour" ? commit(hour + deltaUnit, minute) : commit(hour, minute + deltaUnit)),
@@ -480,21 +515,27 @@ export const TimeInput = /* @__PURE__ */ (() =>
               return true;
             }
           },
-          children: jsx(Text, { size: "sm", mono: true, children: String(val).padStart(2, "0") }),
+          children: jsx(Text, { size: "sm", mono: true, children: String(seg === "hour" && props.hour12 ? val % 12 || 12 : val).padStart(2, "0") }),
         });
 
-      return jsx(Stack, {
-        id: props.id,
-        label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        children: [
-          segBtn("hour", hour, 23, 1),
-          jsx(Text, { color: "muted", mono: true, children: ":" }),
-          segBtn("minute", minute, 59, step),
-        ],
+      const half = props.hour12 && jsx(Press, {
+        key: "half",
+        id: `${props.id}-half`,
+        label: `${props.label} ${hour < 12 ? "AM" : "PM"}`,
+        compact: true,
+        variant: "ghost",
+        disabled: props.disabled,
+        onPress: () => commit(hour + 12, minute),
+        onKey: (e: KeyEvent) => {
+          const key = e.key.toLowerCase();
+          if (key === "arrowup" || key === "arrowdown" || (key === "a" && hour >= 12) || (key === "p" && hour < 12)) {
+            commit(hour + 12, minute);
+            return true;
+          }
+        },
+        children: jsx(Text, { size: "sm", mono: true, children: hour < 12 ? "AM" : "PM" }),
       });
+      return partField(props.id, props.label, [segBtn("hour", hour, 23, 1), segBtn("minute", minute, 59, step)], ":", half);
     },
   }))();
 
@@ -512,6 +553,10 @@ export interface TagsInputProps {
   maxTags?: number;
   disabled?: boolean;
   onChange?: (tags: string[]) => void;
+  /** The tag for a typed text, or undefined for what isn't one. That stays in the field. */
+  accept?: (typed: string) => string | undefined;
+  /** What a tag shows, if not itself. */
+  labelOf?: (tag: string) => string;
 }
 
 export const TagsInput = /* @__PURE__ */ (() =>
@@ -537,16 +582,22 @@ export const TagsInput = /* @__PURE__ */ (() =>
 
       const appendTokens = (tokens: string[], remainingDraft: string) => {
         const next = [...current];
+        const rest: string[] = [];
         let changed = false;
         for (const rawTok of tokens) {
-          const tok = rawTok.trim();
-          if (!tok) continue;
+          const typed = rawTok.trim();
+          if (!typed) continue;
+          const tok = props.accept ? props.accept(typed) : typed;
+          if (tok === undefined) {
+            rest.push(typed);
+            continue;
+          }
           if (next.includes(tok)) continue;
           if (props.maxTags !== undefined && next.length >= props.maxTags) break;
           next.push(tok);
           changed = true;
         }
-        send.commit({ items: next, draft: remainingDraft });
+        send.commit({ items: next, draft: [...rest, remainingDraft].filter(Boolean).join(" ") });
         if (changed) props.onChange?.(next);
       };
 
@@ -556,10 +607,11 @@ export const TagsInput = /* @__PURE__ */ (() =>
         props.onChange?.(next);
       };
 
-      return jsx(Stack, {
+      return jsx(Surface, {
         id: props.id,
         label: props.label,
-        gap: "xs",
+        radius: "sm",
+        padding: "xs",
         children: [
           current.length > 0
             ? jsx(Stack, {
@@ -577,15 +629,15 @@ export const TagsInput = /* @__PURE__ */ (() =>
                       gap: "xs",
                       align: "center",
                       children: [
-                        jsx(Text, { size: "xs", children: tag }),
+                        jsx(Text, { size: "xs", children: props.labelOf?.(tag) ?? tag }),
                         jsx(Press, {
                           id: `${props.id}-rm-${tag}`,
-                          label: `Remove ${tag}`,
+                          label: `Remove ${props.labelOf?.(tag) ?? tag}`,
                           compact: true,
                           variant: "ghost",
                           disabled: props.disabled,
                           onPress: () => removeTag(tag),
-                          children: jsx(Text, { size: "xs", color: "muted", children: "×" }),
+                          children: jsx(Icon, { name: "close", size: 12, color: "muted" }),
                         }),
                       ],
                     }),
@@ -596,13 +648,17 @@ export const TagsInput = /* @__PURE__ */ (() =>
           jsx(Input, {
             id: `${props.id}-input`,
             label: props.label,
+            variant: "plain",
+            width: "fill",
             value: s.draft,
             placeholder: props.placeholder ?? `Add ${props.label.toLowerCase()}…`,
             disabled: props.disabled,
             onChange: (raw: string) => {
-              if (raw.includes(",")) {
-                const parts = raw.split(",");
-                const trailing = parts.pop() ?? "";
+              // A comma ends a tag. A paste can also have one tag for each line.
+              if (/[,;\n\t]/.test(raw)) {
+                const parts = raw.split(/[,;\n\t]+/);
+                const isPaste = raw.length > s.draft.length + 1;
+                const trailing = isPaste ? "" : (parts.pop() ?? "");
                 appendTokens(parts, trailing);
               } else {
                 send.setDraft({ draft: raw });
@@ -834,7 +890,13 @@ export interface RatingProps {
   value?: number;
   defaultValue?: number;
   max?: number;
+  /** 0.5 also gives half stars. */
+  step?: 0.5 | 1;
+  /** The height of a star. */
+  size?: number;
   disabled?: boolean;
+  /** The rating under the pointer, which the stars preview. `null` when it leaves. */
+  onPreview?: (value: number | null) => void;
   onChange?: (value: number) => void;
 }
 
@@ -843,90 +905,76 @@ const STAR_POINTS: readonly number[] = [
   9, 13.0, 4.4, 15.6, 5.4, 10.4, 1.6, 6.8, 6.8, 6.2, 9, 1.5,
 ];
 
+/** A star that is empty, half full or full. The points from the lowest one on are its left half. */
+function star(x: number, y: number, size: number, filled: number): Drawing[] {
+  const at = (points: readonly number[]) => points.map((point, i) => (point / 18) * size + (i % 2 ? y : x));
+  const outline: Drawing = { points: at(STAR_POINTS), stroke: (1.3 * size) / 18, color: filled > 0 ? "accent" : "borderStrong", fill: filled >= 1 ? "accent" : "surface" };
+  return filled > 0 && filled < 1 ? [outline, { points: at(STAR_POINTS.slice(10)), stroke: 0, color: "accent", fill: "accent" }] : [outline];
+}
+
 export const Rating = /* @__PURE__ */ (() =>
   defineInteraction("rating", {
-    description: "Accessible vector star rating control with keyboard arrow stepping.",
+    description: "Stars to rate with, by a click, a drag or the arrow keys.",
     state: {
       rating: number(0),
       touched: flag(false),
+      preview: optional(number()),
     },
     transitions: {
       set: (s, input: { value: number }) => {
         s.rating = input.value;
         s.touched = true;
+        s.preview = null;
+      },
+      preview: (s, { value }: { value: number | null }) => {
+        s.preview = value;
       },
     },
     view: (s, send, props: RatingProps) => {
       const max = Math.max(1, Math.min(10, props.max ?? 5));
-      const raw = props.value !== undefined ? props.value : (s.touched ? s.rating : (props.defaultValue ?? 0));
-      const current = clampRange(raw, { min: 0, max, step: 1 });
-
+      const { step = 1, size = 18 } = props;
+      const limits = { min: 0, max, step };
+      const current = clampRange(props.value ?? (s.touched ? s.rating : (props.defaultValue ?? 0)), limits);
+      const cell = size + Math.round(size / 5);
       const commit = (next: number) => {
-        const c = clampRange(next, { min: 0, max, step: 1 });
-        send.set({ value: c });
-        props.onChange?.(c);
+        const to = clampRange(next, limits);
+        if (to === current) return;
+        send.set({ value: to });
+        props.onChange?.(to);
       };
-
-      return jsx(Stack, {
+      const under = (x: number) => Math.max(step, Math.min(max, Math.ceil(x / cell / step) * step));
+      const pick = ({ x }: PadPoint) => commit(under(x));
+      const shown = props.disabled ? current : (s.preview ?? current);
+      return jsx(Pad, {
         id: props.id,
         label: props.label,
-        direction: "row",
-        gap: "xs",
-        align: "center",
-        roving: "horizontal",
-        active: `${props.id}-star-${Math.max(1, current)}`,
-        children: Array.from({ length: max }, (_, idx) => {
-          const n = idx + 1;
-          const filled = n <= current;
-          return jsx(Press, {
-            key: `star-${n}`,
-            id: `${props.id}-star-${n}`,
-            label: `${props.label} ${n} of ${max}`,
-            compact: true,
-            variant: "ghost",
-            disabled: props.disabled,
-            a11y: { role: "slider", valueMin: 0, valueMax: max, valueNow: current },
-            onPress: () => commit(n),
-            onKey: (e: KeyEvent) => {
-              if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-                commit(current + 1);
-                return true;
-              }
-              if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-                commit(current - 1);
-                return true;
-              }
-              if (e.key === "Home") {
-                commit(0);
-                return true;
-              }
-              if (e.key === "End") {
-                commit(max);
-                return true;
-              }
-            },
-            children: jsx(Canvas, {
-              plain: true,
-              label: `${props.label} star ${n}`,
-              width: 18,
-              height: 18,
-              shapes: [
-                {
-                  points: STAR_POINTS,
-                  stroke: 1.3,
-                  color: filled ? "accent" : "borderStrong",
-                  fill: filled ? "accent" : "surface",
-                },
-              ],
-            }),
-          });
-        }),
+        align: "start",
+        width: cell * max,
+        // Small stars still get a target that's easy to hit.
+        height: Math.max(24, size),
+        disabled: props.disabled,
+        value: { min: 0, max, now: current },
+        shapes: Array.from({ length: max }, (_, i) => star(i * cell, Math.max(0, 24 - size) / 2, size, shown - i)).flat(),
+        onStart: pick,
+        onMove: pick,
+        onHover: (at: PadHover | null) => {
+          const value = at && under(at.x);
+          if (value === s.preview) return;
+          send.preview({ value });
+          props.onPreview?.(value);
+        },
+        onKey: (e: KeyEvent) => {
+          const to = { ArrowRight: current + step, ArrowUp: current + step, ArrowLeft: current - step, ArrowDown: current - step, Home: 0, End: max }[e.key];
+          if (to === undefined) return false;
+          commit(to);
+          return true;
+        },
       });
     },
   }))();
 
 // ============================================================================
-// 10. ColorPicker (preset hex swatches + editable hex input)
+// 10. ColorPicker (color area + hue + preset swatches + editable hex input)
 // ============================================================================
 
 export interface ColorPickerProps {
@@ -936,76 +984,160 @@ export interface ColorPickerProps {
   value?: string;
   defaultValue?: string;
   presets?: readonly string[];
+  /** How wide the color area is. */
+  width?: number;
   disabled?: boolean;
   onChange?: (hex: string) => void;
 }
 
 const DEFAULT_PRESETS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
+/** Red to red, by way of every pure color. */
+const RAINBOW = Array.from({ length: 7 }, (_, i) => hsvToRgb({ h: i * 60, s: 1, v: 1 }));
+const HUE_HEIGHT = 24;
+
 export const ColorPicker = /* @__PURE__ */ (() =>
   defineInteraction("color-picker", {
-    description: "Color picker combining preset hex swatches with validated hex input.",
+    description: "Color area, hue slider, preset swatches and hex input.",
     state: {
       hex: optional(text()),
+      // The hue of a gray, and the saturation of black, can't be read from the hex.
+      h: number(0),
+      s: number(0),
+      v: number(0),
     },
     transitions: {
       set: (s, input: { hex: string }) => {
         s.hex = input.hex;
       },
+      mix: (s, input: { hex: string } & Hsv) => {
+        Object.assign(s, input);
+      },
     },
     view: (s, send, props: ColorPickerProps) => {
+      const { id, label, disabled, width = 240 } = props;
       const presets = props.presets ?? DEFAULT_PRESETS;
       const current = props.value ?? s.hex ?? props.defaultValue ?? presets[0] ?? "#3b82f6";
+      const rgb = parseHex(current) ?? 0;
+      const color: Hsv = hsvToRgb(s) === rgb ? { h: s.h, s: s.s, v: s.v } : rgbToHsv(rgb);
+      const height = Math.round(width * 0.6);
 
       const pick = (hex: string) => {
         send.set({ hex });
         props.onChange?.(hex);
       };
+      const mix = (to: Partial<Hsv>) => {
+        const within = (value: number) => Math.max(0, Math.min(1, value));
+        const next = { h: Math.max(0, Math.min(359.9, to.h ?? color.h)), s: within(to.s ?? color.s), v: within(to.v ?? color.v) };
+        const hex = toHex(hsvToRgb(next));
+        send.mix({ hex, ...next });
+        if (hex !== toHex(rgb)) props.onChange?.(hex);
+      };
+      const pickInArea = ({ x, y }: PadPoint) => mix({ s: x / width, v: 1 - y / height });
+      const pickHue = ({ x }: PadPoint) => mix({ h: (x / width) * 360 });
+      const knob = (x: number, y: number, fill: number): Drawing => ({ circle: true, x: Math.max(9, Math.min(width - 9, x)), y, radius: 8, color: fill, border: 0xffffff, borderWidth: 2.5, shadow: "sm" });
 
       return jsx(Stack, {
-        id: props.id,
-        label: props.label,
+        id,
+        label,
         gap: "xs",
         children: [
+          jsx(Pad, {
+            id: `${id}-area`,
+            label: `${label} saturation and brightness`,
+            framed: true,
+            width,
+            height,
+            disabled,
+            shapes: [...colorArea(color.h, width, height), knob(color.s * width, Math.max(9, Math.min(height - 9, (1 - color.v) * height)), rgb)],
+            onStart: pickInArea,
+            onMove: pickInArea,
+            onKey: (e: KeyEvent) => {
+              const by = e.shift ? 0.1 : 0.01;
+              const to = { ArrowLeft: { s: color.s - by }, ArrowRight: { s: color.s + by }, ArrowUp: { v: color.v + by }, ArrowDown: { v: color.v - by } }[e.key];
+              if (to) mix(to);
+              return Boolean(to);
+            },
+          }),
+          jsx(Pad, {
+            id: `${id}-hue`,
+            label: `${label} hue`,
+            width,
+            height: HUE_HEIGHT,
+            disabled,
+            value: { min: 0, max: 360, now: Math.round(color.h) },
+            shapes: [
+              ...RAINBOW.slice(1).map((to, i): Drawing => ({ box: true, x: (i * width) / 6, y: 6, width: width / 6 + 0.5, height: HUE_HEIGHT - 12, color: RAINBOW[i], gradient: { to, angle: 90 } })),
+              knob((color.h / 360) * width, HUE_HEIGHT / 2, hsvToRgb({ h: color.h, s: 1, v: 1 })),
+            ],
+            onStart: pickHue,
+            onMove: pickHue,
+            onKey: (e: KeyEvent) => {
+              const by = (e.shift ? 10 : 2) * ({ ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key] ?? 0);
+              if (by) mix({ h: color.h + by });
+              return Boolean(by);
+            },
+          }),
           jsx(Stack, {
             direction: "row",
             gap: "xs",
             align: "center",
-            children: presets.map((hex) => {
-              const active = current.toLowerCase() === hex.toLowerCase();
-              return jsx(Press, {
-                key: hex,
-                id: `${props.id}-swatch-${hex}`,
-                label: `${props.label} ${hex}`,
-                compact: true,
-                variant: active ? "solid" : "outline",
-                color: active ? "accent" : undefined,
-                disabled: props.disabled,
-                onPress: () => pick(hex),
-                children: jsx(Text, { size: "xs", mono: true, children: hex }),
-              });
+            children: [
+              jsx(Canvas, { plain: true, label: current, width: 38, height: 38, shapes: [{ box: true, x: 0, y: 0, width: 38, height: 38, radius: 8, color: rgb }] }),
+              jsx(Input, {
+                id: `${id}-hex`,
+                label,
+                width: "fill",
+                value: s.hex !== null && parseHex(s.hex) === undefined ? s.hex : current,
+                placeholder: "#3b82f6",
+                disabled,
+                onChange: (raw: string) => {
+                  send.set({ hex: raw });
+                  const typed = parseHex(raw);
+                  if (typed !== undefined) props.onChange?.(raw.trim().startsWith("#") ? raw.trim() : toHex(typed));
+                },
+              }),
+            ],
+          }),
+          presets.length > 0 &&
+            jsx(Stack, {
+              direction: "row",
+              gap: "none",
+              align: "center",
+              roving: "horizontal",
+              label: `${label} presets`,
+              a11y: { role: "radiogroup" },
+              children: presets.map((hex) =>
+                jsx(Press, {
+                  key: hex,
+                  id: `${id}-swatch-${hex}`,
+                  label: `${label} ${hex}`,
+                  flush: true,
+                  variant: "ghost",
+                  radius: "full",
+                  a11y: { role: "radio", checked: current.toLowerCase() === hex.toLowerCase() },
+                  disabled,
+                  onPress: () => pick(hex),
+                  children: jsx(Canvas, {
+                    plain: true,
+                    label: hex,
+                    width: 30,
+                    height: 30,
+                    shapes: [
+                      ...(current.toLowerCase() === hex.toLowerCase() ? [{ circle: true as const, x: 15, y: 15, radius: 14, color: "surface" as const, border: "text" as const, borderWidth: 2 }] : []),
+                      { circle: true, x: 15, y: 15, radius: current.toLowerCase() === hex.toLowerCase() ? 10.5 : 12, color: parseHex(hex) ?? 0 },
+                    ],
+                  }),
+                }),
+              ),
             }),
-          }),
-          jsx(Input, {
-            id: `${props.id}-hex`,
-            label: props.label,
-            value: current,
-            placeholder: "#3b82f6",
-            disabled: props.disabled,
-            onChange: (raw: string) => {
-              send.set({ hex: raw });
-              if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim())) {
-                props.onChange?.(raw.trim());
-              }
-            },
-          }),
         ],
       });
     },
   }))();
 
 // ============================================================================
-// 11. FileInput (deterministic validation for accept extensions/MIME + maxBytes)
+// 11. FileInput (a file dialog and a place to drop files, with checks for the type and the size)
 // ============================================================================
 
 export interface FileEntry {
@@ -1023,6 +1155,9 @@ export interface FileInputProps {
   multiple?: boolean;
   files?: readonly FileEntry[];
   disabled?: boolean;
+  /** The line about types and size. Without it, `accept` and `maxBytes` make it. Empty hides it. */
+  hint?: string;
+  /** Gets the files that pass `accept` and `maxBytes`, and none after Clear. */
   onFilesChange?: (files: FileEntry[]) => void;
 }
 
@@ -1039,33 +1174,66 @@ function matchesAccept(file: FileEntry, accept?: readonly string[]): boolean {
   });
 }
 
+/** A dashed line around an area where something can be dropped. */
+export function dashedEdge({ width, height }: { width: number; height: number }, color: CanvasColor = "borderStrong"): Drawing[] {
+  const [dash, step, corner] = [4, 7, 14];
+  const dashes: Drawing[] = [];
+  const line = (points: number[]) => dashes.push({ points, stroke: 1, color });
+  for (let x = corner; x < width - corner; x += step) {
+    const end = Math.min(x + dash, width - corner);
+    line([x, 0.5, end, 0.5]);
+    line([x, height - 0.5, end, height - 0.5]);
+  }
+  for (let y = corner; y < height - corner; y += step) {
+    const end = Math.min(y + dash, height - corner);
+    line([0.5, y, 0.5, end]);
+    line([width - 0.5, y, width - 0.5, end]);
+  }
+  for (const [x, y, from] of [[corner, corner, 180], [width - corner, corner, 270], [width - corner, height - corner, 0], [corner, height - corner, 90]] as const) {
+    for (let part = 0; part < 3; part++) {
+      const at = (turn: number) => ((from + turn) * Math.PI) / 180;
+      const [a, b] = [at(part * 30 + 4), at(part * 30 + 21)];
+      const radius = corner - 0.5;
+      line([x + radius * Math.cos(a), y + radius * Math.sin(a), x + radius * Math.cos(b), y + radius * Math.sin(b)]);
+    }
+  }
+  return dashes;
+}
+
+const fileSize = (bytes: number): string => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${Number((bytes / 1_000_000).toFixed(1))} MB`);
+
+/** The files that a field takes, and why it doesn't take the others. */
+function sortFiles(files: readonly FileEntry[], { accept, maxBytes, multiple }: Pick<FileInputProps, "accept" | "maxBytes" | "multiple">): { valid: FileEntry[]; rejected: string[] } {
+  const rejected: string[] = [];
+  const valid = files.filter((file) => {
+    if (!matchesAccept(file, accept)) rejected.push(`${file.name} (unsupported type)`);
+    else if (maxBytes !== undefined && file.size > maxBytes) rejected.push(`${file.name} (over ${fileSize(maxBytes)})`);
+    else return true;
+    return false;
+  });
+  return { valid: multiple === false ? valid.slice(0, 1) : valid, rejected };
+}
+
 export const FileInput = /* @__PURE__ */ (() =>
   defineInteraction("file-input", {
-    description: "Accessible file input with deterministic accept-type and maxBytes validation.",
+    description: "Files from the file dialog, or dropped on it, with checks for their type and size.",
     state: {
       accepted: list(record({ name: text(), size: number(0) })),
       error: optional(text()),
+      /** Someone holds files over it. */
+      over: flag(false),
     },
     transitions: {
       select: (
         s,
         input: { files: readonly FileEntry[]; accept?: readonly string[]; maxBytes?: number; multiple?: boolean },
       ) => {
-        const valid: { name: string; size: number }[] = [];
-        const rejected: string[] = [];
-        for (const f of input.files) {
-          if (!matchesAccept(f, input.accept)) {
-            rejected.push(`${f.name} (unsupported type)`);
-            continue;
-          }
-          if (input.maxBytes !== undefined && f.size > input.maxBytes) {
-            rejected.push(`${f.name} (exceeds ${input.maxBytes} B)`);
-            continue;
-          }
-          valid.push({ name: f.name, size: f.size });
-        }
-        s.accepted = input.multiple === false ? valid.slice(0, 1) : valid;
+        const { valid, rejected } = sortFiles(input.files, input);
+        s.accepted = valid.map(({ name, size }) => ({ name, size }));
         s.error = rejected.length > 0 ? `Rejected: ${rejected.join(", ")}` : null;
+      },
+      over: (s, { over }: { over: boolean }) => {
+        s.over = over;
       },
       clear: (s) => {
         s.accepted = [];
@@ -1073,10 +1241,17 @@ export const FileInput = /* @__PURE__ */ (() =>
       },
     },
     view: (s, send, props: FileInputProps) => {
-      const shownFiles = s.accepted.length > 0 ? s.accepted : (props.files ?? []);
-      const hint = [
+      const shownFiles = props.files ?? s.accepted;
+      const { accept, maxBytes, multiple } = props;
+      const take = (files: readonly FileEntry[]) => {
+        const { valid } = sortFiles(files, props);
+        send.select({ files, accept, maxBytes, multiple });
+        if (valid.length > 0) props.onFilesChange?.(valid);
+      };
+      const isOver = s.over && !props.disabled;
+      const hint = props.hint ?? [
         props.accept?.length ? `Accepts ${props.accept.join(", ")}` : null,
-        props.maxBytes !== undefined ? `Max ${props.maxBytes} B` : null,
+        props.maxBytes !== undefined ? `Up to ${fileSize(props.maxBytes)}` : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -1084,44 +1259,44 @@ export const FileInput = /* @__PURE__ */ (() =>
       return jsx(Surface, {
         id: props.id,
         label: props.label,
-        padding: "sm",
+        color: isOver ? "surface" : "surfaceHigh",
+        border: "none",
+        backdrop: (size: { width: number; height: number }) => dashedEdge(size, isOver ? "accent" : "borderStrong"),
+        onFiles: props.disabled ? undefined : take,
+        onFilesOver: (over: boolean) => send.over({ over }),
         children: jsx(Stack, {
           gap: "xs",
+          align: "center",
           children: [
-            jsx(Stack, {
-              direction: "row",
-              gap: "sm",
-              align: "center",
-              start: jsx(Stack, {
-                gap: "xs",
-                children: [
-                  jsx(Text, { size: "sm", weight: "medium", children: props.label }),
-                  hint ? jsx(Text, { size: "xs", color: "muted", children: hint }) : null,
-                ],
-              }),
-              end: shownFiles.length > 0
-                ? jsx(Press, {
-                    id: `${props.id}-clear`,
-                    label: `Clear ${props.label}`,
-                    compact: true,
-                    variant: "ghost",
-                    disabled: props.disabled,
-                    onPress: () => {
-                      send.clear({});
-                      props.onFilesChange?.([]);
-                    },
-                    children: jsx(Text, { size: "xs", children: "Clear" }),
-                  })
-                : null,
+            jsx(Icon, { name: "upload", size: 20, color: "accent" }),
+            jsx(Text, { size: "sm", weight: "medium", children: props.label }),
+            hint ? jsx(Text, { size: "xs", color: "muted", children: hint }) : null,
+            ...shownFiles.map((f) => jsx(Text, { key: f.name, size: "xs", mono: true, children: `${f.name} (${fileSize(f.size)})` })),
+            jsx(Press, {
+              id: `${props.id}-browse`,
+              label: `Browse: ${props.label}`,
+              compact: true,
+              variant: "outline",
+              disabled: props.disabled,
+              chooseFiles: { accept, multiple: multiple !== false },
+              onPress: () => {},
+              onFiles: take,
+              children: jsx(Text, { size: "xs", children: "Browse" }),
             }),
             shownFiles.length > 0
-              ? jsx(Stack, {
-                  gap: "xs",
-                  children: shownFiles.map((f) =>
-                    jsx(Text, { key: f.name, size: "xs", mono: true, children: `${f.name} (${f.size} B)` }),
-                  ),
+              ? jsx(Press, {
+                  id: `${props.id}-clear`,
+                  label: `Clear ${props.label}`,
+                  compact: true,
+                  variant: "outline",
+                  disabled: props.disabled,
+                  onPress: () => {
+                    send.clear({});
+                    props.onFilesChange?.([]);
+                  },
+                  children: jsx(Text, { size: "xs", children: "Clear" }),
                 })
-              : jsx(Text, { size: "xs", color: "muted", children: "No files selected" }),
+              : null,
             s.error ? jsx(Text, { size: "xs", color: "danger", role: "alert", children: s.error }) : null,
           ],
         }),
@@ -1153,7 +1328,7 @@ export const Menubar = /* @__PURE__ */ (() =>
     state: {
       openMenuId: optional(text()),
       activeMenuId: optional(text()),
-      activeItemId: optional(text()),
+      ...menuFields(),
     },
     transitions: {
       toggleMenu: (s, input: { menuId: string; firstItemId?: string }) => {
@@ -1162,19 +1337,19 @@ export const Menubar = /* @__PURE__ */ (() =>
         } else {
           s.openMenuId = input.menuId;
           s.activeMenuId = input.menuId;
-          s.activeItemId = input.firstItemId ?? null;
+          s.activeId = input.firstItemId ?? null;
+          s.path = [];
         }
       },
       switchMenu: (s, input: { menuId: string; open: boolean; firstItemId?: string }) => {
         s.activeMenuId = input.menuId;
         if (input.open) {
           s.openMenuId = input.menuId;
-          s.activeItemId = input.firstItemId ?? null;
+          s.activeId = input.firstItemId ?? null;
+          s.path = [];
         }
       },
-      moveItem: (s, input: { itemId: string | null }) => {
-        s.activeItemId = input.itemId;
-      },
+      ...menuTransitions,
       close: (s) => {
         s.openMenuId = null;
       },
@@ -1184,11 +1359,7 @@ export const Menubar = /* @__PURE__ */ (() =>
       const openMenu = props.menus.find((m) => m.id === s.openMenuId);
       const currentMenuId = s.openMenuId ?? s.activeMenuId ?? props.menus[0]?.id ?? null;
 
-      const firstItemOf = (menu: MenubarMenu | undefined) => {
-        if (!menu) return undefined;
-        const act = menu.items.find((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it) && !it.disabled);
-        return act?.id;
-      };
+      const firstItemOf = (menu: MenubarMenu | undefined) => menu && firstLine(menu.items);
 
       const switchHorizontal = (key: string): boolean => {
         if (key !== "ArrowRight" && key !== "ArrowLeft") return false;
@@ -1200,11 +1371,6 @@ export const Menubar = /* @__PURE__ */ (() =>
         }
         return false;
       };
-
-      const actionable = openMenu
-        ? openMenu.items.filter((it): it is Exclude<MenuItem, { divider: true }> => !("divider" in it))
-        : [];
-      const itemRoving = actionable.map((it) => ({ id: it.id, disabled: it.disabled }));
 
       return jsx(Stack, {
         id: props.id,
@@ -1248,50 +1414,15 @@ export const Menubar = /* @__PURE__ */ (() =>
                 anchor: `${props.id}-trigger-${openMenu.id}`,
                 placement: "bottom-start",
                 onDismiss: () => send.close({}),
-                children: jsx(Surface, {
-                  id: `${props.id}-menu-${openMenu.id}`,
+                children: menuCard({
+                  id: props.id,
+                  menuId: `${props.id}-menu-${openMenu.id}`,
                   label: openMenu.label,
-                  color: "surfaceHigh",
-                  border: "strong",
-                  radius: "md",
-                  padding: "xs",
-                  shadow: "lg",
-                  roving: "vertical",
-                  active: s.activeItemId && `${props.id}-item-${s.activeItemId}`,
-                  a11y: { role: "menu" },
-                  onKey: (e: KeyEvent) => {
-                    if (switchHorizontal(e.key)) return true;
-                    if ((e.key === "Enter" || e.key === " ") && s.activeItemId) {
-                      const chosen = actionable.find((it) => it.id === s.activeItemId);
-                      if (chosen && !chosen.disabled) {
-                        send.close({});
-                        chosen.onSelect();
-                        return true;
-                      }
-                    }
-                    const moved = rovingKey({ activeId: s.activeItemId }, e.key, itemRoving, { orientation: "vertical", loop: true });
-                    if (moved) {
-                      send.moveItem({ itemId: moved.activeId });
-                      return true;
-                    }
-                  },
-                  children: openMenu.items.map((item, idx) => {
-                    if ("divider" in item) return jsx(Divider, { key: `div-${idx}` });
-                    return jsx(Press, {
-                      key: item.id,
-                      id: `${props.id}-item-${item.id}`,
-                      label: item.label,
-                      variant: "ghost",
-                      color: item.color,
-                      disabled: item.disabled,
-                      selected: s.activeItemId === item.id,
-                      a11y: { role: "menuitem" },
-                      onPress: () => {
-                        send.close({});
-                        item.onSelect();
-                      },
-                    });
-                  }),
+                  items: openMenu.items,
+                  state: s,
+                  send,
+                  close: () => send.close({}),
+                  onSide: switchHorizontal,
                 }),
               })
             : null,
@@ -1468,6 +1599,9 @@ export const ConfirmPress = /* @__PURE__ */ (() =>
         variant: s.armed ? "solid" : "default",
         width: props.width,
         disabled: props.disabled,
+        ...(props.width === "fill" && {
+          children: jsx(Stack, { align: "center", children: jsx(Text, { children: s.armed ? (props.confirmLabel ?? `Press again to ${props.label.toLowerCase()}`) : props.label }) }),
+        }),
         onKey: (e: KeyEvent) => {
           if (e.key !== "Escape" || !s.armed) return;
           send.disarm({});
@@ -1676,10 +1810,10 @@ export function Pagination({
         id: `${id}-prev`,
         label: "Previous Page",
         compact: true,
-        variant: "outline",
+        variant: "ghost",
         disabled: cur <= 1,
         onPress: () => onPageChange(Math.max(1, cur - 1)),
-        children: jsx(Text, { children: "‹" }),
+        children: jsx(Icon, { name: "chevronLeft", size: 16 }),
       }),
       ...slots.map((slot, idx) =>
         slot === "ellipsis"
@@ -1700,10 +1834,10 @@ export function Pagination({
         id: `${id}-next`,
         label: "Next Page",
         compact: true,
-        variant: "outline",
+        variant: "ghost",
         disabled: cur >= total,
         onPress: () => onPageChange(Math.min(total, cur + 1)),
-        children: jsx(Text, { children: "›" }),
+        children: jsx(Icon, { name: "chevronRight", size: 16 }),
       }),
     ],
   });
@@ -1936,7 +2070,10 @@ const ManagedAlertDialog = /* @__PURE__ */ (() =>
             label: props.title,
             kind: "modal",
             dismissOnOutsidePress: false,
-            dismissOnEscape: false,
+            onDismiss: () => {
+              close();
+              props.onCancel?.();
+            },
             a11y: { role: "alertdialog" },
             children: renderAlertCard(props, close),
           }),
@@ -1958,7 +2095,10 @@ export function AlertDialog(props: AlertDialogProps) {
     label: props.title,
     kind: "modal",
     dismissOnOutsidePress: false,
-    dismissOnEscape: false,
+    onDismiss: () => {
+      close();
+      props.onCancel?.();
+    },
     a11y: { role: "alertdialog" },
     children: renderAlertCard(props, close),
   });
@@ -2029,7 +2169,10 @@ export interface AvatarProps {
   name: string;
   src?: string;
   size?: number;
-  color?: SurfaceTone | Signal | "control";
+  /** The circle. The letters get the color that is readable on it. */
+  color?: SurfaceTone | Signal | "control" | number;
+  /** A dot at the edge of the initials, such as for someone who is online. */
+  dot?: Signal | "muted";
 }
 
 function computeInitials(name: string): string {
@@ -2039,7 +2182,8 @@ function computeInitials(name: string): string {
   return `${parts[0]![0]!}${parts[parts.length - 1]![0]!}`.toUpperCase();
 }
 
-export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarProps) {
+/** A picture of someone, or their initials on a circle. Under 24 pixels, that is one letter. */
+export function Avatar({ id, name, src, size = 36, color = "accent", dot }: AvatarProps) {
   if (src) {
     return jsx(Image, {
       id,
@@ -2051,7 +2195,7 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
       fit: "cover",
     });
   }
-  const initials = computeInitials(name);
+  const initials = size < 24 ? computeInitials(name).slice(0, 1) : computeInitials(name);
   const isNeutral = color === "surface" || color === "surfaceLow" || color === "surfaceHigh" || color === "control";
   const textSize = size <= 30 ? "xs" : "sm";
   const fontPx = size <= 30 ? 12 : 13;
@@ -2068,7 +2212,7 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
         y: size / 2,
         radius: size / 2,
         color,
-        ...(isNeutral && { border: "border", borderWidth: 1 }),
+        ...(isNeutral && color !== "control" && { border: "border", borderWidth: 1 }),
       },
       {
         x: size / 2,
@@ -2077,8 +2221,9 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
         size: textSize,
         bold: true,
         align: "center",
-        color: isNeutral ? "text" : "onAccent",
+        color: isNeutral ? "text" : typeof color === "number" ? inkOn(color, 3) : "onAccent",
       },
+      ...(dot ? [{ circle: true as const, x: size * 0.86, y: size * 0.86, radius: Math.max(4, size / 7), color: dot, border: "surface" as const, borderWidth: 2 }] : []),
     ],
   });
   return id ? jsx(Stack, { id, label: name, children: canvas }) : canvas;
@@ -2091,7 +2236,9 @@ export function Avatar({ id, name, src, size = 36, color = "accent" }: AvatarPro
 export interface CarouselSlide {
   id: string;
   label: string;
-  content: Node;
+  content?: Node;
+  /** For a carousel with `itemWidth`: its shapes, when its top left is here. */
+  draw?: (x: number, y: number) => readonly Drawing[];
 }
 
 export interface CarouselProps {
@@ -2099,6 +2246,15 @@ export interface CarouselProps {
   key?: string | number;
   label: string;
   slides: readonly CarouselSlide[];
+  /** Shows several slides next to each other, each this wide. They slide under the pointer, and each one can have the focus. */
+  itemWidth?: number;
+  itemHeight?: number;
+  /** With `itemWidth`: how wide all of it is. */
+  width?: number;
+  /** With `itemWidth`: what is next to the buttons, such as a heading. */
+  title?: Node;
+  /** With `itemWidth`: a click or Enter on a slide. */
+  onSelect?: (id: string) => void;
   index?: number;
   defaultIndex?: number;
   loop?: boolean;
@@ -2121,6 +2277,10 @@ export const Carousel = /* @__PURE__ */ (() =>
     view: (s, send, props: CarouselProps) => {
       const count = props.slides.length;
       if (count === 0) return null;
+      if (props.itemWidth !== undefined) {
+        const { id, label, itemWidth, itemHeight = itemWidth, width = 640, title, onSelect } = props;
+        return jsx(Strip, { id, label, itemWidth, itemHeight, width, title, onSelect, items: props.slides.map((slide) => ({ id: slide.id, label: slide.label, draw: slide.draw ?? (() => []) })) });
+      }
       const raw = props.index !== undefined ? props.index : (s.touched ? s.activeIndex : (props.defaultIndex ?? 0));
       const cur = Math.max(0, Math.min(count - 1, raw));
       const slide = props.slides[cur]!;
@@ -2140,14 +2300,25 @@ export const Carousel = /* @__PURE__ */ (() =>
         id: props.id,
         label: props.label,
         padding: "sm",
+        onKey: (e: KeyEvent) => {
+          const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (by) go(cur + by);
+          return Boolean(by);
+        },
         children: jsx(Stack, {
           gap: "sm",
           children: [
             jsx(Surface, {
               id: `${props.id}-slide-${slide.id}`,
+              key: slide.id,
               label: slide.label,
               color: "surfaceHigh",
               padding: "sm",
+              drag: count > 1 ? "x" : undefined,
+              onDragEnd: ({ dx, vx, width, cancelled }: DragEvent & { cancelled: boolean }) => {
+                // Far enough, or a flick.
+                if (!cancelled && Math.abs(dx + projectDistance(vx)) > width * 0.4) go(cur + (dx > 0 ? -1 : 1));
+              },
               children: slide.content,
             }),
             jsx(Stack, {
@@ -2212,6 +2383,8 @@ export interface MeterProps {
   high?: number;
   optimum?: number;
   width?: number;
+  /** Shows only the control. The label is still there for agents and screen readers. */
+  bare?: boolean;
 }
 
 function meterColor(value: number, min: number, max: number, low?: number, high?: number, optimum?: number): Signal {
@@ -2247,6 +2420,7 @@ export function Meter({
   high,
   optimum,
   width = 220,
+  bare,
 }: MeterProps) {
   const clamped = Math.max(min, Math.min(max, value));
   const span = Math.max(1e-9, max - min);
@@ -2263,7 +2437,7 @@ export function Meter({
     gap: "xs",
     a11y: { role: "meter", valueMin: min, valueMax: max, valueNow: clamped },
     children: [
-      jsx(Stack, {
+      bare ? null : jsx(Stack, {
         direction: "row",
         start: jsx(Text, { size: "sm", children: label }),
         end: jsx(Text, { size: "sm", mono: true, color: tone, children: `${pct}%` }),
@@ -2294,6 +2468,16 @@ export interface ImageCropperProps {
   minZoom?: number;
   maxZoom?: number;
   onCropChange?: (crop: CropRect) => void;
+  /** What is behind the crop, in the size of the control. */
+  picture?: readonly Drawing[];
+  /** A picture that moves, zooms and turns behind a frame that stays, such as for an avatar. Then `onFrameChange` says where the frame is. */
+  image?: CropPicture;
+  /** With `image`: a round frame. */
+  round?: boolean;
+  frame?: CropFrame | null;
+  onFrameChange?: (frame: CropFrame) => void;
+  /** With `image`: only the picture, for a screen that has its own zoom and turn controls. */
+  bare?: boolean;
 }
 
 export const ImageCropper = /* @__PURE__ */ (() =>
@@ -2323,6 +2507,10 @@ export const ImageCropper = /* @__PURE__ */ (() =>
       },
     },
     view: (s, send, props: ImageCropperProps) => {
+      if (props.image) {
+        const { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange, bare } = props;
+        return jsx(FrameCropper, { id, label, image, width, height, minZoom, maxZoom, round, frame, onFrameChange, bare });
+      }
       const w = props.width ?? 240;
       const h = props.height ?? 160;
       const minZ = props.minZoom ?? 1;
@@ -2336,6 +2524,7 @@ export const ImageCropper = /* @__PURE__ */ (() =>
       const cx = Math.max(0, Math.min(maxPanX, Math.round((maxPanX / 2) + s.panX)));
       const cy = Math.max(0, Math.min(maxPanY, Math.round((maxPanY / 2) + s.panY)));
 
+      const within = (pan: number, room: number) => Math.max(-room / 2, Math.min(room / 2, pan));
       const emit = (panX: number, panY: number, nextZoom: number) => {
         const z = Math.round(Math.max(minZ, Math.min(maxZ, nextZoom)) * 100) / 100;
         const bw = Math.round(w / z);
@@ -2365,15 +2554,24 @@ export const ImageCropper = /* @__PURE__ */ (() =>
         children: jsx(Stack, {
           gap: "xs",
           children: [
-            jsx(Canvas, {
+            jsx(Pad, {
+              id: `${props.id}-pad`,
               label: props.label,
+              framed: true,
               width: w,
               height: h,
-              shapes: [bgRects, guides],
-              onStart: (at: Point) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
-              onMove: (at: Point) => {
-                const within = (pan: number, room: number) => Math.max(-room / 2, Math.min(room / 2, pan));
-                emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom);
+              shapes: [...(props.picture ?? []), ...(props.picture ? [] : [bgRects]), guides],
+              onStart: (at: PadPoint) => send.grab({ x: at.x - s.panX, y: at.y - s.panY }),
+              onMove: (at: PadPoint) => emit(within(at.x - s.grabX, maxPanX), within(at.y - s.grabY, maxPanY), zoom),
+              onWheel: ({ dx, dy, zoom: by }: PadWheel) => (by === 1 ? emit(within(s.panX - dx, maxPanX), within(s.panY - dy, maxPanY), zoom) : emit(s.panX, s.panY, zoom * by)),
+              onKey: (e: KeyEvent) => {
+                const by = e.shift ? 20 : 4;
+                const step = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[e.key];
+                if (step) emit(within(s.panX + step[0]!, maxPanX), within(s.panY + step[1]!, maxPanY), zoom);
+                else if (e.key === "+" || e.key === "=") emit(s.panX, s.panY, zoom + 0.25);
+                else if (e.key === "-") emit(s.panX, s.panY, zoom - 0.25);
+                else return false;
+                return true;
               },
             }),
             jsx(Stack, {

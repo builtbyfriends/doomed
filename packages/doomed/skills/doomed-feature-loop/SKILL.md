@@ -30,7 +30,11 @@ Use this playbook whenever implementing or modifying a feature in a Doomed app.
   ```
   If `explore` finds a failure, follow its `next_actions` (`doomed explore --replay dm1_...`), turn `testSnippet` into a permanent `.test.ts` test, and fix the bug.
 
-## 4. Do-Confirm Gate (Before Landing)
+## 4. Look at It
+- Bring the app to each screen you changed, then run `doomed shot screen.png` and `doomed shot dark.png --theme dark`, and open the pictures.
+- Go through the list "Look at it" in `doomed guide ui`. Fix what you find, and take the pictures again. A test can't see that a screen is ugly.
+
+## 5. Do-Confirm Gate (Before Landing)
 Confirm every item passes with `ok: true` and `0` issues:
 1. `doomed outline --deps --dead --json` -> `dead: []`
 2. `doomed audit --motion --json` -> `ok: true`

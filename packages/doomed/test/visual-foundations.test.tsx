@@ -26,8 +26,9 @@ import { checkPattern } from "../src/test";
 import { estimatedMetrics } from "../src/text";
 import { Engine } from "../src/ui/engine";
 import { flag, number, text } from "../src/ui/fields";
+import { Layout } from "../src/ui/layout";
 import { Surface as UiSurface } from "../src/ui/surface";
-import { unreadable } from "../src/ui/tokens";
+import { lookOf, spaceNames, unreadable } from "../src/ui/tokens";
 import { designCss, mountWebApp } from "../src/web";
 import { isBox, type Box, type Shape, type TextLine } from "../src/window";
 import { changedAreas } from "../src/window/changes";
@@ -75,6 +76,10 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
     expect(unreadable()).toEqual([]);
   });
 
+  test("Each space token is a gap on Web", () => {
+    for (const name of spaceNames) expect(designCss()).toContain(`.dm-gap-${name} { gap: var(--space-${name}); }`);
+  });
+
   test("Text serif prop emits TextLine.serif, updates dirty-rect diffs, and maps to .dm-serif on Web", () => {
     const Demo = feature("serif", {
       state: {},
@@ -99,6 +104,14 @@ describe("Visual foundations: serif typography, elevation shadows, plain Canvas 
 
     // Web stylesheet defines .dm-serif
     expect(designCss()).toContain(".dm-serif");
+  });
+
+  test("a popover gets as wide as `maxWidth`, but not wider than the window", () => {
+    const layout = new Layout(estimatedMetrics, { anchor: 0, caret: 0 }, lookOf());
+    const children = [{ type: "Text", props: { mono: true, children: [{ type: "text", props: { value: "x".repeat(200) } }] } }];
+    const widthOf = (maxWidth: number | undefined, window: number) => layout.layoutOverlay({ type: "Overlay", props: { kind: "popover", label: "Code", maxWidth, children } }, window, 600, 0).cardArea.width;
+    const { page } = lookOf();
+    expect([widthOf(undefined, 1000), widthOf(600, 1000), widthOf(600, 500)]).toEqual([320, 600, 500 - 2 * Math.max(16, page)]);
   });
 
   test("Surface shadow emits Box.shadow, expands dirty-rect room, and defines shadow tokens on Web", () => {

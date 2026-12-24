@@ -1,14 +1,17 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
-import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
+import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Shape, Size, TextLine } from "../window";
+import { intersectClip, movedClip } from "../window/clip";
+import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Padding, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
-import { optionsOf, pathTo, textOf } from "./screen";
-import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
+import { isInFlow, isPart, placeOf } from "./parts";
+import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
+import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -16,9 +19,33 @@ const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
 
+/** The points of a line around an area, `inset` from its edges. */
+function outlineOf(width: number, height: number, corner: number, inset: number): number[] {
+  const own = Math.max(0, corner - inset);
+  const [left, right, top, bottom] = [corner || inset, width - (corner || inset), corner || inset, height - (corner || inset)];
+  const points: number[] = [];
+  for (const [cx, cy, from] of [[right, top, -90], [right, bottom, 0], [left, bottom, 90], [left, top, 180]] as const) {
+    for (let step = 0; step <= (own > 0 ? 6 : 0); step++) {
+      const angle = ((from + step * 15) * Math.PI) / 180;
+      points.push(cx + own * Math.cos(angle), cy + own * Math.sin(angle));
+    }
+  }
+  return [...points, points[0]!, points[1]!];
+}
+
+const isStrip = (element: Element | undefined): boolean => element?.type === "Scroll" && element.props.direction === "row";
+/** A `<Scroll>` that takes the height that is left. */
+const isScrollPane = (element: Element): boolean => element.type === "Scroll" && element.props?.maxHeight === undefined && !isStrip(element);
+/** How much of the end of a strip fades. */
+const STRIP_FADE = 28;
+
+/** Next to a pane, what takes the full height and says no width takes the room that is left, as on the web. */
+const widthInRow = (element: Element): "sidebar" | "fill" | undefined =>
+  element.props?.width ?? (element.props?.height === "fill" || isScrollPane(element) || isStrip(element) ? "fill" : undefined);
+
 /** True when the root screen element is a viewport-filling shell (`height="fill"` or a row containing a `width="sidebar"` pane). */
 export function isFullBleedShell(elements: readonly Element[]): boolean {
-  const flow = elements.filter((e) => e.type !== "Overlay");
+  const flow = elements.filter(isInFlow);
   if (flow.length !== 1) return false;
   const root = flow[0]!;
   if (root.props?.height === "fill") return true;
@@ -65,6 +92,8 @@ export interface ScrollRegion {
   width: number;
   height: number;
   contentHeight: number;
+  /** Moves sideways, and then `scrollTop` is how far. */
+  isStrip?: boolean;
   maxScroll: number;
   scrollTop: number;
   stickToBottom: boolean;
@@ -142,8 +171,12 @@ export interface Block {
   height: number;
   /** The color of text that doesn't have its own. */
   ink: number;
+  /** The tokens where it is. A `Surface` with a `palette` has other colors inside. */
+  look: Look;
   /** Minimum height constraint when `height="fill"` is active. */
   minHeight?: number;
+  /** The room at the end of a `Scroll` for what is docked over it. */
+  dockRoom?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
   content?: Content;
 }
@@ -154,10 +187,14 @@ interface Content {
   inside?: Placed[];
   /** True when `inside` is monotonically sorted top-to-bottom (column layout), enabling O(log N) visibility lookup. */
   ordered?: boolean;
+  /** The last one of `inside` covers the others. */
+  isDocked?: boolean;
   /** Where the options of a `Choice` are. */
   options?: { value: string; label: string; x: number; y: number; width: number }[];
   /** Full inner content height for a `<Scroll>` container. */
   scrollContentHeight?: number;
+  /** The width of everything in a strip. */
+  scrollContentWidth?: number;
 }
 interface Placed {
   block: Block;
@@ -170,8 +207,14 @@ interface Placed {
 /** Large text needs less room between its lines. */
 const LINE_HEIGHT = { text: 1.45, heading: 1.25 };
 const HEADING_SIZE = 20;
+/** The `mark` and the `bar` of a `Text`. */
+const MARK_RADIUS = 3;
+const BAR = 2;
 const lineHeight = (size: number) => Math.round(size * (size < HEADING_SIZE ? LINE_HEIGHT.text : LINE_HEIGHT.heading));
 const CONTROL_PADDING_X = 13;
+/** A plain field starts nearly where the text above it does. */
+const PLAIN_PADDING_X = 2;
+const inputPadding = ({ props }: Element): number => (props.variant === "plain" ? PLAIN_PADDING_X : CONTROL_PADDING_X);
 const CONTROL_PADDING_Y = 7;
 const INPUT_WIDTH = 220;
 const CARET_WIDTH = 2;
@@ -189,16 +232,7 @@ const MEASURED_ITEMS = 20;
 
 const moved = <T extends { x: number; y: number }>(item: T, x: number, y: number): T => ({ ...item, x: item.x + x, y: item.y + y });
 const movedShape = (shape: Shape, x: number, y: number): Shape =>
-  "clip" in shape && shape.clip ? { ...moved(shape, x, y), clip: moved(shape.clip, x, y) } : moved(shape, x, y);
-
-function intersectArea(a: Area | undefined, b: Area): Area {
-  if (!a) return b;
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
-}
+  shape.clip ? { ...moved(shape, x, y), clip: movedClip(shape.clip, x, y) } : moved(shape, x, y);
 
 const SCALED = new Set(["x", "y", "width", "height", "radius", "borderWidth", "stroke", "size"]);
 /** A shape of a drawing with all its sizes multiplied. */
@@ -207,9 +241,28 @@ const scaled = (shape: Shape, scale: number): Shape =>
     Object.entries(shape).map(([name, value]) => [name, SCALED.has(name) ? (value as number) * scale : name === "points" ? (value as number[]).map((at) => at * scale) : value]),
   ) as unknown as Shape;
 
+/** What fills a box up to its edges stays inside of the line around it, as on the web. What reaches further is meant to. */
+function keepInside(shapes: Shape[], from: number, box: Box): void {
+  const line = box.borderWidth ?? 1;
+  const inner = { x: box.x + line, y: box.y + line, width: box.width - 2 * line, height: box.height - 2 * line };
+  if (inner.width <= 0 || inner.height <= 0) return;
+  const radius = Math.max(0, (box.radius ?? 0) - line);
+  const [right, bottom] = [box.x + box.width, box.y + box.height];
+  for (let i = from; i < shapes.length; i++) {
+    const shape = shapes[i]!;
+    if ("text" in shape || ("shadow" in shape && shape.shadow)) continue;
+    const [end, low] = [shape.x + shape.width, shape.y + shape.height];
+    if (shape.x < box.x - 0.01 || shape.y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
+    const isBeside = shape.x < inner.x + radius || end > right - line - radius;
+    const isAtCorner = radius > 0 && isBeside && (shape.y < inner.y + radius || low > bottom - line - radius);
+    if (!isAtCorner && shape.x >= inner.x && shape.y >= inner.y && end <= right - line && low <= bottom - line) continue;
+    const clip: Clip = intersectClip(shape.clip, inner);
+    shapes[i] = { ...shape, clip: isAtCorner && !clip.round ? { ...clip, round: { ...inner, radius } } : clip };
+  }
+}
+
 function clipShape(shape: Shape, clip: Area): Shape {
-  const prev = "clip" in shape ? shape.clip : undefined;
-  return { ...shape, clip: intersectArea(prev, clip) };
+  return { ...shape, clip: intersectClip(shape.clip, clip) };
 }
 
 const isTextBold = (props: any): boolean =>
@@ -266,9 +319,19 @@ function buttonText({ props }: Element): string | undefined {
   return props.children.every((child: Element) => child.type === "text") ? props.children.map(textOf).join("") : undefined;
 }
 
+const inksOfLooks = new WeakMap<Look, readonly number[]>();
+/** The colors that batches name, as one list for as long as the look is the same. */
+function inksOf(look: Look): readonly number[] {
+  let inks = inksOfLooks.get(look);
+  if (!inks) inksOfLooks.set(look, (inks = INKS.map((name) => look.color[name])));
+  return inks;
+}
+
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
+  /** What is now placed below a dock. */
+  private underDock: { children: Element[]; room: number } | undefined;
   /** What the last screen was made of. */
   private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
@@ -278,19 +341,29 @@ export class Layout {
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
   private readonly baselines = new Map<number, number>();
-  private readonly palette: readonly number[];
 
   constructor(
     private readonly metrics: TextMetrics,
     private readonly attention: Attention,
-    private readonly look: Look,
-  ) {
-    this.palette = INKS.map((name) => look.color[name]);
+    private look: Look,
+    private readonly behind: { isStill: boolean; onBackdropError?(error: unknown): void } = { isStill: false },
+  ) {}
+
+  /** Runs something with the tokens of a block. */
+  private within<T>(look: Look, run: () => T): T {
+    if (look === this.look) return run();
+    const before = this.look;
+    this.look = look;
+    try {
+      return run();
+    } finally {
+      this.look = before;
+    }
   }
 
   /** Lays out a whole screen below each other. */
   screen(elements: Element[], width: number, minHeight = 0): Block {
-    const flow = elements.filter((e) => e.type !== "Overlay");
+    const flow = elements.filter(isInFlow);
     const blocks = new Array<Block>(flow.length);
     const ink = this.look.color.text;
     const fillRoot = isFullBleedShell(flow) ? minHeight : 0;
@@ -300,16 +373,19 @@ export class Layout {
       // Faster than looking it up, because most rows of a long list are at the same place as last time.
       const block = this.placed[index]?.block;
       blocks[index] =
-        block?.element === element && block.width === width && block.ink === ink && (block.minHeight ?? 0) === mh
+        block?.element === element && block.width === width && block.ink === ink && block.look === this.look && (block.minHeight ?? 0) === mh
           ? block
           : this.place(element, width, ink, mh);
     }
     const content = column(blocks, this.look.space.sm, 0, 0, false, this.placed);
     this.placed = content.inside;
-    return { width, height: content.height, ink, content };
+    return { width, height: content.height, ink, look: this.look, content };
   }
 
   /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
+  /** The sizes of the elements with `onSize` that were drawn last. */
+  readonly sized = new Map<Element, Size>();
+
   draw(
     block: Block,
     x: number,
@@ -324,8 +400,12 @@ export class Layout {
     outerClip?: Area,
   ): Shape[] {
     if (y >= bottom || y + block.height <= top) return shapes;
+    if (block.look !== this.look) {
+      return this.within(block.look, () => this.draw(block, x, y, top, bottom, shapes, segments, group, seenIds, scrollRegions, outerClip));
+    }
     const el = block.element;
     if (el?.type === "Overlay") return shapes;
+    if (el?.props?.onSize) this.sized.set(el, { width: block.width, height: block.height });
     const ids = segments ? (seenIds ?? new Map<string, number>()) : undefined;
     const uniqueId = (base: string) => {
       const n = ids!.get(base) ?? 0;
@@ -396,16 +476,26 @@ export class Layout {
     };
     const content = this.contentOf(block);
     const { shapes: own, inside: blocks, ordered } = content;
+    const isBox = el?.type === "Surface";
+    // Not while it's out of view, because the app's code draws it.
+    const behind = el?.props.backdrop && y < bottom && y + block.height > top ? this.backdrop(block, isBox ? (own?.[0] as Box) : undefined) : [];
+    if (!isBox) behind.forEach(add);
+    let frame: Box | undefined;
     if (own) {
       for (let i = 0; i < own.length; i++) {
         const idx = add(own[i]!);
-        if (i === 0 && idx >= 0 && elementSeg && el?.type === "Surface") elementSeg.boxIndex = idx;
+        if (i === 0 && idx >= 0 && isBox) {
+          frame = shapes[idx] as Box;
+          if (elementSeg) elementSeg.boxIndex = idx;
+        }
       }
     }
+    if (isBox) behind.forEach(add);
     if (el) {
       const ctrl = this.control(block, el);
       for (let i = 0; i < ctrl.length; i++) {
         const idx = add(ctrl[i]!);
+        if (i === 0 && idx >= 0 && el.type === "Press") frame = shapes[idx] as Box;
         if (idx >= 0 && pressSeg && i === 0 && !("text" in ctrl[i]!) && !("points" in ctrl[i]!) && !("batch" in ctrl[i]!) && !("image" in ctrl[i]!)) {
           pressSeg.boxIndex = idx;
           if (elementSeg && el.type === "Press") elementSeg.boxIndex = idx;
@@ -418,7 +508,30 @@ export class Layout {
       }
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
-    if (el?.type === "Scroll" && blocks) {
+    const contentIdx = shapes.length;
+    if (el && isStrip(el) && blocks) {
+      const contentWidth = content.scrollContentWidth!;
+      const maxScroll = Math.max(0, contentWidth - block.width);
+      const sid = scrollIdOf(el, group);
+      this.takeGivenScroll(el, sid);
+      const left = this.scrollOffsetFor(el, group, contentWidth, block.width);
+      this.attention.scrollOffsets?.set(sid, left);
+      const view = { x, y, width: block.width, height: block.height };
+      const scrollClip = outerClip ? intersectClip(outerClip, view) : view;
+      scrollRegions?.push({ id: sid, element: el, ...view, contentHeight: block.height, isStrip: true, maxScroll, scrollTop: left, stickToBottom: false });
+      for (const { block: inner, x: at, y: down } of blocks) {
+        const innerX = x + at - left;
+        if (innerX >= x + block.width || innerX + inner.width <= x) continue;
+        this.draw(inner, innerX, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, scrollClip);
+      }
+      if (left < maxScroll) {
+        // It fades to what is behind it.
+        const [fadeX, middle] = [x + block.width - STRIP_FADE, y + block.height / 2];
+        const behind = shapes.slice(0, startIdx).findLast((shape): shape is Box & { width: number; height: number } => !("text" in shape || "points" in shape || "batch" in shape || "image" in shape) && shape.x <= fadeX && shape.x + shape.width >= x + block.width && shape.y <= middle && shape.y + shape.height >= middle);
+        const color = behind?.color ?? this.look.color.background;
+        shapes.push({ x: fadeX, y, width: STRIP_FADE, height: block.height, color, gradient: { to: color, toAlpha: 0, angle: 270 }, clip: scrollClip });
+      }
+    } else if (el?.type === "Scroll" && blocks) {
       const offsetTop = el.props.contentOffset ?? 0;
       const contentHeight = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
       const maxScroll = Math.max(0, contentHeight - block.height);
@@ -435,7 +548,7 @@ export class Layout {
       offsets?.set(sid, scrollTop);
       atBottomMap?.set(sid, maxScroll === 0 || scrollTop >= maxScroll - 4);
 
-      const scrollClip = outerClip ? intersectArea(outerClip, { x, y, width: block.width, height: block.height }) : { x, y, width: block.width, height: block.height };
+      const scrollClip = outerClip ? intersectClip(outerClip, { x, y, width: block.width, height: block.height }) : { x, y, width: block.width, height: block.height };
       scrollRegions?.push({
         id: sid,
         element: el,
@@ -482,9 +595,19 @@ export class Layout {
           const lineShape: Shape = { x: x + left, y: y + line, width: inner.width, height: LINE, color: this.look.color.border };
           shapes.push(outerClip ? clipShape(lineShape, outerClip) : lineShape);
         }
-        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, outerClip);
+        let clip = outerClip;
+        if (content.isDocked && inner.element?.type === "Scroll") {
+          const dock = blocks.at(-1)!;
+          const end = this.endBehind(dock.block);
+          if (end !== undefined) {
+            const seen = { x, y, width: block.width, height: Math.max(0, dock.y + end) };
+            clip = clip ? intersectClip(clip, seen) : seen;
+          }
+        }
+        this.draw(inner, x + left, y + down, top, bottom, shapes, segments, nextGroup, ids, scrollRegions, clip);
       }
     }
+    if (frame?.border !== undefined) keepInside(shapes, contentIdx, frame);
     const endIdx = shapes.length;
     if (elementSeg) elementSeg.end = endIdx;
     if (pressSeg) pressSeg.end = endIdx;
@@ -500,9 +623,9 @@ export class Layout {
     const blocks = content.inside;
     if (!blocks) return undefined;
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const scrollShift = el?.type === "Scroll" ? this.scrollShift(el, scrollPath, content, block) : 0;
+    const shift = this.scrollShift(scrollPath, content, block);
     for (const placed of blocks) {
-      const found = this.findAreaById(id, placed.block, x + placed.x, y - scrollShift + placed.y, nextPath);
+      const found = this.findAreaById(id, placed.block, x - shift.x + placed.x, y - shift.y + placed.y, nextPath);
       if (found) return found;
     }
     return undefined;
@@ -511,25 +634,32 @@ export class Layout {
   /** The elements with an `id` at a point, innermost first, without `except` and what is in it. */
   idsAt(point: { x: number; y: number }, block: Block, x: number, y: number, except?: Element, scrollPath = ""): { id: string; area: Area }[] {
     const el = block.element;
-    if (el?.type === "Overlay" || el === except) return [];
+    if (el?.type === "Overlay" || el === except || (el && isPart(el))) return [];
     if (point.y < y || point.y >= y + block.height || point.x < x || point.x >= x + block.width) return [];
     const content = this.contentOf(block);
     const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
-    const top = el?.type === "Scroll" ? y - this.scrollShift(el, scrollPath, content, block) : y;
+    const shift = this.scrollShift(scrollPath, content, block);
+    const top = y - shift.y;
     const blocks = content.inside ?? [];
     const found: { id: string; area: Area }[] = [];
     const start = content.ordered && blocks.length > 32 ? firstVisible(blocks, top, point.y) : 0;
     for (let i = start; i < blocks.length; i++) {
       const placed = blocks[i]!;
       if (content.ordered && top + placed.y > point.y) break;
-      found.push(...this.idsAt(point, placed.block, x + placed.x, top + placed.y, except, nextPath));
+      found.push(...this.idsAt(point, placed.block, x - shift.x + placed.x, top + placed.y, except, nextPath));
     }
     if (el?.props?.id !== undefined) found.push({ id: String(el.props.id), area: { x, y, width: this.ownWidth(block), height: block.height } });
     return found;
   }
 
   /** Lays out an open `<Overlay>` (`modal` | `popover` | `toast`) in viewport coordinates above the base scene. */
-  layoutOverlay(
+  layoutOverlay(overlay: Element, ...rest: [viewportWidth: number, viewportHeight: number, scroll: number, scrollRegions?: ScrollRegion[], rootBlock?: Block, pagePadding?: number, segments?: AnimatedSegment[], scope?: Scope, below?: readonly OverlayLayer[]]): OverlayLayer {
+    const { page } = this.look;
+    const [width, height, scroll, regions, root, padding = page, segments, scope = {}, below = []] = rest;
+    return this.within(scopedLook(this.look, scope), () => this.overlayLayer(overlay, width, height, scroll, regions, root, padding, segments, below));
+  }
+
+  private overlayLayer(
     overlay: Element,
     viewportWidth: number,
     viewportHeight: number,
@@ -538,6 +668,7 @@ export class Layout {
     rootBlock?: Block,
     pagePadding = this.look.page,
     segments?: AnimatedSegment[],
+    below: readonly OverlayLayer[] = [],
   ): OverlayLayer {
     const kind: "modal" | "popover" | "toast" = overlay.props.kind ?? "modal";
     const side: "left" | "right" | "bottom" | undefined = kind === "modal" ? overlay.props.side : undefined;
@@ -551,7 +682,7 @@ export class Layout {
             ? Math.min(480, Math.max(200, viewportWidth - 2 * margin))
             : kind === "toast"
               ? Math.min(360, Math.max(200, viewportWidth - 2 * margin))
-              : Math.min(320, Math.max(180, viewportWidth - 2 * margin));
+              : Math.min(overlay.props.maxWidth ?? 320, Math.max(180, viewportWidth - 2 * margin));
     const innerChildren: Element[] = overlay.props.children ?? [];
     const wrapper: Element = innerChildren.length === 1 ? innerChildren[0]! : { type: "Stack", props: { gap: "sm", children: innerChildren } };
     const cardW = kind === "modal" ? maxW : Math.min(maxW, Math.max(160, this.naturalWidth(wrapper)));
@@ -582,7 +713,7 @@ export class Layout {
       const anchorArea: Area | undefined = overlay.props.anchorPoint
         ? { x: overlay.props.anchorPoint.x, y: overlay.props.anchorPoint.y + scroll, width: 0, height: 0 }
         : overlay.props.anchor && rootBlock
-          ? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding)
+          ? (this.areaInLayers(String(overlay.props.anchor), below) ?? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding))
           : undefined;
       if (anchorArea) {
         const placed = computeAnchoredPosition(
@@ -607,6 +738,15 @@ export class Layout {
     return { overlay, kind, cardArea, block, x: cardX, y: cardY, shapes, a11y };
   }
 
+  /** Where an element is that an overlay has, from the one on top down. */
+  areaInLayers(id: string, layers: readonly OverlayLayer[]): Area | undefined {
+    for (const { overlay, block, x, y } of layers.toReversed()) {
+      const area = this.findAreaById(id, block, x, y, overlay.props.label ? `/${overlay.props.label}` : "");
+      if (area) return area;
+    }
+    return undefined;
+  }
+
   /** Scrolls to the `scrollTop` that the app gives, unless it only gives back what `onScroll` told it. */
   private takeGivenScroll(el: Element, sid: string): void {
     const value = el.props.scrollTop as number | undefined;
@@ -617,11 +757,14 @@ export class Layout {
     given.set(sid, { value, told: last?.told ?? [] });
   }
 
-  /** How far what is in a `<Scroll>` is above where it would be without scrolling. */
-  private scrollShift(el: Element, scrollPath: string, content: Content, block: Block): number {
+  /** How far what is in a `<Scroll>` is above, or left of, where it would be without scrolling. */
+  private scrollShift(scrollPath: string, content: Content, block: Block): { x: number; y: number } {
+    const el = block.element;
+    if (el?.type !== "Scroll") return { x: 0, y: 0 };
+    if (isStrip(el)) return { x: this.scrollOffsetFor(el, scrollPath, content.scrollContentWidth ?? block.width, block.width), y: 0 };
     const offsetTop = el.props.contentOffset ?? 0;
     const height = Math.max((content.scrollContentHeight ?? block.height) + offsetTop, el.props.contentHeight ?? 0);
-    return this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop;
+    return { x: 0, y: this.scrollOffsetFor(el, scrollPath, height, block.height) - offsetTop };
   }
 
   private scrollOffsetFor(el: Element, scrollPath: string, contentHeight: number, viewHeight: number): number {
@@ -649,12 +792,9 @@ export class Layout {
       const content = this.contentOf(block);
       const next = content.inside?.find((placed) => placed.block.element === element);
       if (!next) break;
-      const scrollShift =
-        block.element?.type === "Scroll"
-          ? this.scrollShift(block.element, scrollPath, content, block)
-          : 0;
+      const shift = this.scrollShift(scrollPath, content, block);
       if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
-      ({ block, x, y } = { block: next.block, x: x + next.x, y: y - scrollShift + next.y });
+      ({ block, x, y } = { block: next.block, x: x - shift.x + next.x, y: y - shift.y + next.y });
     }
     return { x, y, width: this.ownWidth(block), height: block.height };
   }
@@ -670,7 +810,7 @@ export class Layout {
     let innerTop = top;
     let innerBottom = bottom;
     if (el?.type === "Scroll") {
-      baseY = y - this.scrollShift(el, scrollPath, content, block);
+      baseY = y - this.scrollShift(scrollPath, content, block).y;
       innerTop = Math.max(top, y);
       innerBottom = Math.min(bottom, y + block.height);
     }
@@ -697,12 +837,13 @@ export class Layout {
     targets: Target[] = [],
     scrollPath = "",
     range?: { top: number; bottom: number },
-    scrollClip?: { top: number; bottom: number },
+    scrollClip?: { top: number; bottom: number; left?: number; right?: number },
   ): Target[] {
     if (block.element?.type === "Overlay") return targets;
     if (!fits(block, y)) return targets;
     if (range && (y >= range.bottom || y + block.height <= range.top)) return targets;
     if (scrollClip && (y >= scrollClip.bottom || y + block.height <= scrollClip.top)) return targets;
+    if (scrollClip && (x >= (scrollClip.right ?? Infinity) || x + block.width <= (scrollClip.left ?? -Infinity))) return targets;
     const { element, width, height } = block;
     const content = this.contentOf(block);
     const { options, inside: blocks = [], ordered } = content;
@@ -713,9 +854,11 @@ export class Layout {
       }
       const top = Math.max(t.y, scrollClip.top);
       const bottom = Math.min(t.y + t.height, scrollClip.bottom);
-      if (bottom <= top) return;
-      const clipped = top > t.y || bottom < t.y + t.height;
-      targets.push(clipped ? { ...t, y: top, height: bottom - top, scrollClipped: true } : t);
+      const left = Math.max(t.x, scrollClip.left ?? t.x);
+      const right = Math.min(t.x + t.width, scrollClip.right ?? Infinity);
+      if (bottom <= top || right <= left) return;
+      const clipped = top > t.y || bottom < t.y + t.height || left > t.x || right < t.x + t.width;
+      targets.push(clipped ? { ...t, x: left, y: top, width: right - left, height: bottom - top, scrollClipped: true } : t);
     };
     if (options) {
       const own = this.controlHeight();
@@ -728,11 +871,16 @@ export class Layout {
       }
     } else if (element?.type === "Input" || element?.type === "TextArea") {
       pushTarget({ element, x, y, width, height, textX: x + this.textX(element, width) });
+    } else if (isStrip(element)) {
+      const shift = this.scrollShift(scrollPath, content, block);
+      const clip = { top: Math.max(scrollClip?.top ?? y, y), bottom: Math.min(scrollClip?.bottom ?? Infinity, y + height), left: Math.max(scrollClip?.left ?? x, x), right: Math.min(scrollClip?.right ?? Infinity, x + width) };
+      const nextPath = element!.props.label ? `${scrollPath}/${element!.props.label}` : scrollPath;
+      for (const inside of blocks) this.targets(inside.block, x - shift.x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
     } else if (element?.type === "Scroll") {
       const offsetTop = element.props.contentOffset ?? 0;
       const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
       const scrollTop = this.scrollOffsetFor(element, scrollPath, vHeight, height);
-      const nextClip = scrollClip ? { top: Math.max(scrollClip.top, y), bottom: Math.min(scrollClip.bottom, y + height) } : { top: y, bottom: y + height };
+      const nextClip = scrollClip ? { ...scrollClip, top: Math.max(scrollClip.top, y), bottom: Math.min(scrollClip.bottom, y + height) } : { top: y, bottom: y + height };
       if (nextClip.top >= nextClip.bottom) return targets;
       const scrollRange = range ? { top: Math.max(range.top, nextClip.top), bottom: Math.min(range.bottom, nextClip.bottom) } : nextClip;
       if (scrollRange.top >= scrollRange.bottom) return targets;
@@ -750,7 +898,10 @@ export class Layout {
       for (let i = start; i < blocks.length; i++) {
         const inside = blocks[i]!;
         if (ordered && range && y + inside.y >= range.bottom) break;
-        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, scrollClip);
+        // What is behind the dock can't be used there.
+        const dockTop = content.isDocked && i < blocks.length - 1 ? y + blocks.at(-1)!.y : undefined;
+        const clip = dockTop === undefined ? scrollClip : { ...scrollClip, top: scrollClip?.top ?? -Infinity, bottom: Math.min(scrollClip?.bottom ?? Infinity, dockTop) };
+        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
       }
       if (isInteractiveContainer(element)) {
         pushTarget({ element: element!, x, y, width, height });
@@ -858,6 +1009,14 @@ export class Layout {
     if (!blocks) return nodes;
     const nextGroup = element?.props.label || group;
     const nextPath = element?.props?.label ? `${scrollPath}/${element.props.label}` : scrollPath;
+    if (isStrip(element)) {
+      const shift = this.scrollShift(scrollPath, content, block);
+      for (const placed of blocks) {
+        const left = x - shift.x + placed.x;
+        if (left < x + width && left + placed.block.width > x) this.a11y(placed.block, left, y + placed.y, top, bottom, nodes, nextGroup, nextPath);
+      }
+      return nodes;
+    }
     if (element?.type === "Scroll") {
       const offsetTop = element.props.contentOffset ?? 0;
       const vHeight = Math.max((content.scrollContentHeight ?? height) + offsetTop, element.props.contentHeight ?? 0);
@@ -885,8 +1044,12 @@ export class Layout {
   private control(block: Block, element: Element): Shape[] {
     switch (element.type) {
       case "Press": {
-        const box = this.button(element, this.ownWidth(block), block.height).box;
-        return box ? [box] : [];
+        if (isPart(element)) return this.partRing(block, element);
+        const { box, ink } = this.button(element, this.ownWidth(block), block.height);
+        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) return box ? [box] : [];
+        const isHovered = this.attention.hovered === element && !element.props.disabled;
+        const corner = this.cornerOf(element, block.height);
+        return [{ x: 0, y: 0, width: this.ownWidth(block), height: block.height, points: outlineOf(this.ownWidth(block), block.height, corner, 0.5), stroke: 1, color: ink, alpha: isHovered ? 0.4 : 0.16 }];
       }
       case "Choice":
         return this.choice(block, element);
@@ -898,6 +1061,17 @@ export class Layout {
       default:
         return [];
     }
+  }
+
+  private cornerOf({ props }: Element, height: number): number {
+    return props.radius === "none" ? 0 : Math.min(this.look.radius[(props.radius ?? "sm") as RadiusName], height / 2);
+  }
+
+  private partRing(block: Block, element: Element): Shape[] {
+    if (this.attention.focused !== element || !this.attention.ring || element.props.disabled) return [];
+    const [width, height] = [block.width + 4, block.height + 4];
+    const points = outlineOf(width, height, Math.min(this.cornerOf(element, height), width / 2), 0);
+    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing }];
   }
 
   private link(block: Block, element: Element): Shape[] {
@@ -931,7 +1105,7 @@ export class Layout {
 
   /** A button is only as wide as its text, unless `width="fill"` is requested. */
   private ownWidth({ element, width }: Block): number {
-    if (element?.type === "Press" && element.props?.width !== "fill" && buttonText(element) !== undefined) {
+    if (element?.type === "Press" && element.props?.width !== "fill" && !isPart(element) && buttonText(element) !== undefined) {
       return Math.min(width, this.naturalWidth(element));
     }
     if (element?.type === "Link") return Math.min(width, this.naturalWidth(element));
@@ -940,7 +1114,7 @@ export class Layout {
 
   private naturalWidth(element: Element): number {
     let width = this.naturalWidths.get(element);
-    if (width === undefined) this.naturalWidths.set(element, (width = this.measure(element)));
+    if (width === undefined) this.naturalWidths.set(element, (width = Math.min(this.measure(element), element.props?.maxWidth ?? Infinity)));
     return width;
   }
 
@@ -953,6 +1127,7 @@ export class Layout {
   }
 
   private pressPadding({ props }: Element): { x: number; y: number } {
+    if (props.flush) return { x: 0, y: 0 };
     const isIconOnly = props.children.length === 1 && props.children[0]!.type === "Icon";
     if (isIconOnly && props.radius === "full") {
       const p = props.compact ? 6 : 8;
@@ -971,17 +1146,22 @@ export class Layout {
     const { type, props } = element;
     switch (type) {
       case "Overlay":
+      case "Sound":
         return 0;
       case "text":
         return this.wholeWidth(props.value, this.look.textSize.md, false);
-      case "Text":
+      case "Text": {
+        const runs = runsOf(element);
+        if (runs) return Math.ceil(this.styled(runs, props, Infinity, 0).width);
         return this.wholeWidth(
           textOf(element),
           this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
           isTextBold(props),
           Boolean(props.mono),
           Boolean(props.serif),
+          Boolean(props.italic),
         );
+      }
       case "Divider":
         return 0;
       case "Icon":
@@ -1007,12 +1187,13 @@ export class Layout {
         return this.widest(props.children) + 2 * pad.x;
       }
       case "Scroll":
+        if (isStrip(element)) return this.naturalWidth({ ...element, type: "Stack" });
         return this.widest(props.children);
       case "Grid":
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
       default: {
         const indent = this.indentPx(props.indent);
-        const children = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
         return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap)) + indent;
@@ -1021,7 +1202,7 @@ export class Layout {
   }
 
   private widest(elements: Element[]): number {
-    const flow = elements.filter((e) => e.type !== "Overlay");
+    const flow = elements.filter(isInFlow);
     if (flow.length <= MEASURED_ITEMS) return Math.max(0, ...flow.map((element) => this.naturalWidth(element)));
     const widths = flow.map((element) => ({ element, estimate: this.estimate(element).width })).sort((a, b) => (a.estimate === b.estimate ? 0 : b.estimate - a.estimate));
     let widest = 0;
@@ -1033,8 +1214,8 @@ export class Layout {
     return widest;
   }
   /** The room for a text in whole pixels, so that the edges of what comes after it are sharp. */
-  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false) =>
-    Math.ceil(this.metrics.width(text, size, bold, mono, serif));
+  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false, italic = false) =>
+    Math.ceil(this.metrics.width(text, size, bold, mono, serif, italic));
   private labelWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * CONTROL_PADDING_X;
   private controlHeight = () => lineHeight(this.look.textSize.md) + 2 * CONTROL_PADDING_Y;
 
@@ -1047,22 +1228,23 @@ export class Layout {
       element.props?.width === "sidebar" ||
       element.props?.width === "fill" ||
       isStretched ||
-      (element.type === "Scroll" && element.props?.maxHeight === undefined) ||
+      isScrollPane(element) ||
       isSidebarRow(element) ||
       (element.type === "Stack" && minHeight > 0);
     const mh = fillsHeight ? minHeight : 0;
+    const dockRoom = element.type === "Scroll" && this.underDock?.children.includes(element) ? this.underDock.room : 0;
     const known = this.blocks.get(element);
-    if (known && known.width === width && known.ink === ink && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
+    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
     const estimate = this.estimate(element);
     // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
-    const content = mh === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, ...(mh > 0 && { minHeight: mh }), content };
+    const content = mh === 0 && dockRoom === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane, dockRoom);
+    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), ...(dockRoom > 0 && { dockRoom }), content };
     if (!fullBleedPane) this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0));
+    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom)));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -1075,7 +1257,7 @@ export class Layout {
   private unwrapped(element: Element): Size {
     const { type, props } = element;
     const below = (children: Element[], gap: number, padding = { x: 0, y: 0 }): Size => {
-      const flow = children.filter((c) => c.type !== "Overlay");
+      const flow = children.filter(isInFlow);
       let [width, height] = [0, -gap];
       for (const child of flow) {
         const size = this.estimate(child);
@@ -1093,7 +1275,7 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif) return { width: Infinity, height: 0 };
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || runsOf(element)) return { width: Infinity, height: 0 };
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
       case "Press": {
         const padding = this.pressPadding(element);
@@ -1130,7 +1312,7 @@ export class Layout {
         return below(props.children, this.look.space.sm, this.surfacePadding(props.padding));
       default: {
         if (props.height === "fill" || props.indent || props.guide || props.maxWidth !== undefined) return { width: Infinity, height: 0 };
-        const flow = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const flow = (props.children as Element[]).filter(isInFlow);
         const gap = this.gapPx(props.gap);
         if (props.direction !== "row") return below(flow, gapOf(gap, props.divided));
         if (flow.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
@@ -1156,8 +1338,12 @@ export class Layout {
     return { width: Math.ceil(width * KERNING), height: lineHeight(size) };
   }
 
-  private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false): Content {
+  private contents(element: Element, width: number, ink: number, minHeight = 0, fullBleedPane = false, dockRoom = 0): Content {
     const { type, props } = element;
+    if (type === "Surface" && (props.palette !== undefined || props.theme !== undefined)) {
+      const scoped = scopedLook(this.look, props);
+      if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane, dockRoom));
+    }
     const below = (
       rawChildren: Element[],
       inner: number,
@@ -1171,14 +1357,16 @@ export class Layout {
       targetMinHeight = 0,
       justify?: "start" | "center" | "end",
     ) => {
-      const children = rawChildren.filter((c) => c.type !== "Overlay");
+      const children = rawChildren.filter(isInFlow);
       const between = gapOf(gap, isDivided);
       const customAlign = align === "center" || align === "end";
+      // An aligned child is as wide as its content. With `width="fill"` it takes the room, up to its `maxWidth`.
+      const widthOf = (child: Element) => (customAlign && child.props?.width !== "fill" ? Math.min(inner, this.naturalWidth(child)) : inner);
       const fillIndices: number[] = [];
       if (targetMinHeight > 0) {
         const isFillChild = (c: Element): boolean =>
           c.props?.height === "fill" ||
-          (c.type === "Scroll" && c.props?.maxHeight === undefined) ||
+          isScrollPane(c) ||
           (c.type === "Stack" && children.length === 1 && justify === undefined);
         for (let i = 0; i < children.length; i++) {
           if (isFillChild(children[i]!)) fillIndices.push(i);
@@ -1191,7 +1379,7 @@ export class Layout {
         for (let i = 0; i < children.length; i++) {
           const child = children[i]!;
           if (fillSet.has(i)) continue;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           const b = this.place(child, childWidth, inherited, 0);
           blocks[i] = b;
           fixedHeight += b.height;
@@ -1202,7 +1390,7 @@ export class Layout {
         let extra = remaining - eachFill * fillIndices.length;
         for (const i of fillIndices) {
           const child = children[i]!;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           const fh = eachFill + (extra > 0 ? 1 : 0);
           if (extra > 0) extra--;
           blocks[i] = this.place(child, childWidth, inherited, fh);
@@ -1210,7 +1398,7 @@ export class Layout {
       } else {
         for (let i = 0; i < children.length; i++) {
           const child = children[i]!;
-          const childWidth = customAlign ? Math.min(inner, this.naturalWidth(child)) : inner;
+          const childWidth = widthOf(child);
           blocks[i] = this.place(child, childWidth, inherited, 0);
         }
       }
@@ -1243,6 +1431,7 @@ export class Layout {
     };
     switch (type) {
       case "Overlay":
+      case "Sound":
         return { height: 0 };
       case "Divider":
         return { height: LINE, shapes: [{ x: 0, y: 0, width, height: LINE, color: this.look.color.border }] };
@@ -1271,13 +1460,9 @@ export class Layout {
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
-        const name = props.color as ("text" | "muted" | Signal) | undefined;
-        const own =
-          name === undefined
-            ? ink
-            : name === "text" || name === "muted"
-              ? this.look.color[name]
-              : this.look.tint[name].ink;
+        const runs = runsOf(element);
+        if (runs) return this.styled(runs, props, width, ink);
+        const own = this.textInk(props.color, ink);
         const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
         return this.text(
           textOf(element),
@@ -1289,6 +1474,8 @@ export class Layout {
           props.align ?? "start",
           maxLines,
           Boolean(props.serif),
+          Boolean(props.italic),
+          props.line,
         );
       }
       case "Press": {
@@ -1308,9 +1495,21 @@ export class Layout {
       case "Choice":
         return this.options(element, width);
       case "Scroll": {
+        if (isStrip(element)) {
+          const gap = this.gapPx(props.gap);
+          let x = 0;
+          const items = (props.children as Element[]).filter(isInFlow).map((child) => {
+            const block = this.place(child, this.naturalWidth(child), ink);
+            const left = x;
+            x += block.width + gap;
+            return { block, x: left };
+          });
+          const height = Math.max(0, ...items.map(({ block }) => block.height));
+          return { height, inside: items.map(({ block, x }) => ({ block, x, y: Math.round((height - block.height) / 2) })), scrollContentWidth: Math.max(0, x - gap) };
+        }
         const innerW = width > 60 ? width - 10 : width;
         const inner = below(props.children, innerW, this.gapPx(props.gap), 0, 0, ink);
-        const contentHeight = inner.height;
+        const contentHeight = inner.height + dockRoom;
         let viewHeight: number;
         if ((props.height === "fill" || props.maxHeight === undefined) && minHeight > 0) {
           viewHeight = props.maxHeight !== undefined ? Math.min(minHeight, props.maxHeight) : minHeight;
@@ -1323,7 +1522,7 @@ export class Layout {
       }
       case "Grid": {
         const gap = this.gapPx(props.gap);
-        const items = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+        const items = (props.children as Element[]).filter(isInFlow);
         if (props.layout === "bento") return this.bento(props, items, width, gap, ink);
         const cols =
           props.columns === "auto"
@@ -1350,6 +1549,7 @@ export class Layout {
         const pad = this.surfacePadding(props.padding);
         const resolvedColor = props.color ?? (isSidebar ? "surfaceLow" : "surface");
         const [fill, defaultBorder, surfaceInk] = this.boxColors(resolvedColor);
+        const glass = props.glass ? this.look.glass[resolvedColor as GlassTone] : undefined;
         const borderProp = props.border ?? (isEdgePane ? "none" : undefined);
         const border =
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
@@ -1372,6 +1572,7 @@ export class Layout {
               ...(border !== undefined && { border }),
               ...(radius > 0 && { radius }),
               ...(props.shadow && { shadow: props.shadow }),
+              ...(glass && { glass: glass.opacity }),
             },
           ],
         };
@@ -1383,12 +1584,18 @@ export class Layout {
           (props.children as Element[]).some((c) => c.props?.width === "sidebar");
         const gap = this.gapPx(props.gap ?? (hasSidebar ? "none" : undefined));
         if (props.direction === "row") {
-          const flow = (props.children as Element[]).filter((c) => c.type !== "Overlay");
+          const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
         }
+        if (props.isDocked) {
+          const { children, isDocked, ...column } = props;
+          return this.docked(children, width, ink, (others) => this.contents({ ...element, props: { ...column, children: others } }, width, ink, minHeight, fullBleedPane));
+        }
         const indent = this.indentPx(props.indent);
         const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
+        const parts = (props.children as Element[]).filter(isPart);
+        if (parts.length > 0 && res.inside[0]) return { height: res.height, inside: [...res.inside, ...this.parts(parts, res.inside[0], ink)] };
         if (props.guide && indent > 0 && res.inside.length > 0) {
           const gx = Math.min(16, Math.floor(indent * 0.6));
           const last = res.inside[res.inside.length - 1]!;
@@ -1404,6 +1611,37 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** Where a list behind a dock ends: where the lowest surface of the dock starts to get round. Below that, bits of rows would show beside it. */
+  private endBehind(block: Block): number | undefined {
+    const { shapes, inside = [] } = this.contentOf(block);
+    const box = block.element?.type === "Surface" ? (shapes?.[0] as Box | undefined) : undefined;
+    if (box) return box.y + box.height - (box.radius ?? 0);
+    const ends = inside.map((placed) => ({ placed, end: this.endBehind(placed.block) })).filter(({ end }) => end !== undefined);
+    return ends.length > 0 ? Math.max(...ends.map(({ placed, end }) => placed.y + end!)) : undefined;
+  }
+
+  /** The last child stays at the bottom, over the others. A `Scroll` among them gets as much more room at its end. */
+  private docked(children: Element[], width: number, ink: number, column: (others: Element[]) => Content): Content {
+    const dock = this.place(children.at(-1)!, width, ink);
+    const others = children.slice(0, -1);
+    const around = this.underDock;
+    this.underDock = { children: others, room: dock.height };
+    const { inside = [], shapes, height: used } = column(others);
+    this.underDock = around;
+    const height = Math.max(used, dock.height);
+    return { height, ...(shapes && { shapes }), inside: [...inside, { block: dock, x: 0, y: height - dock.height }], isDocked: true };
+  }
+
+  /** Puts the parts of a drawing where the drawing shows them. */
+  private parts(parts: Element[], drawing: Placed, ink: number): Placed[] {
+    const [width, height] = [this.ownWidth(drawing.block), drawing.block.height];
+    return parts.map((element) => {
+      const at = placeOf(element.props.at);
+      const size = { width: at.width * width, height: at.height * height };
+      return { block: { element, ...size, ink, look: this.look, content: { height: size.height } }, x: drawing.x + at.x * width, y: drawing.y + at.y * height };
+    });
   }
 
   private bento(props: any, items: Element[], width: number, gap: number, ink: number): Content {
@@ -1462,7 +1700,7 @@ export class Layout {
       let fixed = 0;
       let fills = 0;
       const widths = children.map((child) => {
-        const role = child.props?.width as "sidebar" | "fill" | undefined;
+        const role = widthInRow(child);
         if (role === "fill") {
           fills++;
           return -1;
@@ -1473,7 +1711,16 @@ export class Layout {
       });
       const dividerGap = isDivided ? LINE : 0;
       const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
-      const remaining = Math.max(0, width - fixed - totalGap);
+      let remaining = Math.max(0, width - fixed - totalGap);
+      // What would get more than its `maxWidth` leaves the rest to the others.
+      for (let i = 0; i < children.length; i++) {
+        const most = children[i]!.props?.maxWidth;
+        if (widths[i]! >= 0 || most === undefined || most > remaining / fills) continue;
+        widths[i] = most;
+        remaining -= most;
+        fills--;
+        i = -1;
+      }
       // Next to panes that take all the room, a pane still gets some. But that must not make a narrow row wider than it is.
       const fairShare = Math.max(1, Math.floor((width - totalGap) / children.length));
       const eachFill = fills > 0 ? Math.max(Math.min(120, fairShare), Math.floor(remaining / fills)) : 0;
@@ -1503,6 +1750,13 @@ export class Layout {
         align ?? "start",
       );
       const height = Math.max(naturalH, minHeight);
+      // A pane that takes the full height is as high as the highest one next to it, as on the web.
+      for (const [index, placed] of line.entries()) {
+        const child = children[index]!;
+        if (child.props?.height !== "fill" || placed.block.height >= height) continue;
+        placed.block = this.place(child, placed.block.width, ink, height, hasSidebar && child.type === "Surface" && child.props.width !== undefined);
+        tops[index] = 0;
+      }
       const shapes: Shape[] | undefined =
         dividerXs.length > 0 ? dividerXs.map((dx) => ({ x: dx, y: 0, width: LINE, height, color: this.look.color.border })) : undefined;
       return {
@@ -1512,10 +1766,16 @@ export class Layout {
       };
     }
 
+    // What is at the end stays there, as on the web, and what is before it gets narrower. Unless there is hardly any room for that.
+    const widths = children.map((child) => Math.min(width, this.naturalWidth(child)));
+    if (endCount > 0 && endCount < children.length) {
+      const over = widths.reduce((sum, own) => sum + own + gap, -gap) - width;
+      if (over > 0.5 && widths[0]! - over >= width / 3) widths[0]! -= over;
+    }
     const lines: Placed[][] = [];
     let x = Infinity;
-    for (const child of children) {
-      const own = Math.min(width, this.naturalWidth(child));
+    for (const [index, child] of children.entries()) {
+      const own = widths[index]!;
       if (x + own > width + 0.5) {
         lines.push([]);
         x = 0;
@@ -1575,7 +1835,7 @@ export class Layout {
       const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
       const line = lineHeight(size);
       return height === line
-        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif))
+        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
         : undefined;
     }
     if (type === "Link") {
@@ -1587,13 +1847,13 @@ export class Layout {
     return isControl && height === this.controlHeight() ? this.baselineIn(height, this.look.textSize.md, false, false, false) : undefined;
   }
 
-  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false): number {
-    const key = (((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * (bold ? -1 : 1);
+  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * (bold ? -1 : 1);
     let baseline = this.baselines.get(key);
     if (baseline === undefined) {
       this.baselines.set(
         key,
-        (baseline = Math.round((height - this.metrics.height(size, bold, mono, serif)) / 2) + this.metrics.ascent(size, bold, mono, serif)),
+        (baseline = Math.round((height - this.metrics.height(size, bold, mono, serif, italic)) / 2) + this.metrics.ascent(size, bold, mono, serif, italic)),
       );
     }
     return baseline;
@@ -1609,43 +1869,169 @@ export class Layout {
     align: Align = "start",
     maxLines?: number,
     serif = false,
+    italic = false,
+    drawn?: "under" | "through",
   ): { shapes: Shape[]; height: number } {
     const height = lineHeight(size);
-    const own = this.metrics.height(size, bold, mono, serif);
-    let lines = this.wrap(text, width, size, bold, mono, serif);
+    const own = this.metrics.height(size, bold, mono, serif, italic);
+    let lines = this.wrap(text, width, size, bold, mono, serif, italic);
     if (maxLines !== undefined && maxLines > 0 && lines.length > maxLines) {
       lines = lines.slice(0, maxLines);
       let last = lines[maxLines - 1]!;
       const ell = "…";
-      while (last.length > 0 && this.metrics.width(last + ell, size, bold, mono, serif) > width + 0.5) {
+      while (last.length > 0 && this.metrics.width(last + ell, size, bold, mono, serif, italic) > width + 0.5) {
         last = last.slice(0, -1);
       }
       lines[maxLines - 1] = last.trimEnd() + ell;
     }
-    return {
-      height: lines.length * height,
-      shapes: lines.map((line, index): TextLine => {
-        const w = this.metrics.width(line, size, bold, mono, serif);
-        const x = align === "center" ? Math.max(0, Math.round((width - w) / 2)) : align === "end" ? Math.max(0, Math.round(width - w)) : 0;
+    const written = lines.map((line, index): TextLine => {
+      const w = this.metrics.width(line, size, bold, mono, serif, italic);
+      const x = align === "center" ? Math.max(0, Math.round((width - w) / 2)) : align === "end" ? Math.max(0, Math.round(width - w)) : 0;
+      return {
+        x,
+        // On a whole pixel, like the line that the letters stand on.
+        y: index * height + Math.round((height - own) / 2),
+        width: w,
+        height: own,
+        text: line,
+        size,
+        bold,
+        ...(mono && { mono: true }),
+        ...(serif && { serif: true }),
+        ...(italic && { italic: true }),
+        color: fill,
+      };
+    });
+    if (!drawn) return { height: lines.length * height, shapes: written };
+    const thick = Math.max(1, Math.round(size / 14));
+    // Small letters are about half as high as the ascent, so this is their middle.
+    const ascent = this.metrics.ascent(size, bold, mono, serif, italic);
+    const down = drawn === "under" ? ascent + thick + 1 : Math.round(ascent * 0.68);
+    const rules = written.map(({ x, y, width: length }): Shape => ({ x, y: y + down, width: length ?? 0, height: thick, color: fill }));
+    return { height: lines.length * height, shapes: [...written, ...rules] };
+  }
+
+  private textInk(name: string | undefined, ink: number): number {
+    if (name === undefined) return ink;
+    if (name === "text" || name === "muted") return this.look.color[name];
+    return name in this.look.code ? this.look.code[name as CodeColor] : this.look.tint[name as Signal].ink;
+  }
+
+  /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
+  private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
+    const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
+    const height = lineHeight(size);
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, mark, bar, start: 0 }));
+    let text = "";
+    for (const part of parts) {
+      part.start = text.length;
+      text += part.text;
+    }
+    type Part = (typeof parts)[number];
+    const widthOf = (part: Part, shown: string) => this.metrics.width(shown, size, part.bold, part.mono, part.serif, part.italic);
+    const cut = (start: number, end: number): { part: Part; text: string }[] => {
+      let [low, high] = [0, parts.length - 1];
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (parts[middle]!.start <= start) low = middle;
+        else high = middle - 1;
+      }
+      const pieces: { part: Part; text: string }[] = [];
+      for (let index = low; index < parts.length && parts[index]!.start < end; index++) {
+        const part = parts[index]!;
+        const shown = part.text.slice(Math.max(0, start - part.start), end - part.start);
+        if (shown) pieces.push({ part, text: shown });
+      }
+      return pieces;
+    };
+    const widthFrom = (start: number, end: number) => cut(start, end).reduce((sum, piece) => sum + widthOf(piece.part, piece.text), 0);
+    const fits = (start: number, end: number) => widthFrom(start, end) <= width + 0.5;
+
+    let lines: [start: number, end: number][] = [];
+    let from = 0;
+    for (const paragraph of text.split("\n")) {
+      const last = from + paragraph.length;
+      let start = from;
+      if (!fits(start, last)) {
+        let end = start;
+        for (let at = start; at <= last; ) {
+          const space = text.indexOf(" ", at);
+          const next = space === -1 || space > last ? last : space;
+          if (!fits(start, next)) {
+            if (end > start) {
+              if (text.slice(start, end).trim()) lines.push([start, end]);
+              start = at;
+            }
+            // A word that is longer than a line breaks where it has to.
+            for (let char = start; char < next; ) {
+              const after = char + String.fromCodePoint(text.codePointAt(char)!).length;
+              if (char > start && width > 0 && !fits(start, after)) {
+                lines.push([start, char]);
+                start = char;
+              }
+              char = after;
+            }
+          }
+          end = next;
+          at = next + 1;
+        }
+      }
+      lines.push([start, last]);
+      from = last + 1;
+    }
+
+    const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
+    const isCut = maxLines !== undefined && maxLines > 0 && lines.length > maxLines;
+    if (isCut) lines = lines.slice(0, maxLines);
+    const { align = "start" } = props;
+    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
+    let widest = 0;
+    // What is behind the text comes first, so that it never covers a letter next to it.
+    const behind: Box[] = [];
+    const shapes = lines.flatMap(([start, end], index): TextLine[] => {
+      let pieces = cut(start, end);
+      if (isCut && index === lines.length - 1) {
+        const withDots = () => {
+          pieces = cut(start, end);
+          const last = pieces.at(-1);
+          if (last) last.text = `${last.text.trimEnd()}…`;
+          else pieces = [{ part: parts[0]!, text: "…" }];
+          return pieces.reduce((sum, piece) => sum + widthOf(piece.part, piece.text), 0);
+        };
+        while (withDots() > width + 0.5 && end > start) end--;
+      }
+      const widths = pieces.map((piece) => widthOf(piece.part, piece.text));
+      const whole = widths.reduce((sum, own) => sum + own, 0);
+      widest = Math.max(widest, whole);
+      let x = align === "center" ? Math.max(0, Math.round((width - whole) / 2)) : align === "end" ? Math.max(0, Math.round(width - whole)) : 0;
+      return pieces.flatMap(({ part, text: shown }, at) => {
+        const left = x;
+        x += widths[at]!;
+        const { bold, mono, serif, italic, mark, bar } = part;
+        if (mark) behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: this.look.tint[mark].fill });
+        // A part that breaks into lines has its bar only where it starts.
+        if (bar && part.start >= start) behind.push({ x: left - 1, y: index * height, width: BAR, height, color: this.look.tint[bar].ink });
+        if (!shown.trim()) return [];
         return {
-          x,
-          // On a whole pixel, like the line that the letters stand on.
-          y: index * height + Math.round((height - own) / 2),
-          width: w,
-          height: own,
-          text: line,
+          x: left,
+          y: index * height + base - this.metrics.ascent(size, bold, mono, serif, italic),
+          width: widths[at]!,
+          height: this.metrics.height(size, bold, mono, serif, italic),
+          text: shown,
           size,
           bold,
           ...(mono && { mono: true }),
           ...(serif && { serif: true }),
-          color: fill,
+          ...(italic && { italic: true }),
+          color: this.textInk(part.color, ink),
         };
-      }),
-    };
+      });
+    });
+    return { shapes: [...behind, ...shapes], height: lines.length * height, width: widest };
   }
 
-  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false): string[] {
-    const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif) <= width + 0.5;
+  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false, italic = false): string[] {
+    const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif, italic) <= width + 0.5;
     const breakWord = (word: string): string[] => {
       if (fits(word) || width <= 0) return [word];
       const chunks: string[] = [];
@@ -1682,11 +2068,12 @@ export class Layout {
     });
   }
 
-  private surfacePadding(size: "none" | "xs" | "sm" | "md" = "md"): { x: number; y: number } {
+  private surfacePadding(size: Padding = "md"): { x: number; y: number } {
+    if (typeof size === "object") return { x: this.gapPx(size.x), y: this.gapPx(size.y) };
     if (size === "none") return { x: 0, y: 0 };
     if (size === "xs") return { x: 7, y: 2 };
     if (size === "sm") return { x: 10, y: 8 };
-    return { x: this.look.space.md, y: this.look.space.md };
+    return { x: this.look.space[size], y: this.look.space[size] };
   }
 
   private boxColors(name: SurfaceTone | Signal | "control" | "contrast" = "surface"): [fill: number, border: number | undefined, ink: number] {
@@ -1701,13 +2088,14 @@ export class Layout {
 
   private button(element: Element, width: number, height: number): { box: Box | undefined; ink: number } {
     const { props } = element;
-    const { color, tint, radius } = this.look;
+    const { color, tint } = this.look;
     const signal: Signal | undefined = props.color;
-    const variant: "default" | "ghost" | "solid" | "outline" = props.variant ?? "default";
-    const isGhost = variant === "ghost";
-    const isSolid = variant === "solid";
+    const variant: "default" | "ghost" | "solid" | "outline" | "line" = props.variant ?? "default";
+    // The line of a `line` button isn't a box, because what is behind it shows.
+    const isGhost = variant === "ghost" || (variant === "line" && !props.selected);
+    const isSolid = variant === "solid" || variant === "line";
     const isOutline = variant === "outline";
-    const isMain = (signal === "accent" && !isGhost && !isOutline && !props.selected && !props.disabled) || (isSolid && !props.disabled);
+    const isMain = (signal === "accent" && !isGhost && !isOutline && !props.selected && !props.disabled) || (isSolid && !isGhost && !props.disabled);
 
     let [fill, border, ink]: [number | undefined, number | undefined, number] = isGhost
       ? [undefined, undefined, signal ? tint[signal].ink : color.text]
@@ -1715,7 +2103,7 @@ export class Layout {
         ? [color.surface, color.border, signal ? tint[signal].ink : color.text]
         : [color.control, undefined, color.text];
 
-    if (props.selected) {
+    if (props.selected && variant !== "line" && !(variant === "solid" && signal)) {
       if (isGhost) {
         [fill, border, ink] = signal ? [tint[signal].fill, undefined, tint[signal].ink] : [color.control, undefined, color.text];
       } else if (isOutline && !signal) {
@@ -1723,9 +2111,9 @@ export class Layout {
       } else {
         [fill, border, ink] = [tint[signal ?? "accent"].fill, tint[signal ?? "accent"].border, tint[signal ?? "accent"].ink];
       }
-    } else if (isSolid && !props.disabled) {
-      [fill, border, ink] = signal ? [color[signal], undefined, inkOn(color[signal])] : [color.contrast, undefined, color.onContrast];
-    } else if (isSolid && props.disabled) {
+    } else if (isSolid && !isGhost && !props.disabled) {
+      [fill, border, ink] = signal ? [color[signal], undefined, inkOn(color[signal], this.look.design.minContrast)] : [color.contrast, undefined, color.onContrast];
+    } else if (isSolid && !isGhost && props.disabled) {
       [fill, border, ink] = [mix(color.surface, color.contrast, 0.48), undefined, color.onContrast];
     } else if (isMain) {
       [fill, ink] = [color.accent, color.onAccent];
@@ -1739,15 +2127,14 @@ export class Layout {
     if (isRinged) border = isMain ? color.text : color.focusRing;
     if (this.attention.pressed === element && !props.disabled) {
       fill = fill !== undefined ? mix(fill, color.text, PRESSED) : color.control;
-    } else if (this.attention.hovered === element && !props.disabled) {
+    } else if (this.attention.hovered === element && !props.disabled && !props.flush) {
       if (fill === undefined) fill = mix(color.surface, color.control, 0.72);
       else if (isSolid || isMain) fill = mix(fill, color.surface, 0.12);
       else fill = mix(fill, color.text, HOVERED);
     }
     if (props.disabled && !isSolid) ink = mix(fill ?? color.surface, ink, DISABLED);
     if (fill === undefined && border === undefined) return { box: undefined, ink };
-    const corner = radius[(props.radius ?? "sm") as RadiusName];
-    const r = height > 0 ? Math.min(corner, Math.floor(height / 2)) : corner;
+    const r = Math.floor(this.cornerOf(element, height));
     return {
       box: {
         x: 0,
@@ -1818,17 +2205,17 @@ export class Layout {
    * Otherwise it would move away under the mouse of someone who clicks or selects.
    */
   private textX(element: Element, width: number): number {
-    if (isMultilineInput(element)) return CONTROL_PADDING_X;
+    if (isMultilineInput(element)) return inputPadding(element);
     const caret = this.caretIn(element);
-    if (caret === undefined) return CONTROL_PADDING_X;
+    if (caret === undefined) return inputPadding(element);
     const { attention } = this;
-    const room = width - 2 * CONTROL_PADDING_X;
+    const room = width - 2 * inputPadding(element);
     const at = this.widthBefore(element, caret);
-    if (attention.typing === element) return CONTROL_PADDING_X - Math.ceil(Math.max(0, at - room));
+    if (attention.typing === element) return inputPadding(element) - Math.ceil(Math.max(0, at - room));
     const end = Math.ceil(Math.max(0, this.widthBefore(element, element.props.value.length) - room));
     const offset = Math.min(attention.offset ?? 0, Math.floor(at), end);
     attention.offset = Math.max(offset, Math.ceil(at - room), 0);
-    return CONTROL_PADDING_X - attention.offset;
+    return inputPadding(element) - attention.offset;
   }
 
   private caretIn(element: Element): number | undefined {
@@ -1845,7 +2232,7 @@ export class Layout {
     let pos = 0;
     for (const paragraph of text.split("\n")) {
       let start = pos;
-      for (const line of this.wrap(paragraph, Math.max(1, width - 2 * CONTROL_PADDING_X), size, false)) {
+      for (const line of this.wrap(paragraph, Math.max(1, width - 2 * inputPadding(element)), size, false)) {
         rows.push({ text: line, start, end: start + line.length });
         start += line.length;
         if (paragraph[start - pos] === " ") start++;
@@ -1861,7 +2248,7 @@ export class Layout {
   textIndexAt(element: Element, area: Size, x: number, y: number): number {
     const { rows, first, rowHeight } = this.textRows(element, area);
     const row = Math.max(0, Math.min(rows.length - 1, first + Math.floor((y - CONTROL_PADDING_Y) / rowHeight)));
-    return this.indexInRow(rows[row]!, x - CONTROL_PADDING_X);
+    return this.indexInRow(rows[row]!, x - inputPadding(element));
   }
 
   /** The position in a row that is closest to a distance from its start. */
@@ -1896,13 +2283,13 @@ export class Layout {
       const size = this.look.textSize.md;
       const lh = lineHeight(size);
       const own = Math.round(this.metrics.height(size, false));
-      const innerW = Math.max(1, width - 2 * CONTROL_PADDING_X);
+      const innerW = Math.max(1, width - 2 * inputPadding(element));
       const innerH = Math.max(1, height - 2 * CONTROL_PADDING_Y);
-      const clip: Area = { x: CONTROL_PADDING_X - 1, y: CONTROL_PADDING_Y - 1, width: innerW + 2, height: innerH + 2 };
+      const clip: Area = { x: inputPadding(element) - 1, y: CONTROL_PADDING_Y - 1, width: innerW + 2, height: innerH + 2 };
 
       if (!shownText) {
         shapes.push({
-          x: CONTROL_PADDING_X,
+          x: inputPadding(element),
           y: CONTROL_PADDING_Y + Math.round((lh - own) / 2),
           width: this.metrics.width(placeholder, size, false),
           height: own,
@@ -1914,7 +2301,7 @@ export class Layout {
         });
         if (caret !== undefined) {
           shapes.push({
-            x: CONTROL_PADDING_X - CARET_WIDTH / 2,
+            x: inputPadding(element) - CARET_WIDTH / 2,
             y: CONTROL_PADDING_Y + Math.round((lh - own) / 2),
             width: CARET_WIDTH,
             height: own,
@@ -1940,12 +2327,12 @@ export class Layout {
         if (hasSel && selTo > vl.start && selFrom < vl.end) {
           const s0 = Math.max(0, selFrom - vl.start);
           const s1 = Math.min(vl.text.length, selTo - vl.start);
-          const x0 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, s0, size, false);
-          const x1 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, s1, size, false);
+          const x0 = inputPadding(element) + this.metrics.widthBefore(vl.text, s0, size, false);
+          const x1 = inputPadding(element) + this.metrics.widthBefore(vl.text, s1, size, false);
           if (x1 > x0) shapes.push({ x: x0, y: textY, width: x1 - x0, height: own, color: color.selection, clip });
         }
         shapes.push({
-          x: CONTROL_PADDING_X,
+          x: inputPadding(element),
           y: textY,
           width: this.metrics.width(vl.text, size, false),
           height: own,
@@ -1958,13 +2345,13 @@ export class Layout {
         if (comp && caretPos + comp.length > vl.start && caretPos < vl.end) {
           const c0 = Math.max(0, caretPos - vl.start);
           const c1 = Math.min(vl.text.length, caretPos + comp.length - vl.start);
-          const cx0 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, c0, size, false);
-          const cx1 = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, c1, size, false);
+          const cx0 = inputPadding(element) + this.metrics.widthBefore(vl.text, c0, size, false);
+          const cx1 = inputPadding(element) + this.metrics.widthBefore(vl.text, c1, size, false);
           if (cx1 > cx0) shapes.push({ x: cx0, y: textY + own, width: cx1 - cx0, height: 1, color: color.accent, clip });
         }
         if (effectiveCaret !== undefined && !hasSel && i === caretRow) {
           const col = Math.max(0, Math.min(vl.text.length, effectiveCaret - vl.start));
-          const cx = CONTROL_PADDING_X + this.metrics.widthBefore(vl.text, col, size, false);
+          const cx = inputPadding(element) + this.metrics.widthBefore(vl.text, col, size, false);
           shapes.push({ x: cx - CARET_WIDTH / 2, y: textY, width: CARET_WIDTH, height: own, color: typing ? color.agent : color.accent, clip });
         }
       }
@@ -1973,7 +2360,7 @@ export class Layout {
 
     const at = (index: number) => this.metrics.widthBefore(shownText, index, this.look.textSize.md, false);
     const textX = this.textX(element, width);
-    const clip = { x: CONTROL_PADDING_X - 1, y: 0, width: width - 2 * CONTROL_PADDING_X + 2, height };
+    const clip = { x: inputPadding(element) - 1, y: 0, width: width - 2 * inputPadding(element) + 2, height };
     // As high as the letters can be, like the text in it.
     const line = Math.round(this.metrics.height(this.look.textSize.md, false));
     const top = Math.round((height - line) / 2);
@@ -1990,7 +2377,7 @@ export class Layout {
     shapes.push(
       shownText
         ? this.controlText(shownText, textX, 0, ink, clip)
-        : this.controlText(placeholder, CONTROL_PADDING_X, 0, props.disabled ? mix(fill, color.muted, DISABLED) : color.muted, clip),
+        : this.controlText(placeholder, inputPadding(element), 0, props.disabled ? mix(fill, color.muted, DISABLED) : color.muted, clip),
     );
     if (comp) {
       const cx0 = textX + at(caretPos);
@@ -2005,21 +2392,28 @@ export class Layout {
   }
 
   /** Someone who draws adds to one shape at a time, so the others are kept. */
-  private readonly drawings = new WeakMap<Drawing, Shape>();
+  private readonly drawings = new WeakMap<Look, WeakMap<Drawing, Shape>>();
 
   /** With less room than its width, all of a drawing gets smaller, as on a web page. */
   private canvas({ props }: Element, width: number): Content {
     const scale = canvasScale(props.width, width);
     const height = Math.round(props.height * scale);
     const isPlain = Boolean(props.plain);
-    // What someone draws or drags in a plain canvas stays in it. A knob in a plain one without that can reach out of it.
-    const isOpen = isPlain && !props.onStart && !props.onMove;
+    // Nothing reaches out of it, as in the browser.
     const inset = isPlain ? 0 : 1;
-    const clip = isOpen ? undefined : { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset };
+    const inside = { x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset };
+    const clip: Clip = isPlain ? inside : { ...inside, round: { ...inside, radius: this.look.radius.sm - inset } };
     const shapes: Shape[] = isPlain
       ? []
       : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
-    for (const drawing of props.shapes as readonly Drawing[]) {
+    shapes.push(...this.drawn(props.shapes, { width, height }, scale, clip));
+    return { height, shapes };
+  }
+
+  /** The shapes of drawings in an area of this size, from its top left. */
+  private drawn(drawings: readonly Drawing[], { width, height }: Size, scale: number, clip?: Clip): Shape[] {
+    const shapes: Shape[] = [];
+    for (const drawing of drawings) {
       if (isPackedBatch(drawing)) {
         if (drawing.count > 0) {
           const shm = scale === 1 ? drawing.shmRef() : undefined;
@@ -2031,19 +2425,34 @@ export class Layout {
             batch: drawing.kind,
             ...(shm ? { shm } : { data: scale === 1 ? drawing.bytes() : drawing.scaledBytes(scale) }),
             count: drawing.count,
-            palette: this.palette,
+            palette: inksOf(this.look),
             ...(clip && { clip }),
           });
         }
         continue;
       }
       if ("points" in drawing && drawing.points.length < 2) continue;
-      let shape = this.drawings.get(drawing);
-      if (!shape) this.drawings.set(drawing, (shape = this.drawing(drawing)));
+      let known = this.drawings.get(this.look);
+      if (!known) this.drawings.set(this.look, (known = new WeakMap()));
+      let shape = known.get(drawing);
+      if (!shape) known.set(drawing, (shape = this.drawing(drawing)));
       if (scale !== 1) shape = scaled(shape, scale);
       shapes.push(clip ? { ...shape, clip } : shape);
     }
-    return { height, shapes };
+    return shapes;
+  }
+
+  /** What is behind the content of a `Surface` or a `Stack`, above the fill and inside of the border. */
+  private backdrop(block: Block, box: Box | undefined): Shape[] {
+    const backdrop: unknown = block.element?.props.backdrop;
+    if (!(backdrop instanceof Backdrop)) return [];
+    const inset = box?.border === undefined ? 0 : (box.borderWidth ?? 1);
+    const inside = { x: inset, y: inset, width: block.width - 2 * inset, height: block.height - 2 * inset };
+    if (inside.width <= 0 || inside.height <= 0) return [];
+    const radius = (box?.radius ?? 0) - inset;
+    const clip: Clip = radius > 0 ? { ...inside, round: { ...inside, radius } } : inside;
+    const size = { width: block.width, height: block.height };
+    return this.drawn(backdrop.drawings(size, this.behind.isStill, this.behind.onBackdropError), size, 1, clip).map((shape) => ({ ...shape, backdrop: true }));
   }
 
   private resolveCanvasColor(c: CanvasColor): number {
@@ -2059,6 +2468,7 @@ export class Layout {
         width: drawing.width,
         height: drawing.height,
         color: col(drawing.color ?? "surface"),
+        ...(drawing.gradient && { gradient: { ...drawing.gradient, to: col(drawing.gradient.to) } }),
         ...(drawing.radius !== undefined && { radius: drawing.radius }),
         ...(drawing.border !== undefined && { border: col(drawing.border) }),
         ...(drawing.borderWidth !== undefined && { borderWidth: drawing.borderWidth }),
@@ -2075,6 +2485,7 @@ export class Layout {
         height: r * 2,
         radius: r,
         color: col(drawing.color ?? "text"),
+        ...(drawing.gradient && { gradient: { ...drawing.gradient, to: col(drawing.gradient.to) } }),
         ...(drawing.border !== undefined && { border: col(drawing.border) }),
         ...(drawing.borderWidth !== undefined && { borderWidth: drawing.borderWidth }),
         ...(drawing.alpha !== undefined && { alpha: drawing.alpha }),
@@ -2082,10 +2493,10 @@ export class Layout {
       };
     }
     if ("text" in drawing) {
-      const { x, y, text, size: name = "md", bold = false, mono = false, serif = false, align = "start", alpha } = drawing;
+      const { x, y, text, size: name = "md", bold = false, mono = false, serif = false, italic = false, align = "start", alpha } = drawing;
       const size = this.look.textSize[name];
-      const w = this.metrics.width(text, size, bold, mono, serif);
-      const h = this.metrics.height(size, bold, mono, serif);
+      const w = this.metrics.width(text, size, bold, mono, serif, italic);
+      const h = this.metrics.height(size, bold, mono, serif, italic);
       const tx = align === "center" ? Math.round(x - w / 2) : align === "end" ? Math.round(x - w) : x;
       return {
         x: tx,
@@ -2095,6 +2506,7 @@ export class Layout {
         bold,
         ...(mono && { mono: true }),
         ...(serif && { serif: true }),
+        ...(italic && { italic: true }),
         color: col(drawing.color ?? "text"),
         ...(alpha !== undefined && { alpha }),
         width: w,

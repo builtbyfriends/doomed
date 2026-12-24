@@ -1,4 +1,5 @@
 // Finds what stayed the same between two versions of the screen. An element that is the same object needs no new layout.
+import { Backdrop } from "./backdrop";
 import { isPackedBatch, type Element } from "./feature";
 import { isReadOnly } from "./inspect/recorder";
 
@@ -66,7 +67,9 @@ export function reuse(old: Element[], fresh: Element[]): Element[] {
 /** The element changed, but not all that is in it has to be different. */
 function reuseInside(old: Element, fresh: Element): Element {
   if (old.type !== fresh.type || old.by !== fresh.by || !fresh.props.children) return fresh;
-  return { ...fresh, props: { ...fresh.props, children: reuse(old.props.children, fresh.props.children) } };
+  const { backdrop } = fresh.props;
+  const kept = backdrop instanceof Backdrop && old.props.backdrop instanceof Backdrop && { backdrop: old.props.backdrop.follow(backdrop) };
+  return { ...fresh, props: { ...fresh.props, ...kept, children: reuse(old.props.children, fresh.props.children) } };
 }
 
 /** Functions don't show, and each time a view runs they are new. */
@@ -84,6 +87,8 @@ function same(a: Element, b: Element): boolean {
       for (let index = 0; index < one.length; index++) if (!same(one[index], other[index])) return false;
     } else if (typeof one === "function") {
       if (typeof other !== "function") return false;
+    } else if (one instanceof Backdrop) {
+      if (!(other instanceof Backdrop)) return false;
     } else if (!sameValue(one, other)) return false;
   }
   for (const _ in b.props) count--;
@@ -106,7 +111,11 @@ function sameValue(one: any, other: any): boolean {
 /** Keeps the old element, which must now do what the new one does. */
 function adopt(old: Element, fresh: Element): Element {
   if (old === fresh) return old;
-  for (const name in fresh.props) if (typeof fresh.props[name] === "function") old.props[name] = fresh.props[name];
+  for (const name in fresh.props) {
+    const value = fresh.props[name];
+    if (typeof value === "function") old.props[name] = value;
+    else if (value instanceof Backdrop) old.props[name].follow(value);
+  }
   const children: Element[] | undefined = fresh.props.children;
   if (children) {
     const oldChildren: Element[] = old.props.children;

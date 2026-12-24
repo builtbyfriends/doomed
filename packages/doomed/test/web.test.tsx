@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadProject } from "../cli/project";
 import { buildWeb, serveWeb } from "../cli/web";
-import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, Input, lines, list, number, Press, rects, Stack, Surface, text, Text } from "../src";
+import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, flag, Input, lines, list, number, Overlay, Press, rects, Stack, Surface, text, Text } from "../src";
 import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
 import type { SyncStorage } from "../src/sync/storage";
 import { Engine, deepEquals } from "../src/ui/engine";
+import { lookOf } from "../src/ui/tokens";
 import { designCss, mountWebApp } from "../src/web";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
@@ -35,6 +36,7 @@ function createMockDom() {
     closePath: () => {},
     fill: () => canvasOps.push("fill"),
     stroke: () => canvasOps.push("stroke"),
+    translate: (x: number, y: number) => canvasOps.push(`translate:${x},${y}`),
     fillText: (t: string) => canvasOps.push(`fillText:${t}`),
   });
 
@@ -149,6 +151,230 @@ describe("web bundle target", () => {
     expect(deepEquals({ a: [1, { b: "x" }] }, { a: [1, { b: "y" }] })).toBe(false);
   });
 
+  test("a popover is placed by its real size the first time that it opens, which it only has in the document", async () => {
+    const dom = createMockDom();
+    const { createElement } = dom.document;
+    const isShown = (node: any): boolean => node === dom.root || (node.parentNode !== null && isShown(node.parentNode));
+    dom.document.createElement = (tag: string) => {
+      const node = createElement(tag);
+      node.getBoundingClientRect = () => ({ left: 0, top: 0, width: isShown(node) ? 300 : 0, height: isShown(node) ? 50 : 0 });
+      return node;
+    };
+    dom.document.getElementById = (() => ({ getBoundingClientRect: () => ({ left: 700, top: 10, width: 40, height: 20 }) })) as any;
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { open: flag(false) },
+      actions: { open: { run: (s) => { s.open = true; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press id="menu" label="Open" onPress={() => a.open()} />
+          {s.open && <Stack><Overlay kind="popover" open label="Menu" anchor="menu" placement="bottom-end"><Text>Hi</Text></Overlay></Stack>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      const popover = findAll(dom.root, (n) => n.className.includes("dm-popover"))[0];
+      expect(popover.style.left).toBe("440px");
+      expect(popover.style.top).toBe("36px");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a popover is as wide as `maxWidth` lets it be", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Stack><Overlay kind="popover" open label="Code" maxWidth={600}><Text>Hi</Text></Overlay></Stack> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.className.includes("dm-popover"))[0].style.maxWidth).toBe("min(600px, calc(100vw - 32px))");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a part with a mark and a bar has their classes", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Text>a <Text mark="success" bar="danger">b</Text></Text> }), { root: dom.root });
+    try {
+      const text = findAll(dom.root, (n) => n.className.split(" ").includes("dm-text")).at(-1);
+      expect(text.children.map((part: any) => [part.className, part.textContent])).toEqual([["", "a "], ["dm-mark dm-bar", "b"]]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a Text with parts has one element for each, and goes back to plain text", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          {s.step === 0 ? <Text>a b</Text> : s.step === 1 ? <Text mono>a <Text color="keyword" weight="bold">b</Text></Text> : <Text>a b</Text>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const shown = () => findAll(dom.root, (n) => n.className.split(" ").includes("dm-text")).at(-1);
+    const next = async () => {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+    };
+    try {
+      expect(shown().children.length).toBe(0);
+      await next();
+      expect(shown().children.map((part: any) => [part.tagName, part.className, part.textContent])).toEqual([
+        ["SPAN", "dm-mono", "a "],
+        ["SPAN", "dm-color-keyword dm-bold dm-mono", "b"],
+      ]);
+      await next();
+      expect(shown().children.length).toBe(0);
+      expect(shown().textContent).toBe("a b");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("glass gives an element only the colors that it needs now", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    const { createElement } = dom.document as any;
+    (dom.document as any).createElement = (tag: string) => {
+      const el = createElement(tag);
+      el.style.setProperty = (name: string, value: string) => (value === "" ? delete el.style[name] : (el.style[name] = value));
+      return el;
+    };
+    (globalThis as any).document = dom.document;
+    const looks = [
+      { theme: "dark", glass: true, color: "surface" },
+      { theme: "dark", color: "surface" },
+      { glass: true, color: "surface" },
+      { glass: true, color: "surfaceLow" },
+      {},
+    ] as const;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          <Surface label="Pane" {...looks[s.step]}>
+            <Surface label="Inside" glass color="surfaceHigh" />
+            <Overlay open kind="toast" label="Toast"><Surface label="Floats" glass color="surface" /></Overlay>
+          </Surface>
+        </Stack>
+      ),
+    });
+    const design = { theme: "light" as const, glass: { surface: { opacity: 1, blur: 9 }, surfaceLow: { opacity: 0.5, blur: 9 }, surfaceHigh: { opacity: 1, blur: 9 } } };
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design });
+    const named = (name: string) => findAll(dom.root, (n) => n.getAttribute("aria-label") === name)[0];
+    const own = () => Object.keys(named("Pane").style).filter((name) => name.startsWith("--"));
+    const next = async () => {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+    };
+    try {
+      const dark = lookOf({ ...design, theme: "dark" }, true).color;
+      const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
+      // Two that are both solid cover everything.
+      expect(named("Inside").style["--glass"]).toBe("100%");
+      // What floats isn't on the pane that it's written in.
+      expect(named("Floats").className).not.toContain("dm-glass-clear");
+      expect(named("Pane").style["--border"]).not.toBe(hex(dark.border));
+      await next();
+      expect(named("Pane").style["--border"]).toBe(hex(dark.border));
+      expect(named("Pane").style["--control"]).toBe(hex(dark.control));
+      await next();
+      expect(own()).toContain("--surface-low");
+      await next();
+      expect(own()).toContain("--border");
+      expect(own()).not.toContain("--surface-low");
+      await next();
+      expect(own()).toEqual([]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a new theme changes the colors of the page", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const colors = new Map<string, string>();
+    (dom.document as any).documentElement = { style: { setProperty: (name: string, value: string) => colors.set(name, value) } };
+    const Demo = feature("demo", {
+      state: {},
+      actions: { light: { run: (_s, _, { ui }) => ui.setTheme("light") } },
+      view: (_s, a) => <Press label="Light" onPress={() => a.light()} />,
+    });
+    const design = { theme: "dark" as const, color: { background: { light: 0xfafafa, dark: 0x111111 } } };
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design });
+    try {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(colors.get("--bg")).toBe("#fafafa");
+      expect(colors.get("color-scheme")).toBe("light");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a Stack in the place of a Surface doesn't keep its padding", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          {s.step === 0 ? <Surface padding={{ x: "lg", y: "sm" }}><Text>In a box</Text></Surface> : <Stack><Text>No box</Text></Stack>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const around = (text: string) => findAll(dom.root, (n) => n.children.some((child: any) => child.className.includes("dm-text") && child.textContent === text)).at(-1);
+    try {
+      expect(around("In a box").style.padding).toBe("var(--space-sm) var(--space-lg)");
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(around("No box").style.padding ?? "").toBe("");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a Text with the color text keeps it on a tinted Surface", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Surface color="success"><Text color="text">a</Text></Surface> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.className.split(" ").includes("dm-text"))[0].className).toContain("dm-color-text");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("mountWebApp renders semantic ARIA HTML, preserves input nodes, paints Canvas batches, and exposes __doomed.map()", async () => {
     const dom = createMockDom();
     const prevDoc = (globalThis as any).document;
@@ -236,6 +462,46 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a backdrop is a hidden canvas after the children, and moves without a change to them", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { x: number(0), title: text("Hello") },
+      actions: { move: { run: (s) => void s.x++ }, rename: { run: (s) => void (s.title = "Bye") } },
+      view: (s, a) => (
+        <Stack>
+          <Surface label="Card" backdrop={({ width }) => [rects(1).add(s.x, width / 2, 5, 5, "accent")]}>
+            <Text>{s.title}</Text>
+          </Surface>
+          <Press label="Move" onPress={() => a.move()} />
+          <Press label="Rename" onPress={() => a.rename()} />
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      const canvas = findAll(dom.root, (n) => n.className === "dm-backdrop")[0];
+      const card = canvas.parentNode;
+      expect(card.children.indexOf(canvas)).toBe(1);
+      expect(canvas.getAttribute("aria-hidden")).toBe("true");
+      const [paragraph] = card.children;
+      const [move, rename] = findAll(dom.root, (n) => n.tagName === "BUTTON");
+      dom.canvasOps.length = 0;
+      move.dispatch("click");
+      await Promise.resolve();
+      expect(dom.canvasOps).toContain("fillRect:1,50,5,5");
+      rename.dispatch("click");
+      await Promise.resolve();
+      expect(card.children).toEqual([paragraph, canvas]);
+      expect(paragraph.textContent).toBe("Bye");
+      expect(findAll(dom.root, (n) => n.className === "dm-backdrop")).toHaveLength(1);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("bundles examples/shop into a tiny browser app with zero Node/Bun imports and stripped checks", async () => {
     const temp = mkdtempSync(join(tmpdir(), "doomed-web-shop-"));
     try {
@@ -243,7 +509,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(198_000);
+      expect(built.totalBytes).toBeLessThan(225_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -264,7 +530,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(191_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(218_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");

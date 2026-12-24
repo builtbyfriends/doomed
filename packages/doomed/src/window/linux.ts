@@ -1,11 +1,12 @@
 // Linux desktop window using X11 (and XWayland on Wayland) with hardware-composited Cairo rendering,
 // clean Xlib fallback, and full mouse, double-click, wheel scroll, keyboard, and resize input.
 import { dlopen, FFIType, type Pointer } from "bun:ffi";
-import { decodeBatch, rgbFloat, X11_KEYSYMS } from "./batch";
+import { decodeBatch, X11_KEYSYMS } from "./batch";
+import { loadCairo, paintCairo } from "./cairo";
 import { ATK_ROLE_NAME, X11_CURSOR_SHAPE } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
-import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
+import type { A11yNode, AppWindow, Box, Clip, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -73,218 +74,8 @@ const WHEEL_STEP = 48;
 const DBLCLICK_MS = 400;
 const FRAME_MS = 1000 / 60;
 
-const CAIRO_FONT_SLANT_NORMAL = 0;
-const CAIRO_FONT_WEIGHT_NORMAL = 0;
-const CAIRO_FONT_WEIGHT_BOLD = 1;
-const CAIRO_LINE_CAP_ROUND = 1;
-const CAIRO_LINE_JOIN_ROUND = 1;
 
 const cstring = (text: string) => Buffer.from(`${text}\0`);
-
-interface CairoSymbols {
-  cairo_xlib_surface_create: (dpy: Pointer, drawable: number, visual: Pointer, w: number, h: number) => Pointer | null;
-  cairo_xlib_surface_set_size: (surface: Pointer, w: number, h: number) => void;
-  cairo_surface_destroy: (surface: Pointer) => void;
-  cairo_create: (surface: Pointer) => Pointer | null;
-  cairo_destroy: (cr: Pointer) => void;
-  cairo_push_group: (cr: Pointer) => void;
-  cairo_pop_group_to_source: (cr: Pointer) => void;
-  cairo_paint: (cr: Pointer) => void;
-  cairo_save: (cr: Pointer) => void;
-  cairo_restore: (cr: Pointer) => void;
-  cairo_set_source_rgb: (cr: Pointer, r: number, g: number, b: number) => void;
-  cairo_rectangle: (cr: Pointer, x: number, y: number, w: number, h: number) => void;
-  cairo_clip: (cr: Pointer) => void;
-  cairo_new_sub_path: (cr: Pointer) => void;
-  cairo_arc: (cr: Pointer, xc: number, yc: number, r: number, a1: number, a2: number) => void;
-  cairo_close_path: (cr: Pointer) => void;
-  cairo_move_to: (cr: Pointer, x: number, y: number) => void;
-  cairo_line_to: (cr: Pointer, x: number, y: number) => void;
-  cairo_set_line_width: (cr: Pointer, w: number) => void;
-  cairo_set_line_cap: (cr: Pointer, cap: number) => void;
-  cairo_set_line_join: (cr: Pointer, join: number) => void;
-  cairo_fill: (cr: Pointer) => void;
-  cairo_fill_preserve: (cr: Pointer) => void;
-  cairo_stroke: (cr: Pointer) => void;
-  cairo_select_font_face: (cr: Pointer, family: Buffer, slant: number, weight: number) => void;
-  cairo_set_font_size: (cr: Pointer, size: number) => void;
-  cairo_show_text: (cr: Pointer, text: Buffer) => void;
-}
-
-function loadCairo(): CairoSymbols | undefined {
-  try {
-    return dlopen("libcairo.so.2", {
-      cairo_xlib_surface_create: { args: ["ptr", FFIType.u64_fast, "ptr", "i32", "i32"], returns: "ptr" },
-      cairo_xlib_surface_set_size: { args: ["ptr", "i32", "i32"], returns: "void" },
-      cairo_surface_destroy: { args: ["ptr"], returns: "void" },
-      cairo_create: { args: ["ptr"], returns: "ptr" },
-      cairo_destroy: { args: ["ptr"], returns: "void" },
-      cairo_push_group: { args: ["ptr"], returns: "void" },
-      cairo_pop_group_to_source: { args: ["ptr"], returns: "void" },
-      cairo_paint: { args: ["ptr"], returns: "void" },
-      cairo_save: { args: ["ptr"], returns: "void" },
-      cairo_restore: { args: ["ptr"], returns: "void" },
-      cairo_set_source_rgb: { args: ["ptr", "f64", "f64", "f64"], returns: "void" },
-      cairo_rectangle: { args: ["ptr", "f64", "f64", "f64", "f64"], returns: "void" },
-      cairo_clip: { args: ["ptr"], returns: "void" },
-      cairo_new_sub_path: { args: ["ptr"], returns: "void" },
-      cairo_arc: { args: ["ptr", "f64", "f64", "f64", "f64", "f64"], returns: "void" },
-      cairo_close_path: { args: ["ptr"], returns: "void" },
-      cairo_move_to: { args: ["ptr", "f64", "f64"], returns: "void" },
-      cairo_line_to: { args: ["ptr", "f64", "f64"], returns: "void" },
-      cairo_set_line_width: { args: ["ptr", "f64"], returns: "void" },
-      cairo_set_line_cap: { args: ["ptr", "i32"], returns: "void" },
-      cairo_set_line_join: { args: ["ptr", "i32"], returns: "void" },
-      cairo_fill: { args: ["ptr"], returns: "void" },
-      cairo_fill_preserve: { args: ["ptr"], returns: "void" },
-      cairo_stroke: { args: ["ptr"], returns: "void" },
-      cairo_select_font_face: { args: ["ptr", "ptr", "i32", "i32"], returns: "void" },
-      cairo_set_font_size: { args: ["ptr", "f64"], returns: "void" },
-      cairo_show_text: { args: ["ptr", "ptr"], returns: "void" },
-    }).symbols as unknown as CairoSymbols;
-  } catch {
-    return undefined;
-  }
-}
-
-const FONT_SANS = cstring("sans-serif");
-
-function roundedRectPath(cairo: CairoSymbols, cr: Pointer, x: number, y: number, w: number, h: number, r: number): void {
-  const rad = Math.min(r, w / 2, h / 2);
-  if (rad <= 0) {
-    cairo.cairo_rectangle(cr, x, y, w, h);
-    return;
-  }
-  const halfPi = Math.PI / 2;
-  cairo.cairo_new_sub_path(cr);
-  cairo.cairo_arc(cr, x + w - rad, y + rad, rad, -halfPi, 0);
-  cairo.cairo_arc(cr, x + w - rad, y + h - rad, rad, 0, halfPi);
-  cairo.cairo_arc(cr, x + rad, y + h - rad, rad, halfPi, Math.PI);
-  cairo.cairo_arc(cr, x + rad, y + rad, rad, Math.PI, Math.PI + halfPi);
-  cairo.cairo_close_path(cr);
-}
-
-/** Double-buffered XRender/Cairo renderer supporting every Doomed shape and packed GPU-ready batch. */
-function paintCairo(cairo: CairoSymbols, cr: Pointer, shapes: Shape[], background: number, shm?: ShmHost): void {
-  const setColor = (color: number) => {
-    const [r, g, b] = rgbFloat(color);
-    cairo.cairo_set_source_rgb(cr, r, g, b);
-  };
-  const withClip = (clip: Area | undefined, draw: () => void) => {
-    if (clip) {
-      cairo.cairo_save(cr);
-      cairo.cairo_rectangle(cr, clip.x, clip.y, clip.width, clip.height);
-      cairo.cairo_clip(cr);
-    }
-    draw();
-    if (clip) cairo.cairo_restore(cr);
-  };
-
-  cairo.cairo_push_group(cr);
-  setColor(background);
-  cairo.cairo_paint(cr);
-
-  for (const shape of shapes) {
-    if ("batch" in shape) {
-      const batch = decodeBatch(shape, shm);
-      if (!batch) continue;
-      withClip(shape.clip, () => {
-        const { floats, uints, stride, count, palette } = batch;
-        const ox = shape.x;
-        const oy = shape.y;
-        let lastColor = -1;
-        if (batch.kind === "rects") {
-          for (let i = 0; i < count; i++) {
-            const o = i * stride;
-            const color = palette[uints[o + 4]!] ?? palette[0] ?? 0;
-            if (color !== lastColor) {
-              setColor(color);
-              lastColor = color;
-            }
-            cairo.cairo_rectangle(cr, ox + floats[o]!, oy + floats[o + 1]!, floats[o + 2]!, floats[o + 3]!);
-            cairo.cairo_fill(cr);
-          }
-        } else if (batch.kind === "circles") {
-          for (let i = 0; i < count; i++) {
-            const o = i * stride;
-            const color = palette[uints[o + 3]!] ?? palette[0] ?? 0;
-            if (color !== lastColor) {
-              setColor(color);
-              lastColor = color;
-            }
-            cairo.cairo_new_sub_path(cr);
-            cairo.cairo_arc(cr, ox + floats[o]!, oy + floats[o + 1]!, floats[o + 2]!, 0, Math.PI * 2);
-            cairo.cairo_fill(cr);
-          }
-        } else {
-          cairo.cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-          for (let i = 0; i < count; i++) {
-            const o = i * stride;
-            const color = palette[uints[o + 5]!] ?? palette[0] ?? 0;
-            if (color !== lastColor) {
-              setColor(color);
-              lastColor = color;
-            }
-            cairo.cairo_set_line_width(cr, floats[o + 4]!);
-            cairo.cairo_move_to(cr, ox + floats[o]!, oy + floats[o + 1]!);
-            cairo.cairo_line_to(cr, ox + floats[o + 2]!, oy + floats[o + 3]!);
-            cairo.cairo_stroke(cr);
-          }
-        }
-      });
-    } else if ("text" in shape) {
-      const line = shape as TextLine;
-      withClip(line.clip, () => {
-        setColor(line.color);
-        cairo.cairo_select_font_face(cr, FONT_SANS, CAIRO_FONT_SLANT_NORMAL, line.bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-        cairo.cairo_set_font_size(cr, line.size);
-        cairo.cairo_move_to(cr, line.x, line.y + Math.round(line.size * 0.92));
-        cairo.cairo_show_text(cr, cstring(line.text));
-      });
-    } else if ("points" in shape) {
-      const poly = shape as Line;
-      withClip(poly.clip, () => {
-        const pts = poly.points;
-        if (pts.length < 4) return;
-        cairo.cairo_move_to(cr, poly.x + pts[0]!, poly.y + pts[1]!);
-        for (let i = 2; i + 1 < pts.length; i += 2) cairo.cairo_line_to(cr, poly.x + pts[i]!, poly.y + pts[i + 1]!);
-        if (poly.fill !== undefined) {
-          cairo.cairo_close_path(cr);
-          setColor(poly.fill);
-          if (poly.stroke > 0) cairo.cairo_fill_preserve(cr);
-          else cairo.cairo_fill(cr);
-        }
-        if (poly.stroke > 0) {
-          setColor(poly.color);
-          cairo.cairo_set_line_width(cr, poly.stroke);
-          cairo.cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-          cairo.cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-          cairo.cairo_stroke(cr);
-        }
-      });
-    } else if ("image" in shape) {
-      setColor(0xe5e7eb);
-      roundedRectPath(cairo, cr, shape.x, shape.y, shape.width, shape.height, shape.radius ?? 0);
-      cairo.cairo_fill(cr);
-    } else {
-      const box = shape as Box;
-      setColor(box.color);
-      roundedRectPath(cairo, cr, box.x, box.y, box.width, box.height, box.radius ?? 0);
-      cairo.cairo_fill(cr);
-      if (box.border !== undefined) {
-        const bw = box.borderWidth ?? 1;
-        const half = bw / 2;
-        setColor(box.border);
-        cairo.cairo_set_line_width(cr, bw);
-        roundedRectPath(cairo, cr, box.x + half, box.y + half, box.width - bw, box.height - bw, Math.max(0, (box.radius ?? 0) - half));
-        cairo.cairo_stroke(cr);
-      }
-    }
-  }
-
-  cairo.cairo_pop_group_to_source(cr);
-  cairo.cairo_paint(cr);
-}
 
 /** Minimal Xlib fallback when `libcairo.so.2` is unavailable. */
 function paintXlib(display: Pointer, window: number, graphics: Pointer, shapes: Shape[], shm?: ShmHost): void {
@@ -386,7 +177,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let current: Shape[] = [];
 
   function paint(): void {
-    if (cairo && cairoCtx) paintCairo(cairo, cairoCtx, current, background, shm);
+    if (cairo && cairoCtx) paintCairo(cairo, cairoCtx as Pointer, current, background, { shm });
     else paintXlib(display as Pointer, window, graphics, current, shm);
   }
 

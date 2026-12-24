@@ -4,7 +4,7 @@ Doomed organizes UIs into four deterministic layers with zero hooks and full rep
 **Foundations → Behaviors & Primitives (`src/components/`) → Features (`src/features/`) → Screens (`src/screens/`)**.
 
 ## 1. Pure Composable Behaviors (Layer 2)
-Combine pure, zero-DOM behavior kernels without polluting feature state:
+Fields and functions for the state:
 - `selectionFields` / `selectItem` / `toggleItem` / `selectRange` / `selectAll` / `clearSelection`
 - `rovingFields` / `rovingKey` / `rovingMove` / `spatialMove` (horizontal, vertical, 2D grid & geometric focus)
 - `typeaheadFields` / `typeaheadKey` (deterministic `ctx.now` prefix matching)
@@ -12,13 +12,17 @@ Combine pure, zero-DOM behavior kernels without polluting feature state:
 - `disclosureFields` / `toggleDisclosure` / `expandDisclosure` / `collapseDisclosure`
 - `treeFields` / `flattenTree` / `treeKey` / `toggleTreeNode`
 - `rangeFields` / `rangeKey` / `rangeFromRatio` / `ratioFromRange` / `clampRange`
-- `reorderList` / `reorderKey` / `transferItem`
+- `reorderList` / `reorderKey` / `transferItem`, and `moveTreeRow` for rows with a `depth`
+- `spanFields` / `grabSpan` / `dragSpan` / `nudgeSpan` / `spanLanes` (blocks on a timeline or calendar)
+- `boxPartAt` / `resizeBox` (boxes that resize from their edges)
+- `springFields` / `springTo` / `springStep` (a point on a spring, stepped in a `"frame"` timer)
+- `matchLetters` / `matchScore` / `matchPieces` (fuzzy search)
 - `resizeFields` / `resizeByDelta` / `resizeKey`
 - `computeVirtualWindow` / `computeVariableVirtualWindow`
 - `createChange(value, reason, previous?)`
 
 ## 2. Custom Interactive Primitives (`defineInteraction` / `definePrimitive`)
-Use `defineInteraction` (aliased as `definePrimitive`) under `src/components/` for reusable stateful widgets backed by `Engine`'s serializable `widgets` session bucket:
+Use `defineInteraction` (aliased as `definePrimitive`) under `src/components/` for reusable widgets with state:
 ```tsx
 export const Picker = defineInteraction("picker", {
   state: { ...popupFields(), ...rovingFields(), ...typeaheadFields() },
@@ -42,7 +46,7 @@ export const Picker = defineInteraction("picker", {
 - Parent features store **only domain state**, never popup/hover/roving bookkeeping.
 - Test and drive widgets via `t.interact("picker:my-id", "toggle")` or `doomed interact`.
 
-- `timers: { disarm: { every: (s) => (s.armed ? s.waits : null), send: "disarm" } }` sends a transition after a wait, as in `ConfirmPress`.
+- `timers: { disarm: { every: (s) => (s.armed ? s.waits : null), send: "disarm" } }` sends a transition after a wait, as in `ConfirmPress`. `every` can be `"frame"`. `tell: (s, props) => ...` then calls the functions in the props, as in `HoldPress`.
 
 ### Dragging
 Set `drag="x" | "y" | "both"` on a `Press`, `Surface` or `Stack`: the element follows the pointer and springs to its place after the release. Neighbors with `drag` and a `key` glide when their order changes.
@@ -55,19 +59,25 @@ Set `drag="x" | "y" | "both"` on a `Press`, `Surface` or `Stack`: the element fo
 - `reorderByDrag(ids, draggedId, over, { prefix, axis })` gives the new order. Call it in `onDragMove`.
 - `dragTrack="track-id"` measures `ratioX` and `ratioY` on an element inside, such as a slider's track.
 - Escape cancels a drag, and `onDragEnd` gets `cancelled: true`.
+- `Pad` is a drawing that takes the pointer and the keys, in the units of its `shapes`, for maps and other controls that no element fits. Give it `parts`, so that each seat, pin or block has a label and the focus. `onHover` previews. `onWheel` with `wheelView`, `fitView` and `revealView` moves and zooms.
 - `rubberBand(distance, size)` resists a drag past a limit.
+
+### Files
+- `chooseFiles={{ accept: ["image/*", ".pdf"], multiple: true }}` on a `Press` opens the file dialog. `onFiles` gets the chosen files, each with `name`, `size` and `type`.
+- `onFiles` on a `Surface` or `Stack` takes files that are dropped on it. `onFilesOver(over)` tells when files are held over it.
+- `FileInput` does both and checks `accept` and `maxBytes`. Test with `t.chooseFiles(files)` and `t.dropFiles("Name", files)`.
 
 ### Focus
 - `roving="vertical"` makes the group one Tab stop. Arrows, Home and End move the focus in it, unless an `onKey` returns `true`.
-- `active="member-id"` names the member that Tab enters. If it changes while the group has the focus, the focus goes there.
+- `active="member-id"` names the member that Tab enters. If it changes, or the focused member goes away, the focus goes there.
 - An open modal takes the focus, keeps Tab inside, and gives the focus back. A popover with a roving group takes it too.
+- `ui.focus("Name")` in an action also reaches what the action shows.
 
-## 3. Built-In Primitive Component Kit (Layer 3 — Full UI-SDK Parity)
-All ~50 primitives ship tree-shakeable (`/* @__PURE__ */`), token-styled, and ARIA-audited for Native and Web:
-- Form & inputs: `Field`, `Autocomplete`, `Combobox`, `Select` (single & `multiple`), `OtpInput` (`PinInput`), `DateInput`, `TimeInput`, `Calendar` (`single` | `range` | `multiple`), `DatePicker`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `ConfirmPress` (press twice)
-- Navigation & overlays: `Tabs` (`onReorder` lets people drag tabs), `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper` (`Steps`), `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`
-- Data & display: `DataTable`, `Listbox`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Avatar`, `Badge`, `Banner`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`
-- Conformance testing: verify WAI-ARIA APG roles, parent/child hierarchy, range bounds, and dismissal rules headlessly with `checkPattern(surface, pattern)` or `t.checkPattern(pattern)` from `"doomed/test"`.
+## 3. Built-In Components (Layer 3)
+- Form & inputs: `Field`, `Autocomplete`, `Combobox`, `Select` (single & `multiple`), `OtpInput` (`PinInput`), `DateInput`, `TimeInput`, `Calendar` (`single` | `range` | `multiple`), `DatePicker`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper` (`bare`: no controls), `ConfirmPress` (press twice), `HoldPress` (hold it), `RepeatPress` (repeats while held), `SegmentedControl`, `WheelPicker`, `SuggestList` (under a field, with `suggestKey`)
+- Navigation & overlays: `Tabs` (`onReorder` lets people drag tabs), `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper` (`Steps`), `Menu` and `ContextMenu` (`items` in an item open a submenu), `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`
+- Data & display: `DataTable`, `Listbox`, `TreeView`, `SplitPane`, `ReorderList`, `Board` (cards in columns), `VirtualList` (like `Scroll`, `onScroll(top, atEnd)`), `Avatar`, `Badge`, `Banner`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`
+- Check roles, hierarchy, ranges and dismissal with `checkPattern(surface, pattern)` or `t.checkPattern(pattern)` from `"doomed/test"`.
 
 ## 4. Screens & Router (`screen()` + `createRouter()`)
 Compose features into routeable screens under `src/screens/` (never declare `defineSync()` in `src/screens/`):

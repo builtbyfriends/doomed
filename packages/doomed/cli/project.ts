@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DoomedConfig } from "../src";
+import { withFontData } from "./fonts";
 
 /** An app that is made with the framework. */
 export interface Project {
@@ -12,7 +13,7 @@ export async function loadProject(directory: string): Promise<Project> {
   const file = resolve(directory, "doomed.config.ts");
   if (!existsSync(file)) throw new Error(`There is no doomed.config.ts in ${resolve(directory)}`);
   const { default: config } = await import(file);
-  return { directory: resolve(directory), config };
+  return { directory: resolve(directory), config: await withFontData(config, directory) };
 }
 
 /** Where everything that is built goes. */

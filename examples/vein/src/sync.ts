@@ -216,7 +216,7 @@ export const veinSync = defineSync({
           id,
           seq,
           at: now,
-          summary: advancedCount > 0 ? `Verified ${advancedCount} bundle(s) and advanced LKGR` : "No pending bundles; LKGR unchanged",
+          summary: advancedCount > 0 ? `Verified ${advancedCount} ${advancedCount === 1 ? "change" : "changes"}` : "Nothing to check",
           action: advancedCount > 0 ? "lkgr_advanced" : "no_pending_bundles",
           domainsPassed,
           domainsFailed: 0,

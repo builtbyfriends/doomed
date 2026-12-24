@@ -1,0 +1,14 @@
+{
+  "name": "sink",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "doomed start",
+    "dev": "doomed dev",
+    "web": "doomed web --serve",
+    "check": "doomed check",
+    "test": "doomed test",
+    "tags": "bun scripts/tags.ts"
+  },
+  "dependencies": { "doomed": "workspace:*" }
+}

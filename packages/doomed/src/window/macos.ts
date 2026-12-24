@@ -2,12 +2,15 @@ import { CString, dlopen, type Pointer } from "bun:ffi";
 import { macosIsDark } from "./appearance";
 import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos/a11y";
 import { nsColor } from "./macos/draw";
+import { droppedFiles, showFileDialog, takeDrops } from "./macos/files";
 import { Pictures } from "./macos/picture";
-import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
+import { useFonts } from "./macos/text";
+import { findSleep, runBriefly, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
-import { Scrolling } from "./scroll";
+import { GESTURE_MS, Scrolling, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
+import { throughGlass } from "./glass";
 import { Viewport } from "./viewport";
 import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
 
@@ -46,12 +49,13 @@ const { symbols: animation } = dlopen("/System/Library/Frameworks/QuartzCore.fra
 
 // Values from the AppKit headers.
 const ACTIVATION_POLICY_REGULAR = 0;
-const ACTIVATION_POLICY_PROHIBITED = 2;
-const STYLE_BORDERLESS = 0;
 const STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE = 1 | 2 | 4 | 8;
+const MATERIAL_UNDER_WINDOW = 21;
+const BLEND_BEHIND_WINDOW = 0;
+const RESIZES_WITH_PARENT = 2 | 16;
 const EVENT_MASK_ANY = 0xffff_ffff_ffff_ffffn;
 const TERMINATE_CANCEL = 0;
-const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22 };
+const EVENT = { mouseDown: 1, mouseUp: 2, rightMouseDown: 3, mouseMoved: 5, mouseDragged: 6, mouseExited: 9, keyDown: 10, scrollWheel: 22, magnify: 30 };
 const MODIFIER = { shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 };
 const RUN_LOOP_MODE = "kCFRunLoopDefaultMode";
 const PASTEBOARD_TEXT = "public.utf8-plain-text";
@@ -101,16 +105,6 @@ const SLEEP_MS = 1_000;
 /** How long after the last event or change it counts as in use. */
 const IN_USE_MS = 1_000;
 
-/**
- * For tests, so that they don't get in the way of whoever uses the Mac. The window is real and other
- * programs can capture it, but it is far outside every display, and macOS never lets the app come to the
- * front or have a Dock icon.
- */
-const HIDDEN = process.env.DOOMED_HIDDEN === "1";
-const FAR_AWAY = -16_000;
-/** NSWindowCollectionBehaviorStationary. Mission Control would otherwise bring the window onto the display. */
-const COLLECTION_BEHAVIOR_STATIONARY = 1 << 4;
-
 const create = (type: ObjectPointer): ObjectPointer => get(get(type, selector("alloc")), selector("init"))!;
 
 const textOf = (string: ObjectPointer | null): string => (string ? new CString(get(string, selector("UTF8String")) as Pointer).toString() : "");
@@ -129,6 +123,20 @@ function setBackground(window: ObjectPointer, color: number): void {
   const appearance = nsString(isDark(color) ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua");
   setObject(window, selector("setBackgroundColor:"), nsColor(color));
   setObject(window, selector("setAppearance:"), getObject(getClass("NSAppearance"), selector("appearanceNamed:"), appearance));
+}
+
+/**
+ * Blurs what is behind the window, below everything that the app draws. With Reduce Transparency, macOS makes it solid.
+ * The window itself stays solid: this view shows what is behind it anyway, and a clear window has a title bar without a background.
+ */
+function addGlass(window: ObjectPointer, contentView: ObjectPointer): void {
+  const glass = create(getClass("NSVisualEffectView"));
+  setInteger(glass, selector("setMaterial:"), MATERIAL_UNDER_WINDOW);
+  setInteger(glass, selector("setBlendingMode:"), BLEND_BEHIND_WINDOW);
+  setInteger(contentView, selector("setAutoresizingMask:"), RESIZES_WITH_PARENT);
+  // While both are still empty, so that they get larger by the same.
+  setObject(glass, selector("addSubview:"), contentView);
+  setObject(window, selector("setContentView:"), glass);
 }
 
 /** Adds the application menu (Hide/Minimize/Close/Quit) so Cmd-H/M/W/Q work natively. */
@@ -177,6 +185,7 @@ function isSafeExternalUrl(url: string): boolean {
 /** Opens the window. */
 export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) => void, onFrame?: () => void, shm?: ShmHost): AppWindow {
   let open = true;
+  const isGlass = options.glass === true;
   const viewport = new Viewport(onEvent);
   let background = macosIsDark() ? options.background.dark : options.background.light;
   let lastUse = performance.now();
@@ -189,6 +198,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   let retrying = false;
   let framePending = false;
   let lastFrameSent = -Infinity;
+  /** The file dialog is open, and gets all clicks and keys. */
+  let choosing = false;
+  /** What is under the dragged files takes them. */
+  let takesFiles = false;
+  let filesAt = "";
 
   /** For what macOS tells the delegate. That can happen during a sleep, and doesn't end it. */
   function used(): void {
@@ -300,7 +314,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const { app, window, contentView, delegate, layer } = withAutoreleasePool(() => {
     const app = get(getClass("NSApplication"), selector("sharedApplication"))!;
     const delegate = create(delegateClass);
-    setInteger(app, selector("setActivationPolicy:"), HIDDEN ? ACTIVATION_POLICY_PROHIBITED : ACTIVATION_POLICY_REGULAR);
+    setInteger(app, selector("setActivationPolicy:"), ACTIVATION_POLICY_REGULAR);
     setObject(app, selector("setDelegate:"), delegate);
     addQuitMenu(app, options.title);
     run(app, selector("finishLaunching"));
@@ -312,21 +326,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setObject(contentView, selector("setLayer:"), layer);
     setBool(contentView, selector("setWantsLayer:"), true);
     setBool(window, selector("setReleasedWhenClosed:"), false);
-    // macOS moves a window with a title bar back onto the display.
-    setInteger(window, selector("setStyleMask:"), HIDDEN ? STYLE_BORDERLESS : STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
+    setInteger(window, selector("setStyleMask:"), STYLE_TITLED_CLOSABLE_MINIATURIZABLE_RESIZABLE);
     setObject(window, selector("setTitle:"), nsString(options.title));
     setBackground(window, background);
-    setObject(window, selector("setContentView:"), contentView);
+    if (isGlass) addGlass(window, contentView);
+    else setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
-    if (HIDDEN) {
-      setInteger(window, selector("setCollectionBehavior:"), COLLECTION_BEHAVIOR_STATIONARY);
-      setPair(window, selector("setFrameOrigin:"), FAR_AWAY, FAR_AWAY);
-      setObject(window, selector("orderBack:"), null);
-    } else {
-      run(window, selector("center"));
-      setObject(window, selector("makeKeyAndOrderFront:"), null);
-      setBool(app, selector("activateIgnoringOtherApps:"), true);
-    }
+    run(window, selector("center"));
+    setObject(window, selector("makeKeyAndOrderFront:"), null);
+    setBool(app, selector("activateIgnoringOtherApps:"), true);
     // Not before this, because setting the size and showing the window can both resize it.
     setObject(window, selector("setDelegate:"), delegate);
     observe(app, selector("addObserver:forKeyPath:options:context:"), delegate, nsString("effectiveAppearance"), 0, null);
@@ -334,7 +342,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     return { app, window, contentView, delegate, layer };
   });
 
-  const pictures = new Pictures(layer, background, undefined, undefined, shm);
+  const pictures = new Pictures(layer, background, undefined, undefined, shm, isGlass);
   const a11yTree = new AccessibilityTree(contentView);
   const detachA11y = attachAccessibility(contentView, () =>
     a11yTree.children(viewport.a11y(size().height), size().height, (node) => {
@@ -344,6 +352,32 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       viewport.tell({ type: "up", x: cx, y: cy });
     }),
   );
+  const placeOf = (drag: ObjectPointer) => {
+    const [x, fromBottom] = structOf(drag, "draggingLocation", 2) as [number, number];
+    return { x, y: size().height - fromBottom };
+  };
+  const noFiles = () => {
+    used();
+    takesFiles = false;
+    filesAt = "";
+    viewport.tell({ type: "filesOver" });
+  };
+  const stopDrops = takeDrops(contentView, {
+    over(drag) {
+      used();
+      const at = placeOf(drag);
+      // macOS asks again and again, also when nothing moves.
+      if (filesAt !== (filesAt = `${at.x},${at.y}`)) viewport.tell({ type: "filesOver", ...at });
+      return takesFiles;
+    },
+    left: noFiles,
+    drop(drag) {
+      const [at, files] = [placeOf(drag), droppedFiles(drag)];
+      noFiles();
+      if (files.length > 0) viewport.tell({ type: "files", files, ...at });
+      return files.length > 0;
+    },
+  });
   const scaleOf = () => getNumber(window, selector("backingScaleFactor"));
   viewport.scale = scaleOf();
   const now = () => animation.CACurrentMediaTime() * 1000;
@@ -395,6 +429,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const size = () => current;
 
   const scrolling = new Scrolling();
+  let pageWheelAt = -Infinity;
   /** The refresh that the last step was for. */
   let scrolledFor = -Infinity;
   /** Returns whether the window has to show something else. */
@@ -416,6 +451,17 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   }
   function scrollBy(by: number): void {
     if (moveBy(by)) pace.request();
+  }
+
+  /** Scrolls the page, or tells the app if the wheel is for something in the page. */
+  function wheel(event: Extract<InputEvent, { type: "scroll" }>, at: number): void {
+    if (event.by === 0 && !event.byX && event.zoom === undefined) return;
+    // A page that already moves goes on, also when a list comes under the pointer.
+    const isMoving = now() - pageWheelAt < GESTURE_MS;
+    if (event.zoom !== undefined || !viewport.canScroll(size().height) || (!isMoving && viewport.takesWheel(event))) return viewport.tell(event);
+    if (event.by === 0) return;
+    pageWheelAt = now();
+    scrolling.add(event.by, at, now(), refreshes.every);
   }
 
   /** Scrolls, and tells the app about a click or a key. Returns whether macOS should not handle it too. */
@@ -449,17 +495,17 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       // AppKit beeps for a key that no native control takes.
       return true;
     }
+    if (type === EVENT.magnify) {
+      const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+      viewport.tell({ type: "scroll", by: 0, x, y: size().height - fromBottom, zoom: 1 + getNumber(event, selector("magnification")) });
+      return false;
+    }
     if (type === EVENT.scrollWheel) {
-      const by = getNumber(event, selector("scrollingDeltaY"));
-      const points = -by * (getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP);
-      if (by !== 0) {
-        if (!viewport.canScroll(size().height)) {
-          const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
-          viewport.tell({ type: "scroll", by: points, x, y: size().height - fromBottom });
-        } else {
-          scrolling.add(points, getNumber(event, selector("timestamp")) * 1000, now(), refreshes.every);
-        }
-      }
+      const step = getBool(event, selector("hasPreciseScrollingDeltas")) ? 1 : WHEEL_STEP;
+      const by = -getNumber(event, selector("scrollingDeltaY")) * step;
+      const byX = -getNumber(event, selector("scrollingDeltaX")) * step;
+      const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
+      wheel({ type: "scroll", by, byX, x, y: size().height - fromBottom, ...(has(MODIFIER.command) && { zoom: zoomOf(by) }) }, getNumber(event, selector("timestamp")) * 1000);
       return false;
     }
     if (type === EVENT.mouseExited) {
@@ -525,7 +571,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
         if (Number(getInteger(event, selector("type"))) === WOKEN) continue;
         lastUse = performance.now();
-        if (!handle(event)) setObject(app, selector("sendEvent:"), event);
+        // A click can open the file dialog while this goes on.
+        if (choosing || !handle(event)) setObject(app, selector("sendEvent:"), event);
       }
     });
   }
@@ -538,7 +585,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         pictures.setBackground(background);
       }
       framePending = false;
-      viewport.draw(shapes, page, size().height);
+      viewport.draw(isGlass ? throughGlass(shapes) : shapes, page, size().height);
       if (page?.a11y !== undefined) a11yTree.dirty();
       lastUse = performance.now();
       // When driven by CADisplayLink, draw right away once per refresh instead of waiting for a JS timer.
@@ -585,7 +632,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         const type = getClass("NSEvent");
         const post = (made: ObjectPointer | null) => postEvent(app, selector("postEvent:atStart:"), made, false);
         if (event.type === "down" || event.type === "move" || event.type === "up") {
-          const kind = { down: EVENT.mouseDown, move: EVENT.mouseDragged, up: EVENT.mouseUp }[event.type];
+          const isRight = event.type === "down" && event.button === "right";
+          const kind = isRight ? EVENT.rightMouseDown : { down: EVENT.mouseDown, move: EVENT.mouseDragged, up: EVENT.mouseUp }[event.type];
           const create = selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:");
           const flags = event.type === "down" && event.shift ? MODIFIER.shift : 0;
           const clicks = event.type === "down" ? event.clicks : 1;
@@ -597,7 +645,10 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
           post(keyEvent(type, create, EVENT.keyDown, 0, 0, flags, 0, number, null, text, text, false, 0));
         } else if (event.type === "resize") {
           setPair(window, selector("setContentSize:"), event.width, event.height);
-        } else if (event.type === "scroll") scrollBy(event.by);
+        } else if (event.type === "scroll") {
+          if (event.x === undefined) scrollBy(event.by);
+          else wheel(event, now());
+        }
         else viewport.tell(event);
       });
     },
@@ -607,7 +658,6 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     },
 
     setCursor(cursor) {
-      if (HIDDEN) return;
       withAutoreleasePool(() => {
         const sel = CURSOR_SELECTOR[cursor] ?? "arrowCursor";
         const nsCursor = get(getClass("NSCursor"), selector(sel));
@@ -615,6 +665,19 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       });
     },
 
+    chooseFiles(choice) {
+      if (choosing) return;
+      choosing = true;
+      showFileDialog(window, choice, (files) => {
+        choosing = false;
+        used();
+        if (files.length > 0) viewport.tell({ type: "files", files });
+      });
+    },
+
+    takeFiles: (active) => void (takesFiles = active),
+
+    setFonts: (fonts) => void useFonts(fonts),
     openUrl(url) {
       if (!isSafeExternalUrl(url)) return;
       withAutoreleasePool(() => {
@@ -629,14 +692,15 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       let sleep: Sleep | undefined;
       let lookedForSleep = -Infinity;
       while (open) {
-        handlePendingEvents();
+        if (choosing) runBriefly(app);
+        else handlePendingEvents();
         if (step()) pace.request();
         if (animating && !link && (!framePending || now() - lastFrameSent >= refreshes.every)) {
           framePending = true;
           lastFrameSent = now();
           onFrame?.();
         }
-        const inUse = animating || scrolling.moving || performance.now() - lastUse < IN_USE_MS;
+        const inUse = animating || choosing || scrolling.moving || performance.now() - lastUse < IN_USE_MS;
         if (inUse !== wasInUse) {
           if (link) setBool(link, selector("setPaused:"), !inUse);
           if (!inUse) pictures.rest();
@@ -661,6 +725,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         await Bun.sleep(inUse ? Math.min(animating ? 2 : CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
       detachA11y();
+      stopDrops();
       a11yTree.destroy();
     },
   };

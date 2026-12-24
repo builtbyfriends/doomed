@@ -1,13 +1,15 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "../sync/protocol";
 import type { TextMetrics } from "../text";
-import type { A11yNode, Area, Box, CursorKind, InputEvent, Line, Page, Shape, Size, TextLine } from "../window";
+import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, TextLine, WheelArea } from "../window";
+import { GESTURE_MS } from "../window/scroll";
 import { getShmWriter } from "../window/shm";
 import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } from "./motion/animator";
 import { captureCursorPoint, CursorOverlay } from "./motion/cursors";
 import { normalizeShortcut } from "./engine";
 import type { DragEvent, Element, KeyEvent, Point, PressEvent } from "./feature";
-import { groupOf, moveInGroup, overlayFocus, overlayKey, tabStops } from "./focus";
+import { isPart, partAt } from "./parts";
+import { choosesOnArrow, groupOf, moveInGroup, overlayFocus, overlayKey, tabStopOf, tabStops } from "./focus";
 import { SidebarFold } from "./fold";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "./motion/gesture";
 import { boundaries, isFullBleedShell, Layout, rowWith, scrollIdOf, type Attention, type Block, type OverlayLayer, type ScrollRegion, type Target } from "./layout";
@@ -15,7 +17,7 @@ import { Marks, type Style } from "./inspect/marks";
 import { PerfTracker, type PerfReport, type PerfThresholds } from "./inspect/perf";
 import { canvasScale } from "./kit/positioning";
 import { controls, findControl, optionsOf, pathTo } from "./screen";
-import { lookOf, type Design, type Look } from "./tokens";
+import { lookOf, type Design, type Look, type Scope } from "./tokens";
 
 /** Allows only safe external link schemes (`https:`, `http:`, `mailto:`). Blocks `javascript:`, `file:`, `data:`, etc. */
 export function isSafeUrl(url: string): boolean {
@@ -40,6 +42,13 @@ function collectOverlays(elements: Element[], out: Element[] = []): Element[] {
     if (Array.isArray(children)) collectOverlays(children, out);
   }
   return out;
+}
+
+/** The palette and the theme of the surfaces around an overlay. The overlay shows on top of everything, but keeps those colors. */
+function scopeAround(elements: Element[], overlay: Element): Scope {
+  const surfaces = pathTo(elements, overlay)?.filter(({ type }) => type === "Surface") ?? [];
+  const last = (name: keyof Scope) => surfaces.findLast(({ props }) => props[name] !== undefined)?.props[name];
+  return { palette: last("palette"), theme: last("theme") };
 }
 
 /** Finds a control or interactive element again after a change or an update: id, key, or `nth` with its label. */
@@ -81,6 +90,8 @@ function findAnyElement(elements: Element[], fits: (element: Element) => boolean
   }
   return undefined;
 }
+
+const groupName = ({ type, props }: Element): string => `${type}:${props.id ?? props.key ?? props.label}`;
 
 function makeDragEvent(session: DragSession, now: number, over: DragEvent["over"] = []): DragEvent {
   const { target, startX, startY, lastX, lastY, mods } = session;
@@ -136,10 +147,16 @@ export interface SurfaceOptions {
   render(): Element[];
   draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
+  /** Gets what a `backdrop` throws, which then isn't drawn. Without this, `draw` throws it. */
+  onBackdropError?(error: unknown): void;
   /** Opens a validated external URL (`https:`, `http:`, `mailto:`). */
   onOpenUrl?(url: string): void;
   /** Updates the OS pointer cursor shape on hover. */
   onCursor?(cursor: CursorKind): void;
+  /** A press asks for files. They come back as a `files` event. */
+  onChooseFiles?(choice: FileChoice): void;
+  /** Whether files can be dropped where they are now. */
+  onTakeFiles?(active: boolean): void;
   /** Dispatches global keyboard shortcuts (returns `true` if handled). */
   onShortcut?(combo: string): boolean;
   /** Throttled local pointer callback for live multiplayer cursor presence. */
@@ -166,8 +183,6 @@ const IN_USE_MS = 2_000;
 /** How many windows full of rows the window gets above and below what it shows, to scroll without this process. */
 const EXTRA = 1;
 
-/** A wheel or trackpad sends events this close together in one gesture. */
-const GESTURE_MS = 200;
 /** What moves the caret together with Command. */
 const COMMAND_EDITS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete"]);
 
@@ -207,6 +222,15 @@ const pointIn = ({ x, y, width, height }: Area, at: Point): Point => ({
   x: Math.max(0, Math.min(width, at.x - x)),
   y: Math.max(0, Math.min(height, at.y - y)),
 });
+
+const ratiosIn = (area: Area, at: Point) => {
+  const { x, y } = pointIn(area, at);
+  return { ratioX: x / Math.max(1, area.width), ratioY: y / Math.max(1, area.height) };
+};
+
+/** Whether two draws show the same element. */
+const isSameElement = (a: Element, b: Element): boolean =>
+  a.type === b.type && a.props.id === b.props.id && a.props.key === b.props.key && a.props.label === b.props.label;
 
 /** The same, in the drawing's own numbers when it's drawn smaller. */
 const pointOnCanvas = (target: Target, at: Point): Point => {
@@ -256,6 +280,8 @@ export interface AgentCursorState {
   trail?: readonly Point[];
 }
 
+const isBlocking = ({ kind }: OverlayLayer): boolean => kind === "modal" || kind === "popover";
+
 export class Surface {
   private readonly attention: Attention;
   private layout: Layout;
@@ -290,12 +316,16 @@ export class Surface {
   private overlayLayers: OverlayLayer[] = [];
   private basePage: Page | undefined;
   private lastA11y: A11yNode[] | undefined;
-  private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name };
+  private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name; choosing?: Name; filesOver?: Name };
+  private askedFocus?: string;
   /** The open modals and popovers, and what had the focus before each. */
   private openOverlays: { key: string; before?: Name }[] = [];
   /** The Tab stop that the group with the focus had. */
   private lastActive: { group: string; active: string | null } | undefined;
   private hoverCallbackEl: Element | undefined;
+  private hoverMoveEl: Element | undefined;
+  /** What last heard that it has the focus. */
+  private toldFocus: unknown;
   private downMods: PressEvent = { shift: false, mod: false, alt: false };
   private dragSession: DragSession | undefined;
   private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
@@ -311,7 +341,7 @@ export class Surface {
   private agentCursorState: AgentCursorState | null = null;
   private readonly animator: Animator;
   private readonly animationsEnabled: boolean;
-  private readonly reducedMotionFlag: boolean;
+  private reducedMotionFlag: boolean;
   readonly perf: PerfTracker;
   private virtualNowMs = 0;
   private usingVirtualClock = false;
@@ -341,14 +371,24 @@ export class Surface {
     this.height = options.height;
     this.themeOverride = options.design?.theme ?? "system";
     this.systemIsDark = Boolean(options.isDark);
-    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
-    this.layout = new Layout(options.metrics, this.attention, this.look);
+    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark(), this.systemIsDark);
+    this.layout = this.newLayout();
     this.marks = new Marks(() => this.changed(), options.state?.styles);
     this.animationsEnabled = Boolean(options.animate);
     this.reducedMotionFlag = Boolean(options.reducedMotion || this.look.reducedMotion);
     this.usingVirtualClock = Boolean(options.virtualClock);
     this.animator = new Animator(this.reducedMotionFlag);
     this.perf = new PerfTracker(options.perfThresholds);
+  }
+
+  private newLayout(): Layout {
+    const surface = this;
+    return new Layout(this.options.metrics, this.attention, this.look, {
+      get isStill() {
+        return surface.isReducedMotion;
+      },
+      onBackdropError: this.options.onBackdropError,
+    });
   }
 
   private resolvedDesign(): Design | undefined {
@@ -369,8 +409,8 @@ export class Surface {
   setTheme(theme: "system" | "light" | "dark"): void {
     if (this.themeOverride === theme) return;
     this.themeOverride = theme;
-    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
-    this.layout = new Layout(this.options.metrics, this.attention, this.look);
+    this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark(), this.systemIsDark);
+    this.layout = this.newLayout();
     this.block = undefined;
     this.animator.snapLayout();
     this.changed();
@@ -379,6 +419,17 @@ export class Surface {
   /** Programmatically moves keyboard focus to the first enabled control with `id` or `label`. */
   focusByLabel(label: string): void {
     if (this.stale) this.draw();
+    this.focusNamed(label);
+    this.changed();
+  }
+
+  /** Puts the focus there after the next drawing, because an action often also shows what gets the focus. */
+  askFocus(label: string): void {
+    this.askedFocus = label;
+    this.changed();
+  }
+
+  private focusNamed(label: string): void {
     const target = controls(this.elements).find((el) => !el.props.disabled && (el.props.id === label || el.props.label === label));
     if (!target) return;
     this.focus(target, true);
@@ -386,13 +437,23 @@ export class Surface {
       const len = String(target.props.value ?? "").length;
       this.select(len, len);
     }
-    this.changed();
   }
 
   private now(): number {
     const t = this.options.now ? this.options.now() : this.usingVirtualClock ? this.virtualNowMs : performance.now();
     this.lastClockMs = t;
     return t;
+  }
+
+  private readonly toldSizes = new WeakMap<Element, Size>();
+  /** Calls `onSize` after this draw, because it can change the state. */
+  private tellSizes(): void {
+    for (const [element, size] of this.layout.sized) {
+      const told = this.toldSizes.get(element);
+      if (told?.width === size.width && told.height === size.height) continue;
+      this.toldSizes.set(element, size);
+      queueMicrotask(() => element.props.onSize(size));
+    }
   }
 
   private notifyAnimating(): void {
@@ -464,6 +525,11 @@ export class Surface {
       this.keepAttention();
       this.marks.update(this.elements);
     }
+    if (this.askedFocus !== undefined) {
+      const label = this.askedFocus;
+      this.askedFocus = undefined;
+      this.focusNamed(label);
+    }
     const { elements } = this;
     const { color: { background } } = this.look;
     const page = this.pagePadding();
@@ -492,7 +558,9 @@ export class Surface {
     const dragged = this.dragSession?.active && this.dragSession.element.props.drag ? this.dragSession : undefined;
     const segments: AnimatedSegment[] | undefined = this.animationsEnabled || dragged ? [] : undefined;
     const scrollRegions: ScrollRegion[] = [];
+    this.layout.sized.clear();
     const rawShapes = this.layout.draw(this.block, page, page, from, to, [], segments, "", undefined, scrollRegions);
+    if (this.layout.sized.size > 0) this.tellSizes();
     const held = dragged && segments!.find(({ element }) => element === dragged.element);
     const distance = held && this.distanceOf(dragged, held.area);
     if (this.animationsEnabled && held) this.animator.pin({ id: held.id, ...distance! });
@@ -513,7 +581,7 @@ export class Surface {
     for (const ov of openOverlays) {
       overlayRegions.push(scrollRegions.length);
       const inside: AnimatedSegment[] | undefined = dragged && !held ? [] : undefined;
-      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside);
+      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside, scopeAround(elements, ov), overlayLayers);
       const lifted = inside?.find(({ element }) => element === dragged!.element);
       overlayLayers.push(layer);
       overlayShapes.push(...(lifted ? pinShapes(layer.shapes, lifted, this.distanceOf(dragged!, lifted.area)) : layer.shapes));
@@ -532,11 +600,12 @@ export class Surface {
     const baseA11y = this.layout.a11y(this.block, page, page, from, to);
     const a11y = overlayA11y.length > 0 ? [...baseA11y, ...overlayA11y] : baseA11y;
     const a11yChanged = !sameA11y(a11y, this.lastA11y);
+    const wheels = this.wheelAreas();
     this.jump = false;
     const tDraw = performance.now();
     // The window has the same content already.
     const known = this.shown?.page;
-    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
+    if (!jump && !a11yChanged && known?.height === height && known.from === from && known.to === to && known.background === background && Bun.deepEquals(known.wheels, wheels) && Bun.deepEquals(fullShapes, this.shown!.shapes)) {
       this.perf.recordFrame({
         renderMs: tRender - t0,
         layoutMs: tLayout - tRender,
@@ -551,8 +620,8 @@ export class Surface {
       return;
     }
     if (a11yChanged) this.lastA11y = a11y;
-    const nextPage: Page = a11yChanged ? { height, from, to, position, jump, background, a11y } : { height, from, to, position, jump, background };
-    this.basePage = { height, from, to, position, jump: false, background };
+    this.basePage = { height, from, to, position, jump: false, background, wheels };
+    const nextPage: Page = { ...this.basePage, jump, ...(a11yChanged && { a11y }) };
     this.shown = { shapes: fullShapes, page: nextPage };
     this.options.draw(fullShapes, nextPage);
     this.perf.recordFrame({
@@ -825,6 +894,7 @@ export class Surface {
     this.attention.pressed = this.find(pressed);
     this.attention.hovered = this.find(hovered);
     const element = (this.attention.focused = this.find(focused));
+    const isGone = Boolean(focused) && !element;
     if (!element) {
       this.names.focused = undefined;
       this.attention.composition = undefined;
@@ -856,6 +926,7 @@ export class Surface {
       }
     }
     this.followOverlays();
+    if (isGone && !this.attention.focused) this.stayInGroup();
     this.followActive();
   }
 
@@ -888,16 +959,22 @@ export class Surface {
     if (!focused || !group || last?.group !== this.lastActive!.group || last.active === this.lastActive!.active) return;
     const { active } = this.lastActive!;
     if (active === null || focused.props.id === active) return;
-    const member = controls([group]).find(({ props }) => props.id === active && !props.disabled);
+    const member = controls([group], [], false).find(({ props }) => props.id === active && !props.disabled);
     if (member) this.focusOn(member, ring ?? false);
+  }
+
+  /** The element with the focus went away, such as a removed row. The Tab stop of its group gets the focus. */
+  private stayInGroup(): void {
+    const group = this.lastActive && findAnyElement(this.elements, (element) => Boolean(element.props?.roving) && groupName(element) === this.lastActive!.group);
+    const member = group && tabStopOf(group);
+    if (member) this.focusOn(member, this.attention.ring ?? false);
   }
 
   /** Remembers the `active` of the group with the focus, to see when the app changes it. */
   private noteGroup(): Element | undefined {
     const { focused } = this.attention;
     const group = focused && groupOf(this.elements, focused);
-    const { props, type } = group ?? {};
-    this.lastActive = props && props.active !== undefined ? { group: `${type}:${props.id ?? props.key ?? props.label}`, active: props.active } : undefined;
+    this.lastActive = group && group.props.active !== undefined ? { group: groupName(group), active: group.props.active } : undefined;
     return this.lastActive && group;
   }
 
@@ -949,6 +1026,19 @@ export class Surface {
   }
 
   handle(event: InputEvent): void {
+    this.take(event);
+    this.tellFocus(event.type === "down" || event.type === "up" ? "pointer" : "key");
+  }
+
+  private tellFocus(from: "key" | "pointer"): void {
+    const { focused } = this.attention;
+    const name = focused && (focused.props.id ?? focused.props.key ?? focused);
+    if (name === this.toldFocus) return;
+    this.toldFocus = name;
+    focused?.props.onFocus?.(from);
+  }
+
+  private take(event: InputEvent): void {
     // The screen must show what earlier events did, because this one is about that.
     if (this.stale) this.draw();
     this.lastUsed = performance.now();
@@ -960,17 +1050,18 @@ export class Surface {
         break;
       case "theme":
         this.systemIsDark = event.isDark;
-        this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
+        this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark(), this.systemIsDark);
         // The one before it remembers colors.
-        this.layout = new Layout(this.options.metrics, this.attention, this.look);
+        this.layout = this.newLayout();
         this.block = undefined;
         this.animator.snapLayout();
         break;
       case "reducedMotion":
+        this.reducedMotionFlag = event.enabled;
         this.animator.setReducedMotion(event.enabled);
         break;
       case "scroll":
-        if (!this.scrollNested(event)) this.scrollTo(this.scroll + event.by);
+        if (!this.wheelOn(event) && !this.scrollNested(event)) this.scrollTo(this.scroll + event.by);
         this.animator.snapLayout();
         break;
       case "scrolled":
@@ -1021,8 +1112,70 @@ export class Surface {
         if (this.focused && isMultiline(this.focused)) this.insert(event.text);
         else this.insert(event.text.replace(/\s*\n\s*/g, " "));
         break;
+      case "files": {
+        const taker = event.x === undefined ? this.findAny(this.names.choosing) : this.takerAt({ x: event.x, y: event.y! });
+        this.names.choosing = undefined;
+        this.holdFilesOver(undefined);
+        if (!taker?.props.disabled) taker?.props.onFiles?.(event.files);
+        break;
+      }
+      case "filesOver":
+        this.holdFilesOver(event.x === undefined ? undefined : this.takerAt({ x: event.x, y: event.y! }));
+        break;
     }
     this.changed();
+  }
+
+  /** The innermost element at a place that takes dropped files. Nothing behind a modal does. */
+  private takerAt({ x, y }: Point): Element | undefined {
+    const modal = this.overlayLayers.findLast(({ kind }) => kind === "modal")?.overlay;
+    let taker: Element | undefined;
+    findAnyElement(modal ? [modal] : this.elements, (element) => {
+      if (!element.props?.onFiles || element.props.disabled) return false;
+      const area = this.placeOf(element);
+      const top = area.y - this.scroll;
+      if (x >= area.x && x < area.x + area.width && y >= top && y < top + area.height) taker = element;
+      return false;
+    });
+    return taker;
+  }
+
+  private holdFilesOver(next: Element | undefined): void {
+    const before = this.findAny(this.names.filesOver);
+    if (before === next) return;
+    this.names.filesOver = next && this.nameOf(next);
+    this.options.onTakeFiles?.(next !== undefined);
+    before?.props.onFilesOver?.(false);
+    next?.props.onFilesOver?.(true);
+  }
+
+  /** What the window has to leave the wheel to. */
+  private wheelAreas(): WheelArea[] {
+    const areas = this.scrollRegions.filter(({ maxScroll }) => maxScroll > 0).map(({ x, y, width, height, isStrip }): WheelArea => ({ x, y, width, height, ...(isStrip && { isStrip }) }));
+    const { focused } = this;
+    if (!focused || !this.elements) return areas;
+    const group: Element[] = (isPart(focused) && pathTo(this.elements, focused)?.at(-2)?.props.children) || [focused];
+    const element = group.find((child) => child?.props?.onWheel && !child.props.disabled);
+    const area = element && this.locate(element);
+    if (area) areas.push({ x: area.x, y: area.y + this.scroll, width: area.width, height: area.height });
+    return areas;
+  }
+
+  /** A pinch or wheel for what is under the pointer. Without the focus, the wheel alone stays for scrolling. */
+  private wheelOn(event: Extract<InputEvent, { type: "scroll" }>): boolean {
+    if (event.x === undefined || event.y === undefined || !this.block) return false;
+    const at = { x: event.x, y: event.y };
+    const target = this.targetAt(at);
+    const path = target && pathTo(this.elements, target.element);
+    const element = path?.findLast(({ props }) => props?.onWheel && !props.disabled);
+    if (!element) return false;
+    const group = path!.at(-2);
+    const { focused } = this.attention;
+    const hasFocus = focused === element || (focused !== undefined && isPart(focused) && Boolean(group?.props.children?.includes(focused)));
+    if (event.zoom === undefined && !hasFocus) return false;
+    const area = this.locate(element) ?? target!;
+    element.props.onWheel({ ...ratiosIn(area, at), dx: event.zoom === undefined ? -(event.byX ?? 0) : 0, dy: event.zoom === undefined ? -event.by : 0, zoom: event.zoom ?? 1 });
+    return true;
   }
 
   /** Routes wheel events with pointer coordinates to the innermost nested `<Scroll>` under the cursor. */
@@ -1038,10 +1191,13 @@ export class Surface {
       const r = this.scrollRegions[i]!;
       if (px < r.x || px >= r.x + r.width || py < r.y || py >= r.y + r.height) continue;
       if (r.maxScroll <= 0) continue;
+      // A strip only takes what goes sideways.
+      const by = r.isStrip ? (event.byX ?? 0) : event.by;
+      if (r.isStrip && Math.abs(by) <= Math.abs(event.by)) continue;
       if (!isInside) first = this.overlayRegions.findLast((start) => start <= i) ?? 0;
       isInside = true;
       const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
-      const next = Math.max(0, Math.min(r.maxScroll, prev + event.by));
+      const next = Math.max(0, Math.min(r.maxScroll, prev + by));
       if (next !== prev) this.setNested(r, next);
       // At the end of a list, what is around it scrolls, but not with the rest of the gesture that got there.
       else if (this.lastWheel?.id !== r.id || now - this.lastWheel.at > GESTURE_MS) continue;
@@ -1062,8 +1218,11 @@ export class Surface {
       if (!region || region.maxScroll <= 0) continue;
       const inner = this.areaOf(path.slice(0, end));
       const outer = this.areaOf(path.slice(0, i + 1));
+      const around = path[i - 1];
+      if (around?.props.isDocked && around.props.children.at(-1) !== scroller) outer.height -= this.areaOf([...path.slice(0, i), around.props.children.at(-1)]).height;
       end = i + 1;
-      const by = inner.y < outer.y ? inner.y - outer.y : Math.max(0, inner.y + inner.height - outer.y - outer.height);
+      const [edge, size] = region.isStrip ? (["x", "width"] as const) : (["y", "height"] as const);
+      const by = inner[edge] < outer[edge] ? inner[edge] - outer[edge] : Math.max(0, inner[edge] + inner[size] - outer[edge] - outer[size]);
       if (by === 0) continue;
       const next = Math.max(0, Math.min(region.maxScroll, (this.attention.scrollOffsets!.get(region.id) ?? 0) + by));
       this.setNested(region, next);
@@ -1075,7 +1234,7 @@ export class Surface {
     this.attention.scrollAtBottom?.set(region.id, next >= region.maxScroll - 4);
     const given = this.attention.scrollGiven?.get(region.id);
     if (given) given.told = [...given.told.slice(-30), next];
-    region.element.props.onScroll?.(next);
+    region.element.props.onScroll?.(next, next >= region.maxScroll - 4);
   }
 
   private scrollTo(position: number): void {
@@ -1093,6 +1252,11 @@ export class Surface {
       return this.layout.areaOf(inside, layer.block, layer.x, layer.y, labelPath([layer.overlay]));
     }
     return this.layout.areaOf(path, this.block!, page, page);
+  }
+
+  /** Where an element is on the page, also one that can't be used. */
+  placeOf(element: Element): Area {
+    return this.areaOf(pathTo(this.elements, element)!);
   }
 
   /** The element with this `id`, or else this label, also if it's scrolled out of view. */
@@ -1187,7 +1351,7 @@ export class Surface {
   }
 
   /** Measures interactive targets on a scratch Layout with simulated hover/focus without mutating or flickering the live window. */
-  inspectAttentionShift(control: Element, mode: "hover" | "focus"): Target[] {
+  inspectAttentionShift(control: Element | undefined, mode: "hover" | "focus"): Target[] {
     const scratchAttention: Attention =
       mode === "hover"
         ? { ...this.attention, hovered: control }
@@ -1228,14 +1392,14 @@ export class Surface {
         const overlayPath = layer.overlay.props.label ? `/${layer.overlay.props.label}` : "";
         const hit = this.layout
           .targets(layer.block, layer.x, layer.y - this.scroll, (block, top) => near(top, block.height), [], overlayPath, range)
-          .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
+          .find((target) => !isPart(target.element) && x >= target.x && x < target.x + target.width && near(target.y, target.height));
         return hit;
       }
-      if (layer.kind === "modal" || layer.kind === "popover") return undefined;
+      if (isBlocking(layer) && !layer.overlay.props.attached) return undefined;
     }
     return this.layout
       .targets(this.block!, this.pagePadding(), this.top, (block, top) => near(top, block.height), [], "", range)
-      .find((target) => x >= target.x && x < target.x + target.width && near(target.y, target.height));
+      .find((target) => !isPart(target.element) && x >= target.x && x < target.x + target.width && near(target.y, target.height));
   }
 
   /** How far the window is scrolled. */
@@ -1310,14 +1474,27 @@ export class Surface {
         }
       }
     }
-    if (next === this.hoverCallbackEl) return;
+    this.tellHoverMove(target, at);
     const prev = this.hoverCallbackEl;
     this.hoverCallbackEl = next;
+    // The same one after another draw is a new object.
+    if (next === prev || (next && prev && isSameElement(next, prev))) return;
     prev?.props.onHoverChange?.(false);
     next?.props.onHoverChange?.(true);
   }
 
+  private tellHoverMove(target: Target | undefined, at: Point): void {
+    const next = target?.element.props.onHoverMove && !target.element.props.disabled ? target.element : undefined;
+    const prev = this.hoverMoveEl;
+    this.hoverMoveEl = next;
+    if (prev && !(next && isSameElement(next, prev))) prev.props.onHoverMove(null);
+    if (next) next.props.onHoverMove(ratiosIn(target!, at));
+  }
+
   private clearHoverCallbacks(): void {
+    const moved = this.hoverMoveEl;
+    this.hoverMoveEl = undefined;
+    moved?.props.onHoverMove(null);
     if (!this.hoverCallbackEl) return;
     const prev = this.hoverCallbackEl;
     this.hoverCallbackEl = undefined;
@@ -1342,29 +1519,28 @@ export class Surface {
   }
 
   private topBlockingOverlay(): OverlayLayer | undefined {
-    for (let i = this.overlayLayers.length - 1; i >= 0; i--) {
-      const layer = this.overlayLayers[i]!;
-      if (layer.kind === "modal" || layer.kind === "popover") return layer;
+    return this.overlayLayers.findLast(isBlocking);
+  }
+
+  /** Whether a press is in the overlay on top, or in one that stays usable below it. */
+  private isInOverlay({ x, y }: Point): boolean {
+    for (const layer of this.overlayLayers.filter(isBlocking).toReversed()) {
+      const { cardArea: card } = layer;
+      const top = card.y - this.scroll;
+      if (x >= card.x && x < card.x + card.width && y >= top && y < top + card.height) return true;
+      if (!layer.overlay.props.attached) return false;
     }
-    return undefined;
+    return false;
   }
 
   private down(event: Extract<InputEvent, { type: "down" }>): void {
     const blocking = this.topBlockingOverlay();
-    if (blocking) {
-      const cardY = blocking.cardArea.y - this.scroll;
-      const inCard =
-        event.x >= blocking.cardArea.x &&
-        event.x < blocking.cardArea.x + blocking.cardArea.width &&
-        event.y >= cardY &&
-        event.y < cardY + blocking.cardArea.height;
-      if (!inCard) {
-        if (blocking.overlay.props.dismissOnOutsidePress !== false) {
-          blocking.overlay.props.onDismiss?.();
-          this.focus(undefined, false);
-        }
-        return;
+    if (blocking && !this.isInOverlay(event)) {
+      if (blocking.overlay.props.dismissOnOutsidePress !== false) {
+        blocking.overlay.props.onDismiss?.();
+        this.focus(undefined, false);
       }
+      return;
     }
 
     const target = this.targetAt(event);
@@ -1419,7 +1595,7 @@ export class Surface {
       this.measureTrack(session);
       this.dragSession = session;
       if (session.active) {
-        if (element.type === "Press") this.focus(element, false);
+        if (element.type === "Press") this.focus(this.partUnder(target, event) ?? element, false);
         element.props.onDragStart?.(this.dragEvent(session));
         return;
       }
@@ -1433,7 +1609,7 @@ export class Surface {
     // Before the focus changes, because the text can move when it does.
     const [index, word] = isTextInput(element) ? [this.indexAt(target, event.x, event.y), this.wordUnder(target, event.x, event.y)] : [0];
     const wasFocused = this.attention.focused === element;
-    this.focus(element, false);
+    if (!element.props.keepFocus) this.focus(this.partUnder(target, event) ?? element, false);
     if (!isTextInput(element)) {
       this.press(element);
       return;
@@ -1443,6 +1619,14 @@ export class Surface {
     if (event.clicks === 2) this.select(word!.from, word!.to);
     else if (event.clicks > 2) this.select(0, text.length);
     else this.select(event.shift && wasFocused ? this.attention.anchor : index, index);
+  }
+
+  /** In a drawing, a press gives the focus to the part that is there. */
+  private partUnder(target: Target, at: Point): Element | undefined {
+    const siblings = pathTo(this.elements, target.element)?.at(-2)?.props.children as Element[] | undefined;
+    if (!siblings?.some(isPart)) return undefined;
+    const { ratioX, ratioY } = ratiosIn(target, at);
+    return partAt(siblings, ratioX, ratioY);
   }
 
   private dragEvent(session: DragSession): DragEvent {
@@ -1473,12 +1657,8 @@ export class Surface {
   }
 
   private areaOfId(id: string): Area | undefined {
-    for (const layer of this.overlayLayers.toReversed()) {
-      const area = this.layout.findAreaById(id, layer.block, layer.x, layer.y, layer.overlay.props.label ? `/${layer.overlay.props.label}` : "");
-      if (area) return area;
-    }
     const page = this.pagePadding();
-    return this.layout.findAreaById(id, this.block!, page, page);
+    return this.layout.areaInLayers(id, this.overlayLayers) ?? this.layout.findAreaById(id, this.block!, page, page);
   }
 
   private cancelDrag(): boolean {
@@ -1565,9 +1745,16 @@ export class Surface {
     return this.layout.locate(control, this.block!, this.pagePadding(), this.top);
   }
 
-  private use({ element: { type, props }, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
+  private use({ element, option }: Pick<Target, "element" | "option">, mods?: PressEvent): void {
+    const { type, props } = element;
     if (props.disabled) return;
-    if (type === "Press") props.onPress(mods);
+    if (type === "Press") {
+      props.onPress(mods);
+      if (props.chooseFiles) {
+        this.names.choosing = this.nameOf(element);
+        this.options.onChooseFiles?.(props.chooseFiles);
+      }
+    }
     if (type === "Choice" && option !== props.value) props.onChange(option);
     if (type === "Link") {
       if (props.onOpen) props.onOpen(props.href);
@@ -1636,6 +1823,10 @@ export class Surface {
         if (blocking.overlay.props.dismissOnEscape !== false) {
           blocking.overlay.props.onDismiss?.();
           this.attention.ring = true;
+        } else {
+          // What is in it can still use the key, such as to go back a page.
+          const path = this.focused && pathTo(this.elements, this.focused);
+          path?.findLast(({ props }) => props?.onKey?.(this.buildKeyEvent(event)) === true);
         }
         return;
       }
@@ -1678,7 +1869,11 @@ export class Surface {
         return;
       }
       const member = moveInGroup(this.elements, element, event.key);
-      if (member) return this.focusOn(member, true);
+      if (member) {
+        this.focusOn(member, true);
+        if (choosesOnArrow(member, event.key)) member.props.onPress({ shift: false, mod: false, alt: false });
+        return;
+      }
     }
     this.options.onShortcut?.(this.shortcutCombo(event));
   }

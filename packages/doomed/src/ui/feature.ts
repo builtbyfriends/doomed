@@ -8,14 +8,15 @@ import type {
   SyncPresenceStateOf,
   SyncSchema,
 } from "../sync/schema";
-import type { A11yRole, CursorKind, ShadowSize } from "../window";
+import type { A11yRole, ChosenFile, CursorKind, FileChoice, ShadowSize } from "../window";
+import type { DrawBackdrop } from "./backdrop";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -291,6 +292,8 @@ export const app = <S extends SyncSchema<any, any, any> | undefined = undefined>
 // The foundations. There are no other elements or styles.
 
 export type Space = "xs" | "sm" | "md" | "lg" | "xl";
+/** The same all around, or `x` for the sides and `y` for the top and bottom. */
+export type Padding = "none" | "xs" | "sm" | "md" | "lg" | { x: "none" | Space; y: "none" | Space };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -504,6 +507,17 @@ export type CanvasColor =
   | "onContrast"
   | number;
 
+/** From the `color` of a box or a circle to another one. */
+export interface Gradient {
+  to: CanvasColor;
+  /** How much of the second color shows, from 0 to 1. With 0, the first one fades away. */
+  toAlpha?: number;
+  /** Where it goes, in degrees: 0 is up, 90 is right. Down without this. */
+  angle?: number;
+  /** From the middle to the edges, without an angle. */
+  radial?: boolean;
+}
+
 /** What a `Canvas` shows. Positions are from its top left. */
 export type Drawing =
   /** A line from point to point. Each x is followed by its y. With a fill, the area inside it has that color. */
@@ -517,6 +531,7 @@ export type Drawing =
       height: number;
       radius?: number;
       color?: CanvasColor;
+      gradient?: Gradient;
       border?: CanvasColor;
       borderWidth?: number;
       alpha?: number;
@@ -529,12 +544,13 @@ export type Drawing =
       y: number;
       radius: number;
       color?: CanvasColor;
+      gradient?: Gradient;
       border?: CanvasColor;
       borderWidth?: number;
       alpha?: number;
       shadow?: ShadowSize;
     }
-  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; align?: Align; alpha?: number })
+  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
   | Rects
   | Circles
   | Lines;
@@ -543,10 +559,14 @@ const foundation = <Props>(name: string): ((props: Props) => Element) => Object.
 
 export type TextWeight = "regular" | "medium" | "bold";
 
+/**
+ * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`:
+ * `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+ */
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
-    color?: "text" | "muted" | Signal;
+    color?: "text" | "muted" | Signal | CodeColor;
     role?: "heading" | "status" | "alert";
     /** Explicit font weight without misusing `role="heading"`. */
     weight?: TextWeight;
@@ -554,6 +574,14 @@ export const Text = foundation<
     mono?: boolean;
     /** Uses an editorial serif font (Georgia / New York) for display headings and literary copy. */
     serif?: boolean;
+    /** Slanted, for stress, titles of works and foreign words. */
+    italic?: boolean;
+    /** Colors the room behind the text, such as behind words that are new. */
+    mark?: Signal;
+    /** A thin upright line before the text, as high as the row. It takes no room, so the text stays where it is. It shows where words are gone. */
+    bar?: Signal;
+    /** A line under the text or through it. */
+    line?: "under" | "through";
     /** Horizontal text alignment within the available width. */
     align?: Align;
     /** Clamps wrapped output to at most `maxLines` lines, adding an ellipsis when truncated. */
@@ -635,6 +663,30 @@ export interface A11yProps {
   controls?: string;
 }
 
+/** Where a part of a drawing is, as ratios of the drawing's size: `x: 0.5` is the middle. */
+export interface PartPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Where parts overlap, a press is for the highest one. The order of the parts is the order for Tab. */
+  layer?: number;
+}
+
+/** From 0 to 1, from the element's top left. */
+export interface HoverPoint {
+  ratioX: number;
+  ratioY: number;
+}
+
+export interface WheelMove extends HoverPoint {
+  /** How far to move what is shown, in pixels. */
+  dx: number;
+  dy: number;
+  /** What to multiply the zoom with. 1 is no zoom. */
+  zoom: number;
+}
+
 interface InteractiveProps {
   /** Stable semantic ID used by anchored overlays (`anchor`), focus recovery, and ARIA references. */
   id?: string;
@@ -644,6 +696,16 @@ interface InteractiveProps {
   onKey?: (event: KeyEvent) => boolean | void;
   /** Fires on pointer hover enter (`true`) and leave (`false`). */
   onHoverChange?: (hovered: boolean) => void;
+  /** Where the pointer is while no button is down, and `null` when it leaves. */
+  onHoverMove?: (at: HoverPoint | null) => void;
+  /** A pinch, or the wheel with Command or Control. While this has the focus, also the wheel alone. The page then doesn't scroll. */
+  onWheel?: (event: WheelMove) => void;
+  /** It got the focus. After a click, don't move what is under the pointer. */
+  onFocus?: (from: "key" | "pointer") => void;
+  /** Gets the files that someone dropped on this, or chose after a press with `chooseFiles`. */
+  onFiles?: (files: ChosenFile[]) => void;
+  /** Someone holds files over this (`true`), or no longer (`false`). */
+  onFilesOver?: (over: boolean) => void;
   /** Optional cursor shape override when hovered. */
   cursor?: CursorKind;
   /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
@@ -655,11 +717,20 @@ interface InteractiveProps {
   drag?: DragAxis;
   /** The `id` of an element inside this one that the ratios, `width` and `height` of `DragEvent` are measured on, such as a slider's track. */
   dragTrack?: string;
-  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there. */
+  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there, also when the focused one goes away. */
   active?: string | null;
   onDragStart?: (event: DragEvent) => void;
   onDragMove?: (event: DragEvent) => void;
   onDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
+}
+
+interface BackdropProps {
+  /**
+   * What is drawn behind the children, such as moving shapes. It gets the size of the element and gives the shapes of a
+   * `Canvas`, from the top left. It's only decoration: it never changes the layout, takes clicks, or is read to someone.
+   * It stands still for people who turned on reduced motion.
+   */
+  backdrop?: DrawBackdrop;
 }
 
 export const Icon = foundation<{
@@ -673,7 +744,8 @@ export const Icon = foundation<{
 
 export const Stack = foundation<
   WithChildren &
-    InteractiveProps & {
+    InteractiveProps &
+    BackdropProps & {
     gap?: "none" | Space;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
@@ -699,8 +771,12 @@ export const Stack = foundation<
     start?: Node;
     /** Content pinned to the end of the stack (right in a row, bottom in a column). */
     end?: Node;
+    /** Stays at the bottom of a column, over what the `Scroll` before it shows. That can scroll until its end is above this. */
+    dock?: Node;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
+    /** Gets the size of the stack in pixels when it's first shown and each time it changes, such as for a `Canvas` as large as its room. */
+    onSize?: (size: { width: number; height: number }) => void;
     /** Names the group for agents and screen readers. */
     label?: string;
   } & (
@@ -721,8 +797,13 @@ export const Stack = foundation<
 export const Divider = foundation<{ key?: string | number }>("Divider");
 export const Surface = foundation<
   WithChildren &
-    InteractiveProps & {
+    InteractiveProps &
+    BackdropProps & {
     color?: SurfaceTone | Signal | "control" | "contrast";
+    /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
+    palette?: string;
+    /** Light or dark for this surface and everything in it, whatever the app has. `system` follows the computer. */
+    theme?: "system" | "light" | "dark";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
     /** Maximum content width in logical pixels. */
@@ -731,12 +812,17 @@ export const Surface = foundation<
     height?: HeightRole;
     /** How much of a `bento` grid it takes. */
     tile?: TileSize;
-    /** Inner padding token (defaults to `md`; use `none` for flush wrappers or `xs` for compact chips/badges). */
-    padding?: "none" | "xs" | "sm" | "md";
+    /** Space inside (defaults to `md`): one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    padding?: Padding;
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
     border?: "default" | "strong" | "none";
+    /**
+     * What is behind it shows through, blurred, as `design.glass` says for its color. Glass on glass covers as much as one.
+     * It has no scrolling of its own, so what is long goes in a `Scroll`.
+     */
+    glass?: boolean;
     /** Soft ambient elevation shadow (`sm` for cards/pills, `md` for raised wells, `lg` for overlays). */
     shadow?: ShadowSize;
     /** Collapses descendant controls into a single `Tab` stop for roving arrow-key navigation. */
@@ -754,16 +840,29 @@ export const Press = foundation<
     /** Names it for agents and screen readers. It's also what it says, unless it has children. */
     label: string;
     onPress: (event?: PressEvent) => void;
+    /** A press opens the file dialog. `onFiles` gets what someone chooses, and nothing if they cancel. */
+    chooseFiles?: FileChoice;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
     disabled?: boolean;
     selected?: boolean;
-    /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border. */
-    variant?: "default" | "ghost" | "solid" | "outline";
+    /** `ghost` = borderless, `solid` = high-contrast fill, `outline` = surface + strong border, `line` = only a thin border, solid when selected. */
+    variant?: "default" | "ghost" | "solid" | "outline" | "line";
     /** Corner radius token (`full` for capsule buttons and circular icon buttons). */
-    radius?: RadiusName;
+    radius?: "none" | RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
+    /** No inner padding, for a part of a dense row, such as the number of a line of code. */
+    flush?: boolean;
+    /**
+     * Makes it a part of the drawing that is the first child of the same `Stack`: it has no look except the focus ring, and
+     * the pointer goes through it to the drawing. `Pad` has `parts` for this.
+     */
+    at?: PartPlace;
+    /** The focus stays where it is, such as in the field above a list of results. Tab doesn't stop here. */
+    keepFocus?: boolean;
+    /** The Tab key doesn't stop here, for a drawing whose parts get the focus. */
+    skipTab?: boolean;
     /** Semantic width role (`fill` stretches button to full container width). */
     width?: WidthRole;
     /** Token-locked spring animation preset (`effects` hover/selection is automatic by default; pass `spatial` for shared-element glides). */
@@ -815,6 +914,8 @@ export const Scroll = foundation<
   WithChildren &
     InteractiveProps & {
       label?: string;
+      /** `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more. */
+      direction?: "column" | "row";
       gap?: "none" | Space;
       width?: WidthRole;
       height?: HeightRole;
@@ -829,7 +930,8 @@ export const Scroll = foundation<
       /** Scrolls to this offset in px when the value changes. Give back what `onScroll` said to keep both in step. */
       scrollTop?: number;
       /** Fires when the scroll container's vertical offset changes. */
-      onScroll?: (scrollTop: number) => void;
+      /** Where it is in px, and if that is the end of it. */
+      onScroll?: (scrollTop: number, atEnd: boolean) => void;
     }
 >("Scroll");
 /**
@@ -862,8 +964,12 @@ export const Overlay = foundation<
       anchorPoint?: Point;
       /** Preferred popover placement relative to `anchor` (defaults to `"bottom-start"`). */
       placement?: Placement;
+      /** For a submenu: the popover that has the anchor stays usable, and a press there doesn't dismiss this one. */
+      attached?: boolean;
       /** Pixel gap between anchor edge and floating overlay (defaults to `6`). */
       offset?: number;
+      /** How wide a popover can get (defaults to `320`). It never gets wider than the window. */
+      maxWidth?: number;
       /** Set `false` for AlertDialog so clicking outside the backdrop does not dismiss. */
       dismissOnOutsidePress?: boolean;
       /** Set `false` to prevent Escape from dismissing the overlay (defaults to `true`). */
@@ -883,6 +989,19 @@ export const Image = foundation<{
   fit?: "cover" | "contain";
   radius?: "none" | RadiusName;
 }>("Image");
+/** Plays a sound file in browsers. It has no size. */
+export const Sound = foundation<{
+  key?: string | number;
+  /** A URL, such as the one from `import url from "./hello.mp3"`. */
+  src: string;
+  playing: boolean;
+  /** Seconds from the start. The sound follows it, so keep it in state and add to it with a timer. Without it, the sound plays once. */
+  at?: number;
+  /** 2 is twice as fast. */
+  rate?: number;
+  /** From 0 to 1. */
+  volume?: number;
+}>("Sound");
 /** Interactive external link opening safe `https:` / `http:` / `mailto:` URLs. */
 export const Link = foundation<
   WithChildren & {

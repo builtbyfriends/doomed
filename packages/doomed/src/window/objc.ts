@@ -105,7 +105,8 @@ export function kept<Key extends string | number>(make: (key: Key) => ObjectPoin
 
 export interface Method {
   returns: "void" | "bool" | "u64" | "ptr";
-  call: (self?: ObjectPointer) => ObjectPointer | number | boolean | null | void;
+  /** Gets the object, and the first argument of a method that has one. */
+  call: (self?: ObjectPointer, first?: ObjectPointer) => ObjectPointer | number | boolean | null | void;
 }
 
 // The type codes that Objective-C uses to describe a method.
@@ -119,7 +120,9 @@ export function defineClass(name: string, superclass: string, methods: Record<st
   const defined = runtime.objc_allocateClassPair(getClass(superclass), cstring(name), 0);
   if (!defined) throw new Error(`Objective-C class already exists: ${name}`);
   for (const [methodName, { returns, call }] of Object.entries(methods)) {
-    const callback = new JSCallback((self: ObjectPointer) => call(self), { args: ["ptr", "ptr"], returns });
+    const callback = methodName.endsWith(":")
+      ? new JSCallback((self: ObjectPointer, _selector: Pointer, first: ObjectPointer) => call(self, first), { args: ["ptr", "ptr", "ptr"], returns })
+      : new JSCallback((self: ObjectPointer) => call(self), { args: ["ptr", "ptr"], returns });
     callbacks.push(callback);
     const encoding = `${TYPE_CODES[returns]}@:${methodName.endsWith(":") ? "@" : ""}`;
     runtime.class_addMethod(defined, selector(methodName), callback.ptr, cstring(encoding));

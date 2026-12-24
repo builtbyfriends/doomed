@@ -4,6 +4,7 @@ import { launch, type Launch } from "./updater/launch";
 import type { MacKeychainConfig, MacKeychainMode } from "./sync/keychain-macos";
 import { createDesktopAuthStorage } from "./sync/storage/sqlite";
 import { SyncTransport } from "./sync/transport";
+import type { Fonts } from "./ui/tokens";
 import { Updater, type UpdateOptions, type UpdateStep } from "./updater";
 import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "./window";
 import { ShmHost } from "./window/shm";
@@ -58,6 +59,8 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
     (event) => updater.input({ type: "sync", event }),
     createDesktopAuthStorage(options.app, { keychain: options.keychain }),
   );
+  const hasTestInput = process.env.DOOMED_TEST_INPUT === "1";
+  let fonts: Fonts | undefined;
   let title = options.window.title;
   let resetTitle: Timer | undefined;
   const shm = ShmHost.create();
@@ -82,10 +85,17 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
       onCopy: (text) => window?.copy(text),
       onCursor: (cursor) => window?.setCursor?.(cursor),
       onOpenUrl: (url) => window?.openUrl?.(url),
+      // Nobody would close the dialog in a test. The test sends a `files` event instead.
+      onChooseFiles: (choice) => void (hasTestInput || window?.chooseFiles?.(choice)),
+      onTakeFiles: (active) => window?.takeFiles?.(active),
       onSync: (command) => syncTransport.handle(command),
       onTitle: (changed) => {
         title = changed;
         window?.setTitle(title);
+      },
+      onFonts: (own) => {
+        fonts = own;
+        window?.setFonts?.(own);
       },
       // The app's code decided to end the app, or crashed.
       onExit: (code) => {
@@ -107,6 +117,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   const started = updater.start();
   window = await openWindow(options.window, (event) => updater.input({ type: "event", event }), () => updater.frame(), shm);
   window.setTitle(title);
+  if (fonts) window.setFonts?.(fonts);
   if (animating) window.animate(true);
   if (trackingPointer) window.trackPointer?.(true);
   const { width, height } = window.size();
@@ -118,7 +129,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   showing = true;
   if (early) window.draw(...early);
   await started;
-  if (process.env.DOOMED_HIDDEN === "1") void postEventsFromInput(window.post);
+  if (hasTestInput) void postEventsFromInput(window.post);
   await window.run();
   syncTransport.close();
   await updater.close();
@@ -126,7 +137,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   process.exit();
 }
 
-/** For tests: a hidden window gets no clicks or keys, so each line of the program's input is one event. */
+/** For tests, so that they don't move the real mouse: each line of the program's input is one click, key or other event. */
 async function postEventsFromInput(post: (event: InputEvent) => void): Promise<void> {
   for await (const line of console) if (line) post(JSON.parse(line));
 }

@@ -32,6 +32,8 @@ function shapes(): Shape[] {
       clip,
     });
   }
+  all.push({ x: 110, y: 8, width: 50, height: 30, radius: 8, color: 0xe9622e, gradient: { to: 0x3b6bdc, angle: 120 } });
+  all.push({ x: 120, y: 60, width: 40, height: 40, radius: 20, color: 0xffe08a, gradient: { to: 0xc2410c, radial: true } });
   all.push({ x: 60, y: 40, width: 40, height: 20, radius: 6, color: 0x880022 });
   all.push({ x: 64, y: 42, text: "Above", size: 12, bold: false, color: 0xffffff });
   return all;
@@ -66,7 +68,7 @@ function batchShapes(step: number): Shape[] {
   ];
 }
 
-async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines): Promise<number[]> {
+async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines, isClear = false): Promise<number[]> {
   const { dlopen, toArrayBuffer } = await import("bun:ffi");
   const { getClass, message, selector } = await import("../src/window/objc");
   const { Pictures } = await import("../src/window/macos/picture");
@@ -76,7 +78,7 @@ async function readPixels(frames: Shape[][], manyLines: number, manyRects = many
     IOSurfaceGetBytesPerRow: { args: ["ptr"], returns: "u64" },
   });
   const layer = get(getClass("CALayer"), selector("new"))!;
-  const pictures = new Pictures(layer, 0x101010, manyLines, manyRects);
+  const pictures = new Pictures(layer, 0x101010, manyLines, manyRects, undefined, isClear);
   await pictures.prepareGpu();
   for (const frame of frames) pictures.show(frame, SIZE, SCALE);
   pictures.finish();
@@ -85,7 +87,7 @@ async function readPixels(frames: Shape[][], manyLines: number, manyRects = many
   const bytes = new Uint8Array(toArrayBuffer(symbols.IOSurfaceGetBaseAddress(surface)!, 0, row * SIZE.height * SCALE));
   const found: number[] = [];
   for (let y = 0; y < SIZE.height * SCALE; y++)
-    for (let x = 0; x < SIZE.width * SCALE * 4; x++) if (x % 4 !== 3) found.push(bytes[y * row + x]!);
+    for (let x = 0; x < SIZE.width * SCALE * 4; x++) if (isClear || x % 4 !== 3) found.push(bytes[y * row + x]!);
   return found;
 }
 
@@ -103,6 +105,50 @@ test.if(process.platform === "darwin")("the GPU draws packed rectangles, circles
   const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
   expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(1.5);
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+});
+
+/** Everything that a backdrop can draw, inside of the round corners of its card, below a text and next to a plain clip. */
+function backdropShapes(step: number): Shape[] {
+  const [header, card, , , segments] = batchShapes(step);
+  const inside = { x: 11, y: 25, width: 178, height: 84 };
+  const clip = { ...inside, round: { ...inside, radius: 24 } };
+  const cut = [...batchShapes(step).slice(2), ...shapes().slice(2, 40)].map((shape) => ({ ...shape, clip }) as Shape);
+  return [
+    header!,
+    { ...card!, radius: 25 } as Shape,
+    ...cut,
+    { x: 5, y: 20, width: 40, height: 30, color: 0x880022, clip },
+    { x: 14, y: 90, text: "Behind", size: 20, bold: true, color: 0xffffff, clip },
+    { x: 60, y: 50, text: "Above", size: 14, bold: false, color: 0xffffff },
+    { ...segments!, y: 0, clip: { x: 150, y: 0, width: 50, height: 20 } } as Shape,
+  ];
+}
+
+test.if(process.platform === "darwin")("the GPU cuts a backdrop to round corners like the CPU", async () => {
+  const frames = [backdropShapes(0), backdropShapes(1), backdropShapes(2)];
+  const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(2);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+  // The corner of the card shows the page behind it, not the red box that covers it.
+  const corner = (24 * SCALE + 4) * SIZE.width * SCALE * 3 + (10 * SCALE + 4) * 3;
+  for (const pixels of [cpu, gpu]) expect(pixels.slice(corner, corner + 3)).toEqual([0x10, 0x10, 0x10]);
+});
+
+test.if(process.platform === "darwin")("a pane of glass shows what is behind the window, and nothing else does", async () => {
+  const pane = { x: 20, y: 20, width: 100, height: 60, color: 0xff0000, radius: 16 };
+  const frame: Shape[] = [{ ...pane, cuts: true }, { ...pane, alpha: 0.5 }, { x: 40, y: 40, width: 20, height: 20, color: 0x00ff00 }];
+  for (const many of [Infinity, 1]) {
+    const pixels = await readPixels([frame, frame], many, many, true);
+    const at = (x: number, y: number) => pixels.slice((y * SIZE.width * SCALE + x) * SCALE * 4, (y * SIZE.width * SCALE + x) * SCALE * 4 + 4);
+    // Blue, green, red and alpha. The colors are multiplied with it.
+    expect(at(5, 5)).toEqual([0x10, 0x10, 0x10, 255]);
+    expect(at(21, 21)).toEqual([0x10, 0x10, 0x10, 255]);
+    expect(at(50, 50)).toEqual([0, 255, 0, 255]);
+    const [blue, green, red, alpha] = at(100, 50);
+    expect([blue, green]).toEqual([0, 0]);
+    for (const value of [red!, alpha!]) expect(Math.abs(value - 128)).toBeLessThanOrEqual(1);
+  }
 });
 
 /** UI with headings, clipped input text, sibling rows with buttons, an overlapping badge, and emoji fallback. */

@@ -146,7 +146,7 @@ test("Layer 3 Data & Display Stories: Meter, DataTable, TreeView/Listbox, Virtua
   t.do("router.push", { path: "/story/data-table" });
   t.audit({ width: 1180, height: 820 });
   t.press("Points");
-  t.press("sb-table-row-r1");
+  t.press("Gesture Arena, Layer 1, 8");
   t.sees("Selected rows (multiple): r1");
 
   t.do("router.push", { path: "/story/tree-listbox" });
