@@ -1,6 +1,6 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
-import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Shape, Size, TextLine } from "../window";
+import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "../window";
 import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
@@ -18,6 +18,9 @@ export { computeAnchoredPosition };
 const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
+
+/** What is left of the color of a blurred edge, from the edge (0) to where the blur ends (1). */
+const blurred = (at: number): number => 0.5 * (1 - Math.min(1, at)) ** 2 * (1 + 0.5 * at);
 
 /** The points of a line around an area, `inset` from its edges. */
 function outlineOf(width: number, height: number, corner: number, inset: number): number[] {
@@ -1040,7 +1043,10 @@ export class Layout {
       case "Press": {
         if (isPart(element)) return this.partRing(block, element);
         const { box, ink } = this.button(element, this.ownWidth(block), block.height);
-        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) return box ? [box] : [];
+        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) {
+          const isRinged = this.attention.focused === element && this.attention.ring && !element.props.disabled;
+          return box ? [...(isRinged ? this.glow(box, box.radius ?? 0) : []), box] : [];
+        }
         const isHovered = this.attention.hovered === element && !element.props.disabled;
         const corner = this.cornerOf(element, block.height);
         return [{ x: 0, y: 0, width: this.ownWidth(block), height: block.height, points: outlineOf(this.ownWidth(block), block.height, corner, 0.5), stroke: 1, color: ink, alpha: isHovered ? 0.4 : 0.16 }];
@@ -1076,7 +1082,19 @@ export class Layout {
     if (this.attention.focused !== element || !this.attention.ring || element.props.disabled) return [];
     const [width, height] = [block.width + 4, block.height + 4];
     const points = outlineOf(width, height, Math.min(this.cornerOf(element, height), width / 2), 0);
-    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing }];
+    const ring: Line = { x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing };
+    return [...this.glow({ x: -3, y: -3, width: width + 2, height: height + 2 }, this.cornerOf(element, height) + 1), ring];
+  }
+
+  /** The glow of the focus ring, outside of an area. It's lines around each other that get fainter, like a shadow with a blur in CSS. */
+  private glow({ x, y, width, height }: Area, radius: number): Shape[] {
+    const { glow, opacity } = this.look.controls.focusRing;
+    return Array.from({ length: Math.ceil(glow) }, (_, i): Line => {
+      const out = i + 1;
+      const [w, h] = [width + 2 * out, height + 2 * out];
+      const corner = Math.min(radius, width / 2, height / 2) + out;
+      return { x: x - out, y: y - out, width: w, height: h, points: outlineOf(w, h, corner, 0.5), stroke: 1, color: this.look.color.focusRing, alpha: opacity * blurred((i + 0.5) / glow) };
+    });
   }
 
   private link(block: Block, element: Element): Shape[] {
@@ -1094,7 +1112,8 @@ export class Layout {
       { x: 0, y: ty + own + 1, width: w, height: 1, color: ink },
     ];
     if (this.attention.focused === element && this.attention.ring && !props.disabled) {
-      shapes.unshift({
+      const radius = Math.min(this.look.radius.sm, (lh + 2) / 2);
+      shapes.unshift(...this.glow({ x: -3, y: -1, width: w + 6, height: lh + 2 }, radius), {
         x: -3,
         y: -1,
         width: w + 6,
@@ -2270,7 +2289,7 @@ export class Layout {
           radius: Math.max(0, trackRadius - inset),
           ...(!props.disabled && { shadow: "sm" as const }),
         };
-        return [isRinged ? { ...box, border: color.focusRing, borderWidth: 2 } : box, text];
+        return [...(isRinged ? this.glow(box, box.radius!) : []), isRinged ? { ...box, border: color.focusRing, borderWidth: 2 } : box, text];
       }),
     ];
   }
@@ -2360,7 +2379,7 @@ export class Layout {
       ? focused
         ? [{ x: 0, y: height - 2, width, height: 2, color: color.focusRing }]
         : []
-      : [{ x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.border, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
+      : [...(focused ? this.glow({ x: 0, y: 0, width, height }, controls.input.radius) : []), { x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.border, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
     const typing = this.attention.typing === element;
     const caret = this.caretIn(element);
     const comp = focused && !typing && this.attention.composition ? this.attention.composition : "";

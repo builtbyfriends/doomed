@@ -152,6 +152,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Imports DTCG token files (`fromDTCG`)
 - Icons from SVG paths
 - Contrast checks in app tests
+- Focus rings can glow
 - Padding per side pair
 - Named palettes for one surface
 - Apps bring their own fonts

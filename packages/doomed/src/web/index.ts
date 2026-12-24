@@ -819,7 +819,14 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-peer-pill { margin-top: 10px; padding: 2px 7px; border-radius: 999px; font-size: var(--text-xs); font-weight: 700; color: var(--on-accent); white-space: nowrap; }
 .dm-end-first { margin-left: auto; flex-shrink: 0; }
 .dm-end-col { margin-top: auto; }
-`;
+${focusGlow(light)}`;
+}
+
+/** The ring is 2 pixels away from the control and 2 pixels wide, so the glow starts after 4. */
+function focusGlow({ controls: { focusRing } }: Look): string {
+  if (focusRing.glow === 0) return "";
+  const color = `color-mix(in srgb, var(--focus-ring) ${Math.round(focusRing.opacity * 100)}%, transparent)`;
+  return `:is(.dm-btn, .dm-input:not(.dm-plain), .dm-option, .dm-link):focus-visible { box-shadow: 0 0 ${focusRing.glow}px 4px ${color}; }\n`;
 }
 
 const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);

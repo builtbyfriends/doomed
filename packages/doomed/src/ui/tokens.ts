@@ -324,6 +324,13 @@ export interface ControlMetrics {
     /** Default corner radius for `Choice` (default `"sm"`). */
     radius?: ControlRadius;
   };
+  /** What is around the ring of the control with the focus. It has the color `focusRing`. */
+  focusRing?: {
+    /** How far the ring glows, in pixels up to 32 (default `0`, without a glow). */
+    glow?: number;
+    /** How strong the glow is, from 0 to 1 (default `0.6`). */
+    opacity?: number;
+  };
   lineHeight?: {
     /** Line-height multiplier for body text `< 20px` (default `1.45`). */
     text?: number;
@@ -349,6 +356,7 @@ export interface ResolvedControls {
     inset: number;
     radius: number;
   };
+  focusRing: { glow: number; opacity: number };
   lineHeight: {
     text: number;
     heading: number;
@@ -359,6 +367,7 @@ const DEFAULT_CONTROL_PADDING = { x: 13, y: 7 };
 const DEFAULT_COMPACT_PADDING = { x: 8, y: 4 };
 const DEFAULT_INPUT_WIDTH = 220;
 const DEFAULT_CHOICE_INSET = 2;
+const DEFAULT_FOCUS_RING = { glow: 0, opacity: 0.6 };
 const DEFAULT_LINE_HEIGHT = { text: 1.45, heading: 1.25 };
 
 function resolveSpaceDim(value: "none" | SpaceName | number, space: Record<SpaceName, number>): number {
@@ -390,6 +399,7 @@ function resolveControls(
       button: { padding: DEFAULT_CONTROL_PADDING, compactPadding: DEFAULT_COMPACT_PADDING, radius: radius.sm },
       input: { padding: DEFAULT_CONTROL_PADDING, width: DEFAULT_INPUT_WIDTH, radius: radius.sm },
       choice: { padding: DEFAULT_CONTROL_PADDING, inset: DEFAULT_CHOICE_INSET, radius: radius.sm },
+      focusRing: DEFAULT_FOCUS_RING,
       lineHeight: DEFAULT_LINE_HEIGHT,
     };
   }
@@ -408,6 +418,10 @@ function resolveControls(
       padding: resolveControlPadding(controls.choice?.padding, DEFAULT_CONTROL_PADDING, space),
       inset: Math.max(0, controls.choice?.inset ?? DEFAULT_CHOICE_INSET),
       radius: resolveControlRadius(controls.choice?.radius, radius.sm, radius),
+    },
+    focusRing: {
+      glow: Math.max(0, Math.min(32, controls.focusRing?.glow ?? DEFAULT_FOCUS_RING.glow)),
+      opacity: Math.max(0, Math.min(1, controls.focusRing?.opacity ?? DEFAULT_FOCUS_RING.opacity)),
     },
     lineHeight: {
       text: controls.lineHeight?.text ?? DEFAULT_LINE_HEIGHT.text,
