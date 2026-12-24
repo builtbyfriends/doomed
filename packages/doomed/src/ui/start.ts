@@ -168,6 +168,9 @@ function run(
     // 2. Atomic SQLite commit on pull.
     if (eff.pullCommit) {
       storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
+      if (eff.pullCommit.nextReconcile && syncUrl) {
+        syncIpc.send({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: eff.pullCommit.nextReconcile });
+      }
     } else if (outcome.entry.type === "sync:pushed" && outcome.entry.response.results.some((r) => r.status === "rejected")) {
       const rejectedIds = outcome.entry.response.results.filter((r) => r.status === "rejected").map((r) => r.id);
       const recentRejections = store.rejections.filter((r) => rejectedIds.includes(r.mutationId));
@@ -188,10 +191,10 @@ function run(
 
     // 5. Scope changes, manual pull/retry, and ephemeral presence.
     if (eff.scopesChanged && syncUrl) {
-      syncIpc.send({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie });
+      syncIpc.send({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie, reconcile: store.buildRbsrMessage() });
     }
     if (eff.pullRequested && syncUrl) {
-      syncIpc.send({ type: "pull", cookie: store.cookie, scopes: store.scopes });
+      syncIpc.send({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: store.buildRbsrMessage() });
     }
     if (eff.retryRequested && syncUrl) {
       syncIpc.send({ type: "retry" });
@@ -368,9 +371,22 @@ function run(
   isOpen = true;
   if (engine.presenceStore) surface.syncPeers(engine.presenceStore.rawPeers());
 
+  const featureByName = new Map(app.features.map((f) => [f.feature, f]));
   const redactSnap = (snap: Snapshot): Snapshot => ({
     ...snap,
-    state: Object.fromEntries(app.features.map((f) => [f.feature, redactShapeValues(f.definition.state, snap.state[f.feature])])),
+    state: Object.fromEntries(
+      app.features
+        .filter((f) => !f.definition.scoped)
+        .map((f) => [f.feature, redactShapeValues(f.definition.state, snap.state[f.feature])]),
+    ),
+    ...(snap.scoped && {
+      scoped: Object.fromEntries(
+        Object.entries(snap.scoped).map(([k, v]) => {
+          const base = k.includes(":") ? k.slice(0, k.indexOf(":")) : k;
+          return [k, redactShapeValues(featureByName.get(base)?.definition.state, v)];
+        }),
+      ),
+    }),
   });
   record = startRecording(recordingPath(id), from ? redactSnap(from) : undefined, () => redactSnap(engine.snapshot()), undefined, 100);
   window.setTitle(app.title);
@@ -393,6 +409,7 @@ function run(
       presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
       authRefreshPath: options.sync?.auth?.refreshPath,
       hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
+      reconcile: engine.syncStore.buildRbsrMessage(),
     });
     // Immediately flush any pending offline mutations restored from SQLite outbox!
     pushPendingOutbox();

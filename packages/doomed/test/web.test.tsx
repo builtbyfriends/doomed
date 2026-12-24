@@ -243,7 +243,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(175_000);
+      expect(built.totalBytes).toBeLessThan(198_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -264,7 +264,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(168_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(191_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");

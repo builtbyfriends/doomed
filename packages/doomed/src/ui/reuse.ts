@@ -2,7 +2,16 @@
 import { isPackedBatch, type Element } from "./feature";
 import { isReadOnly } from "./inspect/recorder";
 
-/** The new elements, but with the old object for each one that didn't change. */
+/** Extracts an element's explicit reconciliation key (`props.key` or `props.id`), if present. */
+function keyOf(el: Element): string | number | undefined {
+  const k = el.props?.key;
+  if (k !== undefined && k !== null) return k;
+  const id = el.props?.id;
+  if (id !== undefined && id !== null) return `id:${String(id)}`;
+  return undefined;
+}
+
+/** The new elements, but with the old object for each one that didn't change (with O(M) keyed middle reconciliation). */
 export function reuse(old: Element[], fresh: Element[]): Element[] {
   if (old === fresh) return old;
   let start = 0;
@@ -15,15 +24,41 @@ export function reuse(old: Element[], fresh: Element[]): Element[] {
     for (let index = 0; index < old.length; index++) adopt(old[index]!, fresh[index]!);
     return old;
   }
+
   const out = new Array<Element>(fresh.length);
   const tailStart = fresh.length - end;
   const oldTailOffset = old.length - fresh.length;
   const middleLimit = old.length - end;
+
+  // Build keyed lookup over the unmatched middle slice of `old` so filtered/reordered keyed lists reuse exact elements!
+  let oldByKey: Map<string | number, Element> | undefined;
+  if (middleLimit > start && tailStart > start) {
+    for (let i = start; i < middleLimit; i++) {
+      const el = old[i]!;
+      const k = keyOf(el);
+      if (k !== undefined) {
+        oldByKey ??= new Map();
+        if (!oldByKey.has(k)) oldByKey.set(k, el);
+      }
+    }
+  }
+
   for (let index = 0; index < fresh.length; index++) {
     const element = fresh[index]!;
-    if (index < start) out[index] = adopt(old[index]!, element);
-    else if (index >= tailStart) out[index] = adopt(old[oldTailOffset + index]!, element);
-    else out[index] = index < middleLimit ? reuseInside(old[index]!, element) : element;
+    if (index < start) {
+      out[index] = adopt(old[index]!, element);
+    } else if (index >= tailStart) {
+      out[index] = adopt(old[oldTailOffset + index]!, element);
+    } else {
+      const k = oldByKey ? keyOf(element) : undefined;
+      const keyedOld = k !== undefined ? oldByKey!.get(k) : undefined;
+      if (keyedOld !== undefined) {
+        oldByKey!.delete(k!);
+        out[index] = same(keyedOld, element) ? adopt(keyedOld, element) : reuseInside(keyedOld, element);
+      } else {
+        out[index] = index < middleLimit ? reuseInside(old[index]!, element) : element;
+      }
+    }
   }
   return out;
 }

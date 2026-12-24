@@ -31,13 +31,29 @@ export type MaybeSyncDb<S> = S extends SyncSchema<any, any, any> ? SyncDbView<S>
 export type MaybeSyncMutate<S> = S extends SyncSchema<any, any, any> ? SyncMutateCalls<S> : {};
 export type MaybePresenceState<S> = S extends SyncSchema<any, any, any> ? SyncPresenceStateOf<S> : Record<string, never>;
 
+export type EventsMap = Record<string, Shape>;
+
+/** Typed, schema-validated synchronous event bus shared across features (zero circular `uses`). */
+export interface EventSchema<Events extends EventsMap = EventsMap> {
+  readonly events: Events;
+}
+
+/** Declares a typed event catalog shared by features via `events` / `on` / `context.emit`. */
+export function defineEvents<Events extends EventsMap>(events: Events): EventSchema<Events> {
+  return { events };
+}
+
 type Call<Input> = {} extends Input ? (input?: {}) => void : (input: Input) => void;
 type Calls<Inputs> = { [Name in keyof Inputs]: Call<Infer<Inputs[Name]>> };
 
-/** Other features, as a view, a check, or an action sees them. */
+export type MaybeEventEmit<E> = E extends EventSchema<infer Events>
+  ? { readonly [Name in keyof Events]: Call<Infer<Events[Name]>> }
+  : {};
+
+/** Other features, as a view, a check, a derived selector, or an action sees them. */
 type Uses<Used> = {
-  [As in keyof Used]: Used[As] extends Feature<infer State, any, infer Inputs>
-    ? { state: Infer<State>; actions: Calls<Inputs> }
+  [As in keyof Used]: Used[As] extends Feature<infer State, any, infer Inputs, infer Derived, any>
+    ? { state: Infer<State>; actions: Calls<Inputs>; derived: Readonly<Derived> }
     : never;
 };
 
@@ -55,29 +71,64 @@ export interface UiControls {
   focus(label: string): void;
 }
 
-export interface Context<S, Used> {
+export interface Context<
+  S,
+  Used,
+  State extends Shape = Shape,
+  Derived extends Record<string, any> = Record<string, any>,
+  E = undefined,
+> {
   /** The time of this action, in milliseconds. */
   now: number;
   /** A deterministic number from 0 to 1. */
   random(): number;
   /** A deterministic, sortable unique ID (identical across client replay and server execution). */
   uid(): string;
+  /** For `scoped: true` features, this mounted instance's scope key (`props.id ?? props.key ?? "default"`). */
+  scopeId?: string;
   /** Read-only view of synced collections, sync status, and real-time peer presence. */
   db: MaybeSyncDb<S>;
-  /** Synchronously applies optimistic mutators and enqueues them in the durable local outbox. */
+  /** Synchronously applies optimistic mutators and enqueues them in the durable local outbox (returns pending mutation ID). */
   mutate: MaybeSyncMutate<S>;
-  /** Controls for sync lifecycle: pull, retry, dismiss rejections, auth, and sign-out. */
-  sync: SyncActionControls;
+  /** Controls for sync lifecycle: pull, retry, dismiss rejections, mutation-bound rollback, auth, and sign-out. */
+  sync: SyncActionControls<Infer<State>>;
   /** Controls for ephemeral real-time presence (selections, typing, custom cursor metadata). */
   presence: PresenceActionControls<MaybePresenceState<S>>;
+  /** Lazily evaluated, memoized `derived` values of this feature (automatically fresh mid-action). */
+  derived: Readonly<Derived>;
+  /** Synchronously emits schema-validated typed events to all listening features in the same atomic transaction. */
+  emit: MaybeEventEmit<E>;
   /** Runtime UI & OS helpers (theme toggle, clipboard copy, safe external links, programmatic focus). */
   ui: UiControls;
   /** Access to other features declared in `uses`. */
   uses: Uses<Used>;
 }
 
+/** Props passed to a `scoped: true` multi-instance feature in JSX (`<Editor key={id} id={id} />`). */
+export interface ScopedFeatureProps {
+  id?: string | number;
+  key?: string | number;
+  [prop: string]: any;
+}
+
 /** TypeScript only finds the actions through their inputs if one of them has an input. `Names` always has them all. */
 type AllInputs<Inputs, Names extends PropertyKey> = { [Name in Names]: Name extends keyof Inputs ? Inputs[Name] : unknown };
+
+type EventListeners<
+  E,
+  State extends Shape,
+  S extends SyncSchema<any, any, any> | undefined,
+  Used,
+  Derived extends Record<string, any>,
+> = E extends EventSchema<infer Events>
+  ? {
+      [Name in keyof Events]?: (
+        state: Infer<State>,
+        payload: Infer<Events[Name]>,
+        context: Context<S, Used, State, Derived, E>,
+      ) => void;
+    }
+  : {};
 
 export interface FeatureDefinition<
   State extends Shape,
@@ -85,47 +136,111 @@ export interface FeatureDefinition<
   Inputs,
   Used,
   Names extends PropertyKey,
+  Derived extends Record<string, any> = {},
+  E extends EventSchema<any> | undefined = undefined,
+  Scoped extends boolean = false,
 > {
   /** Shared sync schema (collections, mutators, presence) used by this feature. */
   sync?: S;
-  /** Other features whose state this one reads and whose actions it calls. */
+  /** Shared typed event catalog (`defineEvents(...)`) used for `context.emit` and `on` listeners. */
+  events?: E;
+  /**
+   * When `true`, this feature can be mounted multiple times by key/id (`<Editor key={id} id={id} />`)
+   * with isolated state, derived selectors, timers, checks, and automatic unmount garbage collection.
+   */
+  scoped?: Scoped;
+  /** When `true` on a `scoped: true` feature, keeps unmounted instance state in memory instead of GCing on unmount. */
+  keepAlive?: boolean;
+  /** Other features whose state/derived values this one reads and whose actions it calls. */
   uses?: Used;
   /** The names that this feature had in earlier versions, so that it keeps their state. */
   was?: string | string[];
   state: State;
+  /**
+   * Incremental memoized derived selectors (Salsa-style DAG with fine-grained field/collection tracking
+   * and `deepEquals` early-cutoff). Accessible in `view`, `checks`, `shortcuts`, `context.derived`, and `uses.<as>.derived`.
+   */
+  derived?: {
+    [K in keyof Derived]: (
+      state: Infer<NoInfer<State>>,
+      db: MaybeSyncDb<NoInfer<S>>,
+      uses: Uses<NoInfer<Used>>,
+      derived: Readonly<Record<string, any>>,
+    ) => Derived[K];
+  };
   actions: {
     [Name in keyof Inputs]: {
       input?: Inputs[Name];
-      run: (state: Infer<State>, input: Infer<Inputs[Name]>, context: Context<S, Used>) => void;
+      run: (
+        state: Infer<NoInfer<State>>,
+        input: Infer<Inputs[Name]>,
+        context: Context<NoInfer<S>, NoInfer<Used>, NoInfer<State>, NoInfer<Derived>, NoInfer<E>>,
+      ) => void;
     };
   } & { [Name in Names]: unknown };
+  /** Synchronous listeners for typed events declared in `events` (participate in the emitter's atomic rollback). */
+  on?: EventListeners<NoInfer<E>, NoInfer<State>, NoInfer<S>, NoInfer<Used>, NoInfer<Derived>>;
   timers?: Record<
     string,
     {
       /** Milliseconds, `"frame"` for every refresh of the display, or null to stop the timer. */
-      every: (state: Infer<State>, db: MaybeSyncDb<S>) => number | "frame" | null;
-      run: (state: Infer<State>, context: Context<S, Used>) => void;
+      every: (state: Infer<NoInfer<State>>, db: MaybeSyncDb<NoInfer<S>>) => number | "frame" | null;
+      run: (
+        state: Infer<NoInfer<State>>,
+        context: Context<NoInfer<S>, NoInfer<Used>, NoInfer<State>, NoInfer<Derived>, NoInfer<E>>,
+      ) => void;
     }
   >;
   /** Global keyboard shortcuts (e.g. `"mod+k"`, `"mod+n"`, `"mod+shift+z"`). `"mod"` maps to Cmd on macOS and Ctrl elsewhere. */
   shortcuts?: Record<
     string,
-    (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, db: MaybeSyncDb<S>, uses: Uses<Used>) => void
+    (
+      state: Infer<NoInfer<State>>,
+      actions: Calls<AllInputs<Inputs, Names>>,
+      db: MaybeSyncDb<NoInfer<S>>,
+      uses: Uses<NoInfer<Used>>,
+      derived: Readonly<NoInfer<Derived>>,
+    ) => void
   >;
   /** Optional hook called deterministically when the server permanently rejects a mutation. */
-  onRejected?: (state: Infer<State>, rejection: MutationRejection, context: Context<S, Used>) => void;
+  onRejected?: (
+    state: Infer<NoInfer<State>>,
+    rejection: MutationRejection,
+    context: Context<NoInfer<S>, NoInfer<Used>, NoInfer<State>, NoInfer<Derived>, NoInfer<E>>,
+  ) => void;
   /** Invariants that must remain true after every step (including optimistic & offline states). */
-  checks?: Record<string, (state: Infer<State>, db: MaybeSyncDb<S>, uses: Uses<Used>) => boolean>;
-  view: (state: Infer<State>, actions: Calls<AllInputs<Inputs, Names>>, db: MaybeSyncDb<S>, uses: Uses<Used>) => Node;
+  checks?: Record<
+    string,
+    (
+      state: Infer<NoInfer<State>>,
+      db: MaybeSyncDb<NoInfer<S>>,
+      uses: Uses<NoInfer<Used>>,
+      derived: Readonly<NoInfer<Derived>>,
+    ) => boolean
+  >;
+  view: (
+    state: Infer<NoInfer<State>>,
+    actions: Calls<AllInputs<Inputs, Names>>,
+    db: MaybeSyncDb<NoInfer<S>>,
+    uses: Uses<NoInfer<Used>>,
+    derived: Readonly<NoInfer<Derived>>,
+    props: [NoInfer<Scoped>] extends [true] ? ScopedFeatureProps : {},
+  ) => Node;
 }
 
-/** It is also an element: `<Inbox />`. */
-export interface Feature<State = any, S = any, Inputs = any> {
-  (props: {}): Element;
+/** It is also an element: `<Inbox />` (or `<Editor id={docId} />` when `scoped: true`). */
+export interface Feature<
+  State = any,
+  S = any,
+  Inputs = any,
+  Derived extends Record<string, any> = Record<string, any>,
+  Scoped extends boolean = boolean,
+> {
+  (props: [Scoped] extends [true] ? ScopedFeatureProps : {}): Element;
   feature: string;
-  definition: FeatureDefinition<any, any, any, any, any>;
+  definition: FeatureDefinition<any, any, any, any, any, any, any, any>;
   /** Only for the types of features that use this one. */
-  types?: [State, S, Inputs];
+  types?: [State, S, Inputs, Derived, Scoped];
 }
 
 function drawnByDoomed(): never {
@@ -140,18 +255,26 @@ export function feature<
   Inputs = {},
   Used = {},
   Names extends PropertyKey = never,
+  Derived extends Record<string, any> = {},
+  E extends EventSchema<any> | undefined = undefined,
+  Scoped extends boolean = false,
 >(
   name: string,
-  definition: FeatureDefinition<State, S, Inputs, Used, Names>,
-): Feature<State, S, AllInputs<Inputs, Names>> {
+  definition: FeatureDefinition<State, S, Inputs, Used, Names, Derived, E, Scoped>,
+): Feature<State, S, AllInputs<Inputs, Names>, Derived, Scoped> {
   const stripped = typeof __DOOMED_STRIP_CHECKS__ !== "undefined" && __DOOMED_STRIP_CHECKS__ && definition.checks ? { ...definition, checks: undefined } : definition;
-  return Object.assign(() => drawnByDoomed(), { feature: name, definition: stripped as FeatureDefinition<any, any, any, any, any> });
+  return Object.assign(() => drawnByDoomed(), {
+    feature: name,
+    definition: stripped as FeatureDefinition<any, any, any, any, any, any, any, any>,
+  });
 }
 
 export interface App<S extends SyncSchema<any, any, any> | undefined = SyncSchema<any, any, any> | undefined> {
   title: string;
   /** Shared sync schema for normalized collections, optimistic mutators, and live presence. */
   sync?: S;
+  /** Optional shared typed event catalog (`defineEvents(...)`). */
+  events?: EventSchema<any>;
   /**
    * Optional declarative sync scope derived from feature states (e.g. active workspace or filter window).
    * Returning `null` pauses sync (for example, while signed out).

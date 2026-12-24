@@ -209,19 +209,24 @@ export type SyncDbView<S extends SyncSchema<any, any, any>> = SyncCollectionsVie
 };
 
 type MutatorInputOf<M> = M extends MutatorDef<any, infer I> ? Infer<I> : {};
-type MutatorCaller<Input> = {} extends Input ? (input?: {}) => void : (input: Input) => void;
+type MutatorCaller<Input> = {} extends Input ? (input?: {}) => number : (input: Input) => number;
 
 export type SyncMutateCalls<S extends SyncSchema<any, any, any>> = S extends SyncSchema<any, infer Mutators, any>
   ? { readonly [K in keyof Mutators]: MutatorCaller<MutatorInputOf<Mutators[K]>> }
   : {};
 
-export interface SyncActionControls {
+export interface SyncActionControls<State = Record<string, any>> {
   /** Triggers an immediate pull from the server (when online). */
   pull(): void;
   /** Retries pushing pending mutations or reconnecting immediately. */
   retry(): void;
   /** Dismisses one permanent rejection banner from `db.sync.rejections`. */
   dismissRejection(mutationId: number): void;
+  /**
+   * Binds a local UI state rollback patch to a pending optimistic mutation ID.
+   * Automatically restored if the server permanently rejects that mutation, and discarded when confirmed.
+   */
+  revertOnReject(mutationId: number, patch: Partial<State>): void;
   /** Selectively undoes this client's latest reversible mutation without clobbering remote peers' edits. */
   undo(): boolean;
   /** Reapplies this client's latest undone mutation. */

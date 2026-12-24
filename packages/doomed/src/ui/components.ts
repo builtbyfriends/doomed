@@ -25,14 +25,27 @@ export class Components {
   /** Stack of currently executing component instances so descendant widgets register as dependencies. */
   private readonly stack: Instance[] = [];
   private widgetVersion: ((id: string) => number) | undefined;
+  private onWidgetUsed: ((id: string, version: number) => void) | undefined;
 
   /** Runs a view. What it didn't use for a while is forgotten. */
-  update<T>(view: () => T, widgetVersion?: (id: string) => number): T {
+  update<T>(
+    view: () => T,
+    widgetVersion?: (id: string) => number,
+    onWidgetUsed?: (id: string, version: number) => void,
+  ): T {
     this.run++;
     this.stack.length = 0;
     this.widgetVersion = widgetVersion;
+    this.onWidgetUsed = onWidgetUsed;
     this.withoutKey.clear();
-    const result = view();
+    let result: T;
+    try {
+      result = view();
+    } finally {
+      this.stack.length = 0;
+      this.widgetVersion = undefined;
+      this.onWidgetUsed = undefined;
+    }
     // Skip scanning thousands of cached row instances when nothing can be older than KEPT_RUNS yet.
     if (this.run - this.lastPruned > KEPT_RUNS) {
       let oldest = this.run;
@@ -48,13 +61,14 @@ export class Components {
     return result;
   }
 
-  /** Records a descendant widget dependency on every currently executing ancestor component. */
+  /** Records a descendant widget dependency on every currently executing ancestor component and view collector. */
   recordWidget(id: string, version: number): void {
     for (let i = 0; i < this.stack.length; i++) {
       const inst = this.stack[i]!;
       inst.widgets ??= new Map();
       inst.widgets.set(id, version);
     }
+    this.onWidgetUsed?.(id, version);
   }
 
   private sameWidgets(widgets: Map<string, number> | undefined): boolean {
@@ -81,8 +95,8 @@ export class Components {
     if (known?.usedIn === this.run) return make(props, [], {});
     if (known && !known.mustRun && same(known.props, props) && this.sameWidgets(known.widgets)) {
       known.usedIn = this.run;
-      // Propagate cached descendant widget dependencies up to outer enclosing components on cache hits.
-      if (known.widgets && this.stack.length > 0) {
+      // Propagate cached descendant widget dependencies up to outer enclosing components and view collector on cache hits.
+      if (known.widgets) {
         for (const [id, ver] of known.widgets) this.recordWidget(id, ver);
       }
       // For the functions, which can be new ones.
