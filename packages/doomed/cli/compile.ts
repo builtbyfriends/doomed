@@ -53,13 +53,15 @@ async function unusedBy(entry: string, tsconfig?: string): Promise<Bun.Build.Tri
   return (Object.keys(UNUSED) as (keyof typeof UNUSED)[]).filter((feature) => !UNUSED[feature]!.test(code));
 }
 
-/** What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. */
+/**
+ * What the window and the app's code have to agree on: how they talk, and the Bun that they talk with. An update that
+ * changes any of it waits for the next launch, so files that only the window uses, such as runtime.ts, don't belong here.
+ */
 export async function windowContract(): Promise<string> {
   const hash = createHash("sha256").update(Bun.revision);
   for (const file of [
     "messages.ts",
     "app-process.ts",
-    "runtime.ts",
     "sync/keychain-macos.ts",
     "sync/protocol.ts",
     "sync/transport.ts",

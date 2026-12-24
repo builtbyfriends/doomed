@@ -39,6 +39,8 @@ test("an update replaces the app's code at once, and its window at the next laun
     await using app = await computer.launch(project);
     await app.waitForColor(ORANGE);
     await project.changeFramework(WINDOW_FILE, drawGreenAs(BLUE));
+    // Also only the window's side.
+    await project.changeFramework("runtime.ts", (code) => `${code}\nexport const added = 1;\n`);
     await app.withoutRestart(async () => {
       await project.publish(square(GREEN));
       await app.waitForColor(GREEN);
