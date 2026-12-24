@@ -1,6 +1,6 @@
 // Builds (and optionally serves) a Doomed app as a standalone, zero-dependency web bundle.
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { designCss } from "../src/web";
 import { outputPath, type Project } from "./project";
 import { stripChecksPlugin } from "./strip-checks";
@@ -13,6 +13,9 @@ const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".map": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".woff2": "font/woff2",
   ".png": "image/png",
   ".jpg": "image/jpeg",
 };
@@ -148,7 +151,9 @@ mountWebApp(appModule, {
 `,
   );
 
-  const files = ["index.html", "styles.css", "app.js"];
+  // Files that the app imports, such as sounds, are next to it.
+  const assets = result.outputs.filter(({ kind }) => kind === "asset").map(({ path }) => relative(outDir, path));
+  const files = ["index.html", "styles.css", "app.js", ...assets];
   const totalBytes = files.reduce((sum, name) => sum + statSync(join(outDir, name)).size, 0);
   return { outDir, files, totalBytes };
 }
@@ -168,8 +173,8 @@ export function serveWeb(outDir: string, port = 3000, hostname = "127.0.0.1"): {
         return new Response("Bad request", { status: 400 });
       }
       if (pathname.includes("\0")) return new Response("Not found", { status: 404 });
-      const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-      const target = resolve(root, relative);
+      const name = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      const target = resolve(root, name);
       if (target !== root && !target.startsWith(rootPrefix)) return new Response("Not found", { status: 404 });
       if (!existsSync(target)) return new Response("Not found", { status: 404 });
       let realTarget: string;
@@ -181,9 +186,15 @@ export function serveWeb(outDir: string, port = 3000, hostname = "127.0.0.1"): {
       if (!realTarget.startsWith(rootPrefix) || !statSync(realTarget).isFile()) {
         return new Response("Not found", { status: 404 });
       }
-      return new Response(Bun.file(realTarget), {
-        headers: { "content-type": MIME[extname(realTarget)] ?? "application/octet-stream" },
-      });
+      const file = Bun.file(realTarget);
+      const headers = { "content-type": MIME[extname(realTarget)] ?? "application/octet-stream", "accept-ranges": "bytes" };
+      // Browsers ask for a part of a sound when it goes to another time.
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("range") ?? "");
+      if (!range) return new Response(file, { headers });
+      const start = Number(range[1]);
+      const end = Math.min(range[2] ? Number(range[2]) : Infinity, file.size - 1);
+      if (start > end) return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.size}` } });
+      return new Response(file.slice(start, end + 1), { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end}/${file.size}` } });
     },
   });
   return { url: server.url.toString(), stop: () => server.stop(true) };

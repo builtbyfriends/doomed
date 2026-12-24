@@ -26,6 +26,7 @@ import { zoomOf } from "../window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
+import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
 import { codeColorNames, lookOf, scopedLook, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
@@ -118,6 +119,8 @@ interface DomElement extends DomNode {
   /** What the app shows with this. */
   __dmElement?: Element;
   __dmIsPart?: boolean;
+  /** The size that `onSize` got last. */
+  __dmRoom?: { width: number; height: number };
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
   /** Paints a canvas again, with what it shows now. */
@@ -468,7 +471,8 @@ html, body {
 .dm-color-success { color: var(--tint-success-ink); }
 .dm-color-text { color: var(--text); }
 ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); }`).join("\n")}
-.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
+.dm-scroll:not([class*="dm-gap-"]) { gap: var(--space-sm); }
 .dm-scroll > * { flex-shrink: 0; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
@@ -669,6 +673,23 @@ function watchSize(canvas: DomElement): void {
     }
   });
   canvasSizes.observe(canvas);
+}
+
+let rooms: DomResizeObserver | undefined;
+/** Tells `onSize` how large an element is, now and after each change. */
+function watchRoom(node: DomElement): void {
+  if (node.__dmRoom || typeof ResizeObserver === "undefined") return;
+  node.__dmRoom = { width: -1, height: -1 };
+  rooms ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const box = target.getBoundingClientRect();
+      const [width, height] = [Math.floor(box.width), Math.floor(box.height)];
+      if (target.__dmRoom?.width === width && target.__dmRoom.height === height) continue;
+      target.__dmRoom = { width, height };
+      target.__dmElement?.props.onSize?.({ width, height });
+    }
+  });
+  rooms.observe(node);
 }
 
 function clearedContext(canvas: DomCanvas, width: number, height: number): DomCtx2D | null | undefined {
@@ -1205,6 +1226,8 @@ function tagFor(element: Element): string {
       return "div";
     case "Canvas":
       return "canvas";
+    case "Sound":
+      return "audio";
     case "Scroll":
     case "Grid":
     case "Overlay":
@@ -1295,6 +1318,13 @@ function syncElement(
       node.style.width = `${props.width}px`;
       node.style.height = `${props.height}px`;
       node.style.objectFit = props.fit ?? "cover";
+      return;
+    }
+    case "Sound": {
+      const audio = node as unknown as AudioNode;
+      if (typeof audio.play !== "function") return;
+      if (!audio.__dmSound) pauseWhenHidden(audio, doc as Parameters<typeof pauseWhenHidden>[1]);
+      followSound(audio, props as SoundProps);
       return;
     }
     case "Link": {
@@ -1729,6 +1759,7 @@ function syncElement(
         : props.endCount > 0
           ? props.children.length - props.endCount
           : -1;
+      if (props.onSize) watchRoom(node);
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);
       if (props.roving) syncRovingTabIndex(node, doc, props.active);
     }

@@ -625,6 +625,8 @@ export const Stack = foundation<
     end?: Node;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
+    /** Gets the size of the stack in pixels when it's first shown and each time it changes, such as for a `Canvas` as large as its room. */
+    onSize?: (size: { width: number; height: number }) => void;
     /** Names the group for agents and screen readers. */
     label?: string;
   } & (
@@ -823,6 +825,19 @@ export const Image = foundation<{
   fit?: "cover" | "contain";
   radius?: "none" | RadiusName;
 }>("Image");
+/** Plays a sound file in browsers. It has no size. */
+export const Sound = foundation<{
+  key?: string | number;
+  /** A URL, such as the one from `import url from "./hello.mp3"`. */
+  src: string;
+  playing: boolean;
+  /** Seconds from the start. The sound follows it, so keep it in state and add to it with a timer. Without it, the sound plays once. */
+  at?: number;
+  /** 2 is twice as fast. */
+  rate?: number;
+  /** From 0 to 1. */
+  volume?: number;
+}>("Sound");
 /** Interactive external link opening safe `https:` / `http:` / `mailto:` URLs. */
 export const Link = foundation<
   WithChildren & {

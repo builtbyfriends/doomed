@@ -260,6 +260,7 @@ export function toText(elements: Element[], depth = 0): string {
       const after = (props.disabled ? " (disabled)" : "") + styleText(element);
       switch (type) {
         case "Divider":
+        case "Sound":
           return "";
         case "Icon":
           return props.label ? indent + props.label : "";

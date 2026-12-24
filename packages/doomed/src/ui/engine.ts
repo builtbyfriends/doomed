@@ -935,7 +935,7 @@ function expand(node: Node, components: Components, by: object = components, ele
   } else if (typeof type === "function") {
     const shown = components.elements(type, props, (p, before, b) => reuse(before, expand(type(p), components, b, [], host)));
     for (const element of shown) elements.push(element);
-  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Canvas`);
+  } else throw new Error(`<${type}> isn't an element. Use the foundations: Text, Icon, Stack, Grid, Scroll, Divider, Surface, Overlay, Press, Link, Input, TextArea, Choice, Image, Sound, Canvas`);
   return elements;
 }
 
@@ -953,7 +953,9 @@ const copy = (elements: Element[]): Element[] =>
 
 /** Normalizes shortcut strings (e.g. `"Shift+Mod+Z"` -> `"mod+shift+z"`). */
 export function normalizeShortcut(combo: string): string {
+  // The key of the space bar is a space, which would be cut off below.
   const parts = combo
+    .replace(/ $/, "space")
     .toLowerCase()
     .split("+")
     .map((p) => p.trim())

@@ -440,6 +440,17 @@ export class Surface {
     return t;
   }
 
+  private readonly toldSizes = new WeakMap<Element, Size>();
+  /** Calls `onSize` after this draw, because it can change the state. */
+  private tellSizes(): void {
+    for (const [element, size] of this.layout.sized) {
+      const told = this.toldSizes.get(element);
+      if (told?.width === size.width && told.height === size.height) continue;
+      this.toldSizes.set(element, size);
+      queueMicrotask(() => element.props.onSize(size));
+    }
+  }
+
   private notifyAnimating(): void {
     const active = this.animating;
     if (active === this.lastAnimating) return;
@@ -542,7 +553,9 @@ export class Surface {
     const dragged = this.dragSession?.active && this.dragSession.element.props.drag ? this.dragSession : undefined;
     const segments: AnimatedSegment[] | undefined = this.animationsEnabled || dragged ? [] : undefined;
     const scrollRegions: ScrollRegion[] = [];
+    this.layout.sized.clear();
     const rawShapes = this.layout.draw(this.block, page, page, from, to, [], segments, "", undefined, scrollRegions);
+    if (this.layout.sized.size > 0) this.tellSizes();
     const held = dragged && segments!.find(({ element }) => element === dragged.element);
     const distance = held && this.distanceOf(dragged, held.area);
     if (this.animationsEnabled && held) this.animator.pin({ id: held.id, ...distance! });

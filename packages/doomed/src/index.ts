@@ -26,6 +26,7 @@ export {
   Grid,
   Icon,
   Image,
+  Sound,
   Input,
   Lines,
   lines,

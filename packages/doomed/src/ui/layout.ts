@@ -327,6 +327,9 @@ export class Layout {
   }
 
   /** The shapes of a block at a position, but only the parts that are between `top` and `bottom`. */
+  /** The sizes of the elements with `onSize` that were drawn last. */
+  readonly sized = new Map<Element, Size>();
+
   draw(
     block: Block,
     x: number,
@@ -346,6 +349,7 @@ export class Layout {
     }
     const el = block.element;
     if (el?.type === "Overlay") return shapes;
+    if (el?.props?.onSize) this.sized.set(el, { width: block.width, height: block.height });
     const ids = segments ? (seenIds ?? new Map<string, number>()) : undefined;
     const uniqueId = (base: string) => {
       const n = ids!.get(base) ?? 0;
@@ -1021,6 +1025,7 @@ export class Layout {
     const { type, props } = element;
     switch (type) {
       case "Overlay":
+      case "Sound":
         return 0;
       case "text":
         return this.wholeWidth(props.value, this.look.textSize.md, false);
@@ -1302,6 +1307,7 @@ export class Layout {
     };
     switch (type) {
       case "Overlay":
+      case "Sound":
         return { height: 0 };
       case "Divider":
         return { height: LINE, shapes: [{ x: 0, y: 0, width, height: LINE, color: this.look.color.border }] };

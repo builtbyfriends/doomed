@@ -128,6 +128,7 @@
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
+| `Sound` | Sound files in browsers |
 | `backdrop` | Moving shapes behind content |
 
 Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.

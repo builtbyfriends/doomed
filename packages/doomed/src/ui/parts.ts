@@ -4,7 +4,7 @@ import type { Element, PartPlace } from "./feature";
 export const isPart = ({ props }: Element): boolean => props?.at !== undefined;
 
 /** Overlays and the parts of a drawing don't take room next to other elements. */
-export const isInFlow = (element: Element): boolean => element.type !== "Overlay" && !isPart(element);
+export const isInFlow = (element: Element): boolean => element.type !== "Overlay" && element.type !== "Sound" && !isPart(element);
 
 const LEAST = 0.004;
 /** Where a part shows. What is out of view stays at the edge, so that it can still get the focus. */
