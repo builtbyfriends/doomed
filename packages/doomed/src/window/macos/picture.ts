@@ -66,7 +66,7 @@ export class Pictures {
     private readonly manyLines = MANY_LINES,
     private readonly manyRects = MANY_RECTS,
     private readonly shm?: ShmHost,
-    /** What is behind the window shows where nothing is drawn. */
+    /** What is behind the window shows where a box cuts the background. */
     private readonly isClear = false,
   ) {
     withAutoreleasePool(() => setObject(layer, selector("setContentsGravity:"), nsString("topLeft")));
@@ -147,7 +147,7 @@ export class Pictures {
             picture.context,
             shapes,
             whole,
-            this.isClear ? undefined : this.background,
+            this.background,
             scale,
             {
               lines: (lines, within) => this.drawManyLines(picture, pixelSize, lines, within, unlock, lock),
@@ -212,7 +212,7 @@ export class Pictures {
     }
     if (batches.length === 0 && !scrollCopy) return true;
     picture.texture ??= this.gpu.textureOf(picture.surface, pixelSize.width, pixelSize.height);
-    return this.gpu.drawFrame(picture.texture, pixelSize, batches, this.background, scale, scrollCopy, this.isClear);
+    return this.gpu.drawFrame(picture.texture, pixelSize, batches, this.background, scale, scrollCopy);
   }
 
   private drawManyLines(picture: Picture, pixelSize: Size, lines: Line[], area: Area, unlock: () => void, lock: () => void): boolean {

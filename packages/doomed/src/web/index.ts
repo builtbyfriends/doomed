@@ -144,9 +144,8 @@ interface DomElement extends DomNode {
   __dmActive?: string | null;
   /** Paints a canvas again, with what it shows now. */
   __dmPaint?: () => void;
-  /** The colors that a surface with its own theme brought. */
-  __dmLook?: Look;
-  __dmGlass?: boolean;
+  /** The CSS variables that a surface with its own theme, or with glass, has on itself. */
+  __dmVars?: Map<string, string>;
   /** Its height is known to what it's docked over. */
   __dmIsDock?: boolean;
   __dmScroll?: { value?: number; told: number[] };
@@ -584,7 +583,8 @@ html, body {
 ${glass}
 .dm-docked { position: relative; }
 .dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
-.dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); }
+.dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
+.dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
@@ -1836,6 +1836,9 @@ function syncElement(
       const kind: "modal" | "popover" | "toast" = props.kind ?? "modal";
       const side = kind === "modal" && props.side ? ` dm-side-${props.side}` : "";
       node.className = `dm-overlay dm-${kind}${side}`;
+      // It's over the page, not in the glass that it's written in.
+      const around = glassBelow;
+      glassBelow = undefined;
       if (kind === "modal") {
         setHandler(node, "click", (e) => {
           if (e.target === node && props.dismissOnOutsidePress !== false) props.onDismiss?.();
@@ -1864,6 +1867,7 @@ function syncElement(
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
       }
+      glassBelow = around;
       return;
     }
     case "Choice": {
@@ -1983,20 +1987,18 @@ function syncElement(
       syncInteractiveAttrs(node, props, doc);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
       const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
-      if (node.__dmLook !== own) {
-        node.__dmLook = own;
-        for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
-        node.style.color = own ? "var(--text)" : "";
-      }
-      if (glass || node.__dmGlass) {
-        node.__dmGlass = glass !== undefined;
-        const below = hex(scoped.color[color as GlassTone] ?? 0);
+      const vars = new Map(own && cssColors(own));
+      if (glass) {
+        const below = hex(scoped.color[color as GlassTone]);
         // Together with the glass below, it covers as much as it would alone.
-        const own = glass && around && !isClear ? 1 - (1 - glass.opacity) / (1 - Math.min(around.opacity, glass.opacity)) : undefined;
-        node.style.setProperty?.("--glass", own === undefined ? "" : `${Math.round(own * 100)}%`);
-        node.style.setProperty?.("--control-solid", glass && color === "control" ? below : "");
-        for (const [name, value] of cssColors(scoped)) if ((color === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name) && scoped.color[color as GlassTone] !== undefined) node.style.setProperty?.(name, glass ? overlayHex(below, value) : "");
+        if (around && !isClear) vars.set("--glass", `${glass.opacity === 1 ? 100 : Math.round((1 - (1 - glass.opacity) / (1 - Math.min(around.opacity, glass.opacity))) * 100)}%`);
+        if (color === "control") vars.set("--control-solid", below);
+        for (const [name, value] of cssColors(scoped)) if ((color === "surface" ? ON_CONTENT_GLASS : ON_GLASS).test(name)) vars.set(name, overlayHex(below, value));
       }
+      for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
+      for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
+      node.__dmVars = vars;
+      node.style.color = own ? "var(--text)" : "";
       glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
       patchChildren(doc, node, props.children, scoped, dpr, -1, false);
       glassBelow = around;
@@ -2037,7 +2039,7 @@ function syncElement(
             ? 1
             : -1
         : props.endCount > 0
-          ? props.children.length - props.endCount
+          ? props.children.length - props.endCount - (props.isDocked ? 1 : 0)
           : -1;
       if (props.onSize) watchRoom(node);
       patchChildren(doc, node, props.children, look, dpr, endStart, isRow);

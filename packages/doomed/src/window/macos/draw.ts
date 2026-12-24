@@ -27,7 +27,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextAddArcToPoint: { args: ["ptr", "f64", "f64", "f64", "f64", "f64"], returns: "void" },
   CGContextAddLineToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextClosePath: { args: ["ptr"], returns: "void" },
-  CGContextClearRect: { args: ["ptr", "f64", "f64", "f64", "f64"], returns: "void" },
+  CGContextSetBlendMode: { args: ["ptr", "i32"], returns: "void" },
   CGContextFillPath: { args: ["ptr"], returns: "void" },
   CGContextStrokePath: { args: ["ptr"], returns: "void" },
   CGContextDrawPath: { args: ["ptr", "i32"], returns: "void" },
@@ -87,6 +87,7 @@ const ALPHA_PREMULTIPLIED_FIRST = 2;
 const ALPHA_NONE_SKIP_FIRST = 6;
 const BYTE_ORDER_32_LITTLE = 2 << 12;
 const ROUND = 1;
+const BLEND_DESTINATION_OUT = 23;
 const FILL_AND_STROKE = 3;
 const FILE_TYPE_JPEG = 3n;
 const FILE_TYPE_PNG = 4n;
@@ -186,16 +187,17 @@ function fillGradient(context: ObjectPointer, x: number, y: number, width: numbe
   graphics.CGGradientRelease(gradient);
 }
 
-function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip, gradient }: Box, scale: number): void {
+function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 0, border, borderWidth = 1, shadow, alpha = 1, clip, gradient, cuts }: Box, scale: number): void {
   if (alpha <= 0.001) return;
   const isTranslucent = alpha < 0.999;
   const needLayer = isTranslucent && border !== undefined;
-  const needState = isTranslucent || clip !== undefined;
+  const needState = isTranslucent || clip !== undefined || cuts === true;
   if (needState) {
     graphics.CGContextSaveGState(context);
     if (clip) {
       cut(context, clip);
     }
+    if (cuts) graphics.CGContextSetBlendMode(context, BLEND_DESTINATION_OUT);
     if (isTranslucent) graphics.CGContextSetAlpha(context, alpha);
     if (needLayer) graphics.CGContextBeginTransparencyLayer(context, null);
   }
@@ -483,15 +485,14 @@ export interface DrawGpu {
   batch(batch: BatchShape, area: Area): boolean;
 }
 
-/** Draws one part of a picture again, from the background up. Without a background, what is behind the window shows. `scale` is how many pixels of the display one of ours has. */
-export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number | undefined, scale: number, drawGpu?: DrawGpu, shm?: ShmHost): void {
+/** Draws one part of a picture again, from the background up. `scale` is how many pixels of the display one of ours has. */
+export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number, drawGpu?: DrawGpu, shm?: ShmHost): void {
   const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
   const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
   graphics.CGContextSaveGState(context);
   addPath(context, whole.x, whole.y, whole.width, whole.height, 0);
   graphics.CGContextClip(context);
-  if (background === undefined) graphics.CGContextClearRect(context, whole.x, whole.y, whole.width, whole.height);
-  else fill(context, whole.x, whole.y, whole.width, whole.height, 0, background);
+  fill(context, whole.x, whole.y, whole.width, whole.height, 0, background);
   let lines: Line[] = [];
   const finishLines = () => {
     if (lines.length === 0) return;

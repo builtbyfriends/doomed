@@ -62,6 +62,8 @@ export interface Box extends Area, Drawn {
   alpha?: number;
   /** Its opacity where the window can show what is behind it. It's solid in other windows, and over other shapes. */
   glass?: number;
+  /** Takes away what is there, so that what is behind the window shows. */
+  cuts?: boolean;
 }
 
 /** One line of text. `x` and `y` are its top left. */

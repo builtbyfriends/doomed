@@ -132,8 +132,9 @@ function addGlass(window: ObjectPointer, contentView: ObjectPointer): void {
   setInteger(glass, selector("setBlendingMode:"), BLEND_BEHIND_WINDOW);
   setInteger(contentView, selector("setAutoresizingMask:"), RESIZES_WITH_PARENT);
   setBool(window, selector("setOpaque:"), false);
-  setObject(window, selector("setContentView:"), glass);
+  // While both are still empty, so that they get larger by the same.
   setObject(glass, selector("addSubview:"), contentView);
+  setObject(window, selector("setContentView:"), glass);
 }
 
 /** Adds the application menu (Hide/Minimize/Close/Quit) so Cmd-H/M/W/Q work natively. */
