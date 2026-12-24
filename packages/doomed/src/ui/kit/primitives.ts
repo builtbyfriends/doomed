@@ -1112,7 +1112,9 @@ export function Switch({
   const inset = (height - thumb) / 2;
   const top = Math.max(0, (24 - height) / 2);
   const x = 1 + (checked ? width - inset - thumb : inset);
-  const glyph = icon && size !== "md" && checked ? iconDrawing(icon, x + thumb * 0.22, top + inset + thumb * 0.22, thumb * 0.56, 0x201914) : [];
+  // An accent or a contrast that is light needs a dark thumb.
+  const onTrack = !checked ? 0xffffff : color === "accent" ? "onAccent" : color === "contrast" ? "onContrast" : 0xffffff;
+  const glyph = icon && size !== "md" && checked ? iconDrawing(icon, x + thumb * 0.22, top + inset + thumb * 0.22, thumb * 0.56, onTrack === 0xffffff ? 0x201914 : color) : [];
   return jsx(Press, {
     id,
     label,
@@ -1133,7 +1135,7 @@ export function Switch({
           height: Math.max(24, height),
           shapes: [
             { box: true, x: 1, y: top, width, height, radius, color: checked ? color : "borderStrong" },
-            { box: true, x, y: top + inset, width: thumb, height: thumb, radius: size === "md" ? thumb / 2 : radius - inset / 2, color: 0xffffff, shadow: "sm" },
+            { box: true, x, y: top + inset, width: thumb, height: thumb, radius: size === "md" ? thumb / 2 : radius - inset / 2, color: onTrack, shadow: "sm" },
             ...glyph,
           ],
         }),
