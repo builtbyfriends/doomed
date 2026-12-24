@@ -3,13 +3,6 @@ import { feature, flag, list, number, text } from "doomed";
 
 export const SinkState = feature("sink-state", {
   state: {
-    // Now playing
-    activeTrack: text("undertow"),
-    playing: flag(true),
-    progress: number(31),
-    // Wire the flow
-    activeNode: text("brief"),
-    zoom: number(100),
     // Choose your cabin
     cabin: text("premium"),
     // Helix team
@@ -33,11 +26,6 @@ export const SinkState = feature("sink-state", {
     redoCount: number(0),
   },
   actions: {
-    pickTrack: { input: { id: text() }, run: (s, { id }) => { s.activeTrack = id; s.progress = 31; s.playing = true; } },
-    togglePlay: { run: (s) => { s.playing = !s.playing; } },
-    nudgeProgress: { input: { v: number() }, run: (s, { v }) => { s.progress = Math.max(0, Math.min(100, v)); } },
-    pickNode: { input: { id: text() }, run: (s, { id }) => { s.activeNode = id; } },
-    setZoom: { input: { z: number() }, run: (s, { z }) => { s.zoom = Math.max(60, Math.min(160, z)); } },
     setCabin: { input: { v: text() }, run: (s, { v }) => { s.cabin = v; } },
     setInviteOpen: { input: { v: flag() }, run: (s, { v }) => { s.inviteOpen = v; } },
     setInviteEmail: { input: { v: text() }, run: (s, { v }) => { s.inviteEmail = v; } },
@@ -85,7 +73,6 @@ export const SinkState = feature("sink-state", {
     },
   },
   checks: {
-    "zoom stays bounded": (s) => s.zoom >= 60 && s.zoom <= 160,
     "members stay positive": (s) => s.memberCount >= 1,
   },
   view: () => null,

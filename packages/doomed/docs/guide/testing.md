@@ -20,6 +20,7 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 
 ## `AppTest` (`t`) Surface
 - **Interact**: `press`, `type`, `choose`, `submit`, `draw(label, points)`, `wait(seconds)`, `sleep(seconds)`
+- **Real pointer and keys**: `click(name)`, `drag(name, { x, y, to, ms, hold })`, `key("alt+ArrowUp")`, `focused`. They go through layout, hit testing and focus, so use them for gestures and keyboard behavior
 - **Sync & faults**: `offline()`, `online()`, `disconnect()`, `pauseSync()`, `resumeSync()`, `push()`, `pull()`, `flushSync()`, `rejectNext(mutator, code, error)`
 - **Multiplayer & restarts**: `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)`, `open()`, `relaunch()` (preserves SQLite/outbox & feature state across restarts)
 - **Assertions & budgets**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `audit()`, `checkPattern(pattern)` (WAI-ARIA APG conformance checker), `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`

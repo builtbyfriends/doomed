@@ -1,8 +1,12 @@
 // Editorial Bento Showcase ("Sink") inspired by ui-sdk.dev/sink — composed purely from Doomed primitives.
 import { Grid, Kbd, Stack, Text } from "doomed";
+import { SinkCells } from "../features/sink-cells";
+import { SinkFlow } from "../features/sink-flow";
+import { SinkForms } from "../features/sink-forms";
+import { SinkPlay } from "../features/sink-play";
+import { SinkPlayer } from "../features/sink-player";
 import { CabinAndTeamRow, VirtualTracksAndLayers } from "./SinkBentoCards";
 import { CoveSurveyCard, TypeaheadAndNotesCard } from "./SinkEditorialCards";
-import { NowPlayingCard, WireFlowCard } from "./SinkMediaCards";
 
 export function SinkShowcase({
   sink,
@@ -38,13 +42,18 @@ export function SinkShowcase({
       />
 
       <Grid columns={2} gap="md" label="Showcase Grid">
-        <NowPlayingCard s={sink} a={sinkActions} />
-        <WireFlowCard s={sink} a={sinkActions} />
+        <SinkPlayer />
+        <Stack gap="md">
+          <SinkFlow />
+          <SinkCells />
+        </Stack>
         <CabinAndTeamRow s={sink} a={sinkActions} />
         <VirtualTracksAndLayers s={sink} a={sinkActions} />
         <CoveSurveyCard s={sink} a={sinkActions} />
         <TypeaheadAndNotesCard s={sink} a={sinkActions} st={storyState} sta={storyActions} />
       </Grid>
+      <SinkPlay />
+      <SinkForms />
     </Stack>
   );
 }

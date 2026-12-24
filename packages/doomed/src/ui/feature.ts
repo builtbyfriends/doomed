@@ -12,6 +12,7 @@ import type { A11yRole, CursorKind, ShadowSize } from "../window";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
+import type { DragAxis } from "./gesture";
 import type { IconName } from "./icons";
 import type { MotionPreset } from "./motion";
 import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
@@ -475,6 +476,14 @@ export interface DragEvent {
   height: number;
   ratioX: number;
   ratioY: number;
+  /** Pointer speed in pixels per millisecond. It's 0 if the pointer rested before the release. */
+  vx: number;
+  vy: number;
+  /**
+   * The elements with an `id` under the pointer, innermost first, without the one that is dragged.
+   * The ratios say where in the element the pointer is: `ratioY > 0.5` is its lower half.
+   */
+  over: { id: string; ratioX: number; ratioY: number }[];
   shift: boolean;
   mod: boolean;
   alt: boolean;
@@ -506,6 +515,15 @@ interface InteractiveProps {
   cursor?: CursorKind;
   /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
   dragSlop?: number;
+  /**
+   * The element follows the pointer along this axis while it's dragged. After the release, it springs to where the layout has it.
+   * Elements with `drag` also glide when their order changes, so give them a `key`.
+   */
+  drag?: DragAxis;
+  /** The `id` of an element inside this one that the ratios, `width` and `height` of `DragEvent` are measured on, such as a slider's track. */
+  dragTrack?: string;
+  /** With `roving`: the `id` of the member that is the Tab stop. When it changes while the group has the focus, the focus moves there. */
+  active?: string | null;
   onDragStart?: (event: DragEvent) => void;
   onDragMove?: (event: DragEvent) => void;
   onDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
@@ -675,6 +693,8 @@ export const Scroll = foundation<
       contentHeight?: number;
       /** Optional vertical offset in px applied to children inside a virtualized scroll area. */
       contentOffset?: number;
+      /** Scrolls to this offset in px when the value changes. Give back what `onScroll` said to keep both in step. */
+      scrollTop?: number;
       /** Fires when the scroll container's vertical offset changes. */
       onScroll?: (scrollTop: number) => void;
     }
@@ -750,6 +770,8 @@ export const Choice = foundation<{
 /** Free drawing. `onStart` and `onMove` get the points of each line that someone draws in it. */
 export const Canvas = foundation<{
   key?: string | number;
+  /** Stable ID, for `dragTrack` and `DragEvent.over`. */
+  id?: string;
   label: string;
   width: number;
   height: number;
@@ -758,5 +780,7 @@ export const Canvas = foundation<{
   plain?: boolean;
   onStart?: (point: Point) => void;
   onMove?: (point: Point) => void;
+  /** The end of a line. */
+  onEnd?: () => void;
   disabled?: boolean;
 }>("Canvas");
