@@ -164,6 +164,18 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Page scrolls when it's long
 - Only visible rows are measured
 
+### Code (`@doomed/code`)
+
+| | |
+| --- | --- |
+| `Diff` | File changes, unified or split |
+| `FileTree` | Folders, search and Git status |
+| `highlighter` | Colors for named languages |
+
+- Unchanged lines fold and open
+- Comments between lines
+- Reads files or Git patches
+
 ## Window
 
 - Real macOS window, no webview

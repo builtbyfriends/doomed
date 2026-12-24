@@ -951,6 +951,7 @@ export class Layout {
   }
 
   private pressPadding({ props }: Element): { x: number; y: number } {
+    if (props.flush) return { x: 0, y: 0 };
     const isIconOnly = props.children.length === 1 && props.children[0]!.type === "Icon";
     if (isIconOnly && props.radius === "full") {
       const p = props.compact ? 6 : 8;

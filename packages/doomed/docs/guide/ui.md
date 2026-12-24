@@ -6,12 +6,12 @@
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
 - `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`)
-- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`)
+- `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `onEnd()`, `id`, `disabled`)
 
-Built-in token-constrained components (zero external styles, ~50 UI-SDK parity primitives): `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`, plus interactive Layer 3 primitives (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`). See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
+Built-in token-constrained components (zero external styles, ~50 UI-SDK parity primitives): `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Carousel`, `EmptyState`, `FieldRow`, `Meter`, `Progress`, `Section`, plus interactive Layer 3 primitives (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`). `@doomed/code` has `Diff`, `FileTree` and code colors. See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
 
 ## Bento
 Use `Bento` for an overview with cards of different sizes:

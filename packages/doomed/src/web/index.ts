@@ -515,6 +515,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-solid.dm-color-danger { background: var(--danger); color: var(--on-accent); }
 .dm-btn.dm-solid.dm-color-success { background: var(--success); color: var(--on-accent); }
 .dm-btn.dm-compact { padding: 4px 8px; }
+.dm-btn.dm-flush { padding: 0; border: 0; min-height: 0; }
 .dm-btn.dm-rad-full { border-radius: var(--radius-full); }
 .dm-btn.dm-rad-lg { border-radius: var(--radius-lg); }
 .dm-btn.dm-rad-md { border-radius: var(--radius-md); }
@@ -1236,7 +1237,7 @@ function syncElement(
       } else if (node.style.webkitLineClamp) {
         node.style.webkitLineClamp = "";
       }
-      if (props.color && props.color !== "text") classes.push(`dm-color-${props.color}`);
+      if (props.color) classes.push(`dm-color-${props.color}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       if (props.role === "status") {
@@ -1264,6 +1265,7 @@ function syncElement(
       else if (props.variant === "solid") classes.push("dm-solid");
       else if (props.variant === "outline") classes.push("dm-outline");
       if (props.compact) classes.push("dm-compact");
+      if (props.flush) classes.push("dm-flush");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
       if (props.color) classes.push(`dm-color-${props.color}`);

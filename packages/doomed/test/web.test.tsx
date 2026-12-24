@@ -221,6 +221,19 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a Text with the color text keeps it on a tinted Surface", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Surface color="success"><Text color="text">a</Text></Surface> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.className.split(" ").includes("dm-text"))[0].className).toContain("dm-color-text");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("mountWebApp renders semantic ARIA HTML, preserves input nodes, paints Canvas batches, and exposes __doomed.map()", async () => {
     const dom = createMockDom();
     const prevDoc = (globalThis as any).document;
