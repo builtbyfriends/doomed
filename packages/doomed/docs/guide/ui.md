@@ -5,7 +5,7 @@
 - `Stack` (`direction`, `gap`, `padding`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Icon` (`name`, `size`, `color`, `label`). From an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C...", stroke: 2 })`. Without `stroke` it's filled
+- `Icon` (`name`, `size`, `color`, `label`). From an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C...", stroke: 2 })`. No `stroke`: filled
 - `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` blurs what is behind; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`, `padding`; `flush` has no padding; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
