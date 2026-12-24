@@ -127,7 +127,7 @@ interface DomElement extends DomNode {
   files?: ArrayLike<ChosenFile> | null;
   __dmFilesOver?: boolean;
   __dmHandlers?: Record<string, ((event: DomEvent) => void) | undefined>;
-  __dmTag?: string;
+  __dmKind?: string;
   __dmKey?: string | number;
   __dmDrawing?: boolean;
   __dmDrag?: DragState;
@@ -471,7 +471,7 @@ html, body {
 .dm-divided[class*="dm-gap-"] { gap: calc(2 * var(--divide) + 1px); }
 .dm-divided > * + * { position: relative; }
 .dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
-.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-stack.dm-row.dm-row-divided > * + * { border-left: 1px solid var(--border); }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
@@ -2101,22 +2101,24 @@ function patchChildren(
   for (let i = 0; i < elements.length; i++) {
     const element = elements[i]!;
     const tag = tagFor(element);
+    // Only an element of the same type takes over a node, so nothing that the other type set stays on it.
+    const kind = `${element.type} ${tag}`;
     const rkey = reconcileKeyOf(element);
     let child: DomElement | undefined;
 
     if (rkey !== undefined) {
       const match = keyed.get(rkey);
-      if (match && !used.has(match) && match.__dmTag === tag) child = match;
+      if (match && !used.has(match) && match.__dmKind === kind) child = match;
     }
     if (!child) {
       const positional = oldNodes[i];
-      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmTag === tag) {
+      if (positional && !used.has(positional) && positional.__dmKey === undefined && positional.__dmKind === kind) {
         child = positional;
       }
     }
     if (!child) {
       child = doc.createElement(tag);
-      child.__dmTag = tag;
+      child.__dmKind = kind;
     }
 
     child.__dmKey = rkey;

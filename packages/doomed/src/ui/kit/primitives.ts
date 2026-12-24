@@ -2590,6 +2590,8 @@ export interface DataTableColumn {
   width?: number;
   /** Numbers are at the end by default, and everything else at the start. */
   align?: "start" | "end";
+  /** What it says for a value, such as "Jun 12" for a date. Rows are sorted by the value itself. */
+  format?: (value: any) => string;
 }
 
 export interface DataTableRow {
@@ -2681,11 +2683,12 @@ export const DataTable = /* @__PURE__ */ (() =>
           ),
         });
 
+      const says = (col: DataTableColumn, row: DataTableRow) => (col.format ? col.format(row[col.key]) : String(row[col.key] ?? ""));
       const renderRow = (row: DataTableRow) =>
         jsx(Press, {
           key: row.id,
           id: `${props.id}-row-${row.id}`,
-          label: `${props.id}-row-${row.id}`,
+          label: props.columns.map((col) => says(col, row)).filter(Boolean).join(", "),
           variant: "ghost",
           selected: mode !== "none" && isSelected(curSelState, row.id),
 compact: true,
@@ -2703,7 +2706,7 @@ compact: true,
             }
             props.onRowPress?.(row.id);
           },
-          children: line((col) => jsx(Text, { size: "sm", truncate: true, children: String(row[col.key] ?? "") })),
+          children: line((col) => jsx(Text, { size: "sm", truncate: true, children: says(col, row) })),
         });
 
       // The same inset as a row, so that each label is above its values.
@@ -2810,10 +2813,11 @@ export function NumberInput({
         onStep: () => commit(stepRange(clamped, -1, cfg)),
         children: jsx(Text, { mono: true, children: "−" }),
       }),
-      jsx(Input, {
+      jsx(Stack, { width: "fill", maxWidth: 72, children: jsx(Input, {
         id: id ? `${id}-input` : undefined,
         label,
         value: String(clamped),
+        width: "fill",
         disabled,
         a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: clamped },
         onChange: (raw: string) => {
@@ -2827,7 +2831,7 @@ export function NumberInput({
             return true;
           }
         },
-      }),
+      }) }),
       jsx(RepeatPress, {
         id: `${id ?? label}-inc`,
         label: `Increase ${label}`,
@@ -2901,7 +2905,6 @@ const ManagedDrawer = /* @__PURE__ */ (() =>
             },
           }),
           jsx(Overlay, {
-            id: `${props.id}-sheet`,
             open: s.open,
             label: props.title,
             kind: "modal",
