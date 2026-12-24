@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { desktop, type DesktopWindow } from "./desktop";
 import type { InputEvent } from "../src";
 import type { Recording } from "../src/ui/recording";
+import { endProcessesIn, endProcessesWithTests } from "./leftovers";
 import type { TestProject } from "./project";
 import { waitFor } from "./wait";
 
@@ -30,7 +31,9 @@ export class Computer {
   private constructor(readonly home: string) {}
 
   static async create(): Promise<Computer> {
-    return new Computer(await mkdtemp(join(tmpdir(), "doomed-home-")));
+    const home = await mkdtemp(join(tmpdir(), "doomed-home-"));
+    endProcessesWithTests(home);
+    return new Computer(home);
   }
 
   get environment(): Record<string, string> {
@@ -76,6 +79,7 @@ export class Computer {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
+    await endProcessesIn(this.home);
     await rm(this.home, { recursive: true, force: true });
   }
 }

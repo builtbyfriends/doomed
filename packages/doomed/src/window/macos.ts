@@ -108,6 +108,8 @@ const IN_USE_MS = 1_000;
  */
 const HIDDEN = process.env.DOOMED_HIDDEN === "1";
 const FAR_AWAY = -16_000;
+/** NSWindowCollectionBehaviorStationary. Mission Control would otherwise bring the window onto the display. */
+const COLLECTION_BEHAVIOR_STATIONARY = 1 << 4;
 
 const create = (type: ObjectPointer): ObjectPointer => get(get(type, selector("alloc")), selector("init"))!;
 
@@ -317,6 +319,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     setObject(window, selector("setContentView:"), contentView);
     setPair(window, selector("setContentSize:"), options.width, options.height);
     if (HIDDEN) {
+      setInteger(window, selector("setCollectionBehavior:"), COLLECTION_BEHAVIOR_STATIONARY);
       setPair(window, selector("setFrameOrigin:"), FAR_AWAY, FAR_AWAY);
       setObject(window, selector("orderBack:"), null);
     } else {

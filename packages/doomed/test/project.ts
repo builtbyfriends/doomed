@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endProcessesIn, endProcessesWithTests } from "./leftovers";
 import { UpdateProxy } from "./proxy";
 
 const FRAMEWORK = join(import.meta.dir, "..");
@@ -43,6 +44,7 @@ export class TestProject {
   /** Makes the app, starts its update server, and builds it with this code as its first version. */
   static async create(code: string, { command = "build", entry = "src/app.ts", server, ownFramework = false }: TestProjectOptions = {}): Promise<TestProject> {
     const directory = await mkdtemp(join(tmpdir(), "doomed-"));
+    endProcessesWithTests(directory);
     const framework = ownFramework ? await mkdtemp(join(tmpdir(), "doomed-framework-")) : FRAMEWORK;
     const project = new TestProject(directory, new UpdateProxy(await freePort()), entry, framework);
     if (ownFramework) {
@@ -155,6 +157,7 @@ export class TestProject {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.stopServer();
     await this.network.stop();
+    await endProcessesIn(this.directory);
     for (const directory of [this.directory, ...this.copies]) await rm(directory, { recursive: true, force: true });
   }
 }
