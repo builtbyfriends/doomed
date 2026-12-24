@@ -452,6 +452,8 @@ export interface ComboboxProps {
   placement?: Placement;
   /** `plain` has no box, for a field inside another one. */
   variant?: "default" | "plain";
+  /** What it says when nothing fits. */
+  empty?: string;
   onChange?: (value: string) => void;
 }
 
@@ -492,7 +494,8 @@ export const Combobox = /* @__PURE__ */ (() =>
     const activeOpt =
       filtered.find((o) => o.value === s.activeId && !o.disabled) ??
       filtered.find((o) => !o.disabled);
-    const isPopupOpen = s.open && filtered.length > 0;
+    const isEmpty = filtered.length === 0;
+    const isPopupOpen = s.open && (!isEmpty || q !== "");
 
     const commitOpt = (opt: SelectOption) => {
       if (opt.disabled) return;
@@ -556,8 +559,8 @@ export const Combobox = /* @__PURE__ */ (() =>
             radius: "md",
             padding: "xs",
             shadow: "lg",
-            a11y: { role: "listbox" },
-            children: filtered.map((opt) =>
+            a11y: isEmpty ? undefined : { role: "listbox" },
+            children: isEmpty ? jsx(Text, { size: "sm", color: "muted", role: "status", children: props.empty ?? "Nothing matches." }) : filtered.map((opt) =>
               jsx(Press, {
                 key: opt.value,
                 id: `${props.id}-opt-${opt.value}`,
@@ -1603,9 +1606,20 @@ export interface ReorderListProps<T extends ReorderItem = ReorderItem> {
 
 const ReorderWidget = /* @__PURE__ */ (() =>
   defineInteraction("reorder-list", {
-    description: "List that people reorder by dragging, or with Alt and an arrow.",
-    state: draggedOrderFields(),
-    transitions: draggedOrderTransitions,
+    description: "List that people reorder by dragging, with Alt and an arrow, or by picking an item up with Space.",
+    state: { ...draggedOrderFields(), held: optional(text()) },
+    transitions: {
+      ...draggedOrderTransitions,
+      /** Space picks an item up. The app gets the new order when it's put down. */
+      pickUp: (s, input: { id: string }) => {
+        s.held = input.id;
+        s.order = [];
+      },
+      putDown: (s) => {
+        s.held = null;
+        s.order = [];
+      },
+    },
     view: (s, send, props: ReorderListProps) => {
       const items = inDraggedOrder(props.items, s.order);
       const isRow = props.orientation === "horizontal";
@@ -1621,11 +1635,29 @@ const ReorderWidget = /* @__PURE__ */ (() =>
             label: item.label,
             variant: "outline",
             disabled: item.disabled,
+            selected: s.held === item.id || undefined,
+            shadow: s.held === item.id ? "lg" : undefined,
             onPress: () => {},
+            onBlur: () => s.held === item.id && send.putDown({}),
             ...(!item.disabled &&
               reorderDrag({ id: item.id, items: props.items, order: s.order, prefix: `${props.id}-item-`, axis: isRow ? "x" : "y", send, onReorder: props.onReorder })),
             onKey: (e: KeyEvent) => {
-              const moved = reorderKey(items, idx, e.key, e.alt);
+              const isHeld = s.held === item.id;
+              if (e.key === " " || (isHeld && e.key === "Enter")) {
+                if (isHeld && items.some(({ id }, index) => id !== props.items[index]!.id)) props.onReorder([...items]);
+                if (isHeld) send.putDown({});
+                else send.pickUp({ id: item.id });
+                return true;
+              }
+              if (isHeld && e.key === "Escape") {
+                send.putDown({});
+                return true;
+              }
+              const moved = reorderKey(items, idx, e.key, e.alt || isHeld);
+              if (isHeld && (moved || e.key.startsWith("Arrow"))) {
+                if (moved) send.arrange({ order: moved.items.map(({ id }) => id) });
+                return true;
+              }
               if (moved) {
                 props.onReorder(moved.items);
                 return true;

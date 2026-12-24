@@ -671,6 +671,10 @@ export interface DragEvent {
 /** Semantic WAI-ARIA / VoiceOver role and state metadata attached by composable behaviors. */
 export interface A11yProps {
   role?: A11yRole;
+  /** The name of a group that has no `label`, for screen readers. */
+  label?: string;
+  /** Screen readers skip it, because something else says the same. */
+  hidden?: boolean;
   expanded?: boolean;
   checked?: boolean | "mixed";
   level?: number;
@@ -720,6 +724,8 @@ interface InteractiveProps {
   onWheel?: (event: WheelMove) => void;
   /** It got the focus. After a click, don't move what is under the pointer. */
   onFocus?: (from: "key" | "pointer") => void;
+  /** The focus went to something else, such as to write a number in the usual way when someone is done with it. */
+  onBlur?: () => void;
   /** Gets the files that someone dropped on this, or chose after a press with `chooseFiles`. */
   onFiles?: (files: ChosenFile[]) => void;
   /** Someone holds files over this (`true`), or no longer (`false`). */
@@ -911,6 +917,8 @@ export const Input = foundation<
     variant?: "default" | "plain";
     /** Masks typed characters on screen, in VoiceOver, on web (`type="password"`), and in agent outputs. */
     secure?: boolean;
+    /** Agents get `[redacted]` instead of the value, and the person still sees it. On for labels such as "Card number", "CVC" and "Password". */
+    hideFromAgents?: boolean;
     /** Enables multi-line wrapped input (`Shift+Enter` inserts newline when `onSubmit` is set). */
     multiline?: boolean;
     /** Visible line count when `multiline` is true (default 3). */
@@ -927,6 +935,8 @@ export const TextArea = foundation<
     label: string;
     value: string;
     placeholder?: string;
+    /** Agents get `[redacted]` instead of the value, and the person still sees it. */
+    hideFromAgents?: boolean;
     rows?: number;
     width?: WidthRole;
     variant?: "default" | "plain";

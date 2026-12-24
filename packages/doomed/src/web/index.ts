@@ -19,7 +19,7 @@ import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "../ui/kit/positioning";
 import type { RouterFeature } from "../ui/router";
-import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
+import { findControl, optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
 import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
 import { isPart, partAt, placeOf } from "../ui/parts";
 import type { ChosenFile, FileChoice } from "../window";
@@ -668,6 +668,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-scroll.dm-strip.dm-h-fill { align-items: flex-start; }
 .dm-strip > .dm-h-fill { flex: 0 0 auto; align-self: stretch; height: auto; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
+.dm-scroll.dm-virtual::before { content: ""; flex: none; height: var(--content-offset); }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
 .dm-image { display: block; flex-shrink: 0; }
@@ -1191,6 +1192,7 @@ const ARIA_PAIRS: readonly [string, string][] = [
   ["expanded", "aria-expanded"],
   ["checked", "aria-checked"],
   ["selected", "aria-selected"],
+  ["pressed", "aria-pressed"],
   ["level", "aria-level"],
   ["valueMin", "aria-valuemin"],
   ["valueMax", "aria-valuemax"],
@@ -1251,14 +1253,38 @@ function buildDomDragEvent(node: DomElement, state: DragState, doc: DomDocument)
   };
 }
 
+const SELECTED_ROLES = new Set(["option", "tab", "row", "gridcell", "treeitem"]);
+const CHECKED_ROLES = new Set(["checkbox", "radio", "switch", "option", "treeitem", "menuitem"]);
+
+/** What is on or chosen, in the attribute that the role allows: a button is pressed, a tab is selected, a checkbox is checked. */
+function ariaOf(type: string | undefined, { a11y, selected }: any): Record<string, any> {
+  const aria = { ...a11y };
+  const isButton = type === "Press" && (aria.role === undefined || aria.role === "button");
+  if (type === "Press" && selected !== undefined) {
+    if (isButton) aria.pressed = Boolean(selected);
+    else if (SELECTED_ROLES.has(aria.role)) aria.selected ??= Boolean(selected);
+  }
+  if (aria.checked !== undefined && !CHECKED_ROLES.has(aria.role)) {
+    if (isButton) aria.pressed = aria.checked;
+    else if (SELECTED_ROLES.has(aria.role)) aria.selected = aria.checked;
+    if (isButton || SELECTED_ROLES.has(aria.role)) delete aria.checked;
+  }
+  // A menu item that can be checked has a role of its own.
+  if (aria.role === "menuitem" && aria.checked !== undefined) aria.role = "menuitemcheckbox";
+  return aria;
+}
+
 function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): void {
   if (props.id !== undefined) node.setAttribute("id", String(props.id));
   else node.removeAttribute("id");
 
-  const a11y = props.a11y;
-  if (a11y?.role !== undefined) node.setAttribute("role", String(a11y.role));
+  const a11y = ariaOf(node.__dmElement?.type, props);
+  if (a11y.role !== undefined) node.setAttribute("role", String(a11y.role));
+  if (a11y.label) node.setAttribute("aria-label", a11y.label);
+  if (a11y.hidden) node.setAttribute("aria-hidden", "true");
+  else if (node.getAttribute("aria-hidden") === "true" && node.__dmElement?.type === "Press") node.removeAttribute("aria-hidden");
   for (const [key, attr] of ARIA_PAIRS) {
-    const val = a11y?.[key];
+    const val = a11y[key];
     if (val !== undefined) node.setAttribute(attr, String(key === "expanded" ? Boolean(val) : val));
     else node.removeAttribute(attr);
   }
@@ -1324,6 +1350,10 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
 
   if (props.onFocus) setHandler(node, "focus", () => props.onFocus(isPartPress || node.matches?.(":focus-visible") === false ? "pointer" : "key"));
   else if (node.__dmHandlers?.focus) node.__dmHandlers.focus = undefined;
+
+  // Later, because removing the element from the page also takes its focus.
+  if (props.onBlur) setHandler(node, "blur", () => queueMicrotask(() => void (node.isConnected === false || doc.activeElement === node || node.__dmElement?.props.onBlur?.())));
+  else if (node.__dmHandlers?.blur) node.__dmHandlers.blur = undefined;
 
   if (props.onContextMenu) {
     setHandler(node, "contextmenu", (e) => {
@@ -1557,9 +1587,9 @@ function tagFor(element: Element): string {
     case "Overlay":
       return "div";
     case "Surface":
-      return element.props.label ? "section" : "div";
     default:
-      return element.props.label ? "section" : "div";
+      // A region can't also be a list or a group of radio buttons.
+      return element.props.label && !element.props.a11y?.role ? "section" : "div";
   }
 }
 
@@ -1760,8 +1790,6 @@ function syncElement(
       if (!at) node.style.padding = paddingCss(props.padding);
       node.setAttribute("type", "button");
       node.setAttribute("aria-label", props.label);
-      if (props.selected !== undefined) node.setAttribute("aria-pressed", String(Boolean(props.selected)));
-      else node.removeAttribute("aria-pressed");
       node.disabled = Boolean(props.disabled);
       setHandler(node, "click", (e) => {
         if (node.__dmSuppressClick) {
@@ -1862,15 +1890,20 @@ function syncElement(
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
-      node.style.paddingTop = props.contentOffset ? `${props.contentOffset}px` : "";
       if (props.contentHeight !== undefined) {
         classes.push("dm-virtual");
         node.className = classes.join(" ");
         node.style.setProperty?.("--content-height", `${props.contentHeight}px`);
+        node.style.setProperty?.("--content-offset", `${props.contentOffset ?? 0}px`);
       }
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
+      // With nothing in it that takes the focus, the keyboard couldn't scroll it.
+      const isStop = props.maxHeight !== undefined && !findControl(props.children, (control) => !control.props.disabled && !control.props.skipTab && control.type !== "Canvas");
+      if (isStop) node.setAttribute("tabindex", "0");
+      else node.removeAttribute("tabindex");
+      if (isStop && !props.a11y?.role) node.setAttribute("role", "group");
       if (props.onScroll) {
         setHandler(node, "scroll", () => {
           const top = (isStrip ? node.scrollLeft : node.scrollTop) ?? 0;
@@ -2563,7 +2596,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   });
 
   /** The open modals and popovers, and what had the focus before each. */
-  let openOverlays: { key: string; before: DomElement | null }[] = [];
+  let openOverlays: { key: string; before: DomElement | null; anchor?: string }[] = [];
   const isTyping = () => doc.activeElement?.tagName === "INPUT" || doc.activeElement?.tagName === "TEXTAREA";
   const hasNoFocus = () => !doc.activeElement || doc.activeElement === doc.body || doc.activeElement.isConnected === false;
 
@@ -2573,11 +2606,18 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const keys = open.map(overlayKey);
     const closed = openOverlays.find(({ key }) => !keys.includes(key));
     openOverlays = openOverlays.filter(({ key }) => keys.includes(key));
-    if (closed && (hasNoFocus() || !isInside(doc.activeElement, options.root))) closed.before?.focus?.();
+    if (closed && (hasNoFocus() || !isInside(doc.activeElement, options.root))) {
+      // What had the focus can be gone, such as the menu before this one. Then what opened it gets the focus.
+      const { before, anchor } = closed;
+      const isGone = !before || before === doc.body || before.isConnected === false;
+      (isGone && anchor ? doc.getElementById(anchor) : before)?.focus?.();
+    }
     for (const overlay of open) {
       const key = overlayKey(overlay);
       if (openOverlays.some((known) => known.key === key)) continue;
-      openOverlays.push({ key, before: focusedBefore });
+      const { anchor } = overlay.props;
+      // The next menu of a menu bar takes the place of the last one, so the focus goes back to its own button.
+      openOverlays.push({ key, before: closed && anchor ? null : focusedBefore, anchor });
       const node = domOf(options.root, overlay);
       if (!node || isInside(doc.activeElement, node)) continue;
       const target = overlayFocus(overlay, isTyping());
@@ -3185,6 +3225,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   };
   exposeDebug();
 
+  // The page of the app, unless the page around it says something else.
+  if (options.root.tagName === "DIV" && !options.root.getAttribute?.("role")) options.root.setAttribute?.("role", "main");
   engine.showLook();
   renderNow();
   updateTimers();

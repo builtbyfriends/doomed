@@ -319,13 +319,13 @@ export class Surface {
   private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name; choosing?: Name; filesOver?: Name };
   private askedFocus?: string;
   /** The open modals and popovers, and what had the focus before each. */
-  private openOverlays: { key: string; before?: Name }[] = [];
+  private openOverlays: { key: string; before?: Name; anchor?: string }[] = [];
   /** The Tab stop that the group with the focus had. */
   private lastActive: { group: string; active: string | null } | undefined;
   private hoverCallbackEl: Element | undefined;
   private hoverMoveEl: Element | undefined;
   /** What last heard that it has the focus. */
-  private toldFocus: unknown;
+  private toldFocus: Name | undefined;
   private downMods: PressEvent = { shift: false, mod: false, alt: false };
   private dragSession: DragSession | undefined;
   private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
@@ -953,15 +953,18 @@ export class Surface {
     const keys = open.map(overlayKey);
     const closed = this.openOverlays.find(({ key }) => !keys.includes(key));
     this.openOverlays = this.openOverlays.filter(({ key }) => keys.includes(key));
-    if (closed?.before && !this.attention.focused) {
-      const before = this.find(closed.before);
+    if (closed && !this.attention.focused) {
+      // What had the focus can be gone, such as the menu before this one. Then what opened it gets the focus.
+      const before = (closed.before && this.find(closed.before)) ?? controls(this.elements).find(({ props }) => closed.anchor !== undefined && props.id === closed.anchor);
       if (before && !before.props.disabled) this.focus(before, true);
     }
     for (const overlay of open) {
       const key = overlayKey(overlay);
       if (this.openOverlays.some((known) => known.key === key)) continue;
       const { focused } = this.attention;
-      this.openOverlays.push({ key, before: this.names.focused });
+      const { anchor } = overlay.props;
+      // The next menu of a menu bar takes the place of the last one, so the focus goes back to its own button.
+      this.openOverlays.push({ key, before: closed && anchor ? undefined : this.names.focused, anchor });
       if (focused && pathTo([overlay], focused)) continue;
       const target = overlayFocus(overlay, isTextInput(focused));
       if (target) this.focusOn(target, this.attention.ring ?? false);
@@ -1049,9 +1052,12 @@ export class Surface {
 
   private tellFocus(from: "key" | "pointer"): void {
     const { focused } = this.attention;
-    const name = focused && (focused.props.id ?? focused.props.key ?? focused);
-    if (name === this.toldFocus) return;
-    this.toldFocus = name;
+    const now = this.names.focused;
+    const last = this.toldFocus;
+    const keyOf = (name: Name | undefined) => name && (name.id ?? name.key ?? `${name.type} ${name.nth} ${name.label}`);
+    if (keyOf(now) === keyOf(last)) return;
+    this.toldFocus = now;
+    if (last) this.find(last)?.props.onBlur?.();
     focused?.props.onFocus?.(from);
   }
 

@@ -1001,7 +1001,7 @@ export class Layout {
       }
     }
     if (element?.props?.a11y?.role) {
-      const containerNode: A11yNode = { role: element.props.a11y.role, label: element.props.label || "", x, y, width, height };
+      const containerNode: A11yNode = { role: element.props.a11y.role, label: element.props.label || element.props.a11y.label || "", x, y, width, height };
       if (group) containerNode.group = group;
       nodes.push(applyA11yProps(containerNode, element.props));
     }

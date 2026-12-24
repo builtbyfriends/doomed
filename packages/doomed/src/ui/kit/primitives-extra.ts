@@ -4,6 +4,7 @@ import { jsx } from "../../jsx-runtime";
 import {
   clampRange,
   defineInteraction,
+  type InteractionContext,
   popupFields,
   rovingFields,
   rovingKey,
@@ -361,13 +362,31 @@ const partField = (id: string, label: string, parts: Node[], mark: string, end?:
     }),
   });
 
+/** What a digit does in a part of a date or a time: the number so far, and whether another digit still fits. */
+function typeDigit(typed: string, key: string, max: number, length = 2): { typed: string; value: number; isDone: boolean } | undefined {
+  if (!/^\d$/.test(key)) return undefined;
+  const all = typed + key;
+  return { typed: all, value: Math.min(max, Number(all)), isDone: all.length >= length || Number(all) * 10 > max };
+}
+
+/** The digits typed so far in one part. The last digit goes on to the next part. */
+const typingState = () => ({ part: text(""), digits: text("") });
+const typingTransitions = {
+  typeIn: (s: { part: string; digits: string }, { part, digits, next }: { part: string; digits: string; next?: string }, { ui }: InteractionContext) => {
+    Object.assign(s, { part, digits });
+    if (next) ui.focus(next);
+  },
+};
+
 export const DateInput = /* @__PURE__ */ (() =>
   defineInteraction("date-input", {
     description: "Segmented ISO date input with keyboard spinbutton year/month/day adjustment.",
     state: {
       iso: optional(text()),
+      ...typingState(),
     },
     transitions: {
+      ...typingTransitions,
       set: (s, input: { iso: string }) => {
         s.iso = input.iso;
       },
@@ -397,6 +416,18 @@ export const DateInput = /* @__PURE__ */ (() =>
         }
       };
 
+      const order = props.order ?? "ymd";
+      const typeInto = (seg: "year" | "month" | "day", key: string, max: number): boolean => {
+        const typed = typeDigit(s.part === seg ? s.digits : "", key, seg === "day" ? 31 : max, seg === "year" ? 4 : 2);
+        if (!typed) return false;
+        const { value, isDone } = typed;
+        // A year isn't one until its last digit.
+        if (value > 0 && (seg !== "year" || isDone)) commit(seg === "year" ? value : year, seg === "month" ? value : month, seg === "day" ? value : day);
+        const next = [...order].map((part) => ({ y: "year", m: "month", d: "day" })[part])[order.indexOf(seg[0]!) + 1];
+        send.typeIn({ part: seg, digits: isDone ? "" : typed.typed, next: isDone && next ? `${props.id}-${next}` : undefined });
+        return true;
+      };
+
       const segButton = (seg: "year" | "month" | "day", display: string, minVal: number, maxVal: number, nowVal: number) =>
         jsx(Press, {
           key: seg,
@@ -406,8 +437,10 @@ export const DateInput = /* @__PURE__ */ (() =>
           variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: minVal, valueMax: maxVal, valueNow: nowVal },
-          onPress: () => spinSegment(seg, 1),
+          onPress: () => {},
+          onBlur: () => s.digits && s.part === seg && send.typeIn({ part: "", digits: "" }),
           onKey: (e: KeyEvent) => {
+            if (typeInto(seg, e.key, maxVal)) return true;
             if (e.key === "ArrowUp") {
               spinSegment(seg, 1);
               return true;
@@ -429,7 +462,7 @@ export const DateInput = /* @__PURE__ */ (() =>
               return true;
             }
           },
-          children: jsx(Text, { size: "sm", mono: true, children: display }),
+          children: jsx(Text, { size: "sm", mono: true, children: s.part === seg && s.digits ? s.digits.padStart(display.length, "0") : display }),
         });
 
       const parts = {
@@ -437,7 +470,6 @@ export const DateInput = /* @__PURE__ */ (() =>
         m: segButton("month", String(month).padStart(2, "0"), 1, 12, month),
         d: segButton("day", String(day).padStart(2, "0"), 1, maxDay, day),
       };
-      const order = props.order ?? "ymd";
       return partField(props.id, props.label, [...order].map((part) => parts[part as "y" | "m" | "d"]), { ymd: "-", mdy: "/", dmy: "." }[order]);
     },
   }))();
@@ -464,8 +496,10 @@ export const TimeInput = /* @__PURE__ */ (() =>
     description: "Segmented 24-hour time input with keyboard spinbutton hour/minute wrapping.",
     state: {
       hhmm: optional(text()),
+      ...typingState(),
     },
     transitions: {
+      ...typingTransitions,
       set: (s, input: { hhmm: string }) => {
         s.hhmm = input.hhmm;
       },
@@ -483,6 +517,19 @@ export const TimeInput = /* @__PURE__ */ (() =>
         props.onChange?.(next);
       };
 
+      const typeInto = (seg: "hour" | "minute", key: string): boolean => {
+        const isHour = seg === "hour";
+        const typed = typeDigit(s.part === seg ? s.digits : "", key, !isHour ? 59 : props.hour12 ? 12 : 23);
+        if (!typed) return false;
+        const { value, isDone } = typed;
+        if (!isHour) commit(hour, value);
+        else if (!props.hour12) commit(value, minute);
+        else if (value > 0) commit((value % 12) + (hour < 12 ? 0 : 12), minute);
+        const next = isHour ? "minute" : props.hour12 && "half";
+        send.typeIn({ part: seg, digits: isDone ? "" : typed.typed, next: isDone && next ? `${props.id}-${next}` : undefined });
+        return true;
+      };
+
       const segBtn = (seg: "hour" | "minute", val: number, maxVal: number, deltaUnit: number) =>
         jsx(Press, {
           key: seg,
@@ -492,8 +539,10 @@ export const TimeInput = /* @__PURE__ */ (() =>
           variant: "ghost",
           disabled: props.disabled,
           a11y: { role: "spinbutton", valueMin: 0, valueMax: maxVal, valueNow: val },
-          onPress: () => (seg === "hour" ? commit(hour + deltaUnit, minute) : commit(hour, minute + deltaUnit)),
+          onPress: () => {},
+          onBlur: () => s.digits && s.part === seg && send.typeIn({ part: "", digits: "" }),
           onKey: (e: KeyEvent) => {
+            if (typeInto(seg, e.key)) return true;
             if (e.key === "ArrowUp") {
               if (seg === "hour") commit(hour + deltaUnit, minute);
               else commit(hour, minute + deltaUnit);

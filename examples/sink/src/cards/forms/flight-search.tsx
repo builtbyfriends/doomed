@@ -56,13 +56,13 @@ export const FlightSearch = feature("forms-flight-search", {
           <Icon name="airplane-takeoff-fill" size={20} color="muted" />
           <Stack width="fill" gap="none">
             <Text size="xs" color="muted">From</Text>
-            <Combobox variant="plain" id="flight-from" label="From" placeholder="City or airport" value={s.from} options={AIRPORTS} onChange={(airport) => a.choose({ end: "from", airport })} />
+            <Combobox variant="plain" id="flight-from" label="From" placeholder="City or airport" value={s.from} options={AIRPORTS} empty="No airports match." onChange={(airport) => a.choose({ end: "from", airport })} />
           </Stack>
           <IconButton id="flight-swap" icon="arrows-left-right" variant="outline" round label="Swap origin and destination" onPress={() => a.swap()} />
           <Icon name="airplane-landing-fill" size={20} color="muted" />
           <Stack width="fill" gap="none">
             <Text size="xs" color="muted">To</Text>
-            <Combobox variant="plain" id="flight-to" label="To" placeholder="City or airport" value={s.to} options={AIRPORTS} onChange={(airport) => a.choose({ end: "to", airport })} />
+            <Combobox variant="plain" id="flight-to" label="To" placeholder="City or airport" value={s.to} options={AIRPORTS} empty="No airports match." onChange={(airport) => a.choose({ end: "to", airport })} />
           </Stack>
           <Action id="flight-search" label="Search flights" says={s.searching ? "Searching" : "Search"} icon={s.searching ? "circle-notch" : "magnifying-glass"} onPress={() => a.search()} />
         </Stack>

@@ -295,6 +295,8 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Text appears character by character
 - Lines grow while being drawn
 - Agents stream steps without waiting
+- Agents stop at failed steps
+- Card numbers hidden from agents
 - Continues after an app update
 - Only apps from `doomed start`
 

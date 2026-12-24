@@ -5,9 +5,9 @@ import type { InteractionInfo } from "../kit/behaviors";
 import type { Engine, Outcome } from "../engine";
 import type { Element } from "../feature";
 import { describeShape } from "../fields";
-import { toMarkdown } from "../inspect";
+import { screenMarkdown, toMarkdown } from "../inspect";
 import type { RouterFeature } from "../router";
-import { optionsOf, textOf } from "../screen";
+import { findGroup, isPrivate, optionsOf, textOf } from "../screen";
 
 export interface AgentControl {
   id?: string;
@@ -65,20 +65,34 @@ export interface AgentQueryMatch {
   interaction?: InteractionInfo;
 }
 
+/** Which control a step is for. */
+export interface AgentTarget {
+  label?: string;
+  id?: string;
+  /** Only in the group with this label or id. */
+  within?: string;
+  /** Which one, if several have the label. 1 is the first. */
+  nth?: number;
+}
+
 export type AgentStep =
-  | { type: "press"; label?: string; id?: string; shift?: boolean; mod?: boolean; alt?: boolean }
-  | { type: "type"; label?: string; id?: string; text: string; submit?: boolean }
-  | { type: "choose"; label?: string; id?: string; value: string }
+  | ({ type: "press"; shift?: boolean; mod?: boolean; alt?: boolean } & AgentTarget)
+  | ({ type: "type"; text: string; submit?: boolean } & AgentTarget)
+  | ({ type: "choose"; value: string } & AgentTarget)
   | { type: "interact"; id: string; transition: string; input?: any }
   | { type: "action"; name: string; input?: any }
   | { type: "navigate"; path: string; replace?: boolean }
-  | { type: "key"; label?: string; id?: string; key: string; text?: string; shift?: boolean; mod?: boolean; alt?: boolean };
+  | ({ type: "key"; key: string; text?: string; shift?: boolean; mod?: boolean; alt?: boolean } & AgentTarget);
 
 export interface AgentStepResult {
   ok: boolean;
   step: AgentStep;
   blocked?: boolean;
+  /** It didn't run, because a step before it failed. */
+  skipped?: boolean;
   error?: string;
+  /** Checks of the app that fail after this step. */
+  failedChecks?: string[];
 }
 
 export interface AgentOptions {
@@ -95,8 +109,10 @@ export interface AgentOptions {
 }
 
 export interface DoomedAgent {
-  snapshot(): AgentSnapshot;
+  /** With `within`, only the screen and the controls of the group with that label or id. */
+  snapshot(scope?: { within?: string }): AgentSnapshot;
   query(filter?: AgentQuery): AgentQueryMatch[];
+  /** Runs the steps in order, and stops at the first one that fails. */
   act(steps: AgentStep | readonly AgentStep[]): AgentStepResult[];
 }
 
@@ -129,11 +145,27 @@ const DEFAULT_ROLES: Record<string, string> = {
 
 function collectElements(elements: Element[], out: Element[] = []): Element[] {
   for (const el of elements) {
+    if (el.type === "Overlay" && !el.props.open) continue;
     out.push(el);
     if (Array.isArray(el.props?.children)) collectElements(el.props.children, out);
   }
   return out;
 }
+
+const isOpenModal = ({ type, props }: Element): boolean => type === "Overlay" && props.open && (props.kind ?? "modal") === "modal";
+
+/** What someone can use now. With a dialog open, that is the dialog, and what opened after it. */
+function reachable(elements: Element[]): { elements: Element[]; dialog?: Element } {
+  const all = collectElements(elements);
+  const at = all.findLastIndex(isOpenModal);
+  if (at === -1) return { elements };
+  const dialog = all[at]!;
+  const inside = new Set(collectElements([dialog]));
+  const above = all.filter((el, index) => el.type === "Overlay" && !inside.has(el) && (index > at || el.props.kind === "toast"));
+  return { elements: [dialog, ...above], dialog };
+}
+
+const groupIn = (elements: Element[], within: string): Element => collectElements(elements).find(({ props }) => props?.id === within) ?? findGroup(elements, within);
 
 function extractControls(elements: Element[]): AgentControl[] {
   const out: AgentControl[] = [];
@@ -157,7 +189,7 @@ function extractControls(elements: Element[]): AgentControl[] {
       if (a.valueNow !== undefined) ctrl.valueNow = a.valueNow;
     }
     if (el.type === "Input" || el.type === "TextArea") {
-      ctrl.value = p.secure ? (p.value ? "[redacted]" : "") : String(p.value ?? "");
+      ctrl.value = isPrivate(p) ? (p.value ? "[redacted]" : "") : String(p.value ?? "");
     } else if (el.type === "Choice") {
       ctrl.value = String(p.value ?? "");
       ctrl.options = optionsOf(el);
@@ -167,24 +199,46 @@ function extractControls(elements: Element[]): AgentControl[] {
   return out;
 }
 
-function findTargetElement(elements: Element[], step: { id?: string; label?: string }, allowedTypes?: Set<string>): Element | undefined {
-  const all = collectElements(elements);
-  if (step.id) {
-    const byId = all.find((el) => el.props?.id === step.id && (!allowedTypes || allowedTypes.has(el.type)));
-    if (byId) return byId;
+/** A message for an agent must not list thousands of labels. */
+const MAX_LABELS = 30;
+
+const labelOf = (el: Element): string => String(el.props?.label ?? (Array.isArray(el.props?.children) ? textOf(el) : ""));
+
+/** The one control that a step means. If it isn't clear which one, the error says what to add. */
+function findTarget(elements: Element[], target: AgentTarget, fits: (el: Element) => boolean): Element {
+  const { id, label, within, nth } = target;
+  const now = reachable(elements);
+  const place = within === undefined ? "" : ` in "${within}"`;
+  const all = collectElements(within === undefined ? now.elements : [groupIn(now.elements, within)]).filter(fits);
+  const covered = now.dialog ? `. "${now.dialog.props.label}" is open, and only what is in it can be used` : "";
+  if (id !== undefined) {
+    const found = all.find((el) => el.props?.id === id);
+    if (!found) throw new Error(`No control has the id "${id}"${place}${covered}`);
+    return found;
   }
-  if (step.label) {
-    const byExact = all.find(
-      (el) => (!allowedTypes || allowedTypes.has(el.type)) && (el.props?.label === step.label || textOf(el) === step.label),
-    );
-    if (byExact) return byExact;
-    const lower = step.label.toLowerCase();
-    return all.find(
-      (el) => (!allowedTypes || allowedTypes.has(el.type)) && String(el.props?.label ?? "").toLowerCase().includes(lower),
-    );
+  if (label === undefined) throw new Error("Say which control with `label` or `id`");
+  const same = all.filter((el) => labelOf(el) === label);
+  const isSimilar = (name: string) => name.toLowerCase().includes(label.toLowerCase());
+  const found = same.length > 0 ? same : all.filter((el) => isSimilar(labelOf(el)));
+  if (nth !== undefined && found.length > 0 && !found[nth - 1]) throw new Error(`Only ${found.length} with the label "${label}"${place}`);
+  if (nth === undefined && found.length > 1) {
+    const names = same.length > 0 ? "" : `: ${[...new Set(found.map(labelOf))].slice(0, MAX_LABELS).join(", ")}`;
+    throw new Error(`${found.length} have the label "${label}"${place}${names}. Say which with \`within\`, \`nth\` or \`id\``);
   }
-  return undefined;
+  const match = found[(nth ?? 1) - 1];
+  if (match) return match;
+  const known = [...new Set(all.map(labelOf).filter(Boolean))];
+  const more = known.length > MAX_LABELS ? ` and ${known.length - MAX_LABELS} more` : "";
+  throw new Error(`No control is labeled "${label}"${place}. Labels: ${known.slice(0, MAX_LABELS).join(", ") || "none"}${more}${covered}`);
 }
+
+const isType = (...types: string[]) => (el: Element): boolean => types.includes(el.type);
+const FITS = {
+  press: isType("Press", "Link"),
+  type: isType("Input", "TextArea"),
+  choose: (el: Element) => el.type === "Choice" || (el.type === "Press" && el.props.a11y?.role === "combobox"),
+  key: (el: Element) => Boolean(el.props?.onKey),
+};
 
 /**
  * Creates a UI-SDK-compatible runtime Agent Bridge (`snapshot`, `query`, `act`) directly over a Doomed `Engine`.
@@ -195,13 +249,20 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
   const now = options.now ?? (() => Date.now());
   const seed = options.seed ?? (() => 1);
 
+  /** What the actions of the step that runs now said. */
+  let outcomes: Outcome[] = [];
+  const tell = (out: Outcome): void => {
+    outcomes.push(out);
+    options.onOutcome?.(out);
+  };
+
   const actFn = (name: string, input: any) => {
     const out = getEngine().apply({ type: "action", name, input, by: "agent", at: now(), seed: seed() });
-    options.onOutcome?.(out);
+    tell(out);
   };
   const widgetFn = (id: string, transition: string, input: any) => {
     const out = getEngine().apply({ type: "widget", id, transition, input, at: now(), seed: seed() });
-    options.onOutcome?.(out);
+    tell(out);
   };
 
   const renderTree = (): Element[] => getEngine().render(actFn, widgetFn);
@@ -220,7 +281,7 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
     };
   };
 
-  const snapshot = (): AgentSnapshot => {
+  const snapshot = ({ within }: { within?: string } = {}): AgentSnapshot => {
     const engine = getEngine();
     const elements = renderTree();
     const actions: AgentActionInfo[] = [];
@@ -238,13 +299,14 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
       }
     }
     const route = resolveRoute(engine);
+    const shown = within === undefined ? elements : [groupIn(elements, within)];
     return {
       title: engine.app.title,
       ...(route && { route }),
-      controls: extractControls(elements),
+      controls: extractControls(within === undefined ? reachable(elements).elements : shown),
       interactions: engine.interactions(),
       actions,
-      markdown: toMarkdown(engine, elements),
+      markdown: within === undefined ? toMarkdown(engine, elements) : screenMarkdown(shown),
     };
   };
 
@@ -286,86 +348,124 @@ export function createAgent(engineOrGetter: Engine | (() => Engine), options: Ag
     return matches;
   };
 
-  const runOne = (step: AgentStep): AgentStepResult => {
-    if (options.allow && !options.allow(step)) {
-      return { ok: false, blocked: true, step, error: "Blocked by allow policy" };
+  const press = (el: Element, step: { shift?: boolean; mod?: boolean; alt?: boolean } = {}): void => {
+    if (el.type === "Link") el.props.onOpen?.(el.props.href);
+    else el.props.onPress?.({ shift: Boolean(step.shift), mod: Boolean(step.mod), alt: Boolean(step.alt) });
+  };
+
+  const choose = (el: Element, step: AgentTarget & { value: string }): void => {
+    if (el.type === "Choice") {
+      const options = optionsOf(el);
+      const option = options.find(({ value, label }) => value === step.value || label === step.value);
+      if (!option) throw new Error(`Option "${step.value}" not found. Options: ${options.map(({ label }) => label).join(", ")}`);
+      el.props.onChange?.(option.value);
+      return;
     }
+    // A `Select` shows its options only while it is open.
+    const isOption = (other: Element) => other.type === "Press" && other.props.a11y?.role === "option";
+    const before = new Set(collectElements(renderTree()).filter(isOption).map(({ props }) => props.id));
+    const wasOpen = Boolean(el.props.a11y.expanded);
+    if (!wasOpen) press(el);
+    const all = collectElements(renderTree()).filter(isOption);
+    const options = wasOpen ? all : all.filter(({ props }) => !before.has(props.id));
+    const option = options.find((other) => labelOf(other) === step.value || String(other.props.id ?? "").endsWith(`-${step.value}`));
+    if (option && !option.props.disabled) return press(option);
+    if (!wasOpen) press(findTarget(renderTree(), step, FITS.choose));
+    throw new Error(option ? `Option "${step.value}" is disabled` : `Option "${step.value}" not found. Options: ${options.map(labelOf).join(", ")}`);
+  };
+
+  const run = (step: AgentStep): void => {
     const engine = getEngine();
-    const fail = (error: string): AgentStepResult => ({ ok: false, step, error });
-    const done = (): AgentStepResult => {
-      options.onChange?.();
-      return { ok: true, step };
-    };
-    try {
-      if (step.type === "action" || step.type === "interact") {
-        if (step.type === "interact") renderTree();
-        const out =
-          step.type === "action"
-            ? engine.apply({ type: "action", name: step.name, input: step.input ?? {}, by: "agent", at: now(), seed: seed() })
-            : engine.apply({ type: "widget", id: step.id, transition: step.transition, input: step.input ?? {}, at: now(), seed: seed() });
-        options.onOutcome?.(out);
-        return out.error ? fail(out.error) : done();
-      }
-      if (step.type === "navigate") {
-        const routerFeat = engine.app.features.find((f): f is RouterFeature => Boolean((f as any).router));
-        if (!routerFeat) return fail("No router registered");
-        const out = engine.apply({
-          type: "action",
-          name: `${routerFeat.router.name}.${step.replace ? "replace" : "push"}`,
-          input: { path: step.path },
-          by: "agent",
-          at: now(),
-          seed: seed(),
-        });
-        options.onOutcome?.(out);
-        return out.error ? fail(out.error) : done();
-      }
-      const elements = renderTree();
-      const allowed =
-        step.type === "press"
-          ? new Set(["Press", "Link"])
-          : step.type === "type"
-            ? new Set(["Input", "TextArea"])
-            : step.type === "choose"
-              ? new Set(["Choice"])
-              : undefined;
-      const el = findTargetElement(elements, step, allowed);
-      if (!el) return fail(`"${step.id ?? step.label}" not found`);
-      if (step.type !== "key" && el.props.disabled) return fail(`"${step.id ?? step.label}" is disabled`);
-      if (step.type === "press") {
-        if (el.type === "Press") el.props.onPress?.({ shift: Boolean(step.shift), mod: Boolean(step.mod), alt: Boolean(step.alt) });
-        else el.props.onOpen?.(el.props.href);
-      } else if (step.type === "type") {
-        el.props.onChange?.(step.text);
-        if (step.submit) findTargetElement(renderTree(), step, allowed)?.props.onSubmit?.();
-      } else if (step.type === "choose") {
-        const opt = optionsOf(el).find((o) => o.value === step.value || o.label === step.value);
-        if (!opt) return fail(`Option "${step.value}" not found`);
-        el.props.onChange?.(opt.value);
-      } else {
-        el.props?.onKey?.({
-          key: step.key,
-          text: step.text ?? (step.key.length === 1 ? step.key : ""),
-          shift: Boolean(step.shift),
-          mod: Boolean(step.mod),
-          alt: Boolean(step.alt),
-          control: false,
-        });
-      }
-      return done();
-    } catch (err) {
-      return fail(err instanceof Error ? err.message : String(err));
+    if (step.type === "interact") {
+      renderTree();
+      return widgetFn(step.id, step.transition, step.input ?? {});
     }
+    if (step.type === "action") return actFn(step.name, step.input ?? {});
+    if (step.type === "navigate") {
+      const routerFeat = engine.app.features.find((f): f is RouterFeature => Boolean((f as any).router));
+      if (!routerFeat) throw new Error("No router registered");
+      return actFn(`${routerFeat.router.name}.${step.replace ? "replace" : "push"}`, { path: step.path });
+    }
+    const el = findTarget(renderTree(), step, FITS[step.type]);
+    if (step.type !== "key" && el.props.disabled) throw new Error(`"${step.id ?? step.label}" is disabled`);
+    if (step.type === "press") press(el, step);
+    else if (step.type === "choose") choose(el, step);
+    else if (step.type === "type") {
+      el.props.onChange?.(step.text);
+      if (step.submit) findTarget(renderTree(), step, FITS.type).props.onSubmit?.();
+    } else {
+      el.props.onKey({
+        key: step.key,
+        text: step.text ?? (step.key.length === 1 ? step.key : ""),
+        shift: Boolean(step.shift),
+        mod: Boolean(step.mod),
+        alt: Boolean(step.alt),
+        control: false,
+      });
+    }
+  };
+
+  const runOne = (step: AgentStep): AgentStepResult => {
+    if (options.allow && !options.allow(step)) return { ok: false, blocked: true, step, error: "Blocked by allow policy" };
+    outcomes = [];
+    let error: string | undefined;
+    try {
+      run(step);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    error ??= outcomes.find((out) => out.error)?.error;
+    if (!error || outcomes.length > 0) options.onChange?.();
+    const failedChecks = outcomes.at(-1)?.failedChecks ?? [];
+    return { ok: !error, step, ...(error && { error }), ...(failedChecks.length > 0 && { failedChecks }) };
   };
 
   return {
     snapshot,
     query,
     act(steps) {
-      const list = Array.isArray(steps) ? steps : [steps];
-      return list.map(runOne);
+      const list: readonly AgentStep[] = Array.isArray(steps) ? steps : [steps as AgentStep];
+      let failed = 0;
+      return list.map((step, index) => {
+        if (failed) return { ok: false, skipped: true, step, error: `Not run, because step ${failed} failed` };
+        const result = runOne(step);
+        if (!result.ok) failed = index + 1;
+        return result;
+      });
     },
   };
+}
+
+const [MOST_CONTROLS, MOST_MATCHES, MOST_LINES, MOST_TEXT] = [100, 50, 40, 12_000];
+
+/** A snapshot that an agent can read at once. `more` says what is left out. */
+function short(snapshot: AgentSnapshot): AgentSnapshot & { more?: string[] } {
+  const more: string[] = [];
+  const cut = <T>(all: T[], name: string): T[] => {
+    if (all.length > MOST_CONTROLS) more.push(`${MOST_CONTROLS} of ${all.length} ${name}`);
+    return all.slice(0, MOST_CONTROLS);
+  };
+  const controls = cut(snapshot.controls, "controls");
+  const interactions = cut(snapshot.interactions, "interactions");
+  const actions = cut(snapshot.actions, "actions");
+  let { markdown } = snapshot;
+  if (markdown.length > MOST_TEXT) {
+    more.push(`${MOST_TEXT} of ${markdown.length} characters of the markdown`);
+    markdown = markdown.slice(0, markdown.lastIndexOf("\n", MOST_TEXT));
+  }
+  if (more.length > 0) more.push("Use doomed_query to find something, or doomed_snapshot with `within` for one group");
+  return { ...snapshot, controls, interactions, actions, markdown, ...(more.length > 0 && { more }) };
+}
+
+/** The lines that came and went, without the ones that only moved. */
+function changesBetween(before: string, after: string): { added: string[]; removed: string[]; more?: number } {
+  const count = new Map<string, number>();
+  for (const line of after.split("\n")) count.set(line, (count.get(line) ?? 0) + 1);
+  for (const line of before.split("\n")) count.set(line, (count.get(line) ?? 0) - 1);
+  const [added, removed]: [string[], string[]] = [[], []];
+  for (const [line, times] of count) if (line.trim()) (times > 0 ? added : removed).push(...Array(Math.abs(times)).fill(line.trim().slice(0, 300)));
+  const left = Math.max(0, added.length - MOST_LINES) + Math.max(0, removed.length - MOST_LINES);
+  return { added: added.slice(0, MOST_LINES), removed: removed.slice(0, MOST_LINES), ...(left > 0 && { more: left }) };
 }
 
 /**
@@ -387,10 +487,10 @@ export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelCont
     {
       name: "doomed_snapshot",
       description:
-        "Read-only semantic snapshot of the live Doomed app: visible screen Markdown, state, route, controls with ARIA state, interactions, and actions.",
-      inputSchema: { type: "object", properties: {} },
+        "Read-only semantic snapshot of the live Doomed app: visible screen Markdown, state, route, controls with ARIA state, interactions, and actions. A long screen is cut, and `more` says what is left out.",
+      inputSchema: { type: "object", properties: { within: { type: "string", description: "Only the group with this label or id." } } },
       annotations: { readOnlyHint: true },
-      execute: () => agent.snapshot(),
+      execute: (args: { within?: string } = {}) => short(agent.snapshot({ within: args?.within })),
     },
     {
       name: "doomed_query",
@@ -405,12 +505,15 @@ export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelCont
         },
       },
       annotations: { readOnlyHint: true },
-      execute: (args: AgentQuery = {}) => ({ matches: agent.query(args ?? {}) }),
+      execute: (args: AgentQuery = {}) => {
+        const matches = agent.query(args ?? {});
+        return { matches: matches.slice(0, MOST_MATCHES), total: matches.length };
+      },
     },
     {
       name: "doomed_act",
       description:
-        "Execute one or more structured UI steps (press, type, choose, interact, action, navigate, key) against the live Doomed app and return step results plus the updated snapshot.",
+        "Execute one or more structured UI steps (press, type, choose, interact, action, navigate, key) against the live Doomed app. It stops at the first step that fails. Returns the results, and the lines of the screen and the state that changed.",
       inputSchema: {
         type: "object",
         required: ["steps"],
@@ -431,6 +534,8 @@ export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelCont
                 id: { type: "string", description: "Element or interaction ID (for press, type, choose, key; required for interact)." },
                 text: { type: "string", description: "Text to enter (required for type; optional character text for key)." },
                 submit: { type: "boolean", description: "Submit/press Enter after typing (for type)." },
+                within: { type: "string", description: "Only in the group with this label or id (for press, type, choose, key)." },
+                nth: { type: "integer", description: "Which one, if several have the label. 1 is the first (for press, type, choose, key)." },
                 value: { type: "string", description: "Option value or label to select (required for choose)." },
                 transition: { type: "string", description: "Widget transition name (required for interact)." },
                 name: { type: "string", description: "Feature action name like 'feature.action' (required for action)." },
@@ -446,10 +551,11 @@ export function registerWebMcpTools(agent: DoomedAgent, target?: WebMcpModelCont
           },
         },
       },
-      execute: (args: { steps?: AgentStep | AgentStep[] } = {}) => ({
-        results: agent.act(args?.steps ?? []),
-        snapshot: agent.snapshot(),
-      }),
+      execute: (args: { steps?: AgentStep | AgentStep[] } = {}) => {
+        const before = agent.snapshot().markdown;
+        const results = agent.act(args?.steps ?? []).map(({ step: _, ...result }) => result);
+        return { results, changes: changesBetween(before, agent.snapshot().markdown) };
+      },
     },
   ];
 

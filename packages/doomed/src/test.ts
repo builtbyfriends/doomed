@@ -323,11 +323,12 @@ export class AppTest {
   /**
    * Drags an element with the mouse, by a distance or to the middle of another one.
    * `ms` is how long it takes, so a short time is a flick. `hold` runs before the release.
+   * `from` is where on the element it starts, as ratios of its size. Without it, that is the middle.
    */
-  drag(name: string, by: { x?: number; y?: number; to?: string; ms?: number; hold?: () => void }): void {
+  drag(name: string, by: { x?: number; y?: number; to?: string; from?: { x: number; y: number }; ms?: number; hold?: () => void }): void {
     // Showing the one can scroll the other, so both are in view before either is measured.
     if (by.to !== undefined) this.middleOf(by.to);
-    const from = this.middleOf(name);
+    const from = this.pointOn(name, by.from ?? { x: 0.5, y: 0.5 });
     const end = by.to === undefined ? { x: from.x + (by.x ?? 0), y: from.y + (by.y ?? 0) } : this.middleOf(by.to);
     const steps = 8;
     this.window().handle({ type: "down", ...from, clicks: 1, shift: false });

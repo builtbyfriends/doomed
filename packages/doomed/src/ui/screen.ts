@@ -8,6 +8,12 @@ const USABLE = [...CONTROLS, "Canvas"];
 const CONTAINERS = new Set(["Stack", "Surface", "Scroll", "Grid", "Overlay"]);
 const isContainer = (type: string) => CONTAINERS.has(type);
 
+/** What a field has in its label if nobody but the person is meant to read it. */
+const PRIVATE_LABEL = /\b(card number|cvc|cvv|security code|password|passcode|one-time code|verification code|pin)\b/i;
+
+/** Whether an agent gets `[redacted]` instead of the value of this field. */
+export const isPrivate = ({ secure, hideFromAgents, label }: Element["props"]): boolean => Boolean(secure || (hideFromAgents ?? PRIVATE_LABEL.test(label ?? "")));
+
 export interface Option {
   value: string;
   label: string;
@@ -292,7 +298,7 @@ export function toText(elements: Element[], depth = 0): string {
           return `${indent}[${props.label}]${props.selected ? " (selected)" : ""}${after}`;
         case "Input":
         case "TextArea":
-          return `${indent}${props.label}: "${props.secure ? (props.value ? "[redacted]" : "") : props.value}"${after}`;
+          return `${indent}${props.label}: "${isPrivate(props) ? (props.value ? "[redacted]" : "") : props.value}"${after}`;
         case "Choice":
           return `${indent}${props.label}: ${optionsOf(element).find(({ value }) => value === props.value)?.label ?? props.value} (of ${optionsOf(element).map(({ label }) => label).join(", ")})${after}`;
         case "Canvas":

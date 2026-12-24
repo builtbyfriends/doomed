@@ -57,8 +57,8 @@ export const Sheet = feature("language-sheet", {
             label={`Trip budget, ${from === to ? `${from}, ${s.cells[top]![left]}` : `${from} to ${to}`}`}
             {...VIEW}
             shapes={shapes}
-            parts={s.cells.flatMap((cells, row) => cells.map((value, col) => ({ id: `${LETTERS[col]}${row + 1}`, label: `${LETTERS[col]}${row + 1}, ${value || "empty"}`, ...place(row, col), width: CELL.width, height: CELL.height, a11y: { role: "gridcell" as const, selected: row >= top && row <= bottom && col >= left && col <= right } })))}
-            partsRole="grid"
+            parts={s.cells.flatMap((cells, row) => cells.map((value, col) => ({ id: `${LETTERS[col]}${row + 1}`, label: `${LETTERS[col]}${row + 1}, ${value || "empty"}`, ...place(row, col), width: CELL.width, height: CELL.height, a11y: { role: "option" as const, selected: row >= top && row <= bottom && col >= left && col <= right } })))}
+            partsRole="listbox"
             activePart={`${LETTERS[s.toCol]}${s.toRow + 1}`}
             onStart={(at) => a.select({ ...cellAt(at.x, at.y), extend: at.shift })}
             onMove={(at) => { const cell = cellAt(at.x, at.y); if (cell.row !== s.toRow || cell.col !== s.toCol) a.select({ ...cell, extend: true }); }}
