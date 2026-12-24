@@ -8,7 +8,7 @@ import { useFonts } from "./macos/text";
 import { findSleep, runBriefly, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
-import { GESTURE_MS, Scrolling, zoomOf } from "./scroll";
+import { GESTURE_MS, Scrolling, Swipe, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
 import { throughGlass } from "./glass";
 import { Viewport } from "./viewport";
@@ -431,6 +431,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   const size = () => current;
 
   const scrolling = new Scrolling();
+  const swipe = new Swipe();
   let pageWheelAt = -Infinity;
   /** The refresh that the last step was for. */
   let scrolledFor = -Infinity;
@@ -507,7 +508,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       const by = -getNumber(event, selector("scrollingDeltaY")) * step;
       const byX = -getNumber(event, selector("scrollingDeltaX")) * step;
       const [x, fromBottom] = structOf(event, "locationInWindow", 2) as [number, number];
-      wheel({ type: "scroll", by, byX, x, y: size().height - fromBottom, ...(has(MODIFIER.command) && { zoom: zoomOf(by) }) }, getNumber(event, selector("timestamp")) * 1000);
+      wheel({ type: "scroll", by, byX, isSideways: swipe.isSideways(by, byX, now()), x, y: size().height - fromBottom, ...(has(MODIFIER.command) && { zoom: zoomOf(by) }) }, getNumber(event, selector("timestamp")) * 1000);
       return false;
     }
     if (type === EVENT.mouseExited) {

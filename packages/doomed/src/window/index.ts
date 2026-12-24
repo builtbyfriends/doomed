@@ -248,8 +248,11 @@ export type InputEvent =
   /** Emitted when the pointer leaves the window content area while `trackPointer(true)` is active. */
   | { type: "pointerLeave" }
   | { type: "up"; x: number; y: number }
-  /** `by` is how far the content moves up. Optional `(x, y)` identifies a nested `<Scroll>` container under the pointer. */
-  | { type: "scroll"; by: number; byX?: number; x?: number; y?: number; /** From a pinch, or the wheel with Command. More than 1 is closer. */ zoom?: number }
+  /**
+   * `by` is how far the content moves up. Optional `(x, y)` identifies a nested `<Scroll>` container under the pointer.
+   * `isSideways` is about the whole swipe. Without it, this event alone decides.
+   */
+  | { type: "scroll"; by: number; byX?: number; isSideways?: boolean; x?: number; y?: number; /** From a pinch, or the wheel with Command. More than 1 is closer. */ zoom?: number }
   /** The window scrolled to this position of a `Page`. */
   | { type: "scrolled"; to: number }
   | {

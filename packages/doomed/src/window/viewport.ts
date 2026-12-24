@@ -44,9 +44,9 @@ export class Viewport {
   }
 
   /** Whether the app has to know about the wheel, because it's over a list or a strip in the page. */
-  takesWheel({ by, byX = 0, x = -1, y = -1 }: { by: number; byX?: number; x?: number; y?: number }): boolean {
+  takesWheel({ by, byX = 0, isSideways = Math.abs(byX) > Math.abs(by), x = -1, y = -1 }: { by: number; byX?: number; isSideways?: boolean; x?: number; y?: number }): boolean {
     const down = y + this.position;
-    return Boolean(this.page?.wheels?.some((area) => x >= area.x && x < area.x + area.width && down >= area.y && down < area.y + area.height && (!area.isStrip || Math.abs(byX) > Math.abs(by))));
+    return Boolean(this.page?.wheels?.some((area) => x >= area.x && x < area.x + area.width && down >= area.y && down < area.y + area.height && (!area.isStrip || isSideways)));
   }
 
   /** Returns whether the window has to show something else. */

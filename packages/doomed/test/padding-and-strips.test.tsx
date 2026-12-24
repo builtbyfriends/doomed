@@ -113,6 +113,11 @@ describe("a strip", () => {
     wheel(60, 3);
     expect(at("One").x).toBe(-60);
     expect(at("One 5").y).toBe(90);
+    // One event of a swipe can go another way than the rest.
+    at.surface.handle({ type: "scroll", x: 100, y: 150, by: 3, byX: 1, isSideways: true });
+    at.surface.handle({ type: "scroll", x: 100, y: 150, by: 1, byX: 3, isSideways: false });
+    at.surface.draw();
+    expect([at("One").x, at("One 5").y]).toEqual([-61, 89]);
   });
 
   test("without a height is as high as its highest child, and so is what fills it", () => {

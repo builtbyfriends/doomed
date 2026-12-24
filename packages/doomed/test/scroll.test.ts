@@ -1,6 +1,6 @@
 // Each refresh must move the content about as far as the person did, whenever the events come.
 import { expect, test } from "bun:test";
-import { Scrolling } from "../src/window/scroll";
+import { Scrolling, Swipe } from "../src/window/scroll";
 
 const EVERY = 1000 / 120;
 const STEP = 20;
@@ -65,4 +65,14 @@ test("a click first scrolls all of the rest", () => {
   const done = scrolling.step(1_000 + 4 * EVERY, EVERY);
   expect(done + scrolling.rest()).toBeCloseTo(5 * STEP);
   expect(scrolling.moving).toBe(false);
+});
+
+test("a swipe keeps its direction while the hand wobbles, until it really turns", () => {
+  const swipe = new Swipe();
+  const ways = (events: [by: number, byX: number][], from: number) => events.map(([by, byX], index) => swipe.isSideways(by, byX, from + index * EVERY));
+  expect(ways([[0, 3], [1, 8], [-4, 2], [3, 0], [0, 5], [-3, 1]], 1_000)).toEqual(Array(6).fill(true));
+  expect(ways(Array(8).fill([6, 0]), 1_050).at(-1)).toBe(false);
+  // After a pause, it's another swipe.
+  expect(ways([[0, 1]], 2_000)).toEqual([true]);
+  expect(ways([[2, 1], [1, 2]], 3_000)).toEqual([false, false]);
 });

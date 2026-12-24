@@ -60,5 +60,30 @@ export class Scrolling {
   }
 }
 
+/** How much of what the hand did before counts, for each event after it. */
+const FADE = 0.9;
+/** A swipe turns when it goes this many times as far the other way. */
+const TURN = 2;
+
+/** Which way a swipe goes. A hand wobbles, so a single event of a sideways swipe can go more up or down than sideways. */
+export class Swipe {
+  private across = 0;
+  private along = 0;
+  private last = -Infinity;
+  private wasSideways: boolean | undefined;
+
+  isSideways(by: number, byX: number, now: number): boolean {
+    if (now - this.last > GESTURE_MS) {
+      this.across = this.along = 0;
+      this.wasSideways = undefined;
+    }
+    this.last = now;
+    this.across = this.across * FADE + Math.abs(byX);
+    this.along = this.along * FADE + Math.abs(by);
+    const ratio = this.wasSideways === undefined ? 1 : this.wasSideways ? 1 / TURN : TURN;
+    return (this.wasSideways = this.across > this.along * ratio);
+  }
+}
+
 /** How much a pinch, or a wheel with Command or Control, zooms. More than 1 is closer. */
 export const zoomOf = (by: number): number => Math.exp(-Math.max(-50, Math.min(50, by)) * 0.01);

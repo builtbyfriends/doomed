@@ -1201,7 +1201,8 @@ export class Surface {
     let isInside = false;
     const isUnder = (r: ScrollRegion) => px >= r.x && px < r.x + r.width && py >= r.y && py < r.y + r.height;
     // A list in a strip, such as a column of a board, leaves what goes sideways to the strip.
-    const strip = Math.abs(event.byX ?? 0) > Math.abs(event.by) ? this.scrollRegions.findLastIndex((r) => r.isStrip && r.maxScroll > 0 && isUnder(r)) : -1;
+    const { isSideways = Math.abs(event.byX ?? 0) > Math.abs(event.by) } = event;
+    const strip = isSideways ? this.scrollRegions.findLastIndex((r) => r.isStrip && r.maxScroll > 0 && isUnder(r)) : -1;
     for (let i = this.scrollRegions.length - 1; i >= first; i--) {
       const r = this.scrollRegions[i]!;
       if (!isUnder(r) || r.maxScroll <= 0) continue;
@@ -1209,7 +1210,7 @@ export class Surface {
       if (!r.isStrip && strip >= layer) continue;
       // A strip only takes what goes sideways.
       const by = r.isStrip ? (event.byX ?? 0) : event.by;
-      if (r.isStrip && Math.abs(by) <= Math.abs(event.by)) continue;
+      if (r.isStrip && !isSideways) continue;
       if (!isInside) first = layer;
       isInside = true;
       const prev = this.attention.scrollOffsets?.get(r.id) ?? r.scrollTop;
