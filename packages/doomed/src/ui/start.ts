@@ -348,6 +348,8 @@ function run(
       if (isSafeUrl(url)) window.openUrl?.(url);
     },
     onCursor: (cursor) => window.setCursor?.(cursor),
+    onChooseFiles: (choice) => window.chooseFiles?.(choice),
+    onTakeFiles: (active) => window.takeFiles?.(active),
     onShortcut: (combo) => engine.handleShortcut(combo, act),
     ...(hasCursors && {
       onPointer: handleLocalPointer,

@@ -84,6 +84,8 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
       onCopy: (text) => window?.copy(text),
       onCursor: (cursor) => window?.setCursor?.(cursor),
       onOpenUrl: (url) => window?.openUrl?.(url),
+      onChooseFiles: (choice) => window?.chooseFiles?.(choice),
+      onTakeFiles: (active) => window?.takeFiles?.(active),
       onSync: (command) => syncTransport.handle(command),
       onTitle: (changed) => {
         title = changed;

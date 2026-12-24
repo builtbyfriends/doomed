@@ -169,7 +169,7 @@ export function PickerStory({ storyId, preset, disabled, multi, orientation, ton
           maxBytes={2048}
           disabled={disabled}
           files={s.files}
-          onFilesChange={(fs) => a.setFiles({ fs })}
+          onFilesChange={(files) => a.setFiles({ fs: files.map(({ name, size }) => ({ name, size })) })}
         />
         <Press label="Attach Sample Files" variant="outline" compact disabled={disabled} onPress={() => a.addSampleFile()} />
       </Stack>

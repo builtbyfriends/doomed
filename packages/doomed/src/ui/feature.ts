@@ -8,7 +8,7 @@ import type {
   SyncPresenceStateOf,
   SyncSchema,
 } from "../sync/schema";
-import type { A11yRole, CursorKind, ShadowSize } from "../window";
+import type { A11yRole, ChosenFile, CursorKind, FileChoice, ShadowSize } from "../window";
 import type { DrawBackdrop } from "./backdrop";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { TileSize } from "./bento";
@@ -573,6 +573,10 @@ interface InteractiveProps {
   onWheel?: (event: WheelMove) => void;
   /** It got the focus. After a click, don't move what is under the pointer. */
   onFocus?: (from: "key" | "pointer") => void;
+  /** Gets the files that someone dropped on this, or chose after a press with `chooseFiles`. */
+  onFiles?: (files: ChosenFile[]) => void;
+  /** Someone holds files over this (`true`), or no longer (`false`). */
+  onFilesOver?: (over: boolean) => void;
   /** Optional cursor shape override when hovered. */
   cursor?: CursorKind;
   /** Drag threshold in pixels before claiming the pointer gesture arena (default 4; set `0` for immediate tracks like sliders). */
@@ -700,6 +704,8 @@ export const Press = foundation<
     /** Names it for agents and screen readers. It's also what it says, unless it has children. */
     label: string;
     onPress: (event?: PressEvent) => void;
+    /** A press opens the file dialog. `onFiles` gets what someone chooses, and nothing if they cancel. */
+    chooseFiles?: FileChoice;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
     disabled?: boolean;

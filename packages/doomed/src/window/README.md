@@ -6,7 +6,7 @@ Native desktop window contract, GPU/bitmap rendering hosts, shared-memory canvas
 
 | Path | Role |
 | :--- | :--- |
-| `macos.ts` + `macos/` | macOS AppKit host facade beside `macos/{a11y,draw,glyphs,gpu,gpu-worker,picture,text,wait}.ts` (Metal GPU + CoreText + VoiceOver) |
+| `macos.ts` + `macos/` | macOS AppKit host facade beside `macos/{a11y,draw,files,glyphs,gpu,gpu-worker,picture,text,wait}.ts` (Metal GPU + CoreText + VoiceOver) |
 | `objc.ts`, `appearance.ts` | Objective-C FFI bindings and macOS dark-mode / reduced-motion queries |
 | `windows.ts` | Win32 + Direct2D/DirectWrite host (GDI fallback) |
 | `linux.ts` | X11 + Cairo host (Xlib fallback) |

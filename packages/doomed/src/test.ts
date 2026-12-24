@@ -11,6 +11,7 @@ import { toText } from "./ui/screen";
 import { Simulation } from "./ui/inspect/simulation";
 import { isSafeUrl, Surface } from "./ui/surface";
 import type { Design } from "./ui/tokens";
+import type { ChosenFile, FileChoice } from "./window";
 
 export interface BudgetLimits {
   /** Maximum allowed total time in ms for the measured block + headless layout/draw pass. */
@@ -24,6 +25,9 @@ export interface BudgetLimits {
   /** Viewport height used for layout measurement (default 600). */
   height?: number;
 }
+
+/** A file that a test gives to the app. */
+export type TestFile = Pick<ChosenFile, "name" | "size"> & Partial<ChosenFile>;
 
 /** Every step is done when it returns. A check that fails also fails the test. */
 export class AppTest {
@@ -260,6 +264,7 @@ export class AppTest {
       draw() {},
       copy: (text) => void this.clipboard.push(text),
       onOpenUrl: (url) => void this.openedUrls.push(url),
+      onChooseFiles: (choice) => void (this.fileChoice = choice),
       onShortcut: (combo) => this.simulation.shortcut(combo),
     });
     this.surface.draw();
@@ -268,6 +273,18 @@ export class AppTest {
   /** The middle of an element with this label or `id`, scrolled into view. */
   private middleOf(name: string): Point {
     return this.pointOn(name, { x: 0.5, y: 0.5 });
+  }
+  /** What the open file dialog offers. */
+  fileChoice: FileChoice | undefined;
+  /** The middle of an element that can't be clicked, such as a `Surface`. */
+  private middleOfAny(name: string): Point {
+    const window = this.window();
+    const element = window.named(name);
+    if (!element) throw new Error(`Nothing is labeled "${name}"${this.shown()}`);
+    window.reveal(element, "nearest");
+    window.draw();
+    const { x, y, width, height } = window.placeOf(window.named(name)!);
+    return { x: x + width / 2, y: y - window.scrolled + height / 2 };
   }
   /** A place on an element, as ratios of its size. */
   private pointOn(name: string, at: Point): Point {
@@ -318,6 +335,23 @@ export class AppTest {
   /** Turns the wheel over an element, or with `zoom`, pinches there. More than 1 is closer. */
   wheel(name: string, by: { x?: number; y?: number; zoom?: number; at?: { x: number; y: number } }): void {
     this.window().handle({ type: "scroll", ...this.pointOn(name, by.at ?? { x: 0.5, y: 0.5 }), by: by.y ?? 0, byX: by.x ?? 0, ...(by.zoom !== undefined && { zoom: by.zoom }) });
+    this.window();
+  }
+  /** Chooses files in the dialog that the last click opened. Without files, someone cancels it. */
+  chooseFiles(files: readonly TestFile[] = []): void {
+    if (!this.fileChoice) throw new Error("No file dialog is open. Click a control with `chooseFiles` first");
+    this.fileChoice = undefined;
+    if (files.length > 0) this.window().handle({ type: "files", files: files.map((file) => ({ type: "", ...file })) });
+    this.window();
+  }
+  /** Holds files over the middle of an element and drops them there. `hold` runs before the drop. */
+  dropFiles(name: string, files: readonly TestFile[], hold?: () => void): void {
+    const at = this.middleOfAny(name);
+    this.window().handle({ type: "filesOver", ...at });
+    this.window();
+    hold?.();
+    this.window().handle({ type: "filesOver" });
+    this.window().handle({ type: "files", files: files.map((file) => ({ type: "", ...file })), ...at });
     this.window();
   }
   /** Presses a key where the focus is, such as `"ArrowDown"`, `"Tab"` or `"alt+ArrowUp"`. */
