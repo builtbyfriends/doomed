@@ -87,6 +87,26 @@ test("Layer 1b (Thimbleby UI graph): catches silent-drop enabled button with zer
   expect(report.found?.found.problem).toContain("Export");
 });
 
+test("Layer 1b (Thimbleby UI graph): the place that is open may do nothing, but a place that isn't may not", async () => {
+  const places = (goes: boolean) => {
+    const Main = feature("main", {
+      state: { isAway: flag(false) },
+      actions: { go: { input: { isAway: flag() }, run: (s, { isAway }) => { if (goes) s.isAway = isAway; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Home" selected={!s.isAway} onPress={() => a.go({ isAway: false })} />
+          <Press label="Away" selected={s.isAway} onPress={() => a.go({ isAway: true })} />
+        </Stack>
+      ),
+    });
+    return loadedOf(app({ title: "Places", features: [Main], view: () => <Main /> }));
+  };
+  // Only the first screen, where Home is open.
+  expect((await exploreDetailed(places(true), { maxStates: 1, runs: 0 })).ok).toBe(true);
+  const report = await exploreDetailed(places(false), { maxStates: 40, runs: 0 });
+  expect(report.found?.found.problem).toContain('"Away"');
+});
+
 test("Layer 1b (Thimbleby UI graph): catches dead-end trap screen with zero user checks and reproduces via dm1_ token", async () => {
   const Main = feature("main", {
     state: { archived: flag(false) },

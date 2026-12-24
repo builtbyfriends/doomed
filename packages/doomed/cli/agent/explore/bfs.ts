@@ -220,6 +220,11 @@ export function replayStepsStrict(loaded: LoadedApp, steps: ExploreStep[], check
   return run;
 }
 
+const isSelectedPress = (screen: Element[], step: ExploreStep) =>
+  step.kind === "use" &&
+  step.type === "Press" &&
+  usableOn(screen).some(({ type, props }) => type === "Press" && props.selected && String(props.label ?? "") === step.label);
+
 function enumerateEnabledSteps(simulation: Simulation, screen: Element[], depth: number, sampleTexts: string[]): ExploreStep[] {
   const steps: ExploreStep[] = [];
   const seenKey = new Set<string>();
@@ -483,14 +488,16 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
 
         // Track Layer 1 silent-drop control effect stats
         const ck = controlKeyOf(step);
-        if (ck) {
+        const hasEffect = childHash !== item.hash || childSig !== parentSig;
+        // What is selected already has nothing left to do, like the option that a Choice shows.
+        if (ck && (hasEffect || !isSelectedPress(parentScreen, step))) {
           let obs = controlStats.get(ck.key);
           if (!obs) {
             obs = { type: ck.type, label: ck.label, seen: 0, effects: 0, firstSteps: nextSteps };
             controlStats.set(ck.key, obs);
           }
           obs.seen++;
-          if (childHash !== item.hash || childSig !== parentSig) obs.effects++;
+          if (hasEffect) obs.effects++;
         }
 
         if (!nodes.has(childHash)) {
