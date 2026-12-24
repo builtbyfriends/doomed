@@ -1924,7 +1924,8 @@ function syncElement(
       if (props.height === "fill" || hasSidebar) classes.push("dm-h-fill");
       if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
-      if (props.align) classes.push(`dm-align-${props.align}`);
+      const align = props.align ?? (isRow && props.minHeight !== undefined ? "center" : undefined);
+      if (align) classes.push(`dm-align-${align}`);
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       if (isRow && props.minHeight !== undefined) classes.push("dm-least");
       if (!isRow && props.divided) classes.push("dm-divided");

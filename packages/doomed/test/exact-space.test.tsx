@@ -66,8 +66,13 @@ describe("minHeight", () => {
     expect(row()("A").y).toBe(14);
     expect(row("start")("A").y).toBe(0);
     expect(row("end")("A").y).toBe(28);
-    expect(row("center", true)("A").y).toBe(14);
-    expect(row("center", true)("B").y).toBe(14);
+    // Also when a child shares the room that is left, though such a row has its children at the top without `minHeight`.
+    for (const align of [undefined, "center"] as const) {
+      expect(row(align, true)("A").y).toBe(14);
+      expect(row(align, true)("B").y).toBe(14);
+    }
+    expect(row("start", true)("A").y).toBe(0);
+    expect(row("end", true)("A").y).toBe(28);
     for (const isFilled of [false, true]) expect(row("center", isFilled)("After").y).toBe(48);
   });
 

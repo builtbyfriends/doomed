@@ -628,7 +628,7 @@ export const Stack = foundation<
     width?: WidthRole;
     /** Maximum content width in logical pixels (centers/clamps wide prose columns). */
     maxWidth?: number;
-    /** The least height in pixels. A row keeps its children in the middle of it. */
+    /** The least height in pixels. A row keeps its children in the middle of it, or where `align` puts them. */
     minHeight?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;

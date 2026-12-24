@@ -1565,7 +1565,7 @@ export class Layout {
         if (props.direction === "row") {
           const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
-          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar, props.minHeight);
+          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align ?? (props.minHeight === undefined ? undefined : "center"), divided, minHeight, hasSidebar, props.minHeight);
         }
         const indent = this.indentPx(props.indent);
         // Only these use the room that `minHeight` adds.
