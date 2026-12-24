@@ -1,7 +1,7 @@
-// Pure Bundle Detail Inspector with Tabs (Overview, Receipts, Handoff & Diff, Replay Artifact).
-import { Badge, Banner, Card, Divider, EmptyState, FieldRow, Input, Press, Scroll, Stack, Surface, Tabs, Text } from "doomed";
+// One change: what it is, what can be done with it, its checks, and how to repeat its crash.
+import { Banner, Button, EmptyState, FieldRow, Icon, Input, Scroll, Stack, Surface, Tabs, Text } from "doomed";
 import type { BundleStateName, QuarantineActionName } from "../sync";
-import { legalActionsFor, providerSignal, shortSha, stateLabel, stateSignal, trustTierLabel } from "./helpers";
+import { actionsFor, shortSha, STATES, TRUST } from "./helpers";
 
 export interface BundleRecord {
   id: string;
@@ -46,6 +46,28 @@ export interface ReceiptRecord {
   logTail: string;
 }
 
+/** Text from a program, such as a log or a diff. */
+function Output({ label, children }: { label: string; children: string }) {
+  return (
+    <Surface color="surfaceLow" padding={{ x: "md", y: "sm" }} label={label}>
+      <Stack gap="none">
+        {children.split("\n").map((line, i) => (
+          <Text key={i} size="xs" mono color={/^\+(?!\+)/.test(line) ? "success" : /^-(?!-)/.test(line) ? "danger" : "text"}>{line || " "}</Text>
+        ))}
+      </Stack>
+    </Surface>
+  );
+}
+
+function Part({ title, children }: { title: string; children: any }) {
+  return (
+    <Stack gap="sm" label={title}>
+      <Text weight="bold" role="heading">{title}</Text>
+      {children}
+    </Stack>
+  );
+}
+
 export function BundleDetailPane({
   bundle,
   receipts,
@@ -56,7 +78,7 @@ export function BundleDetailPane({
   onNoteChange,
   onTransition,
 }: {
-  bundle: BundleRecord | null;
+  bundle: BundleRecord;
   receipts: readonly ReceiptRecord[];
   activeTab: string;
   note: string;
@@ -65,194 +87,121 @@ export function BundleDetailPane({
   onNoteChange: (note: string) => void;
   onTransition: (action: QuarantineActionName) => void;
 }) {
-  if (!bundle) {
-    return (
-      <Surface color="surfaceLow" border="none" radius="none" padding="md" height="fill">
-        <Stack height="fill" align="center">
-          <EmptyState title="Select a ChangeBundle" detail="Pick a bundle from the left queue to inspect its receipts, handoff context, and state transitions." />
-        </Stack>
-      </Surface>
-    );
-  }
+  const state = STATES[bundle.state];
+  const actions = actionsFor(bundle.state, bundle.fixAttempts, bundle.maxFixAttempts);
 
-  const actions = legalActionsFor(bundle.state, bundle.fixAttempts, bundle.maxFixAttempts);
-
-  const overviewTab = (
-    <Stack gap="md" label="Overview Tab">
-      <Card title="Layer 0 Intent & Identity" label="Bundle Identity">
-        <Stack gap="xs">
-          <Text size="md">{bundle.intent}</Text>
-          <Divider />
-          <FieldRow label="Bundle ID" value={bundle.id} />
-          <FieldRow label="Domain / Repo" value={`${bundle.domain} · ${bundle.repo}`} />
-          <FieldRow label="Commit SHA" value={shortSha(bundle.commitSha)} />
-          <FieldRow label="Parent SHA" value={shortSha(bundle.parentSha)} />
-          <FieldRow label="Tree / Test Suite" value={`${shortSha(bundle.treeSha)} / ${shortSha(bundle.testSuiteSha)}`} />
-          <FieldRow label="Author / Agent" value={`${bundle.author} via ${bundle.agent} (${bundle.source})`} />
-          <FieldRow label="Thread ID" value={bundle.threadId || "none"} muted={!bundle.threadId} />
-          <FieldRow label="Fix Attempts" value={`${bundle.fixAttempts} / ${bundle.maxFixAttempts}`} />
-          <FieldRow
-            label="Linked Doomed Release"
-            value={bundle.linkedReleaseVersion > 0 ? `${bundle.linkedReleaseApp} v${bundle.linkedReleaseVersion}` : "Unlinked"}
-            muted={bundle.linkedReleaseVersion <= 0}
-          />
-          {bundle.lastNote && <FieldRow label="Latest Note" value={bundle.lastNote} />}
-        </Stack>
-      </Card>
-
-      <Card
-        title="Quarantine & HIL Controls"
-        subtitle={
-          actions.length > 0
-            ? "Applies Vein's formal apply_quarantine_action transition guard"
-            : `State "${stateLabel(bundle.state)}" has no manual quarantine transitions`
-        }
-        label="Transition Controls"
-      >
-        <Stack gap="sm">
-          {error && <Banner title="Transition Rejected" message={error} color="danger" />}
-          {actions.length > 0 && (
-            <Stack gap="sm">
-              <Input
-                label="Transition note"
-                placeholder="Optional audit note for quarantine transition..."
-                width="fill"
-                value={note}
-                onChange={onNoteChange}
-              />
-              <Stack direction="row" gap="sm" label="Quarantine Action Buttons">
-                {actions.map((item) => (
-                  <Press
-                    key={item.action}
-                    label={item.label}
-                    color={item.color}
-                    onPress={() => onTransition(item.action)}
-                  />
-                ))}
-              </Stack>
-            </Stack>
-          )}
-        </Stack>
-      </Card>
+  const details = (
+    <Stack gap="xs" label="Details">
+      <FieldRow label="Project" value={bundle.domain} />
+      <FieldRow label="Repository" value={bundle.repo} />
+      <FieldRow label="Commit" value={shortSha(bundle.commitSha)} />
+      <FieldRow label="Based on" value={shortSha(bundle.parentSha)} />
+      <FieldRow label="Written by" value={`${bundle.agent}, for ${bundle.author}`} />
+      <FieldRow label="Tries to fix it" value={`${bundle.fixAttempts} of ${bundle.maxFixAttempts}`} />
+      {bundle.irreversible && <FieldRow label="Can be undone" value="No" />}
+      {bundle.entangled && <FieldRow label="Other changes depend on it" value="Yes" />}
+      {bundle.linkedReleaseVersion > 0 && <FieldRow label="Release" value={`${bundle.linkedReleaseApp} ${bundle.linkedReleaseVersion}`} />}
+      {bundle.lastNote && <FieldRow label="Last note" value={bundle.lastNote} />}
     </Stack>
   );
 
-  const receiptsTab = (
-    <Stack gap="sm" label="Receipts Tab">
-      {receipts.length === 0 ? (
-        <EmptyState title="No receipts recorded" detail="Tier-1 edge and Tier-2 central receipts appear here once submitted." />
-      ) : (
-        receipts.map((r) => (
-          <Card
-            key={r.id}
-            title={r.checkName}
-            subtitle={`${r.command} · ${r.durationMs}ms · runner=${r.runnerId}`}
-            label={`Receipt ${r.id}`}
-            action={
-              <Stack direction="row" gap="xs">
-                <Badge label={r.provider} color={providerSignal(r.provider)} />
-                <Badge label={trustTierLabel(r.trustTier)} color={r.trustTier === "central_trusted" ? "success" : "info"} />
-                <Badge label={r.exitCode === 0 ? "PASS" : `EXIT ${r.exitCode}`} color={r.exitCode === 0 ? "success" : "danger"} />
-              </Stack>
-            }
-          >
-            <Stack gap="xs">
-              <FieldRow label="Verdict Digest" value={r.verdictDigest || "none"} />
-              <FieldRow label="Signature" value={r.signaturePreview} muted />
-              <Surface color="surfaceHigh" padding="sm" radius="sm" label={`Log ${r.id}`}>
-                <Text size="xs" mono>{r.logTail || "(empty log tail)"}</Text>
-              </Surface>
-            </Stack>
-          </Card>
-        ))
-      )}
-    </Stack>
-  );
-
-  const handoffTab = (
-    <Stack gap="md" label="Handoff Tab">
-      <Card title="Original Conversation Context (Layer 0)" subtitle={`thread=${bundle.threadId}`} label="Transcript Preview">
-        <Text size="sm">{bundle.transcriptPreview || "No transcript preview attached."}</Text>
-      </Card>
-      <Card title="Culprit Diff" label="Culprit Diff">
-        <Surface color="surfaceHigh" padding="sm" radius="sm">
-          <Text size="xs" mono>{bundle.culpritDiff || "No culprit diff recorded (bundle is clean or not extracted)."}</Text>
-        </Surface>
-      </Card>
-      <Card title="Trunk Diff Since Culprit" label="Trunk Diff">
-        <Surface color="surfaceHigh" padding="sm" radius="sm">
-          <Text size="xs" mono>{bundle.trunkDiff || "No subsequent trunk drift recorded."}</Text>
-        </Surface>
-      </Card>
-    </Stack>
-  );
-
-  const replayTab = (
-    <Stack gap="md" label="Replay Tab">
-      {bundle.replayArtifact ? (
-        <Card
-          title="Deterministic Replay Artifact"
-          subtitle={bundle.replayArtifact.startsWith("dm1_") ? "Doomed explore replay token" : "Redacted Doomed recording.jsonl"}
-          label="Replay Artifact"
-        >
-          <Stack gap="sm">
-            <Surface color="surfaceHigh" padding="sm" radius="sm">
-              <Text size="xs" mono>
-                {bundle.replayArtifact.startsWith("dm1_")
-                  ? `doomed explore --replay ${bundle.replayArtifact}`
-                  : `vein quarantine handoff ${bundle.id} -> save to dist/incident.jsonl -> doomed open dist/incident.jsonl`}
-              </Text>
-            </Surface>
-            <Surface color="surfaceHigh" padding="sm" radius="sm">
-              <Text size="xs" mono>{bundle.replayArtifact}</Text>
-            </Surface>
+  const checks =
+    receipts.length === 0 ? (
+      <EmptyState title="No checks yet" />
+    ) : (
+      <Stack gap="lg" label="Checks">
+        {receipts.map((r) => (
+          <Stack key={r.id} gap="sm" label={r.checkName}>
+            <Stack
+              direction="row"
+              start={
+                <Stack direction="row" gap="sm" align="center">
+                  <Icon name={r.exitCode === 0 ? "check" : "close"} color={r.exitCode === 0 ? "success" : "danger"} label={r.exitCode === 0 ? "Passed" : "Failed"} />
+                  <Text weight="medium">{r.checkName}</Text>
+                </Stack>
+              }
+              end={<Text size="sm" color="muted">{`${(r.durationMs / 1000).toFixed(1)} s, ${TRUST[r.trustTier]}`}</Text>}
+            />
+            <Output label={`Output of ${r.checkName}`}>{`$ ${r.command}\n${r.logTail}`}</Output>
           </Stack>
-        </Card>
-      ) : (
-        <EmptyState
-          title="No replay artifact attached"
-          detail="Ingest a Doomed canary crash incident in Bridge & Incidents to attach deterministic recording.jsonl steps."
-        />
+        ))}
+      </Stack>
+    );
+
+  const context = (
+    <Stack gap="lg" label="Context">
+      {bundle.transcriptPreview && (
+        <Part title="Conversation">
+          <Text>{bundle.transcriptPreview}</Text>
+        </Part>
+      )}
+      {bundle.culpritDiff && (
+        <Part title="What it changed">
+          <Output label="Diff">{bundle.culpritDiff}</Output>
+        </Part>
+      )}
+      {bundle.trunkDiff && (
+        <Part title="Landed after it">
+          <Output label="Later commits">{bundle.trunkDiff}</Output>
+        </Part>
+      )}
+      {!bundle.transcriptPreview && !bundle.culpritDiff && !bundle.trunkDiff && <EmptyState title="Nothing was saved with this change" />}
+    </Stack>
+  );
+
+  const isToken = bundle.replayArtifact.startsWith("dm1_");
+  const replay = bundle.replayArtifact ? (
+    <Stack gap="lg" label="Replay">
+      <Part title="Run this to repeat the crash">
+        <Output label="Command">
+          {isToken ? `doomed explore --replay ${bundle.replayArtifact}` : `vein quarantine handoff ${bundle.id} > incident.jsonl\ndoomed open incident.jsonl`}
+        </Output>
+      </Part>
+      {!isToken && (
+        <Part title="Recording">
+          <Output label="Recording">{bundle.replayArtifact}</Output>
+        </Part>
       )}
     </Stack>
+  ) : (
+    <EmptyState title="No recording" detail="A reported crash brings one." />
   );
 
   return (
-    <Scroll label="Bundle Inspector Scroll" height="fill">
-      <Surface color="surfaceLow" border="none" radius="none" padding="md" label="Bundle Inspector">
-        <Stack gap="md">
-        <Stack
-          direction="row"
-          align="center"
-          start={
-            <Stack gap="xs">
-              <Text size="lg" role="heading">{shortSha(bundle.commitSha)}</Text>
-              <Text size="sm" color="muted">{`${bundle.domain} · ${bundle.id}`}</Text>
+    <Surface color="surface" border="none" radius="none" width="fill" height="fill" padding={{ x: "xl", y: "lg" }} label="Change">
+      <Scroll height="fill" gap="lg">
+        <Stack gap="sm">
+          <Text size="lg" role="heading">{bundle.intent}</Text>
+          <Stack direction="row" gap="sm" align="center">
+            <Icon name={state.icon} color={state.color ?? "muted"} />
+            <Text weight="medium">{state.label}</Text>
+            <Text color="muted">{state.detail}</Text>
+          </Stack>
+        </Stack>
+        {error && <Banner title="That didn't work" message={error} color="danger" />}
+        {actions.length > 0 && (
+          <Stack gap="sm" label="What to do">
+            <Input label="Note" placeholder="Add a note (optional)" width="fill" value={note} onChange={onNoteChange} />
+            <Stack direction="row" gap="sm">
+              {actions.map(({ action, label }, i) => (
+                <Button key={action} label={label} variant={i === 0 ? "solid" : "outline"} color={i === 0 ? "accent" : undefined} onPress={() => onTransition(action)} />
+              ))}
             </Stack>
-          }
-          end={
-            <Stack direction="row" gap="xs" align="center">
-              <Badge label={stateLabel(bundle.state)} color={stateSignal(bundle.state)} />
-              {bundle.irreversible && <Badge label="Irreversible" color="warning" />}
-              {bundle.entangled && <Badge label="Entangled" color="warning" />}
-              {bundle.receiptDiverged && <Badge label="Diverged" color="danger" />}
-            </Stack>
-          }
-        />
+          </Stack>
+        )}
         <Tabs
-          id="bundle-inspector-tabs"
-          label="Bundle Inspector Tabs"
+          id="change-tabs"
+          label="About this change"
           value={activeTab}
           onChange={onTabChange}
           items={[
-            { id: "overview", label: "Overview", content: overviewTab },
-            { id: "receipts", label: `Receipts (${receipts.length})`, content: receiptsTab },
-            { id: "handoff", label: "Handoff & Diff", content: handoffTab },
-            { id: "replay", label: "Replay", content: replayTab },
+            { id: "overview", label: "Details", content: details },
+            { id: "receipts", label: "Checks", content: checks },
+            { id: "handoff", label: "Context", content: context },
+            { id: "replay", label: "Replay", content: replay },
           ]}
         />
-        </Stack>
-      </Surface>
-    </Scroll>
+      </Scroll>
+    </Surface>
   );
 }

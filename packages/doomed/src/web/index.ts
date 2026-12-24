@@ -213,6 +213,7 @@ interface DomCtx2D {
   shadowOffsetY: number;
 }
 interface DomDocument {
+  documentElement?: DomElement;
   title: string;
   activeElement: DomElement | null;
   body?: DomElement | null;
@@ -532,6 +533,9 @@ ${ownColorNames(design).map((name) => `.dm-surface.dm-own-${name} { background: 
 .dm-mono { font-family: ${FAMILIES.mono}; }
 .dm-serif { font-family: ${FAMILIES.serif}; }
 .dm-italic { font-style: italic; }
+.dm-mark { border-radius: 3px; padding: 1px 0; }
+.dm-bar { position: relative; }
+.dm-bar::before { content: ""; position: absolute; left: -1px; top: calc(.6em - .5lh); width: 2px; height: 1lh; background: var(--bar); }
 .dm-line-under { text-decoration: underline; }
 .dm-line-through { text-decoration: line-through; }
 .dm-text-align-start { text-align: start; }
@@ -1410,6 +1414,8 @@ function tagFor(element: Element): string {
 
 /** What each element would do if the page skipped it. The same element object always gives the same answer. */
 let pageWidth: number | undefined;
+/** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
+let hasOwnTheme = false;
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -1764,18 +1770,15 @@ function syncElement(
         card.setAttribute("aria-modal", "true");
         if (props.label) card.setAttribute("aria-label", props.label);
         patchChildren(doc, card, props.children, look, dpr, -1, false);
-      } else if (kind === "popover") {
-        node.setAttribute("role", "dialog");
-        if (props.label) node.setAttribute("aria-label", props.label);
-        syncInteractiveAttrs(node, props, doc);
-        patchChildren(doc, node, props.children, look, dpr, -1, false);
-        if (props.anchor || props.anchorPoint) measures.push(() => () => placePopover(doc, node, props));
       } else {
-        node.setAttribute("role", "status");
-        node.setAttribute("aria-live", "polite");
+        const isPopover = kind === "popover";
+        node.setAttribute("role", isPopover ? "dialog" : "status");
+        if (isPopover) node.style.maxWidth = props.maxWidth ? `min(${props.maxWidth}px, calc(100vw - 32px))` : "";
+        else node.setAttribute("aria-live", "polite");
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
+        if (isPopover && (props.anchor || props.anchorPoint)) measures.push(() => () => placePopover(doc, node, props));
       }
       return;
     }
@@ -1884,14 +1887,14 @@ function syncElement(
       if (props.height === "fill" || isSidebar) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
-      node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
+      node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
       const scoped = scopedLook(look, props);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined ? undefined : scoped;
+      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
       if (node.__dmLook !== own) {
         node.__dmLook = own;
         for (const [name, value] of cssColors(own ?? scoped)) node.style.setProperty?.(name, own ? value : "");
@@ -1923,7 +1926,7 @@ function syncElement(
       if (!isRow && props.divided) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
-      node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
+      node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
@@ -2070,15 +2073,21 @@ function placePopover(doc: DomDocument, node: DomElement, props: any): void {
   node.style.top = `${Math.round(y)}px`;
 }
 
+/** Each is also the name of a class, after `dm-`. */
+const RUN_FLAGS = ["mono", "serif", "italic", "mark", "bar"] as const;
+
 /** One element for each part of a `Text` that looks different. */
 function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
   if (node.children.length === 0) node.textContent = "";
   while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
-  runs.forEach(({ text, color, weight, mono, serif, italic }, index) => {
+  runs.forEach((run, index) => {
+    const { text, color, weight, mark, bar } = run;
     let part = node.children[index];
     if (!part) node.appendChild((part = doc.createElement("span")));
-    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif", italic && "dm-italic"].filter(Boolean).join(" ");
+    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, ...RUN_FLAGS.map((name) => run[name] && `dm-${name}`)].filter(Boolean).join(" ");
     if (part.className !== classes) part.className = classes;
+    part.style.background = mark ? `var(--tint-${mark})` : "";
+    if (bar) part.style.setProperty?.("--bar", `var(--tint-${bar}-ink)`);
     if (part.textContent !== text) part.textContent = text;
   });
 }
@@ -2222,6 +2231,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       userToggledTheme = true;
       themeOverride = theme;
       look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      // The stylesheet has the theme that the page started with.
+      hasOwnTheme = true;
+      const page = doc.documentElement?.style;
+      for (const [name, value] of cssColors(look)) page?.setProperty?.(name, value);
+      page?.setProperty?.("color-scheme", resolvedDark() ? "dark" : "light");
       scheduleRender();
       paintCursorOverlay();
     },

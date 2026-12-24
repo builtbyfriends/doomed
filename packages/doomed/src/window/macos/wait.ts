@@ -2,7 +2,7 @@
 // files and the network in a queue of its own. This makes macOS watch that queue too.
 import { stat } from "node:fs/promises";
 import { dlopen, JSCallback } from "bun:ffi";
-import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
+import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 
 const { symbols: loop } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", {
   CFFileDescriptorCreate: { args: ["ptr", "i32", "bool", "function", "ptr"], returns: "ptr" },
@@ -21,6 +21,8 @@ const dateIn = message({ args: ["ptr", "ptr", "f64"], returns: "ptr" });
 const nextEvent = message({ args: ["ptr", "ptr", "u64", "ptr", "ptr", "bool"], returns: "ptr" });
 const otherEvent = message({ args: ["ptr", "ptr", "u64", "f64", "f64", "u64", "f64", "i64", "ptr", "i16", "i64", "i64"], returns: "ptr" });
 const postEvent = message({ args: ["ptr", "ptr", "ptr", "bool"], returns: "void" });
+const callLater = message({ args: ["ptr", "ptr", "ptr", "ptr", "f64"], returns: "void" });
+const setObject = message({ args: ["ptr", "ptr", "ptr"], returns: "void" });
 
 // Values from the macOS headers.
 const PROC_PIDLISTFDS = 1;
@@ -34,6 +36,7 @@ export const WOKEN = 15;
 const MAX_FILES = 4_096;
 const FIND_MS = 20;
 const STAYS_MS = 2;
+const TURN_MS = 8;
 
 /** Sleeps until there is an event, Bun has something to do, or the time is up. Timers don't end it. */
 export type Sleep = (ms: number) => void;
@@ -93,3 +96,29 @@ function hasSomething(queue: number): boolean {
   // The upper half is what it found, which can also be that another thread just closed the queue.
   return system.poll(asked, 1, 0) === 1 && asked[1]! >> 16 === POLLIN;
 }
+
+let stopper: ObjectPointer | undefined;
+
+/**
+ * Lets macOS handle its events by itself for a moment. macOS's own file dialog needs this: after "Go to folder" it gives
+ * the keys back to its list only while `[NSApp run]` runs, so Return wouldn't press Open.
+ */
+export function runBriefly(app: ObjectPointer): void {
+  withAutoreleasePool(() => {
+    stopper ??= get(get(stopperClass(), selector("alloc"))!, selector("init"))!;
+    callLater(stopper, selector("performSelector:withObject:afterDelay:"), selector("stop:"), app, TURN_MS / 1000);
+    get(app, selector("run"));
+  });
+}
+
+const stopperClass = () =>
+  defineClass("DoomedStopper", "NSObject", {
+    "stop:": {
+      returns: "void",
+      call(_, app) {
+        setObject(app!, selector("stop:"), null);
+        // It stops after the next event.
+        wake();
+      },
+    },
+  });
