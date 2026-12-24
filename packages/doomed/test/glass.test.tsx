@@ -92,7 +92,12 @@ describe("Glass in a browser", () => {
     expect(css).toContain("prefers-reduced-transparency: reduce");
   });
 
-  test("goes on below the line between two panes", () => expect(designCss(design)).toContain(".dm-row-divided > * + .dm-glass::after { left: calc(-1 * var(--glass-side) - 1px); }"));
+  test("goes on below the line between two panes, and has the line on it", () => {
+    const pane = ".dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full)";
+    const css = designCss(design);
+    expect(css).toContain(`${pane} { border-left-color: transparent; }`);
+    expect(css).toContain(`${pane}::after { left: calc(-1 * var(--glass-side) - 1px); background-image: linear-gradient(var(--border) 0 0);`);
+  });
 
   test("adds nothing to an app without it", () => expect(designCss({ page: 0 })).not.toContain("glass"));
 });

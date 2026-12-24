@@ -423,7 +423,8 @@ ${glass}::after {
   mask: var(--shape);
 }
 ${glass}.dm-rad-none { --glass-corner: 0px; }
-.dm-stack.dm-row.dm-row-divided > * + .dm-glass::after { left: calc(-1 * var(--glass-side) - 1px); }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full) { border-left-color: transparent; }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full)::after { left: calc(-1 * var(--glass-side) - 1px); background-image: linear-gradient(var(--border) 0 0); background-position: var(--glass-side) 0; background-size: 1px 100%; background-repeat: no-repeat; }
 ${glass}.dm-h-fill.dm-h-fill { overflow: visible; --glass-side: var(--glass-room); }
 ${glass}:is(.dm-rad-full, .dm-modal-card > *)::after { inset: 0; padding: 0; border-radius: inherit; -webkit-mask: none; mask: none; }
 .dm-glass.dm-glass-clear::after { display: none; }
