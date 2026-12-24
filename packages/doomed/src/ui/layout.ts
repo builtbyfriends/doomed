@@ -9,8 +9,8 @@ import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type D
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
-import { optionsOf, pathTo, textOf } from "./screen";
-import { inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
+import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
+import { type CodeColor, inkOn, mix, type Look, type RadiusName, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -972,7 +972,9 @@ export class Layout {
         return 0;
       case "text":
         return this.wholeWidth(props.value, this.look.textSize.md, false);
-      case "Text":
+      case "Text": {
+        const runs = runsOf(element);
+        if (runs) return Math.ceil(this.styled(runs, props, Infinity, 0).width);
         return this.wholeWidth(
           textOf(element),
           this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
@@ -980,6 +982,7 @@ export class Layout {
           Boolean(props.mono),
           Boolean(props.serif),
         );
+      }
       case "Divider":
         return 0;
       case "Icon":
@@ -1091,7 +1094,7 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif) return { width: Infinity, height: 0 };
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || runsOf(element)) return { width: Infinity, height: 0 };
         return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
       case "Press": {
         const padding = this.pressPadding(element);
@@ -1269,13 +1272,9 @@ export class Layout {
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
-        const name = props.color as ("text" | "muted" | Signal) | undefined;
-        const own =
-          name === undefined
-            ? ink
-            : name === "text" || name === "muted"
-              ? this.look.color[name]
-              : this.look.tint[name].ink;
+        const runs = runsOf(element);
+        if (runs) return this.styled(runs, props, width, ink);
+        const own = this.textInk(props.color, ink);
         const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
         return this.text(
           textOf(element),
@@ -1640,6 +1639,119 @@ export class Layout {
         };
       }),
     };
+  }
+
+  private textInk(name: string | undefined, ink: number): number {
+    if (name === undefined) return ink;
+    if (name === "text" || name === "muted") return this.look.color[name];
+    return name in this.look.code ? this.look.code[name as CodeColor] : this.look.tint[name as Signal].ink;
+  }
+
+  /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
+  private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
+    const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
+    const height = lineHeight(size);
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, start: 0 }));
+    let text = "";
+    for (const part of parts) {
+      part.start = text.length;
+      text += part.text;
+    }
+    type Part = (typeof parts)[number];
+    const widthOf = (part: Part, shown: string) => this.metrics.width(shown, size, part.bold, part.mono, part.serif);
+    const cut = (start: number, end: number): { part: Part; text: string }[] => {
+      let [low, high] = [0, parts.length - 1];
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (parts[middle]!.start <= start) low = middle;
+        else high = middle - 1;
+      }
+      const pieces: { part: Part; text: string }[] = [];
+      for (let index = low; index < parts.length && parts[index]!.start < end; index++) {
+        const part = parts[index]!;
+        const shown = part.text.slice(Math.max(0, start - part.start), end - part.start);
+        if (shown) pieces.push({ part, text: shown });
+      }
+      return pieces;
+    };
+    const widthFrom = (start: number, end: number) => cut(start, end).reduce((sum, piece) => sum + widthOf(piece.part, piece.text), 0);
+    const fits = (start: number, end: number) => widthFrom(start, end) <= width + 0.5;
+
+    let lines: [start: number, end: number][] = [];
+    let from = 0;
+    for (const paragraph of text.split("\n")) {
+      const last = from + paragraph.length;
+      let start = from;
+      if (!fits(start, last)) {
+        let end = start;
+        for (let at = start; at <= last; ) {
+          const space = text.indexOf(" ", at);
+          const next = space === -1 || space > last ? last : space;
+          if (!fits(start, next)) {
+            if (end > start) {
+              if (text.slice(start, end).trim()) lines.push([start, end]);
+              start = at;
+            }
+            // A word that is longer than a line breaks where it has to.
+            for (let char = start; char < next; ) {
+              const after = char + String.fromCodePoint(text.codePointAt(char)!).length;
+              if (char > start && width > 0 && !fits(start, after)) {
+                lines.push([start, char]);
+                start = char;
+              }
+              char = after;
+            }
+          }
+          end = next;
+          at = next + 1;
+        }
+      }
+      lines.push([start, last]);
+      from = last + 1;
+    }
+
+    const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
+    const isCut = maxLines !== undefined && maxLines > 0 && lines.length > maxLines;
+    if (isCut) lines = lines.slice(0, maxLines);
+    const { align = "start" } = props;
+    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif));
+    let widest = 0;
+    const shapes = lines.flatMap(([start, end], index): TextLine[] => {
+      let pieces = cut(start, end);
+      if (isCut && index === lines.length - 1) {
+        const withDots = () => {
+          pieces = cut(start, end);
+          const last = pieces.at(-1);
+          if (last) last.text = `${last.text.trimEnd()}…`;
+          else pieces = [{ part: parts[0]!, text: "…" }];
+          return pieces.reduce((sum, piece) => sum + widthOf(piece.part, piece.text), 0);
+        };
+        while (withDots() > width + 0.5 && end > start) end--;
+      }
+      const widths = pieces.map((piece) => widthOf(piece.part, piece.text));
+      const whole = widths.reduce((sum, own) => sum + own, 0);
+      widest = Math.max(widest, whole);
+      let x = align === "center" ? Math.max(0, Math.round((width - whole) / 2)) : align === "end" ? Math.max(0, Math.round(width - whole)) : 0;
+      return pieces.flatMap(({ part, text: shown }, at) => {
+        const left = x;
+        x += widths[at]!;
+        if (!shown.trim()) return [];
+        const { bold, mono, serif } = part;
+        return {
+          x: left,
+          y: index * height + base - this.metrics.ascent(size, bold, mono, serif),
+          width: widths[at]!,
+          height: this.metrics.height(size, bold, mono, serif),
+          text: shown,
+          size,
+          bold,
+          ...(mono && { mono: true }),
+          ...(serif && { serif: true }),
+          color: this.textInk(part.color, ink),
+        };
+      });
+    });
+    return { shapes, height: lines.length * height, width: widest };
   }
 
   private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false): string[] {

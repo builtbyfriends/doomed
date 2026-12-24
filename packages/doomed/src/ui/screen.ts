@@ -184,6 +184,35 @@ export function pathTo(elements: Element[], target: Element): Element[] | undefi
   }
 }
 
+/** A part of a `Text` that looks the same from start to end. Without a color, it has the one around the text. */
+export interface TextRun {
+  text: string;
+  color?: string;
+  weight?: string;
+  mono?: boolean;
+  serif?: boolean;
+}
+
+/** The parts of a `Text`, or nothing if all of it looks the same. */
+export function runsOf(element: Element): TextRun[] | undefined {
+  if (!element.props.children.some(({ type }: Element) => type === "Text")) return undefined;
+  const runs: TextRun[] = [];
+  const add = ({ type, props }: Element, from: Omit<TextRun, "text">): void => {
+    if (type !== "Text") {
+      const text = textOf({ type, props });
+      const last = runs.at(-1);
+      if (!text) return;
+      if (last && last.color === from.color && last.weight === from.weight && last.mono === from.mono && last.serif === from.serif) last.text += text;
+      else runs.push({ ...from, text });
+      return;
+    }
+    const own = { color: props.color ?? from.color, weight: props.weight ?? from.weight, mono: props.mono ?? from.mono, serif: props.serif ?? from.serif };
+    for (const child of props.children) add(child, own);
+  };
+  add(element, { weight: element.props.role === "heading" ? "bold" : undefined });
+  return runs;
+}
+
 export const textOf = ({ type, props }: Element): string => (type === "text" ? props.value : props.children.map(textOf).join(""));
 
 /** The same with a line for each row, and a line for each group that has only one. That is less to read. */

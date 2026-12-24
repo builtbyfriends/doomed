@@ -16,7 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -421,10 +421,14 @@ const foundation = <Props>(name: string): ((props: Props) => Element) => Object.
 
 export type TextWeight = "regular" | "medium" | "bold";
 
+/**
+ * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono` or `serif`:
+ * `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+ */
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
-    color?: "text" | "muted" | Signal;
+    color?: "text" | "muted" | Signal | CodeColor;
     role?: "heading" | "status" | "alert";
     /** Explicit font weight without misusing `role="heading"`. */
     weight?: TextWeight;

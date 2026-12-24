@@ -185,6 +185,42 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a Text with parts has one element for each, and goes back to plain text", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          {s.step === 0 ? <Text>a b</Text> : s.step === 1 ? <Text mono>a <Text color="keyword" weight="bold">b</Text></Text> : <Text>a b</Text>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    const shown = () => findAll(dom.root, (n) => n.className.split(" ").includes("dm-text")).at(-1);
+    const next = async () => {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+    };
+    try {
+      expect(shown().children.length).toBe(0);
+      await next();
+      expect(shown().children.map((part: any) => [part.tagName, part.className, part.textContent])).toEqual([
+        ["SPAN", "dm-mono", "a "],
+        ["SPAN", "dm-color-keyword dm-bold dm-mono", "b"],
+      ]);
+      await next();
+      expect(shown().children.length).toBe(0);
+      expect(shown().textContent).toBe("a b");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("mountWebApp renders semantic ARIA HTML, preserves input nodes, paints Canvas batches, and exposes __doomed.map()", async () => {
     const dom = createMockDom();
     const prevDoc = (globalThis as any).document;
@@ -319,7 +355,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(180_000);
+      expect(built.totalBytes).toBeLessThan(185_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -340,7 +376,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(173_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(177_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");

@@ -19,12 +19,12 @@ import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "../ui/kit/positioning";
 import type { RouterFeature } from "../ui/router";
-import { optionsOf, textOf } from "../ui/screen";
+import { optionsOf, runsOf, type TextRun, textOf } from "../ui/screen";
 import { moveInGroup, overlayFocus, overlayKey } from "../ui/focus";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/motion/gesture";
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
-import { lookOf, type Design, type Look } from "../ui/tokens";
+import { codeColorNames, lookOf, type Design, type Look } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -273,6 +273,7 @@ function tokenVars(look: Look, colorsOnly = false): string {
     `  --tint-success: ${hex(look.tint.success.fill)};`,
     `  --tint-success-border: ${hex(look.tint.success.border)};`,
     `  --tint-success-ink: ${hex(look.tint.success.ink)};`,
+    ...codeColorNames.map((name) => `  --code-${name}: ${hex(look.code[name])};`),
     `  --contrast: ${hex(look.color.contrast)};`,
     `  --on-contrast: ${hex(look.color.onContrast)};`,
   ];
@@ -369,6 +370,7 @@ html, body {
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
 .dm-row.dm-flex-row.dm-align-center > :not(.dm-h-fill) { align-self: center; }
+.dm-row.dm-flex-row.dm-align-end > :not(.dm-h-fill) { align-self: flex-end; }
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
@@ -420,6 +422,7 @@ html, body {
 .dm-size-xl { font-size: var(--text-xl); line-height: ${lhXl}px; }
 .dm-heading, .dm-bold { font-weight: 700; }
 .dm-medium { font-weight: 600; }
+.dm-regular { font-weight: 400; }
 .dm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .dm-serif { font-family: Georgia, "Iowan Old Style", "New York", ui-serif, serif; }
 .dm-text-align-start { text-align: start; }
@@ -433,6 +436,8 @@ html, body {
 .dm-color-warning { color: var(--tint-warning-ink); }
 .dm-color-danger { color: var(--tint-danger-ink); }
 .dm-color-success { color: var(--tint-success-ink); }
+.dm-color-text { color: var(--text); }
+${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); }`).join("\n")}
 .dm-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
 .dm-scroll > * { flex-shrink: 0; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
@@ -1244,8 +1249,10 @@ function syncElement(
         node.removeAttribute("role");
         node.removeAttribute("aria-live");
       }
+      const runs = runsOf(element);
+      if (runs) return syncRuns(doc, node, runs);
       const content = textOf(element);
-      if (node.textContent !== content) node.textContent = content;
+      if (node.children.length > 0 || node.textContent !== content) node.textContent = content;
       return;
     }
     case "Press": {
@@ -1698,6 +1705,19 @@ function placePopover(doc: DomDocument, node: DomElement, props: any): void {
   );
   node.style.left = `${Math.round(x)}px`;
   node.style.top = `${Math.round(y)}px`;
+}
+
+/** One element for each part of a `Text` that looks different. */
+function syncRuns(doc: DomDocument, node: DomElement, runs: TextRun[]): void {
+  if (node.children.length === 0) node.textContent = "";
+  while (node.children.length > runs.length) node.removeChild(node.children[node.children.length - 1]!);
+  runs.forEach(({ text, color, weight, mono, serif }, index) => {
+    let part = node.children[index];
+    if (!part) node.appendChild((part = doc.createElement("span")));
+    const classes = [color && `dm-color-${color}`, weight && `dm-${weight}`, mono && "dm-mono", serif && "dm-serif"].filter(Boolean).join(" ");
+    if (part.className !== classes) part.className = classes;
+    if (part.textContent !== text) part.textContent = text;
+  });
 }
 
 function patchChildren(

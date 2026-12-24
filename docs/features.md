@@ -120,7 +120,7 @@
 
 | | |
 | --- | --- |
-| `Text` | Text, headings, statuses and alerts |
+| `Text` | Text, headings, statuses, alerts, styled parts |
 | `Stack` | Rows and columns with gaps, `align`, `divided`, `spread`, and `start`/`end` slots |
 | `Divider` | 1px horizontal rule between sections |
 | `Surface` | Box with background and border |

@@ -65,6 +65,13 @@ const COLORS = {
   contrast: { light: 0x181816, dark: 0xf4f4f0 },
   /** Keyboard focus ring color (defaults to `accent` when omitted in custom designs). */
   focusRing: { light: 0x2558d4, dark: 0x7ca5ff },
+  /** Highlighted code. Each is adjusted when needed, so that people can read it on all surfaces and on added or removed lines. */
+  keyword: { light: 0xa8265e, dark: 0xff8fa8 },
+  string: { light: 0x19753c, dark: 0x8fd6a1 },
+  number: { light: 0x9c6200, dark: 0xf0b44c },
+  comment: { light: 0x64635c, dark: 0x9f9e96 },
+  function: { light: 0x6a3fc4, dark: 0xbfa6ff },
+  type: { light: 0x0f6a78, dark: 0x6fd0dd },
 } satisfies Record<string, Color>;
 
 const SPACE = { xs: 4, sm: 8, md: 16, lg: 24, xl: 36 };
@@ -127,6 +134,8 @@ export const MOTION_PERSONALITIES: Record<
 export type ColorName = keyof typeof COLORS;
 export type SurfaceTone = "surface" | "surfaceLow" | "surfaceHigh";
 export type Signal = "accent" | "info" | "warning" | "danger" | "success";
+/** What a part of highlighted code is. */
+export type CodeColor = "keyword" | "string" | "number" | "comment" | "function" | "type";
 export type TextSize = keyof typeof TEXT;
 export type RadiusName = keyof typeof RADIUS;
 export type MotionName = keyof typeof MOTION;
@@ -135,6 +144,7 @@ export type MotionName = keyof typeof MOTION;
 export const spaceNames = Object.keys(SPACE);
 export const textSizeNames = Object.keys(TEXT);
 export const signalNames: readonly Signal[] = ["accent", "info", "warning", "danger", "success"];
+export const codeColorNames: readonly CodeColor[] = ["keyword", "string", "number", "comment", "function", "type"];
 export const surfaceToneNames: readonly SurfaceTone[] = ["surface", "surfaceLow", "surfaceHigh"];
 
 /** What an app can change. Everything that is left out keeps its value (or derives from sibling tokens). */
@@ -230,6 +240,8 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
     const ink = readableInk(color[name], [fill, color.surface, color.background], isDark, color.text);
     return { fill, border, ink };
   };
+  const [added, removed] = [makeTint("success"), makeTint("danger")];
+  const codeBackgrounds = [color.background, color.surface, color.surfaceLow, color.surfaceHigh, added.fill, removed.fill];
   const space = { ...SPACE, ...design.space };
   const motionPreset: MotionPersonality = design.motion?.preset ?? "balanced";
   const personality = MOTION_PERSONALITIES[motionPreset] ?? MOTION_PERSONALITIES.balanced;
@@ -251,9 +263,11 @@ export function lookOf(design: Design = {}, systemIsDark = false) {
       accent: makeTint("accent"),
       info: makeTint("info"),
       warning: makeTint("warning"),
-      danger: makeTint("danger"),
-      success: makeTint("success"),
+      danger: removed,
+      success: added,
     },
+    /** The colors of highlighted code, as text shows them. */
+    code: Object.fromEntries(codeColorNames.map((name) => [name, readableInk(color[name], codeBackgrounds, isDark, color.text)])) as Record<CodeColor, number>,
     space,
     textSize: { ...TEXT, ...design.text },
     radius: { ...RADIUS, ...design.radius },
