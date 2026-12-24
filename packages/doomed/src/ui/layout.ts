@@ -5,7 +5,7 @@ import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Padding, type Placement, type Rects, type Space } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
@@ -2014,7 +2014,8 @@ export class Layout {
     });
   }
 
-  private surfacePadding(size: "none" | "xs" | "sm" | "md" | "lg" = "md"): { x: number; y: number } {
+  private surfacePadding(size: Padding = "md"): { x: number; y: number } {
+    if (typeof size === "object") return { x: this.gapPx(size.x), y: this.gapPx(size.y) };
     if (size === "none") return { x: 0, y: 0 };
     if (size === "xs") return { x: 7, y: 2 };
     if (size === "sm") return { x: 10, y: 8 };

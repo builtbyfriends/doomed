@@ -340,6 +340,7 @@ export type {
   Ink,
   KeyEvent,
   Node,
+  Padding,
   Placement,
   Point,
   PressEvent,

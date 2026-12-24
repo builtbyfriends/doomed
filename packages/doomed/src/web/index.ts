@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point, type Space } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -432,6 +432,7 @@ html, body {
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
+.dm-stack.dm-row > .dm-btn, .dm-stack.dm-row > .dm-choice, .dm-stack.dm-row > .dm-link, .dm-stack.dm-row > .dm-surface.dm-pad-xs.dm-rad-full { align-self: auto; }
 .dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
 .dm-stack.dm-row.dm-has-end > :first-child { min-width: 0; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
@@ -456,6 +457,7 @@ html, body {
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
+.dm-align-end > .dm-btn, .dm-align-end > .dm-choice { align-self: flex-end; }
 .dm-stack.dm-row.dm-flex-row.dm-align-center { align-items: center; }
 .dm-stack.dm-row.dm-flex-row.dm-align-end { align-items: flex-end; }
 .dm-stack:not(.dm-row).dm-align-center > .dm-w-fill { align-self: center; }
@@ -528,7 +530,7 @@ html, body {
 .dm-text-align-start { text-align: start; }
 .dm-text-align-center { text-align: center; }
 .dm-text-align-end { text-align: end; }
-.dm-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-truncate { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dm-clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .dm-color-muted { color: var(--muted); }
 .dm-color-accent { color: var(--tint-accent-ink); }
@@ -697,6 +699,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-end-col { margin-top: auto; }
 `;
 }
+
+const spaceVar = (space: "none" | Space): string => (space === "none" ? "0" : `var(--space-${space})`);
 
 function inkHex(look: Look, ink: CanvasColor | undefined): string {
   if (typeof ink === "number") return hex(ink);
@@ -1863,7 +1867,7 @@ function syncElement(
       const classes = ["dm-surface"];
       if (color && color !== "surface") classes.push(`dm-${color}`);
       if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
-      if (props.padding && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
+      if (typeof props.padding === "string" && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
       if (border === "none") classes.push("dm-border-none");
       else if (border === "strong") classes.push("dm-border-strong");
@@ -1874,6 +1878,7 @@ function syncElement(
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth !== undefined ? `${props.maxWidth}px` : "";
+      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);

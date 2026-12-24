@@ -51,6 +51,7 @@ import {
   Text,
   type DragEvent,
   type Drawing,
+  type Element,
   type KeyEvent,
   type Node,
   type Placement,
@@ -2585,6 +2586,10 @@ export interface DataTableColumn {
   key: string;
   label: string;
   sortable?: boolean;
+  /** In pixels, for a short value such as a status. The other columns share the rest. */
+  width?: number;
+  /** Numbers are at the end by default, and everything else at the start. */
+  align?: "start" | "end";
 }
 
 export interface DataTableRow {
@@ -2665,6 +2670,17 @@ export const DataTable = /* @__PURE__ */ (() =>
         : null;
       const visibleRows = win ? win.visibleIndices.map((idx) => sorted[idx]!) : sorted;
 
+      const isAtEnd = (col: DataTableColumn) => (col.align ?? (typeof props.rows[0]?.[col.key] === "number" ? "end" : "start")) === "end";
+      const line = (cell: (col: DataTableColumn) => Element) =>
+        jsx(Stack, {
+          direction: "row",
+          gap: "md",
+          align: "center",
+          children: props.columns.map((col) =>
+            jsx(Stack, { key: col.key, width: "fill", maxWidth: col.width, align: isAtEnd(col) ? "end" : "start", children: cell(col) }),
+          ),
+        });
+
       const renderRow = (row: DataTableRow) =>
         jsx(Press, {
           key: row.id,
@@ -2672,7 +2688,8 @@ export const DataTable = /* @__PURE__ */ (() =>
           label: `${props.id}-row-${row.id}`,
           variant: "ghost",
           selected: mode !== "none" && isSelected(curSelState, row.id),
-          a11y: { role: "gridcell" },
+compact: true,
+                    a11y: { role: "gridcell" },
           onPress: (ev?: PressEvent) => {
             if (mode !== "none") {
               const next =
@@ -2686,33 +2703,36 @@ export const DataTable = /* @__PURE__ */ (() =>
             }
             props.onRowPress?.(row.id);
           },
-          children: jsx(Stack, {
-            direction: "row",
-            gap: "md",
-            children: props.columns.map((col) =>
-              jsx(Text, { key: col.key, size: "sm", children: String(row[col.key] ?? "") }),
-            ),
-          }),
+          children: line((col) => jsx(Text, { size: "sm", truncate: true, children: String(row[col.key] ?? "") })),
         });
 
-      const header = jsx(Stack, {
-        direction: "row",
-        gap: "md",
-        children: props.columns.map((col) => {
-          const arrow = s.sortKey === col.key ? (s.sortDir === "asc" ? " ↑" : " ↓") : "";
+      // The same inset as a row, so that each label is above its values.
+      const labels = jsx(Surface, {
+        padding: { x: "sm", y: "none" },
+        border: "none",
+        children: line((col) => {
+          const arrow = s.sortKey === col.key ? (s.sortDir === "asc" ? "↑" : "↓") : "";
+          const words = isAtEnd(col) ? [arrow, col.label] : [col.label, arrow];
+          const label = jsx(Surface, {
+            padding: { x: "none", y: "xs" },
+            border: "none",
+            radius: "none",
+            children: jsx(Text, { size: "xs", weight: "bold", color: "muted", truncate: true, children: words.filter(Boolean).join(" ") }),
+          });
           return col.sortable
             ? jsx(Press, {
-                key: col.key,
                 id: `${props.id}-col-${col.key}`,
                 label: col.label,
-                compact: true,
+                flush: true,
                 variant: "ghost",
                 onPress: () => send.sort({ key: col.key }),
-                children: jsx(Text, { size: "xs", weight: "bold", color: "muted", children: `${col.label}${arrow}` }),
+                children: label,
               })
-            : jsx(Text, { key: col.key, size: "xs", weight: "bold", color: "muted", children: col.label });
+            : label;
         }),
       });
+      // Rows that scroll leave room for the scroll bar, so the labels have to do that too.
+      const header = useVirtual ? jsx(Scroll, { gap: "none", children: labels }) : labels;
 
       const body = useVirtual
         ? jsx(Scroll, {
