@@ -11,7 +11,7 @@ import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { isInFlow, isPart, placeOf } from "./parts";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -185,6 +185,8 @@ interface Content {
   inside?: Placed[];
   /** True when `inside` is monotonically sorted top-to-bottom (column layout), enabling O(log N) visibility lookup. */
   ordered?: boolean;
+  /** The last one of `inside` covers the others. */
+  isDocked?: boolean;
   /** Where the options of a `Choice` are. */
   options?: { value: string; label: string; x: number; y: number; width: number }[];
   /** Full inner content height for a `<Scroll>` container. */
@@ -323,6 +325,8 @@ function inksOf(look: Look): readonly number[] {
 export class Layout {
   /** An element that didn't change is the same object, and keeps its block. */
   private readonly blocks = new WeakMap<Element, Block>();
+  /** The room at the end of a `Scroll` for what is docked over it. */
+  private readonly dockRoom = new WeakMap<Element, number>();
   /** What the last screen was made of. */
   private placed: Placed[] = [];
   private readonly naturalWidths = new WeakMap<Element, number>();
@@ -880,7 +884,10 @@ export class Layout {
       for (let i = start; i < blocks.length; i++) {
         const inside = blocks[i]!;
         if (ordered && range && y + inside.y >= range.bottom) break;
-        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, scrollClip);
+        // What is behind the dock can't be used there.
+        const dockTop = content.isDocked && i < blocks.length - 1 ? y + blocks.at(-1)!.y : undefined;
+        const clip = dockTop === undefined ? scrollClip : { ...scrollClip, top: scrollClip?.top ?? -Infinity, bottom: Math.min(scrollClip?.bottom ?? Infinity, dockTop) };
+        this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
       }
       if (isInteractiveContainer(element)) {
         pushTarget({ element: element!, x, y, width, height });
@@ -1487,7 +1494,7 @@ export class Layout {
         }
         const innerW = width > 60 ? width - 10 : width;
         const inner = below(props.children, innerW, this.gapPx(props.gap), 0, 0, ink);
-        const contentHeight = inner.height;
+        const contentHeight = inner.height + (this.dockRoom.get(element) ?? 0);
         let viewHeight: number;
         if ((props.height === "fill" || props.maxHeight === undefined) && minHeight > 0) {
           viewHeight = props.maxHeight !== undefined ? Math.min(minHeight, props.maxHeight) : minHeight;
@@ -1527,6 +1534,7 @@ export class Layout {
         const pad = this.surfacePadding(props.padding);
         const resolvedColor = props.color ?? (isSidebar ? "surfaceLow" : "surface");
         const [fill, defaultBorder, surfaceInk] = this.boxColors(resolvedColor);
+        const glass = props.glass ? this.look.glass[resolvedColor as GlassTone] : undefined;
         const borderProp = props.border ?? (isEdgePane ? "none" : undefined);
         const border =
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
@@ -1549,6 +1557,7 @@ export class Layout {
               ...(border !== undefined && { border }),
               ...(radius > 0 && { radius }),
               ...(props.shadow && { shadow: props.shadow }),
+              ...(glass && { glass: glass.opacity }),
             },
           ],
         };
@@ -1564,6 +1573,7 @@ export class Layout {
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
           return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
         }
+        if (props.isDocked) return this.docked(props, width, gap, ink, minHeight, below);
         const indent = this.indentPx(props.indent);
         const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
         const parts = (props.children as Element[]).filter(isPart);
@@ -1583,6 +1593,20 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** The last child stays at the bottom, over the others. A `Scroll` among them gets as much more room at its end. */
+  private docked(props: any, width: number, gap: number, ink: number, minHeight: number, below: (children: Element[], inner: number, gap: number, x: number, y: number, ink: number, isDivided: boolean, align: undefined, endCount: number, minHeight: number) => Content): Content {
+    const dock = this.place(props.children.at(-1), width, ink);
+    const others = (props.children as Element[]).slice(0, -1);
+    for (const element of others) {
+      if (element.type !== "Scroll" || (this.dockRoom.get(element) ?? 0) === dock.height) continue;
+      this.dockRoom.set(element, dock.height);
+      this.blocks.delete(element);
+    }
+    const { inside = [], height: used } = below(others, width, gap, 0, 0, ink, false, undefined, 0, minHeight);
+    const height = Math.max(used, dock.height);
+    return { height, inside: [...inside, { block: dock, x: 0, y: height - dock.height }], isDocked: true };
   }
 
   /** Puts the parts of a drawing where the drawing shows them. */

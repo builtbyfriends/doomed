@@ -66,6 +66,8 @@ export class Pictures {
     private readonly manyLines = MANY_LINES,
     private readonly manyRects = MANY_RECTS,
     private readonly shm?: ShmHost,
+    /** What is behind the window shows where nothing is drawn. */
+    private readonly isClear = false,
   ) {
     withAutoreleasePool(() => setObject(layer, selector("setContentsGravity:"), nsString("topLeft")));
   }
@@ -145,7 +147,7 @@ export class Pictures {
             picture.context,
             shapes,
             whole,
-            this.background,
+            this.isClear ? undefined : this.background,
             scale,
             {
               lines: (lines, within) => this.drawManyLines(picture, pixelSize, lines, within, unlock, lock),
@@ -210,7 +212,7 @@ export class Pictures {
     }
     if (batches.length === 0 && !scrollCopy) return true;
     picture.texture ??= this.gpu.textureOf(picture.surface, pixelSize.width, pixelSize.height);
-    return this.gpu.drawFrame(picture.texture, pixelSize, batches, this.background, scale, scrollCopy);
+    return this.gpu.drawFrame(picture.texture, pixelSize, batches, this.background, scale, scrollCopy, this.isClear);
   }
 
   private drawManyLines(picture: Picture, pixelSize: Size, lines: Line[], area: Area, unlock: () => void, lock: () => void): boolean {
@@ -252,13 +254,13 @@ export class Pictures {
   private free(): Picture | undefined {
     const found = this.all.find((picture) => picture !== this.shown && !surfaces.IOSurfaceIsInUse(picture.surface));
     if (found || this.all.length === MAX_PICTURES) return found;
-    const made = create(Math.ceil(this.size.width * this.size.scale), Math.ceil(this.size.height * this.size.scale), this.size.scale);
+    const made = create(Math.ceil(this.size.width * this.size.scale), Math.ceil(this.size.height * this.size.scale), this.size.scale, this.isClear);
     this.all.push(made);
     return made;
   }
 }
 
-function create(width: number, height: number, scale: number): Picture {
+function create(width: number, height: number, scale: number, isClear: boolean): Picture {
   return withAutoreleasePool(() => {
     const properties = get(getClass("NSMutableDictionary"), selector("dictionary"))!;
     const set = (key: string, value: number) =>
@@ -274,7 +276,7 @@ function create(width: number, height: number, scale: number): Picture {
     get(space, selector("autorelease"));
     const pixels = surfaces.IOSurfaceGetBaseAddress(surface) as Pointer;
     const bytesPerRow = Number(surfaces.IOSurfaceGetBytesPerRow(surface));
-    return { surface, pixels, bytesPerRow, rows: height, context: bitmapContext(pixels, width, height, bytesPerRow, scale) };
+    return { surface, pixels, bytesPerRow, rows: height, context: bitmapContext(pixels, width, height, bytesPerRow, scale, isClear) };
   });
 }
 

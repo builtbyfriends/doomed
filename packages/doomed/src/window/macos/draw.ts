@@ -27,6 +27,7 @@ const { symbols: graphics } = dlopen("/System/Library/Frameworks/CoreGraphics.fr
   CGContextAddArcToPoint: { args: ["ptr", "f64", "f64", "f64", "f64", "f64"], returns: "void" },
   CGContextAddLineToPoint: { args: ["ptr", "f64", "f64"], returns: "void" },
   CGContextClosePath: { args: ["ptr"], returns: "void" },
+  CGContextClearRect: { args: ["ptr", "f64", "f64", "f64", "f64"], returns: "void" },
   CGContextFillPath: { args: ["ptr"], returns: "void" },
   CGContextStrokePath: { args: ["ptr"], returns: "void" },
   CGContextDrawPath: { args: ["ptr", "i32"], returns: "void" },
@@ -82,6 +83,7 @@ const getLength = message({ args: ["ptr", "ptr"], returns: "u64" });
 const imageData = message({ args: ["ptr", "ptr", "u64", "ptr"], returns: "ptr" });
 
 // Values from the CoreGraphics and AppKit headers.
+const ALPHA_PREMULTIPLIED_FIRST = 2;
 const ALPHA_NONE_SKIP_FIRST = 6;
 const BYTE_ORDER_32_LITTLE = 2 << 12;
 const ROUND = 1;
@@ -115,8 +117,8 @@ const colorSpaces = kept((name: string) => graphics.CGColorSpaceCreateWithName(n
 export const srgb = (): ObjectPointer => colorSpaces("kCGColorSpaceSRGB");
 
 /** For drawing into pixels, measured in logical pixels from the top left. */
-export function bitmapContext(pixels: Pointer | Uint8Array, width: number, height: number, bytesPerRow: number, scale: number): ObjectPointer {
-  const context = graphics.CGBitmapContextCreate(pixels, width, height, 8, bytesPerRow, srgb(), ALPHA_NONE_SKIP_FIRST | BYTE_ORDER_32_LITTLE);
+export function bitmapContext(pixels: Pointer | Uint8Array, width: number, height: number, bytesPerRow: number, scale: number, isClear = false): ObjectPointer {
+  const context = graphics.CGBitmapContextCreate(pixels, width, height, 8, bytesPerRow, srgb(), (isClear ? ALPHA_PREMULTIPLIED_FIRST : ALPHA_NONE_SKIP_FIRST) | BYTE_ORDER_32_LITTLE);
   if (!context) throw new Error(`Could not draw into a picture of ${width} by ${height}`);
   graphics.CGContextTranslateCTM(context, 0, height);
   graphics.CGContextScaleCTM(context, scale, -scale);
@@ -481,14 +483,15 @@ export interface DrawGpu {
   batch(batch: BatchShape, area: Area): boolean;
 }
 
-/** Draws one part of a picture again, from the background up. `scale` is how many pixels of the display one of ours has. */
-export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number, scale: number, drawGpu?: DrawGpu, shm?: ShmHost): void {
+/** Draws one part of a picture again, from the background up. Without a background, what is behind the window shows. `scale` is how many pixels of the display one of ours has. */
+export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, background: number | undefined, scale: number, drawGpu?: DrawGpu, shm?: ShmHost): void {
   const [x, y] = [Math.floor(area.x), Math.floor(area.y)];
   const whole = { x, y, width: Math.ceil(area.x + area.width) - x, height: Math.ceil(area.y + area.height) - y };
   graphics.CGContextSaveGState(context);
   addPath(context, whole.x, whole.y, whole.width, whole.height, 0);
   graphics.CGContextClip(context);
-  fill(context, whole.x, whole.y, whole.width, whole.height, 0, background);
+  if (background === undefined) graphics.CGContextClearRect(context, whole.x, whole.y, whole.width, whole.height);
+  else fill(context, whole.x, whole.y, whole.width, whole.height, 0, background);
   let lines: Line[] = [];
   const finishLines = () => {
     if (lines.length === 0) return;

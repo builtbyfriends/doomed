@@ -644,6 +644,8 @@ export const Stack = foundation<
     start?: Node;
     /** Content pinned to the end of the stack (right in a row, bottom in a column). */
     end?: Node;
+    /** Stays at the bottom of a column, over what the `Scroll` before it shows. That can scroll until its end is above this. */
+    dock?: Node;
     /** Optional secondary-click (right-click) handler. */
     onContextMenu?: () => void;
     /** Gets the size of the stack in pixels when it's first shown and each time it changes, such as for a `Canvas` as large as its room. */
@@ -689,6 +691,11 @@ export const Surface = foundation<
     radius?: "none" | RadiusName;
     /** Border style (`none` for flat bubbles/panes, `strong` for elevated composer pills). */
     border?: "default" | "strong" | "none";
+    /**
+     * What is behind it shows through, blurred, as `design.glass` says for its color. Glass on glass covers as much as one.
+     * It has no scrolling of its own, so what is long goes in a `Scroll`.
+     */
+    glass?: boolean;
     /** Soft ambient elevation shadow (`sm` for cards/pills, `md` for raised wells, `lg` for overlays). */
     shadow?: ShadowSize;
     /** Collapses descendant controls into a single `Tab` stop for roving arrow-key navigation. */

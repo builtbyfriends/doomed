@@ -905,15 +905,16 @@ function expand(node: Node, components: Components, by: object = components, ele
     if (type.foundation === "Overlay" && !props.open) {
       return elements;
     }
-    if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined)) {
-      const { start, end, children, ...rest } = props;
+    if (type.foundation === "Stack" && (props.start !== undefined || props.end !== undefined || props.dock !== undefined)) {
+      const { start, end, dock, children, ...rest } = props;
       const startItems = expand(start, components, by, [], host);
       const bodyItems = expand(children, components, by, [], host);
       const endItems = expand(end, components, by, [], host);
-      const combined = [...startItems, ...bodyItems, ...endItems];
+      const docked = expand(dock, components, by, [], host);
+      const combined = [...startItems, ...bodyItems, ...endItems, ...(docked.length > 0 ? [{ type: "Stack", props: { gap: "none", children: docked }, by }] : [])];
       elements.push({
         type: type.foundation,
-        props: { ...ownProps(rest), children: combined, ...(endItems.length > 0 && { endCount: endItems.length }) },
+        props: { ...ownProps(rest), children: combined, ...(endItems.length > 0 && { endCount: endItems.length }), ...(docked.length > 0 && { isDocked: true }) },
         by,
       });
     } else {

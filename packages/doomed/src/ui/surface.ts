@@ -1218,6 +1218,8 @@ export class Surface {
       if (!region || region.maxScroll <= 0) continue;
       const inner = this.areaOf(path.slice(0, end));
       const outer = this.areaOf(path.slice(0, i + 1));
+      const around = path[i - 1];
+      if (around?.props.isDocked && around.props.children.at(-1) !== scroller) outer.height -= this.areaOf([...path.slice(0, i), around.props.children.at(-1)]).height;
       end = i + 1;
       const [edge, size] = region.isStrip ? (["x", "width"] as const) : (["y", "height"] as const);
       const by = inner[edge] < outer[edge] ? inner[edge] - outer[edge] : Math.max(0, inner[edge] + inner[size] - outer[edge] - outer[size]);

@@ -262,6 +262,7 @@ struct BoxData {
   float alpha;
   /** For a shadow, which has flag 4: how far it reaches. */
   float blur;
+  /** Flag 32 is for the background of a clear window: it takes away what was there. */
   /** For a gradient, which has flag 8, or 24 from the middle: what it goes to, and which way, divided by its length. */
   uint toColor;
   float toAlpha;
@@ -323,6 +324,7 @@ float4 boxFill(constant BoxData &b, float2 at) {
 
 fragment half4 boxFragment(BoxOut in [[stage_in]], constant BoxData *boxes [[buffer(0)]], constant Round &round [[buffer(3)]]) {
   constant BoxData &b = boxes[in.box];
+  if (b.flags & 32u) return half4(0.0h);
   float2 at = in.position.xy;
   float seen = b.alpha * inRound(at, round);
   if (b.flags & 4u) {
@@ -678,6 +680,7 @@ export class Gpu {
     background: number,
     scale: number,
     scrollCopy?: ScrollCopy,
+    isClear = false,
   ): boolean {
     if (areas.length === 0 && !scrollCopy) return true;
 
@@ -911,11 +914,11 @@ export class Gpu {
       };
 
       const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
-      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
+      const firstBox = !isClear && rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       round = undefined;
       if (firstBox) pushBox(firstBox, background);
-      else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2, 1);
+      else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, isClear ? 34 : 2, 1);
       flushLayer(true);
 
       for (let index = startIndex; index < shapes.length; index++) {
