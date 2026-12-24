@@ -1,7 +1,7 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif` or `italic`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
 - `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
@@ -41,7 +41,7 @@ Use `Bento` for an overview with cards of different sizes:
 ## Layout, Design Tokens & Accessibility
 - Give only the primary screen action `color="accent"` and destructive actions `color="danger"`.
 - Name list rows on a wrapper `<Surface label={item.title}>` or `<Press label={item.title}>` so tests and `drive` can target controls deterministically with `--in`.
-- `gap` and `padding` also take pixels: `gap={6}`, `padding={{ x: 12, y: 6 }}`. So does `minHeight`, and a row keeps its children in the middle of it.
+- `gap` and `padding` also take pixels: `gap={6}`, `padding={{ x: 12, y: 6 }}`. So does `minHeight`, which centers the children of a row.
 - Put `<Stack divided>` inside `<Surface>` for row dividers; use `direction="row" spread` or `start={...}`/`end={...}` slots to pin opposing controls.
 - For desktop sidebar/split-pane shells, `<Stack direction="row">` containing a `<Surface width="sidebar">` automatically defaults to full-bleed `page: 0`, full viewport height, flush square sidebar chrome (`surfaceLow`, `radius="none"`, `border="none"`, hairline divider), and auto-filling `<Scroll>` panes. In a narrow window, the sidebar folds behind an `Open <label>` button and opens as a drawer, which closes when the page heading changes. So give the sidebar a `label` and the page a heading.
 - `design` in `doomed.config.ts` defines `theme` (`"system"|"light"|"dark"`), light/dark `color` tokens, `space`, `text`, `radius`, `motion` (`fast`, `slow`), `palettes` (other `color` values by name), and `fonts` (`sans`, `mono`, `serif`: `{ regular: "fonts/Own.ttf", bold, italic }`). `doomed check` rejects contrast under `minContrast` (4.5).

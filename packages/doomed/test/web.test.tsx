@@ -185,6 +185,33 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a popover is as wide as `maxWidth` lets it be", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Stack><Overlay kind="popover" open label="Code" maxWidth={600}><Text>Hi</Text></Overlay></Stack> }), { root: dom.root });
+    try {
+      expect(findAll(dom.root, (n) => n.className.includes("dm-popover"))[0].style.maxWidth).toBe("min(600px, calc(100vw - 32px))");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a part with a mark and a bar has their classes", () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const unmount = mountWebApp(app({ title: "Demo", features: [], view: () => <Text>a <Text mark="success" bar="danger">b</Text></Text> }), { root: dom.root });
+    try {
+      const text = findAll(dom.root, (n) => n.className.split(" ").includes("dm-text")).at(-1);
+      expect(text.children.map((part: any) => [part.className, part.textContent])).toEqual([["", "a "], ["dm-mark dm-bar", "b"]]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a Text with parts has one element for each, and goes back to plain text", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;
@@ -215,6 +242,30 @@ describe("web bundle target", () => {
       await next();
       expect(shown().children.length).toBe(0);
       expect(shown().textContent).toBe("a b");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
+  test("a new theme changes the colors of the page", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const colors = new Map<string, string>();
+    (dom.document as any).documentElement = { style: { setProperty: (name: string, value: string) => colors.set(name, value) } };
+    const Demo = feature("demo", {
+      state: {},
+      actions: { light: { run: (_s, _, { ui }) => ui.setTheme("light") } },
+      view: (_s, a) => <Press label="Light" onPress={() => a.light()} />,
+    });
+    const design = { theme: "dark" as const, color: { background: { light: 0xfafafa, dark: 0x111111 } } };
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design });
+    try {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      expect(colors.get("--bg")).toBe("#fafafa");
+      expect(colors.get("color-scheme")).toBe("light");
     } finally {
       unmount();
       (globalThis as any).document = before;

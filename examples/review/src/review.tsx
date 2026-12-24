@@ -10,14 +10,14 @@ const place = { path: text(), side: choice(["after", "before"]), line: number() 
 export const Review = feature("review", {
   state: {
     path: text("src/cart/total.ts"),
-    layout: choice(["unified", "split"]),
+    layout: choice(["unified", "split", "blended"]),
     comments: list(record({ ...place, body: text() })),
     writing: optional(record(place)),
     draft: text(),
   },
   actions: {
     show: { input: { path: text() }, run: (s, { path }) => { s.path = path; s.writing = null; } },
-    lay: { input: { layout: choice(["unified", "split"]) }, run: (s, { layout }) => { s.layout = layout; } },
+    lay: { input: { layout: choice(["unified", "split", "blended"]) }, run: (s, { layout }) => { s.layout = layout; } },
     write: {
       input: { side: choice(["after", "before"]), line: number() },
       run: (s, { side, line }) => {
@@ -62,7 +62,7 @@ export const Review = feature("review", {
             <Stack gap="md">
               <Stack direction="row" spread>
                 <Text size="lg" role="heading">Add tax and coupons</Text>
-                <Choice label="Layout" value={s.layout} options={["unified", "split"]} onChange={(layout) => a.lay({ layout: layout as "unified" | "split" })} />
+                <Choice label="Layout" value={s.layout} options={["unified", "split", "blended"]} onChange={(layout) => a.lay({ layout: layout as "unified" | "split" | "blended" })} />
               </Stack>
               {change ? (
                 <Diff path={change.path} before={change.before} after={change.after} code={code} layout={s.layout} notes={notes} onLine={(at) => a.write(at)} />

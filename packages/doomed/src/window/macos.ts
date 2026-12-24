@@ -5,7 +5,7 @@ import { nsColor } from "./macos/draw";
 import { droppedFiles, showFileDialog, takeDrops } from "./macos/files";
 import { Pictures } from "./macos/picture";
 import { useFonts } from "./macos/text";
-import { findSleep, wake, WOKEN, type Sleep } from "./macos/wait";
+import { findSleep, runBriefly, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
 import { GESTURE_MS, Scrolling, zoomOf } from "./scroll";
@@ -551,6 +551,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       while ((event = getEvent(app, next, EVENT_MASK_ANY, null, mode, true))) {
         if (Number(getInteger(event, selector("type"))) === WOKEN) continue;
         lastUse = performance.now();
+        // A click can open the file dialog while this goes on.
         if (choosing || !handle(event)) setObject(app, selector("sendEvent:"), event);
       }
     });
@@ -671,7 +672,8 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       let sleep: Sleep | undefined;
       let lookedForSleep = -Infinity;
       while (open) {
-        handlePendingEvents();
+        if (choosing) runBriefly(app);
+        else handlePendingEvents();
         if (step()) pace.request();
         if (animating && !link && (!framePending || now() - lastFrameSent >= refreshes.every)) {
           framePending = true;
