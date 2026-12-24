@@ -3032,6 +3032,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }
     exposeDebug();
     updateTimers();
+    engine.showLook();
     renderNow();
     paintCursorOverlay();
   }
@@ -3068,6 +3069,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   };
   exposeDebug();
 
+  engine.showLook();
   renderNow();
   updateTimers();
 
@@ -3093,6 +3095,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
           }
           earlyEntries.length = 0;
           exposeDebug();
+          engine.showLook();
           renderNow();
           updateTimers();
         } else {

@@ -102,6 +102,7 @@ export class AppTest {
         self.surface?.askFocus(label);
       },
     });
+    simulation.engine.showLook();
     return simulation;
   }
 

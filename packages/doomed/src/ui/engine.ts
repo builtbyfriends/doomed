@@ -276,6 +276,8 @@ export class Engine {
   private screen: Element[] = [];
   /** The components outside of all features. */
   private readonly components = new Components();
+  /** The palettes of `look`, as text. */
+  private readonly shownPalettes = new Map<string, string>();
   /** Elements without a feature in them. */
   private readonly complete = new WeakSet<Element>();
   private lastCall: Call | undefined;
@@ -664,6 +666,7 @@ export class Engine {
 
   /** Connects platform runtime UI helpers (clipboard, safe URL opening, runtime theme toggle, programmatic focus). */
   setUi(controls: UiControls): void {
+    this.shownPalettes.clear();
     this.uiControls = controls;
   }
 
@@ -733,12 +736,28 @@ export class Engine {
 
   private computeScope(): Record<string, unknown> | null {
     if (!this.app.scope) return null;
+    const result = unwrap(this.app.scope(this.featureStates()));
+    return result === null || result === undefined ? null : (result as Record<string, unknown>);
+  }
+
+  private featureStates(): Record<string, { state: any }> {
     const map: Record<string, { state: any }> = {};
     for (const [name, feature] of this.features) {
       if (!feature.definition.scoped) map[name] = { state: this.readableStateOf(name) };
     }
-    const result = unwrap(this.app.scope(map));
-    return result === null || result === undefined ? null : (result as Record<string, unknown>);
+    return map;
+  }
+
+  /** Shows the theme and the palettes that `look` of the app makes of the state. A host also calls it before it draws first. */
+  showLook(): void {
+    const { theme, palettes } = this.app.look?.(this.featureStates()) ?? {};
+    if (theme && theme !== this.uiControls.theme) this.uiControls.setTheme(theme);
+    for (const [name, colors] of Object.entries(palettes ?? {})) {
+      const now = JSON.stringify(colors);
+      if (this.shownPalettes.get(name) === now) continue;
+      this.shownPalettes.set(name, now);
+      this.uiControls.setPalette(name, colors);
+    }
   }
 
   apply(entry: Entry): Outcome {
@@ -1215,6 +1234,7 @@ export class Engine {
 
     for (const object of changes.changedObjects()) this.readable.delete(object);
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
+    this.showLook();
     if (this.describes) {
       const secretFields = new Set<string>();
       for (const [fname, feature] of this.features) {
