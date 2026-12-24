@@ -99,7 +99,6 @@ interface DomElement extends DomNode {
   __dmHandlers?: Record<string, ((event: DomEvent) => void) | undefined>;
   __dmTag?: string;
   __dmKey?: string | number;
-  __dmCtx?: DomCtx2D | null;
   __dmDrawing?: boolean;
   __dmDrag?: DragState;
   __dmCancelDrag?(): void;
@@ -123,7 +122,7 @@ declare const ResizeObserver: { new (changed: () => void): DomResizeObserver } |
 interface DomCanvas extends DomElement {
   width: number;
   height: number;
-  getContext(kind: "2d"): DomCtx2D | null;
+  getContext?(kind: "2d"): DomCtx2D | null;
 }
 interface DomCtx2D {
   save(): void;
@@ -349,6 +348,7 @@ html, body {
 .dm-justify-end { justify-content: safe flex-end; }
 .dm-align-start { align-items: flex-start; }
 .dm-align-center { align-items: center; }
+.dm-row.dm-flex-row.dm-align-center > :not(.dm-h-fill) { align-self: center; }
 .dm-align-center > .dm-text { text-align: center; }
 .dm-align-center > .dm-btn, .dm-align-center > .dm-choice { align-self: center; }
 .dm-align-end { align-items: flex-end; }
@@ -578,131 +578,131 @@ function applyCanvasShadow(ctx: DomCtx2D, shadow: "sm" | "md" | "lg" | undefined
   ctx.shadowOffsetY = s[2]!;
 }
 
-function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): void {
+/** Work for the end of a render. All of it is measured at once, because each measurement after a change lays out the whole page again. */
+const measures: (() => () => void)[] = [];
+
+function paintCanvas(canvas: DomCanvas, element: Element, look: Look, dpr: number): () => void {
   const { width, height, shapes } = element.props as { width: number; height: number; shapes: readonly Drawing[] };
-  canvas.style.width = `${width}px`;
-  canvas.style.height = "auto";
-  canvas.style.aspectRatio = `${width} / ${height}`;
-  const rect = canvas.getBoundingClientRect();
-  const cssW = rect.width > 0 ? Math.min(width, rect.width) : width;
-  const cssH = rect.width > 0 ? (cssW * height) / Math.max(1, width) : height;
+  const cssW = Math.min(width, canvas.getBoundingClientRect().width || width);
   const targetW = Math.max(1, Math.round(cssW * dpr));
-  const targetH = Math.max(1, Math.round(cssH * dpr));
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
-  }
-  const ctx = (canvas.__dmCtx ??= typeof canvas.getContext === "function" ? canvas.getContext("2d") : null);
-  if (!ctx) return;
+  const targetH = Math.max(1, Math.round((cssW * height * dpr) / Math.max(1, width)));
+  return () => {
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext?.("2d");
+    if (!ctx) return;
 
-  ctx.save();
-  ctx.scale(targetW / Math.max(1, width), targetH / Math.max(1, height));
-  ctx.clearRect(0, 0, width, height);
-  const palette = INKS.map((name) => hex(look.color[name]));
+    ctx.save();
+    ctx.scale(targetW / Math.max(1, width), targetH / Math.max(1, height));
+    ctx.clearRect(0, 0, width, height);
+    const palette = INKS.map((name) => hex(look.color[name]));
 
-  for (const drawing of shapes) {
-    if (isPackedBatch(drawing)) {
-      const { floats, uints, count, stride } = drawing.view();
-      if (drawing.kind === "rects") {
-        let lastColor = -1;
-        for (let i = 0; i < count; i++) {
-          const o = i * stride;
-          const colorIdx = uints[o + 4]!;
-          if (colorIdx !== lastColor) {
-            ctx.fillStyle = palette[colorIdx] ?? palette[0]!;
-            lastColor = colorIdx;
+    for (const drawing of shapes) {
+      if (isPackedBatch(drawing)) {
+        const { floats, uints, count, stride } = drawing.view();
+        if (drawing.kind === "rects") {
+          let lastColor = -1;
+          for (let i = 0; i < count; i++) {
+            const o = i * stride;
+            const colorIdx = uints[o + 4]!;
+            if (colorIdx !== lastColor) {
+              ctx.fillStyle = palette[colorIdx] ?? palette[0]!;
+              lastColor = colorIdx;
+            }
+            ctx.fillRect(floats[o]!, floats[o + 1]!, floats[o + 2]!, floats[o + 3]!);
           }
-          ctx.fillRect(floats[o]!, floats[o + 1]!, floats[o + 2]!, floats[o + 3]!);
-        }
-      } else if (drawing.kind === "circles") {
-        let lastColor = -1;
-        for (let i = 0; i < count; i++) {
-          const o = i * stride;
-          const colorIdx = uints[o + 3]!;
-          if (colorIdx !== lastColor) {
-            ctx.fillStyle = palette[colorIdx] ?? palette[0]!;
-            lastColor = colorIdx;
+        } else if (drawing.kind === "circles") {
+          let lastColor = -1;
+          for (let i = 0; i < count; i++) {
+            const o = i * stride;
+            const colorIdx = uints[o + 3]!;
+            if (colorIdx !== lastColor) {
+              ctx.fillStyle = palette[colorIdx] ?? palette[0]!;
+              lastColor = colorIdx;
+            }
+            ctx.beginPath();
+            ctx.arc(floats[o]!, floats[o + 1]!, floats[o + 2]!, 0, Math.PI * 2);
+            ctx.fill();
           }
-          ctx.beginPath();
-          ctx.arc(floats[o]!, floats[o + 1]!, floats[o + 2]!, 0, Math.PI * 2);
-          ctx.fill();
+        } else {
+          ctx.lineCap = "round";
+          for (let i = 0; i < count; i++) {
+            const o = i * stride;
+            ctx.strokeStyle = palette[uints[o + 5]!] ?? palette[0]!;
+            ctx.lineWidth = floats[o + 4]!;
+            ctx.beginPath();
+            ctx.moveTo(floats[o]!, floats[o + 1]!);
+            ctx.lineTo(floats[o + 2]!, floats[o + 3]!);
+            ctx.stroke();
+          }
         }
-      } else {
-        ctx.lineCap = "round";
-        for (let i = 0; i < count; i++) {
-          const o = i * stride;
-          ctx.strokeStyle = palette[uints[o + 5]!] ?? palette[0]!;
-          ctx.lineWidth = floats[o + 4]!;
-          ctx.beginPath();
-          ctx.moveTo(floats[o]!, floats[o + 1]!);
-          ctx.lineTo(floats[o + 2]!, floats[o + 3]!);
+        continue;
+      }
+      if ("box" in drawing || "circle" in drawing) {
+        ctx.save();
+        if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
+        applyCanvasShadow(ctx, drawing.shadow);
+        const isCircle = "circle" in drawing;
+        const bw = drawing.borderWidth ?? 1;
+        const trace = (inset: number) => {
+          if (isCircle) {
+            ctx.beginPath();
+            ctx.arc(drawing.x, drawing.y, Math.max(0, drawing.radius - inset), 0, Math.PI * 2);
+          } else {
+            addRoundRectPath(ctx, drawing.x + inset, drawing.y + inset, Math.max(0, drawing.width - inset * 2), Math.max(0, drawing.height - inset * 2), Math.max(0, (drawing.radius ?? 0) - inset));
+          }
+        };
+        trace(0);
+        ctx.fillStyle = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
+        ctx.fill();
+        if (drawing.border !== undefined) {
+          ctx.shadowColor = "transparent";
+          trace(bw / 2);
+          ctx.strokeStyle = inkHex(look, drawing.border);
+          ctx.lineWidth = bw;
           ctx.stroke();
         }
+        ctx.restore();
+        continue;
       }
-      continue;
-    }
-    if ("box" in drawing || "circle" in drawing) {
+      if ("text" in drawing) {
+        ctx.save();
+        if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
+        const size = look.textSize[drawing.size ?? "md"];
+        const family = drawing.mono ? "ui-monospace,Menlo,monospace" : drawing.serif ? 'Georgia,"Iowan Old Style",serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
+        ctx.fillStyle = inkHex(look, drawing.color);
+        ctx.font = `${drawing.bold ? "700 " : ""}${size}px ${family}`;
+        ctx.textBaseline = "top";
+        ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
+        ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
+        ctx.restore();
+        continue;
+      }
+      const { points, stroke = 2, color, fill, alpha } = drawing;
+      if (points.length < 2) continue;
       ctx.save();
-      if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
-      applyCanvasShadow(ctx, drawing.shadow);
-      const isCircle = "circle" in drawing;
-      const bw = drawing.borderWidth ?? 1;
-      const trace = (inset: number) => {
-        if (isCircle) {
-          ctx.beginPath();
-          ctx.arc(drawing.x, drawing.y, Math.max(0, drawing.radius - inset), 0, Math.PI * 2);
-        } else {
-          addRoundRectPath(ctx, drawing.x + inset, drawing.y + inset, Math.max(0, drawing.width - inset * 2), Math.max(0, drawing.height - inset * 2), Math.max(0, (drawing.radius ?? 0) - inset));
-        }
-      };
-      trace(0);
-      ctx.fillStyle = inkHex(look, drawing.color ?? (isCircle ? "text" : "surface"));
-      ctx.fill();
-      if (drawing.border !== undefined) {
-        ctx.shadowColor = "transparent";
-        trace(bw / 2);
-        ctx.strokeStyle = inkHex(look, drawing.border);
-        ctx.lineWidth = bw;
+      if (alpha !== undefined) ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.moveTo(points[0]!, points[1]!);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i]!, points[i + 1]!);
+      if (fill != null) {
+        ctx.closePath();
+        ctx.fillStyle = inkHex(look, fill);
+        ctx.fill();
+      }
+      if (stroke > 0) {
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = stroke;
+        ctx.strokeStyle = inkHex(look, color);
         ctx.stroke();
       }
       ctx.restore();
-      continue;
-    }
-    if ("text" in drawing) {
-      ctx.save();
-      if (drawing.alpha !== undefined) ctx.globalAlpha = drawing.alpha;
-      const size = look.textSize[drawing.size ?? "md"];
-      const family = drawing.mono ? "ui-monospace,Menlo,monospace" : drawing.serif ? 'Georgia,"Iowan Old Style",serif' : '-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
-      ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${drawing.bold ? "700 " : ""}${size}px ${family}`;
-      ctx.textBaseline = "top";
-      ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
-      ctx.fillText(drawing.text, Math.round(drawing.x), Math.round(drawing.y));
-      ctx.restore();
-      continue;
-    }
-    const { points, stroke = 2, color, fill, alpha } = drawing;
-    if (points.length < 2) continue;
-    ctx.save();
-    if (alpha !== undefined) ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.moveTo(points[0]!, points[1]!);
-    for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i]!, points[i + 1]!);
-    if (fill != null) {
-      ctx.closePath();
-      ctx.fillStyle = inkHex(look, fill);
-      ctx.fill();
-    }
-    if (stroke > 0) {
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.lineWidth = stroke;
-      ctx.strokeStyle = inkHex(look, color);
-      ctx.stroke();
     }
     ctx.restore();
-  }
-  ctx.restore();
+  };
 }
 
 function setHandler(el: DomElement, event: string, fn: ((e: DomEvent) => void) | undefined): void {
@@ -1297,28 +1297,7 @@ function syncElement(
         if (props.label) node.setAttribute("aria-label", props.label);
         syncInteractiveAttrs(node, props, doc);
         patchChildren(doc, node, props.children, look, dpr, -1, false);
-        const win = globalThis as unknown as DomWindow;
-        let anchorRect: { x: number; y: number; width: number; height: number } | undefined;
-        if (props.anchor) {
-          const anchorEl = doc.getElementById(String(props.anchor));
-          if (anchorEl) {
-            const r = anchorEl.getBoundingClientRect();
-            anchorRect = { x: r.left, y: r.top, width: r.width, height: r.height };
-          }
-        } else if (props.anchorPoint) {
-          anchorRect = { x: props.anchorPoint.x, y: props.anchorPoint.y, width: 0, height: 0 };
-        }
-        if (anchorRect) {
-          const popRect = node.getBoundingClientRect();
-          const pos = computeAnchoredPosition(
-            anchorRect,
-            { width: popRect.width || 200, height: popRect.height || 120 },
-            { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
-            { placement: props.placement ?? "bottom-start", offset: props.offset ?? 6 },
-          );
-          node.style.left = `${Math.round(pos.x)}px`;
-          node.style.top = `${Math.round(pos.y)}px`;
-        }
+        if (props.anchor || props.anchorPoint) measures.push(() => () => placePopover(doc, node, props));
       } else {
         node.setAttribute("role", "status");
         node.setAttribute("aria-live", "polite");
@@ -1407,7 +1386,10 @@ function syncElement(
         node.__dmDrawing = false;
         if (e.pointerId !== undefined) node.releasePointerCapture?.(e.pointerId);
       });
-      paintCanvas(node as DomCanvas, element, look, dpr);
+      node.style.width = `${props.width}px`;
+      node.style.height = "auto";
+      node.style.aspectRatio = `${props.width} / ${props.height}`;
+      measures.push(() => paintCanvas(node as DomCanvas, element, look, dpr));
       return;
     }
     case "Surface": {
@@ -1572,6 +1554,23 @@ function reconcileKeyOf(element: Element): string | undefined {
     return `c:${type}:${String(props.label)}`;
   }
   return undefined;
+}
+
+/** Only once all of a render is in the document, because before that a popover has no size. */
+function placePopover(doc: DomDocument, node: DomElement, props: any): void {
+  const win = globalThis as unknown as DomWindow;
+  const at = props.anchor && doc.getElementById(props.anchor)?.getBoundingClientRect();
+  if (props.anchor && !at) return;
+  // Where it was before can leave it less room than it needs.
+  node.style.left = "0";
+  const { x, y } = computeAnchoredPosition(
+    at ? { x: at.left, y: at.top, width: at.width, height: at.height } : { ...props.anchorPoint, width: 0, height: 0 },
+    node.getBoundingClientRect(),
+    { x: 0, y: 0, width: win.innerWidth ?? 1024, height: win.innerHeight ?? 768 },
+    props,
+  );
+  node.style.left = `${Math.round(x)}px`;
+  node.style.top = `${Math.round(y)}px`;
 }
 
 function patchChildren(
@@ -1821,7 +1820,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const focusedBefore = doc.activeElement;
     const dpr = Math.max(1, win.devicePixelRatio ?? 1);
     nextFocus = undefined;
-    const patch = () => patchChildren(doc, options.root, elements, look, dpr, -1, false);
+    const patch = () => {
+      patchChildren(doc, options.root, elements, look, dpr, -1, false);
+      for (const finish of measures.splice(0).map((measure) => measure())) finish();
+    };
     if (doc.__dmGlide) doc.__dmGlide.around(patch);
     else patch();
     doc.__dmDragged?.__dmFollow?.();

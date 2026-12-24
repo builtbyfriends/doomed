@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadProject } from "../cli/project";
 import { buildWeb, serveWeb } from "../cli/web";
-import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, Input, lines, list, number, Press, rects, Stack, Surface, text, Text } from "../src";
+import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, flag, Input, lines, list, number, Overlay, Press, rects, Stack, Surface, text, Text } from "../src";
 import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
 import type { SyncStorage } from "../src/sync/storage";
 import { Engine, deepEquals } from "../src/ui/engine";
@@ -147,6 +147,41 @@ describe("web bundle target", () => {
   test("deepEquals handles nested objects and arrays cleanly", () => {
     expect(deepEquals({ a: [1, { b: "x" }] }, { a: [1, { b: "x" }] })).toBe(true);
     expect(deepEquals({ a: [1, { b: "x" }] }, { a: [1, { b: "y" }] })).toBe(false);
+  });
+
+  test("a popover is placed by its real size the first time that it opens, which it only has in the document", async () => {
+    const dom = createMockDom();
+    const { createElement } = dom.document;
+    const isShown = (node: any): boolean => node === dom.root || (node.parentNode !== null && isShown(node.parentNode));
+    dom.document.createElement = (tag: string) => {
+      const node = createElement(tag);
+      node.getBoundingClientRect = () => ({ left: 0, top: 0, width: isShown(node) ? 300 : 0, height: isShown(node) ? 50 : 0 });
+      return node;
+    };
+    dom.document.getElementById = (() => ({ getBoundingClientRect: () => ({ left: 700, top: 10, width: 40, height: 20 }) })) as any;
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { open: flag(false) },
+      actions: { open: { run: (s) => { s.open = true; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press id="menu" label="Open" onPress={() => a.open()} />
+          {s.open && <Stack><Overlay kind="popover" open label="Menu" anchor="menu" placement="bottom-end"><Text>Hi</Text></Overlay></Stack>}
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+      const popover = findAll(dom.root, (n) => n.className.includes("dm-popover"))[0];
+      expect(popover.style.left).toBe("440px");
+      expect(popover.style.top).toBe("36px");
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
   });
 
   test("mountWebApp renders semantic ARIA HTML, preserves input nodes, paints Canvas batches, and exposes __doomed.map()", async () => {
