@@ -17,5 +17,6 @@ Native desktop window contract, GPU/bitmap rendering hosts, shared-memory canvas
 - `index.ts` — `Shape`, `Page`, `A11yNode`, `InputEvent`, `AppWindow` contract and platform loader.
 - `batch.ts`, `shm.ts` — Packed binary shape batches and `mmap` zero-copy shared memory.
 - `viewport.ts`, `scroll.ts`, `changes.ts`, `pace.ts`, `platform-maps.ts` — GPU scroll viewport, dirty-rect diffing, display pacing, and cross-platform role/cursor maps.
+- `glass.ts` — Which boxes are see-through in a Mac window: only the lowest ones, since the Mac blurs what is behind the window, not what is in it.
 
 > When adding or moving files stubbed out of browser builds, keep the regex filter in `packages/doomed/cli/web.ts` in sync.

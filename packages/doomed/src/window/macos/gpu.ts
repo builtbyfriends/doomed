@@ -30,6 +30,7 @@ const drawInstances = message({ args: ["ptr", "ptr", "u64", "u64", "u64", "u64"]
 const BGRA8 = 80;
 const USAGE_SHADER_READ = 1;
 const USAGE_RENDER_TARGET = 4;
+const BLEND_ZERO = 0;
 const BLEND_ONE = 1;
 const BLEND_ONE_MINUS_ALPHA = 5;
 const LOAD = 1;
@@ -445,11 +446,12 @@ interface Prepared {
   segmentState: ObjectPointer;
   boxState: ObjectPointer;
   opaqueBoxState: ObjectPointer;
+  cutState: ObjectPointer;
   glyphState: ObjectPointer;
   blitState: ObjectPointer;
 }
 
-function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: string, fragment: string, blend: boolean): ObjectPointer {
+function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: string, fragment: string, blend: boolean, cuts = false): ObjectPointer {
   const problem = new BigUint64Array(1);
   const description = get(getClass("MTLRenderPipelineDescriptor"), selector("new"))!;
   const vertexFn = getObject(library, selector("newFunctionWithName:"), nsString(vertex))!;
@@ -461,7 +463,7 @@ function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: st
   if (blend) {
     setBool(color, selector("setBlendingEnabled:"), true);
     for (const part of ["RGB", "Alpha"]) {
-      setInteger(color, selector(`setSource${part}BlendFactor:`), BLEND_ONE);
+      setInteger(color, selector(`setSource${part}BlendFactor:`), cuts ? BLEND_ZERO : BLEND_ONE);
       setInteger(color, selector(`setDestination${part}BlendFactor:`), BLEND_ONE_MINUS_ALPHA);
     }
   }
@@ -494,6 +496,7 @@ export function prepareGpu(): Prepared | undefined {
         segmentState: buildPipeline(device, library, "segmentVertex", "segmentFragment", true),
         boxState: buildPipeline(device, library, "boxVertex", "boxFragment", true),
         opaqueBoxState: buildPipeline(device, library, "boxVertex", "boxFragment", false),
+        cutState: buildPipeline(device, library, "boxVertex", "boxFragment", true, true),
         glyphState: buildPipeline(device, library, "glyphVertex", "glyphFragment", true),
         blitState: buildPipeline(device, library, "blitVertex", "blitFragment", false),
       };
@@ -518,7 +521,7 @@ export async function startGpu(shm?: ShmHost): Promise<Gpu | undefined> {
 }
 
 type Op = { round: Clip["round"] } & (
-  | { kind: "boxes"; byteOffset: number; count: number; opaque: boolean }
+  | { kind: "boxes"; byteOffset: number; count: number; how: "blend" | "opaque" | "cut" }
   | { kind: "glyphs"; byteOffset: number; count: number }
   | { kind: "batch"; buffer: ObjectPointer; byteOffset: number; shape: BatchShape; area: Area }
   | { kind: "lines"; lineByteOffset: number; pointByteOffset: number; count: number }
@@ -538,6 +541,8 @@ export class Gpu {
   private readonly segmentState: ObjectPointer;
   private readonly boxState: ObjectPointer;
   private readonly opaqueBoxState: ObjectPointer;
+  /** Takes away what is there, as much as a box would cover. */
+  private readonly cutState: ObjectPointer;
   private readonly glyphState: ObjectPointer;
   private readonly blitState: ObjectPointer;
   private queue: ObjectPointer | undefined;
@@ -554,7 +559,7 @@ export class Gpu {
   private readonly batchParamsUints = new Uint32Array(this.batchParamsBuf);
   private readonly batchParamsBytes = new Uint8Array(this.batchParamsBuf);
 
-  constructor({ device, lineState, rectState, roundRectState, circleState, segmentState, boxState, opaqueBoxState, glyphState, blitState }: Prepared, shm?: ShmHost) {
+  constructor({ device, lineState, rectState, roundRectState, circleState, segmentState, boxState, opaqueBoxState, cutState, glyphState, blitState }: Prepared, shm?: ShmHost) {
     this.device = device;
     this.lineState = lineState;
     this.rectState = rectState;
@@ -563,6 +568,7 @@ export class Gpu {
     this.segmentState = segmentState;
     this.boxState = boxState;
     this.opaqueBoxState = opaqueBoxState;
+    this.cutState = cutState;
     this.glyphState = glyphState;
     this.blitState = blitState;
     this.shm = shm;
@@ -721,6 +727,7 @@ export class Gpu {
           return false;
         } else {
           totalBoxes += shape.shadow ? 2 : 1;
+          if (shape.cuts) flushes += 2;
         }
       }
     }
@@ -759,9 +766,9 @@ export class Gpu {
       return false;
     };
 
-    const flushLayer = (opaqueBoxes = false) => {
+    const flushLayer = (how: "blend" | "opaque" | "cut" = "blend") => {
       if (boxCount > 0) {
-        ops.push({ kind: "boxes", round, byteOffset: boxStart, count: boxCount, opaque: opaqueBoxes });
+        ops.push({ kind: "boxes", round, byteOffset: boxStart, count: boxCount, how });
         boxStart = align(boxStart + boxCount * BOX_WORDS * 4);
         boxCount = 0;
       }
@@ -911,12 +918,12 @@ export class Gpu {
       };
 
       const rawFirst = shapes[0] && !("text" in shapes[0]) && !("points" in shapes[0]) && !("batch" in shapes[0]) && !("image" in shapes[0]) ? shapes[0] : undefined;
-      const firstBox = rawFirst && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
+      const firstBox = rawFirst && !rawFirst.cuts && (rawFirst.alpha ?? 1) >= 0.999 && !rawFirst.clip && !rawFirst.shadow && !rawFirst.gradient ? rawFirst : undefined;
       const startIndex = firstBox ? 1 : 0;
       round = undefined;
       if (firstBox) pushBox(firstBox, background);
       else writeBox(clipLeft, clipTop, clipRight, clipBottom, clipLeft, clipTop, clipRight, clipBottom, 0, background, 0, 0, background, 2, 1);
-      flushLayer(true);
+      flushLayer("opaque");
 
       for (let index = startIndex; index < shapes.length; index++) {
         const shape = shapes[index]!;
@@ -946,7 +953,9 @@ export class Gpu {
           return false;
         } else {
           flushLines();
+          if (shape.cuts) flushLayer();
           pushBox(shape);
+          if (shape.cuts) flushLayer("cut");
         }
       }
       flushLines();
@@ -981,7 +990,7 @@ export class Gpu {
       for (const op of ops) {
         if (!isSameRound(boundRound, op.round)) this.setRound(encoder, (boundRound = op.round), scale);
         if (op.kind === "boxes") {
-          const wanted = op.opaque ? this.opaqueBoxState : this.boxState;
+          const wanted = op.how === "opaque" ? this.opaqueBoxState : op.how === "cut" ? this.cutState : this.boxState;
           if (pipeline !== wanted) {
             setObject(encoder, selector("setRenderPipelineState:"), (pipeline = wanted));
             setBytes(encoder, selector("setVertexBytes:length:atIndex:"), this.sizeBytes, 8, 1);

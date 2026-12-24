@@ -130,6 +130,8 @@
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
 | `Sound` | Sound files in browsers |
 | `backdrop` | Moving shapes behind content |
+| `glass` | Surfaces that show what is behind them, blurred |
+| `dock` | Content that stays at the bottom, over a list |
 
 Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Button`, `Card`, `IconButton`, `ListRow`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).

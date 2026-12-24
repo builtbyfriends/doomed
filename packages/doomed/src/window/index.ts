@@ -7,6 +7,8 @@ export interface WindowOptions {
   height: number;
   /** Until the app draws a page. That can have another one. */
   background: { light: number; dark: number };
+  /** Some surfaces show what is behind the window. */
+  glass?: boolean;
 }
 
 export interface Size {
@@ -58,6 +60,10 @@ export interface Box extends Area, Drawn {
   shadow?: ShadowSize;
   /** Opacity in `[0, 1]` (defaults to `1`, composited with premultiplied alpha). */
   alpha?: number;
+  /** Its opacity where the window can show what is behind it. It's solid in other windows, and over other shapes. */
+  glass?: number;
+  /** Takes away what is there, so that what is behind the window shows. */
+  cuts?: boolean;
 }
 
 /** One line of text. `x` and `y` are its top left. */

@@ -9,6 +9,7 @@ import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature,
 import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
 import type { SyncStorage } from "../src/sync/storage";
 import { Engine, deepEquals } from "../src/ui/engine";
+import { lookOf } from "../src/ui/tokens";
 import { designCss, mountWebApp } from "../src/web";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
@@ -248,6 +249,68 @@ describe("web bundle target", () => {
     }
   });
 
+  test("glass gives an element only the colors that it needs now", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    const { createElement } = dom.document as any;
+    (dom.document as any).createElement = (tag: string) => {
+      const el = createElement(tag);
+      el.style.setProperty = (name: string, value: string) => (value === "" ? delete el.style[name] : (el.style[name] = value));
+      return el;
+    };
+    (globalThis as any).document = dom.document;
+    const looks = [
+      { theme: "dark", glass: true, color: "surface" },
+      { theme: "dark", color: "surface" },
+      { glass: true, color: "surface" },
+      { glass: true, color: "surfaceLow" },
+      {},
+    ] as const;
+    const Demo = feature("demo", {
+      state: { step: number() },
+      actions: { next: { run: (s) => { s.step++; } } },
+      view: (s, a) => (
+        <Stack>
+          <Press label="Next" onPress={() => a.next()} />
+          <Surface label="Pane" {...looks[s.step]}>
+            <Surface label="Inside" glass color="surfaceHigh" />
+            <Overlay open kind="toast" label="Toast"><Surface label="Floats" glass color="surface" /></Overlay>
+          </Surface>
+        </Stack>
+      ),
+    });
+    const design = { theme: "light" as const, glass: { surface: { opacity: 1, blur: 9 }, surfaceLow: { opacity: 0.5, blur: 9 }, surfaceHigh: { opacity: 1, blur: 9 } } };
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root, design });
+    const named = (name: string) => findAll(dom.root, (n) => n.getAttribute("aria-label") === name)[0];
+    const own = () => Object.keys(named("Pane").style).filter((name) => name.startsWith("--"));
+    const next = async () => {
+      findAll(dom.root, (n) => n.tagName === "BUTTON")[0].dispatch("click");
+      await Promise.resolve();
+    };
+    try {
+      const dark = lookOf({ ...design, theme: "dark" }, true).color;
+      const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
+      // Two that are both solid cover everything.
+      expect(named("Inside").style["--glass"]).toBe("100%");
+      // What floats isn't on the pane that it's written in.
+      expect(named("Floats").className).not.toContain("dm-glass-clear");
+      expect(named("Pane").style["--border"]).not.toBe(hex(dark.border));
+      await next();
+      expect(named("Pane").style["--border"]).toBe(hex(dark.border));
+      expect(named("Pane").style["--control"]).toBe(hex(dark.control));
+      await next();
+      expect(own()).toContain("--surface-low");
+      await next();
+      expect(own()).toContain("--border");
+      expect(own()).not.toContain("--surface-low");
+      await next();
+      expect(own()).toEqual([]);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("a new theme changes the colors of the page", async () => {
     const dom = createMockDom();
     const before = (globalThis as any).document;
@@ -446,7 +509,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(202_000);
+      expect(built.totalBytes).toBeLessThan(205_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -467,7 +530,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(192_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(195_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");
