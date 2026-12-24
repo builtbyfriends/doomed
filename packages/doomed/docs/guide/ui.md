@@ -1,11 +1,11 @@
 # Elements, UI Kit, Tokens, Motion & Canvas
 
 ## Foundations (No Raw CSS)
-- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif` or `italic`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
-- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` stays below, over the `Scroll` before it)
+- `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`, and for code `keyword|string|number|comment|function|type`; `role`: `heading|status|alert`; `line`: `under|through`; `mono`, `serif`, `italic`). A `Text` inside a `Text` is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`: `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
+- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`, `onSize({ width, height })`; `dock` is over the end of a `Scroll`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` shows a blur of what is behind; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` blurs what is behind; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`; `flush` has no padding, for a part of a dense row; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)

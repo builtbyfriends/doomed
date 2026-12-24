@@ -1,4 +1,5 @@
-import { defineInteraction, list, type Node, number, Press, Stack, Surface, Text } from "doomed";
+import { defineInteraction, type Drawing, list, type Node, number, Overlay, Press, Scroll, Stack, Surface, Text, text } from "doomed";
+import { blend, type Blended, type MarkedRun, markedRuns } from "./blend";
 import { type CodeRun, type Highlighter, plainLines } from "./highlight";
 import { type Changes, changesOf, type Content, type Fold, inOneColumn, type Line, type Pair } from "./rows";
 
@@ -20,8 +21,13 @@ export type DiffProps = Content & {
   path: string;
   /** From `highlighter()`. Without it, the code has no colors. */
   code?: Highlighter;
-  /** `split` has the old file on the left and the new one on the right. */
-  layout?: "unified" | "split";
+  /**
+   * `split` has the old file on the left and the new one on the right. `blended` shows the file as it is now: an edited
+   * line is one row, and removed lines are a thin line between two rows. A press on either shows the old code.
+   */
+  layout?: "unified" | "split" | "blended";
+  /** For `blended`: what the removed lines were, such as `icon imports`. Without it, only their number shows. */
+  nameRemoved?: (lines: readonly string[]) => string | undefined;
   /** How many lines around a change show. The others are folded. */
   context?: number;
   notes?: readonly DiffNote[];
@@ -55,16 +61,35 @@ function keptChanges(path: string, content: Content, context?: number): Changes 
   return changes;
 }
 
+const blendedOf = new WeakMap<Changes, Blended[]>();
+function keptBlended(changes: Changes): Blended[] {
+  const rows = blendedOf.get(changes) ?? blend(changes);
+  blendedOf.set(changes, rows);
+  return rows;
+}
+
+/** Old code that is higher than this scrolls. */
+const OLD_CODE_HEIGHT = 320;
+const HAIRLINE = ({ width, height }: { width: number; height: number }): Drawing[] => [
+  { box: true, x: 0, y: Math.floor(height / 2), width, height: 1, color: "danger", alpha: 0.35 },
+];
+const countOf = (lines: number) => `${lines} line${lines === 1 ? "" : "s"}`;
 const signalOf = (side: DiffSide) => (side === "after" ? "success" : "danger");
 const toneOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? "surface" : signalOf(side));
 
 const DiffView = defineInteraction("diff", {
   description: "Changes in a file. Folded lines can be opened.",
-  state: { opened: list(number()) },
+  state: {
+    opened: list(number()),
+    /** The place in a blended diff whose old code shows. */
+    old: text(),
+  },
   transitions: {
     open: (s, { fold }: { fold: number }) => {
       if (!s.opened.includes(fold)) s.opened.push(fold);
     },
+    showOld: (s, { at }: { at: string }) => { s.old = s.old === at ? "" : at; },
+    hideOld: (s) => { s.old = ""; },
   },
   view: (s, send, props: DiffProps & { id: string }) => {
     const { path, code, layout = "unified", notes = [], onLine } = props;
@@ -83,6 +108,7 @@ const DiffView = defineInteraction("diff", {
     ];
 
     let last = 0;
+    const isBlended = layout === "blended";
     for (const row of changes.rows) {
       const line = row.type === "fold" ? row.lines?.at(-1) : row;
       last = Math.max(last, line?.before?.number ?? 0, line?.after?.number ?? 0);
@@ -100,9 +126,13 @@ const DiffView = defineInteraction("diff", {
         </Press>
       );
     };
-    const codeOf = (runs: CodeRun[]) => (
+    const codeOf = (runs: MarkedRun[]) => (
       <Stack width="fill">
-        <Text mono size="sm" color="text">{runs.length > 0 ? runs.map(({ text, color }) => (color ? <Text color={color}>{text}</Text> : text)) : " "}</Text>
+        <Text mono size="sm" color="text">
+          {runs.length > 0
+            ? runs.map(({ text, color, isNew, isAfterGone }) => (color || isNew || isAfterGone ? <Text color={color} mark={isNew ? "success" : undefined} bar={isAfterGone ? "danger" : undefined}>{text}</Text> : text))
+            : " "}
+        </Text>
       </Stack>
     );
     const signOf = (type: Pair["type"], side: DiffSide) => (type === "same" ? " " : side === "after" ? "+" : "-");
@@ -135,6 +165,65 @@ const DiffView = defineInteraction("diff", {
       );
     };
 
+    /** The old and new lines of one place, over the row that opened them. */
+    const oldCode = (at: string, label: string, sides: { side: DiffSide; line: Line }[]) => (
+      <Overlay label={label} open={s.old === at} kind="popover" anchor={`${props.id} ${at}`} placement="top-start" maxWidth={900} onDismiss={() => send.hideOld({})}>
+        <Surface color="surfaceHigh" border="strong" radius="sm" padding="xs" shadow="lg">
+          <Scroll label={label} gap="none" maxHeight={OLD_CODE_HEIGHT}>
+            {sides.map(({ side, line }) => (
+              <Surface color={signalOf(side)} padding="none" radius="none" border="none">
+                <Stack direction="row" gap="none" align="start">
+                  <Text mono size="sm" color={signalOf(side)}>{` ${numberOf(line)} `}<Text bar={signalOf(side)}>{"  "}</Text></Text>
+                  {codeOf((side === "after" ? after : before)[line.index] ?? [])}
+                </Stack>
+              </Surface>
+            ))}
+          </Scroll>
+        </Surface>
+      </Overlay>
+    );
+    const blended = (row: Exclude<Blended, Fold>): Node => {
+      if (row.type === "removed") {
+        const at = `removed ${row.lines[0]!.number}`;
+        const lines = row.lines.map(({ index }) => changes.before[index]!);
+        const name = props.nameRemoved?.(lines);
+        const label = name ? `Removed ${name} (${countOf(lines.length)})` : `Removed ${countOf(lines.length)}`;
+        return (
+          <Stack key={at} gap="none">
+            <Press id={`${props.id} ${at}`} flush variant="ghost" width="fill" label={`${label}, from old line ${row.lines[0]!.number}`} a11y={{ expanded: s.old === at }} onPress={() => send.showOld({ at })}>
+              <Stack direction="row" gap="sm" align="center">
+                <Stack width="fill" backdrop={HAIRLINE}><Text size="xs"> </Text></Stack>
+                <Text size="xs" color="danger">{label}</Text>
+                <Text size="xs"> </Text>
+              </Stack>
+            </Press>
+            {oldCode(at, label, row.lines.map((line) => ({ side: "before", line })))}
+            {noteRow(row.lines.flatMap(({ number }) => noteAt.get(`before ${number}`) ?? []))}
+          </Stack>
+        );
+      }
+      const line = row.after!;
+      const at = `edit ${line.number}`;
+      const signal = row.type === "edit" ? "info" : row.type === "added" ? "success" : undefined;
+      const shownNumber = <Text mono size="sm" color={signal ?? "muted"}>{` ${numberOf(line)} `}</Text>;
+      const sign = <Text mono size="sm" color={signal}><Text bar={signal}>{row.type === "edit" ? " ~ " : row.type === "added" ? " + " : "   "}</Text></Text>;
+      const runs = after[line.index] ?? [];
+      return (
+        <Stack key={`line ${line.number}`} gap="none">
+          <Stack direction="row" gap="none" align="start">
+            {onLine ? <Press flush variant="ghost" label={`Line ${line.number}`} onPress={() => onLine({ side: "after", line: line.number })}>{shownNumber}</Press> : shownNumber}
+            {row.type === "edit" ? (
+              <Press id={`${props.id} ${at}`} flush variant="ghost" label={`What line ${line.number} was`} a11y={{ expanded: s.old === at }} onPress={() => send.showOld({ at })}>{sign}</Press>
+            ) : sign}
+            {codeOf(row.type === "edit" ? markedRuns(runs, row) : runs)}
+          </Stack>
+          {row.type === "edit" && oldCode(at, `What line ${line.number} was`, [{ side: "before", line: row.before }, { side: "after", line }])}
+          {noteRow([...((row.type !== "added" && row.before && noteAt.get(`before ${row.before.number}`)) || []), ...(noteAt.get(`after ${line.number}`) ?? [])])}
+        </Stack>
+      );
+    };
+
+    const noteRow = (under: Node[]) => under.length > 0 && <Surface padding="sm" radius="none"><Stack gap="sm">{under}</Stack></Surface>;
     const draw = (pairs: Pair[]) =>
       (layout === "split" ? pairs : inOneColumn(pairs)).map((pair) => {
         const under = notesOf(pair);
@@ -142,7 +231,7 @@ const DiffView = defineInteraction("diff", {
         return (
           <Stack key={key} gap="none">
             {layout === "split" ? <Stack direction="row" gap="none">{half(pair, "before")}{half(pair, "after")}</Stack> : unified(pair)}
-            {under.length > 0 && <Surface padding="sm" radius="none"><Stack gap="sm">{under}</Stack></Surface>}
+            {noteRow(under)}
           </Stack>
         );
       });
@@ -163,12 +252,15 @@ const DiffView = defineInteraction("diff", {
     };
 
     const drawn: Node[] = [];
-    let together: Pair[] = [];
+    let together: Exclude<Blended, Fold>[] = [];
     const flush = () => {
-      if (together.length > 0) drawn.push(draw(together));
+      // Only a blended diff has other rows than pairs.
+      if (together.length > 0) drawn.push(isBlended ? together.map(blended) : draw(together as Pair[]));
       together = [];
     };
-    for (const row of changes.rows) {
+    const rows = isBlended ? keptBlended(changes) : changes.rows;
+    const edits = isBlended ? keptBlended(changes).filter(({ type }) => type === "edit").length : 0;
+    for (const row of rows) {
       if (row.type !== "fold") together.push(row);
       // A note never hides in a fold.
       else if (row.lines && (s.opened.includes(row.id) || row.lines.some((pair) => notesOf(pair).length > 0))) together.push(...row.lines);
@@ -185,7 +277,7 @@ const DiffView = defineInteraction("diff", {
           <Surface color="surfaceHigh" padding="sm" radius="none" border="none">
             <Stack direction="row" spread>
               <Text mono size="sm" weight="medium">{path}</Text>
-              <Text mono size="sm"><Text color="success">{`+${changes.added}`}</Text> <Text color="danger">{`-${changes.removed}`}</Text></Text>
+              <Text mono size="sm">{edits > 0 && <Text color="info">{`~${edits} `}</Text>}<Text color="success">{`+${changes.added - edits}`}</Text> <Text color="danger">{`-${changes.removed - edits}`}</Text></Text>
             </Stack>
           </Surface>
           <Stack gap="none" roving={onLine && "vertical"}>

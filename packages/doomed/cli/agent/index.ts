@@ -20,6 +20,7 @@ import { explore, replayExplore, stepsToTestSnippet } from "./explore";
 import {
   buildSignedCheckReceipt,
   computeDoomedTestSuiteSha,
+  computeSharedCodeSha,
   computeTestFileConeHash,
   exploreCacheKey,
   inspectSavedShapeCompatibility,
@@ -534,12 +535,14 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const audit = runAudit(context);
     const savedShape = await inspectSavedShapeCompatibility(project, loaded);
 
-    // Run tests with feature-cone incremental caching (invalidated automatically when testSuiteSha changes).
+    // Run tests with feature-cone incremental caching (invalidated when the test suite or shared code changes).
     const testFiles = readdirSync(loaded.directory, { recursive: true })
       .map(String)
       .map((f) => f.replaceAll("\\", "/"))
       .filter((name) => name.endsWith(".test.ts") && !name.includes("node_modules"))
       .sort();
+    // Verdicts are only for the code that they were made with.
+    const codeSha = `${doomedTestSuiteSha}:${computeSharedCodeSha(project, loaded, analysis, testFiles)}`;
 
     const testFailures: { name: string; error: string }[] = [];
     let totalTests = 0;
@@ -548,7 +551,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const cachedFeatures = new Set<string>();
 
     for (const file of testFiles) {
-      const { coneHash, coveredFeatures } = computeTestFileConeHash(project, loaded.directory, file, analysis, doomedTestSuiteSha);
+      const { coneHash, coveredFeatures } = computeTestFileConeHash(project, loaded.directory, file, analysis, codeSha);
       const cached = useCache ? cache.tests[file] : undefined;
       if (cached && cached.coneHash === coneHash && cached.passed === cached.total) {
         totalTests += cached.total;
@@ -584,7 +587,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     }
 
     const exploreRuns = options.runs ?? 300;
-    const expKey = exploreCacheKey(analysis, doomedTestSuiteSha, exploreRuns);
+    const expKey = exploreCacheKey(analysis, codeSha, exploreRuns);
     let exploreCached = false;
     let exploreFound: Awaited<ReturnType<typeof explore>> = undefined;
     if (useCache && cache.explore?.key === expKey && cache.explore.runs >= exploreRuns) {

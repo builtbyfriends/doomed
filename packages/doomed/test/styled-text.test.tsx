@@ -6,21 +6,22 @@ import { Engine } from "../src/ui/engine";
 import { toText } from "../src/ui/screen";
 import { Surface } from "../src/ui/surface";
 import { codeColorNames, contrast, lookOf } from "../src/ui/tokens";
-import type { Shape, TextLine } from "../src/window";
+import { isBox, type Shape, type TextLine } from "../src/window";
 
 /** Bold letters stand higher here, like in some real fonts. */
 const metrics = { ...estimatedMetrics, ascent: (size: number, bold: boolean) => Math.round(size * (bold ? 1.1 : 0.97)) };
 
 const elementsOf = (view: () => Node) => new Engine(app({ title: "Text", features: [], view: () => <Stack>{view()}</Stack> })).render(() => {});
 
-function linesOf(view: () => Node, width = 400): TextLine[] {
+function shapesOf(view: () => Node, width = 400): Shape[] {
   let shapes: Shape[] = [];
   const elements = elementsOf(view);
   const surface = new Surface({ metrics, width, height: 600, render: () => elements, draw: (drawn) => void (shapes = drawn), copy: () => {} });
   surface.draw();
   surface.close();
-  return shapes.filter((shape): shape is TextLine => "text" in shape);
+  return shapes;
 }
+const linesOf = (view: () => Node, width?: number) => shapesOf(view, width).filter((shape): shape is TextLine => "text" in shape);
 const place = ({ text, x, y, width }: TextLine) => ({ text, x, y, width });
 const look = lookOf();
 
@@ -84,6 +85,36 @@ test("align, truncate and maxLines count all parts together", () => {
 test("in a row, it takes as much room as the same plain text", () => {
   const row = (label: Node) => linesOf(() => <Stack direction="row">{label}<Text>after</Text></Stack>).find(({ text }) => text === "after")!;
   expect(place(row(<Text>some <Text color="info">text</Text></Text>))).toEqual(place(row(<Text>some text</Text>)));
+});
+
+test("a mark is behind its words, a bar is before them, and neither moves the text", () => {
+  const plain = linesOf(() => <Text mono>one <Text color="info">two</Text> three</Text>);
+  const shapes = shapesOf(() => <Text mono>one <Text color="info" mark="success" bar="danger">two</Text> three</Text>);
+  const [mark, bar] = shapes.filter(isBox);
+  const words = shapes.filter((shape): shape is TextLine => "text" in shape);
+  expect(words.map(place)).toEqual(plain.map(place));
+  expect(mark).toMatchObject({ x: words[1]!.x, width: words[1]!.width, color: look.tint.success.fill });
+  expect(bar).toMatchObject({ x: words[1]!.x - 1, width: 2, color: look.tint.danger.ink });
+  expect(shapes.findLastIndex(isBox)).toBeLessThan(shapes.findIndex((shape) => "text" in shape));
+});
+
+test("a marked part that breaks has a mark on each line, and one bar", () => {
+  const boxes = shapesOf(() => <Text mark="success" bar="danger">{"word ".repeat(30)}</Text>, 200).filter(isBox);
+  const lines = linesOf(() => <Text>{"word ".repeat(30)}</Text>, 200);
+  expect(boxes.filter(({ color }) => color === look.tint.success.fill)).toHaveLength(lines.length);
+  expect(boxes.filter(({ color }) => color === look.tint.danger.ink)).toHaveLength(1);
+});
+
+test("a bar shows only before the first of the parts in it", () => {
+  const boxes = shapesOf(() => <Text><Text bar="danger"><Text color="info">a</Text><Text color="muted">b</Text></Text></Text>).filter(isBox);
+  expect(boxes).toHaveLength(1);
+});
+
+test("a bar without text doesn't move to the words after it", () => {
+  const bars = (view: () => Node) => shapesOf(view).filter(isBox).map(({ x, color }) => ({ x, color }));
+  expect(bars(() => <Text>a<Text bar="danger">{""}</Text> b</Text>)).toEqual([]);
+  // The one around it still has its own.
+  expect(bars(() => <Text>a<Text bar="info"><Text bar="danger">{""}</Text>b</Text></Text>)).toEqual(bars(() => <Text>a<Text bar="info">b</Text></Text>));
 });
 
 test("agents and tests see one text", () => {

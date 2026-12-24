@@ -112,3 +112,18 @@ test("an app can choose a lower contrast for itself, and then gets white text on
   expect(contrast(0xffffff, orange.light)).toBeLessThan(4.5);
   expect(unreadable(loose)).toEqual([]);
 });
+
+test("colored text stays as vivid as the app's own contrast lets it", () => {
+  const color = { accent: { light: 0xe75623, dark: 0xe75623 }, keyword: { light: 0xe75623, dark: 0xe75623 } };
+  const inks = (minContrast?: number) => {
+    const look = lookOf({ theme: "light", color, minContrast });
+    return { look, ink: look.tint.accent.ink, keyword: look.code.keyword };
+  };
+  const [usual, loose] = [inks(), inks(3)];
+  expect(usual.ink).not.toBe(color.accent.light);
+  expect(contrast(usual.ink, usual.look.tint.accent.fill)).toBeGreaterThanOrEqual(4.5);
+  // Its own color is over 3:1 on its tint already, or gets as dark as 3:1 needs.
+  expect(contrast(loose.ink, loose.look.tint.accent.fill)).toBeGreaterThanOrEqual(3);
+  expect(contrast(loose.ink, loose.look.tint.accent.fill)).toBeLessThan(4);
+  expect(contrast(loose.keyword, loose.look.color.surface)).toBeLessThan(contrast(usual.keyword, usual.look.color.surface));
+});
