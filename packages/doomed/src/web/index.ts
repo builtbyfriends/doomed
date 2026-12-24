@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Point } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -508,6 +508,8 @@ html, body {
 }
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.dm-stack.dm-row.dm-align-start { align-items: flex-start; }
+.dm-stack.dm-row.dm-align-end { align-items: flex-end; }
 .dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
 .dm-stack.dm-row > .dm-btn, .dm-stack.dm-row > .dm-choice, .dm-stack.dm-row > .dm-link, .dm-stack.dm-row > .dm-surface.dm-pad-xs.dm-rad-full { align-self: auto; }
 .dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
@@ -597,7 +599,7 @@ html, body {
 ${ownColorNames(design).map((name) => `.dm-surface.dm-own-${name} { background: var(--own-${name}); border-color: transparent; color: var(--own-${name}-on); }\n.dm-text.dm-color-${name}, .dm-text .dm-color-${name} { color: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
-.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto var(--dock-x) var(--dock-y); }
 .dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
 .dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
@@ -637,6 +639,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 @property --dm-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes dm-fade { 0%, 95% { --dm-fade: 28px; } 100% { --dm-fade: 0px; } }
 .dm-scroll.dm-strip { flex-direction: row; align-items: center; min-width: 0; max-width: 100%; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - var(--dm-fade)), transparent); animation: dm-fade linear both; animation-timeline: scroll(self inline); }
+.dm-scroll.dm-strip.dm-h-fill { align-items: flex-start; }
+.dm-strip > .dm-h-fill { flex: 0 0 auto; align-self: stretch; height: auto; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
@@ -792,6 +796,14 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 }
 
 const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);
+
+/** `left` is what is at the left besides the padding. */
+function paddingCss(padding: Padding | undefined, left = 0): string {
+  if (padding === undefined) return "";
+  const { x, y } = typeof padding === "object" ? padding : { x: padding, y: padding };
+  const all = `${spaceVar(y)} ${spaceVar(x)}`;
+  return left > 0 ? `${all} ${spaceVar(y)} calc(${left}px + ${spaceVar(x)})` : all;
+}
 
 /** A gap in pixels isn't in the stylesheet, so the element brings it. */
 function syncGap(node: DomElement, gap: Gap | undefined): string[] {
@@ -1694,6 +1706,7 @@ function syncElement(
       if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
+      if (!at) node.style.padding = paddingCss(props.padding);
       node.setAttribute("type", "button");
       node.setAttribute("aria-label", props.label);
       if (props.selected !== undefined) node.setAttribute("aria-pressed", String(Boolean(props.selected)));
@@ -1794,7 +1807,7 @@ function syncElement(
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       const isStrip = props.direction === "row";
       if (isStrip) classes.push("dm-strip");
-      else if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
+      if (props.height === "fill" || (!isStrip && props.maxHeight === undefined)) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
@@ -2005,7 +2018,7 @@ function syncElement(
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
       node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
-      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : typeof props.padding === "number" ? spaceVar(props.padding) : "";
+      node.style.padding = typeof props.padding === "string" ? "" : paddingCss(props.padding);
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
@@ -2053,6 +2066,12 @@ function syncElement(
       const align = props.align ?? (isRow && props.minHeight !== undefined ? "center" : undefined);
       if (align) classes.push(`dm-align-${align}`);
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
+      node.style.padding = paddingCss(props.padding, props.indent ? (props.guide ? 12 : props.indent === "sm" ? 16 : 28) : 0);
+      if (props.isDocked) {
+        const { x, y } = typeof props.padding === "object" ? props.padding : { x: props.padding ?? "none", y: props.padding ?? "none" };
+        node.style.setProperty?.("--dock-x", spaceVar(x));
+        node.style.setProperty?.("--dock-y", spaceVar(y));
+      }
       if (isRow && props.minHeight !== undefined) classes.push("dm-least");
       if (!isRow && props.divided) classes.push("dm-divided");
       if (endClass) classes.push(endClass);

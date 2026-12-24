@@ -298,6 +298,8 @@ export type Space = "xs" | "sm" | "md" | "lg" | "xl";
 export type Gap = "none" | Space | number;
 /** The same all around, or `x` for the sides and `y` for the top and bottom. */
 export type Padding = "none" | "xs" | "sm" | "md" | "lg" | number | { x: Gap; y: Gap };
+/** The same as `Padding`, but only with tokens. */
+export type TokenPadding = "none" | Space | { x: "none" | Space; y: "none" | Space };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -752,6 +754,8 @@ export const Stack = foundation<
     InteractiveProps &
     BackdropProps & {
     gap?: Gap;
+    /** Space inside: one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    padding?: TokenPadding;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
@@ -861,6 +865,8 @@ export const Press = foundation<
     radius?: "none" | RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
+    /** Space inside, in place of what `compact` or the usual button has: one token all around, or `{ x, y }`. */
+    padding?: TokenPadding;
     /** No inner padding, for a part of a dense row, such as the number of a line of code. */
     flush?: boolean;
     /**
@@ -923,7 +929,11 @@ export const Scroll = foundation<
   WithChildren &
     InteractiveProps & {
       label?: string;
-      /** `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more. */
+      /**
+       * `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more.
+       * With `height="fill"` it takes the height that is left, as for the columns of a board. A child with `height="fill"`
+       * is as high as the row, and one with `width="fill"` is as wide as its `maxWidth`, or as the row if that is less.
+       */
       direction?: "column" | "row";
       gap?: Gap;
       width?: WidthRole;
