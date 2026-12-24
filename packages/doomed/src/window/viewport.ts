@@ -1,5 +1,6 @@
 // The part of the app's content that the window shows. Scrolling only moves this, so it doesn't wait for the app's code.
 import type { A11yNode, InputEvent, Page, Shape } from ".";
+import { movedClip } from "./clip";
 
 export class Viewport {
   private content: Shape[] | undefined;
@@ -71,7 +72,7 @@ export class Viewport {
     for (const shape of content) {
       const y = shape.y - position;
       if (y >= height || y + ("text" in shape ? shape.size * 2 : shape.height) <= 0) continue;
-      shown.push("clip" in shape && shape.clip ? { ...shape, y, clip: { ...shape.clip, y: shape.clip.y - position } } : { ...shape, y });
+      shown.push(shape.clip ? { ...shape, y, clip: movedClip(shape.clip, 0, -position) } : { ...shape, y });
     }
     return shown;
   }

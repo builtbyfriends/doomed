@@ -5,7 +5,7 @@ import { decodeBatch, rgbFloat, X11_KEYSYMS } from "./batch";
 import { ATK_ROLE_NAME, X11_CURSOR_SHAPE } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
-import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
+import type { A11yNode, AppWindow, Box, Clip, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 // X11 ids are 64-bit integers here, but always small enough for a number.
 const { symbols: x11 } = dlopen("libX11.so.6", {
@@ -170,11 +170,16 @@ function paintCairo(cairo: CairoSymbols, cr: Pointer, shapes: Shape[], backgroun
     const [r, g, b] = rgbFloat(color);
     cairo.cairo_set_source_rgb(cr, r, g, b);
   };
-  const withClip = (clip: Area | undefined, draw: () => void) => {
+  const withClip = (clip: Clip | undefined, draw: () => void) => {
     if (clip) {
       cairo.cairo_save(cr);
       cairo.cairo_rectangle(cr, clip.x, clip.y, clip.width, clip.height);
       cairo.cairo_clip(cr);
+      if (clip.round) {
+        const { x, y, width, height, radius } = clip.round;
+        roundedRectPath(cairo, cr, x, y, width, height, radius);
+        cairo.cairo_clip(cr);
+      }
     }
     draw();
     if (clip) cairo.cairo_restore(cr);

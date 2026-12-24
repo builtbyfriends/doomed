@@ -2,10 +2,10 @@
 
 ## Foundations (No Raw CSS)
 - `Text` (`size`: `xs|sm|md|lg|xl`; `color`: `text|muted|accent|info|warning|danger|success`; `role`: `heading|status|alert`)
-- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`)
+- `Stack` (`direction`, `gap`, `align` and, in a column with `height="fill"`, `justify`: `start|center|end`; `start`/`end` slots; `label`, `divided`, `spread`, `backdrop`)
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
-- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`)
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `xs|sm|md`; `radius`: `sm|md|lg|full`; `label`, `backdrop`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`)
 - `Input` (`label`, `value`, `secure`, `onChange(value)`, `onSubmit`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
@@ -40,3 +40,18 @@ Use `Bento` for an overview with cards of different sizes:
 ## Deterministic Motion & Canvas Batches
 - Motion helpers: `clamp`, `lerp`, `ease` (`linear|in|out|inOut`), `tween`, and closed-form `spring` (paired with `motion` tokens and `"frame"` timers). Inspect choreography with `doomed audit --motion`, `doomed motion`, and `doomed motion-gallery`.
 - `Canvas` shapes support polylines `{ points: [x, y, ...], stroke, color, fill }`, text `{ x, y, text, size, color }`, and packed batches: `rects(n)`, `circles(n)`, `lines(n)` from top-left `(0, 0)`. With less room than its `width`, a canvas is drawn smaller; `onStart` and `onMove` still get its own coordinates.
+
+## Backdrops
+`backdrop` on a `Surface` or `Stack` gets the element's size and returns `Canvas` shapes. They are drawn above its fill and below its children:
+
+```tsx
+<Surface label="Welcome" backdrop={({ width, height }) => [
+  circles(1).add(width / 2 + Math.sin(s.seconds) * 80, height / 2, 60, "accent"),
+]}>
+  <Text role="heading">Welcome</Text>
+</Surface>
+```
+
+- To move it, change `s.seconds` in a timer with `every: () => "frame"`. The children aren't laid out again.
+- It's decoration: it has no size, clicks or label. Keep the text over it readable.
+- Doomed holds it still when the person prefers reduced motion, and doesn't draw it out of view.

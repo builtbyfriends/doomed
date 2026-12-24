@@ -9,6 +9,7 @@ import type {
   SyncSchema,
 } from "../sync/schema";
 import type { A11yRole, CursorKind, ShadowSize } from "../window";
+import type { DrawBackdrop } from "./backdrop";
 import { getShmWriter, type ShmAllocation } from "../window/shm";
 import type { TileSize } from "./bento";
 import type { Field, Infer, Shape } from "./fields";
@@ -539,6 +540,15 @@ interface InteractiveProps {
   onDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
 }
 
+interface BackdropProps {
+  /**
+   * What is drawn behind the children, such as moving shapes. It gets the size of the element and gives the shapes of a
+   * `Canvas`, from the top left. It's only decoration: it never changes the layout, takes clicks, or is read to someone.
+   * It stands still for people who turned on reduced motion.
+   */
+  backdrop?: DrawBackdrop;
+}
+
 export const Icon = foundation<{
   key?: string | number;
   name: IconName | (string & {});
@@ -550,7 +560,8 @@ export const Icon = foundation<{
 
 export const Stack = foundation<
   WithChildren &
-    InteractiveProps & {
+    InteractiveProps &
+    BackdropProps & {
     gap?: "none" | Space;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
@@ -598,7 +609,8 @@ export const Stack = foundation<
 export const Divider = foundation<{ key?: string | number }>("Divider");
 export const Surface = foundation<
   WithChildren &
-    InteractiveProps & {
+    InteractiveProps &
+    BackdropProps & {
     color?: SurfaceTone | Signal | "control" | "contrast";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;

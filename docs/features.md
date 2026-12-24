@@ -128,6 +128,7 @@
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
+| `backdrop` | Moving shapes behind content |
 
 Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Card`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
 Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `motion` tokens (`fast`, `slow`).

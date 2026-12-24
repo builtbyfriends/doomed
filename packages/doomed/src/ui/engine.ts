@@ -13,6 +13,7 @@ import type {
 import { deterministicUid, type SyncSchema } from "../sync/schema";
 import { SyncStore, type EnqueueDelta, type PullCommitInfo, type StoreSnapshot } from "../sync/store";
 import type { InteractionDefinition, InteractionInfo } from "./kit/behaviors";
+import { Backdrop } from "./backdrop";
 import { Components } from "./components";
 import type { App, Element, Feature, Node, UiControls } from "./feature";
 import { carryShape, deepEquals, firstValues, shapeProblem, type Shape } from "./fields";
@@ -883,11 +884,11 @@ function expand(node: Node, components: Components, by: object = components, ele
       const combined = [...startItems, ...bodyItems, ...endItems];
       elements.push({
         type: type.foundation,
-        props: { ...rest, children: combined, ...(endItems.length > 0 && { endCount: endItems.length }) },
+        props: { ...ownProps(rest), children: combined, ...(endItems.length > 0 && { endCount: endItems.length }) },
         by,
       });
     } else {
-      elements.push({ type: type.foundation, props: { ...props, children: expand(props.children, components, by, [], host) }, by });
+      elements.push({ type: type.foundation, props: { ...ownProps(props), children: expand(props.children, components, by, [], host) }, by });
     }
   } else if (type.interaction && host) {
     const { name, definition } = type.interaction;
@@ -906,8 +907,15 @@ function expand(node: Node, components: Components, by: object = components, ele
   return elements;
 }
 
+/** The props of a foundation. A backdrop is an object, so that it can stay the same when the function changes. */
+const ownProps = (props: any): any => (typeof props.backdrop === "function" ? { ...props, backdrop: new Backdrop(props.backdrop) } : props);
+
 const copy = (elements: Element[]): Element[] =>
-  elements.map(({ type, props, by }) => ({ type, by, props: props.children ? { ...props, children: copy(props.children) } : { ...props } }));
+  elements.map(({ type, props, by }) => ({
+    type,
+    by,
+    props: { ...props, ...(props.children && { children: copy(props.children) }), ...(props.backdrop && { backdrop: props.backdrop.copy() }) },
+  }));
 
 /** Always gives the same numbers for the same seed, so that a replay does what the app did. */
 

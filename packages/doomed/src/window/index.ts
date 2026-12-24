@@ -17,9 +17,23 @@ export interface Area extends Size {
   y: number;
 }
 
+/** An area that cuts off shapes. */
+export interface Clip extends Area {
+  /** A box with round corners that cuts them off too. */
+  round?: Area & { radius: number };
+}
+
+/** What all shapes can have. */
+interface Drawn {
+  /** Only the part in this area shows. */
+  clip?: Clip;
+  /** It's decoration behind the content, so nothing checks if it can be read. */
+  backdrop?: true;
+}
+
 export type ShadowSize = "sm" | "md" | "lg";
 
-export interface Box extends Area {
+export interface Box extends Area, Drawn {
   color: number;
   /** Rounds the corners. */
   radius?: number;
@@ -30,12 +44,10 @@ export interface Box extends Area {
   shadow?: ShadowSize;
   /** Opacity in `[0, 1]` (defaults to `1`, composited with premultiplied alpha). */
   alpha?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** One line of text. `x` and `y` are its top left. */
-export interface TextLine {
+export interface TextLine extends Drawn {
   x: number;
   y: number;
   text: string;
@@ -51,12 +63,10 @@ export interface TextLine {
   /** The room that it takes. With this, a change to it only draws that part of the window again. */
   width?: number;
   height?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** Lines from point to point, with round ends. They can enclose a filled area. */
-export interface Line extends Area {
+export interface Line extends Area, Drawn {
   /** Each x is followed by its y. They start from the top left of the area, which has all of the line in it. */
   points: number[];
   /** How thick it is. */
@@ -65,8 +75,6 @@ export interface Line extends Area {
   fill?: number;
   /** Opacity in `[0, 1]` (defaults to `1`). */
   alpha?: number;
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** A zero-copy slice inside the shared memory region mapped by both processes. */
@@ -78,7 +86,7 @@ export interface ShmRef {
 }
 
 /** Many filled rectangles, circles, or line segments stored as packed binary numbers. */
-export interface BatchShape extends Area {
+export interface BatchShape extends Area, Drawn {
   batch: "rects" | "circles" | "lines";
   /** Inline bytes (tests, screenshots, non-shm fallback) or zero-copy shared memory slice (`shm`). */
   data?: Uint8Array;
@@ -86,17 +94,14 @@ export interface BatchShape extends Area {
   count: number;
   /** 0xRRGGBB colors indexed by each shape's color index. */
   palette: readonly number[];
-  /** Only the part in this area shows. */
-  clip?: Area;
 }
 
 /** A bitmap image rendered from a file path, `data:` URI, or URL. */
-export interface ImageShape extends Area {
+export interface ImageShape extends Area, Drawn {
   image: string;
   fit: "cover" | "contain";
   radius?: number;
   alpha?: number;
-  clip?: Area;
 }
 
 export type Shape = Box | TextLine | Line | BatchShape | ImageShape;

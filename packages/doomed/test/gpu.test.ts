@@ -105,6 +105,34 @@ test.if(process.platform === "darwin")("the GPU draws packed rectangles, circles
   expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
 });
 
+/** Everything that a backdrop can draw, inside of the round corners of its card, below a text and next to a plain clip. */
+function backdropShapes(step: number): Shape[] {
+  const [header, card, , , segments] = batchShapes(step);
+  const inside = { x: 11, y: 25, width: 178, height: 84 };
+  const clip = { ...inside, round: { ...inside, radius: 24 } };
+  const cut = [...batchShapes(step).slice(2), ...shapes().slice(2, 40)].map((shape) => ({ ...shape, clip }) as Shape);
+  return [
+    header!,
+    { ...card!, radius: 25 } as Shape,
+    ...cut,
+    { x: 5, y: 20, width: 40, height: 30, color: 0x880022, clip },
+    { x: 14, y: 90, text: "Behind", size: 20, bold: true, color: 0xffffff, clip },
+    { x: 60, y: 50, text: "Above", size: 14, bold: false, color: 0xffffff },
+    { ...segments!, y: 0, clip: { x: 150, y: 0, width: 50, height: 20 } } as Shape,
+  ];
+}
+
+test.if(process.platform === "darwin")("the GPU cuts a backdrop to round corners like the CPU", async () => {
+  const frames = [backdropShapes(0), backdropShapes(1), backdropShapes(2)];
+  const [cpu, gpu] = [await readPixels(frames, Infinity, Infinity), await readPixels(frames, 1, 1)];
+  const differences = cpu.map((value, index) => Math.abs(value - gpu[index]!));
+  expect(differences.reduce((sum, value) => sum + value, 0) / differences.length).toBeLessThan(2);
+  expect(differences.filter((value) => value > 64).length / differences.length).toBeLessThan(0.005);
+  // The corner of the card shows the page behind it, not the red box that covers it.
+  const corner = (24 * SCALE + 4) * SIZE.width * SCALE * 3 + (10 * SCALE + 4) * 3;
+  for (const pixels of [cpu, gpu]) expect(pixels.slice(corner, corner + 3)).toEqual([0x10, 0x10, 0x10]);
+});
+
 /** UI with headings, clipped input text, sibling rows with buttons, an overlapping badge, and emoji fallback. */
 function uiShapes(scrollY: number, emoji = false): Shape[] {
   const all: Shape[] = [

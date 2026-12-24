@@ -92,11 +92,12 @@ function run(
   const { id, version, design } = options;
   const engine = new Engine(app, from, false, driving, persistedSync);
   let isOpen = false;
-  engine.onViewError = (error, feature) => {
+  const onDrawError = (what: string, error: unknown) => {
     if (viewsMustWork && !isOpen) throw error;
-    console.error(`View error in feature "${feature}":`, error);
+    console.error(`${what}:`, error);
     if (isOpen) reportError(error);
   };
+  engine.onViewError = (error, feature) => onDrawError(`View error in feature "${feature}"`, error);
   const syncUrl = resolveSyncUrl(options);
   const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
 
@@ -339,6 +340,7 @@ function run(
       tidy.soon();
     },
     copy: window.copy,
+    onBackdropError: (error) => onDrawError("Error in a backdrop", error),
     onOpenUrl: (url) => {
       if (isSafeUrl(url)) window.openUrl?.(url);
     },

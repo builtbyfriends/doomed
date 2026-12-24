@@ -3,6 +3,7 @@
 import type { DoomedConfig } from "../..";
 import { estimatedMetrics, type TextMetrics } from "../../text";
 import { isBox, type Area, type Box, type Shape, type TextLine } from "../../window";
+import { withoutBackdrops } from "../../window/clip";
 import { FRAME_MS, type Engine } from "../engine";
 import type { Element } from "../feature";
 import type { Target } from "../layout";
@@ -139,7 +140,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
 
   surface.draw();
-  const shapes = surface.shapes();
+  const shapes = withoutBackdrops(surface.shapes());
   const targets = surface.targets();
   const { width: viewW } = surface.size;
   const bg = surface.look.color.background;

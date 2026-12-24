@@ -2,10 +2,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "../changes";
+import { isSameRound } from "../clip";
 import { drawLines } from "./text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import type { ShmHost } from "../shm";
-import type { Area, BatchShape, Box, ImageShape, Line, Shape, Size, TextLine } from "..";
+import type { Area, BatchShape, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "..";
 
 loadFramework("AppKit", "NSBeep");
 
@@ -139,6 +140,15 @@ function addPath(context: ObjectPointer, x: number, y: number, width: number, he
   graphics.CGContextClosePath(context);
 }
 
+/** Everything after this only shows in an area, until the graphics state is restored. */
+function cut(context: ObjectPointer, clip: Clip): void {
+  addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
+  graphics.CGContextClip(context);
+  if (!clip.round) return;
+  addPath(context, clip.round.x, clip.round.y, clip.round.width, clip.round.height, clip.round.radius);
+  graphics.CGContextClip(context);
+}
+
 function fill(context: ObjectPointer, x: number, y: number, width: number, height: number, radius: number, color: number): void {
   if (width <= 0 || height <= 0) return;
   addPath(context, x, y, width, height, radius);
@@ -154,8 +164,7 @@ function drawBox(context: ObjectPointer, { x, y, width, height, color, radius = 
   if (needState) {
     graphics.CGContextSaveGState(context);
     if (clip) {
-      addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-      graphics.CGContextClip(context);
+      cut(context, clip);
     }
     if (isTranslucent) graphics.CGContextSetAlpha(context, alpha);
     if (needLayer) graphics.CGContextBeginTransparencyLayer(context, null);
@@ -188,13 +197,12 @@ let corners = new Float64Array(64);
 function drawLine(context: ObjectPointer, line: Line): void {
   const { x, y, points, stroke, color, fill: fillColor, alpha = 1, clip } = line;
   if (alpha <= 0.001) return;
-  const isCut = clip && (x < clip.x || y < clip.y || x + line.width > clip.x + clip.width || y + line.height > clip.y + clip.height);
+  const isCut = clip && (clip.round || x < clip.x || y < clip.y || x + line.width > clip.x + clip.width || y + line.height > clip.y + clip.height);
   const needState = isCut || alpha < 0.999;
   if (needState) {
     graphics.CGContextSaveGState(context);
     if (isCut && clip) {
-      addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-      graphics.CGContextClip(context);
+      cut(context, clip);
     }
     if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   }
@@ -219,8 +227,7 @@ function drawText(context: ObjectPointer, { x, y, text, size, bold, mono, serif,
   if (alpha <= 0.001) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
-    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-    graphics.CGContextClip(context);
+    cut(context, clip);
   }
   if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   graphics.CGContextSetFillColorWithColor(context, cgColor(color));
@@ -295,8 +302,7 @@ function drawImage(context: ObjectPointer, shape: ImageShape): void {
   if (alpha <= 0.001 || width <= 0 || height <= 0) return;
   graphics.CGContextSaveGState(context);
   if (clip) {
-    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-    graphics.CGContextClip(context);
+    cut(context, clip);
   }
   if (alpha < 0.999) graphics.CGContextSetAlpha(context, alpha);
   if (radius > 0) {
@@ -365,8 +371,7 @@ function drawBatch(context: ObjectPointer, shape: BatchShape, shm?: ShmHost): vo
 
   graphics.CGContextSaveGState(context);
   if (clip) {
-    addPath(context, clip.x, clip.y, clip.width, clip.height, 0);
-    graphics.CGContextClip(context);
+    cut(context, clip);
   }
   let lastColor = -1;
   if (batch === "rects") {
@@ -459,6 +464,7 @@ export function drawArea(context: ObjectPointer, shapes: Shape[], area: Area, ba
   for (const shape of shapes) {
     if (!reaches(shape, whole)) continue;
     if ("points" in shape) {
+      if (!isSameRound(lines[0]?.clip?.round, shape.clip?.round)) finishLines();
       lines.push(shape);
       continue;
     }

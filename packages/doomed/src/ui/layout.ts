@@ -1,6 +1,8 @@
 // Turns the elements of a screen into shapes with positions.
 import type { TextMetrics } from "../text";
-import type { A11yNode, A11yRole, Area, Box, ImageShape, Shape, Size, TextLine } from "../window";
+import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Shape, Size, TextLine } from "../window";
+import { intersectClip, movedClip } from "../window/clip";
+import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
 import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Placement, type Rects, type Space } from "./feature";
@@ -189,16 +191,7 @@ const MEASURED_ITEMS = 20;
 
 const moved = <T extends { x: number; y: number }>(item: T, x: number, y: number): T => ({ ...item, x: item.x + x, y: item.y + y });
 const movedShape = (shape: Shape, x: number, y: number): Shape =>
-  "clip" in shape && shape.clip ? { ...moved(shape, x, y), clip: moved(shape.clip, x, y) } : moved(shape, x, y);
-
-function intersectArea(a: Area | undefined, b: Area): Area {
-  if (!a) return b;
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
-}
+  shape.clip ? { ...moved(shape, x, y), clip: movedClip(shape.clip, x, y) } : moved(shape, x, y);
 
 const SCALED = new Set(["x", "y", "width", "height", "radius", "borderWidth", "stroke", "size"]);
 /** A shape of a drawing with all its sizes multiplied. */
@@ -208,8 +201,7 @@ const scaled = (shape: Shape, scale: number): Shape =>
   ) as unknown as Shape;
 
 function clipShape(shape: Shape, clip: Area): Shape {
-  const prev = "clip" in shape ? shape.clip : undefined;
-  return { ...shape, clip: intersectArea(prev, clip) };
+  return { ...shape, clip: intersectClip(shape.clip, clip) };
 }
 
 const isTextBold = (props: any): boolean =>
@@ -284,6 +276,7 @@ export class Layout {
     private readonly metrics: TextMetrics,
     private readonly attention: Attention,
     private readonly look: Look,
+    private readonly behind: { isStill: boolean; onBackdropError?(error: unknown): void } = { isStill: false },
   ) {
     this.palette = INKS.map((name) => look.color[name]);
   }
@@ -396,12 +389,17 @@ export class Layout {
     };
     const content = this.contentOf(block);
     const { shapes: own, inside: blocks, ordered } = content;
+    const isBox = el?.type === "Surface";
+    // Not while it's out of view, because the app's code draws it.
+    const behind = el?.props.backdrop && y < bottom && y + block.height > top ? this.backdrop(block, isBox ? (own?.[0] as Box) : undefined) : [];
+    if (!isBox) behind.forEach(add);
     if (own) {
       for (let i = 0; i < own.length; i++) {
         const idx = add(own[i]!);
-        if (i === 0 && idx >= 0 && elementSeg && el?.type === "Surface") elementSeg.boxIndex = idx;
+        if (i === 0 && idx >= 0 && elementSeg && isBox) elementSeg.boxIndex = idx;
       }
     }
+    if (isBox) behind.forEach(add);
     if (el) {
       const ctrl = this.control(block, el);
       for (let i = 0; i < ctrl.length; i++) {
@@ -435,7 +433,7 @@ export class Layout {
       offsets?.set(sid, scrollTop);
       atBottomMap?.set(sid, maxScroll === 0 || scrollTop >= maxScroll - 4);
 
-      const scrollClip = outerClip ? intersectArea(outerClip, { x, y, width: block.width, height: block.height }) : { x, y, width: block.width, height: block.height };
+      const scrollClip = outerClip ? intersectClip(outerClip, { x, y, width: block.width, height: block.height }) : { x, y, width: block.width, height: block.height };
       scrollRegions?.push({
         id: sid,
         element: el,
@@ -2019,7 +2017,14 @@ export class Layout {
     const shapes: Shape[] = isPlain
       ? []
       : [{ x: 0, y: 0, width, height, color: this.look.color.surface, border: this.look.color.border, radius: this.look.radius.sm }];
-    for (const drawing of props.shapes as readonly Drawing[]) {
+    shapes.push(...this.drawn(props.shapes, { width, height }, scale, clip));
+    return { height, shapes };
+  }
+
+  /** The shapes of drawings in an area of this size, from its top left. */
+  private drawn(drawings: readonly Drawing[], { width, height }: Size, scale: number, clip?: Clip): Shape[] {
+    const shapes: Shape[] = [];
+    for (const drawing of drawings) {
       if (isPackedBatch(drawing)) {
         if (drawing.count > 0) {
           const shm = scale === 1 ? drawing.shmRef() : undefined;
@@ -2043,7 +2048,20 @@ export class Layout {
       if (scale !== 1) shape = scaled(shape, scale);
       shapes.push(clip ? { ...shape, clip } : shape);
     }
-    return { height, shapes };
+    return shapes;
+  }
+
+  /** What is behind the content of a `Surface` or a `Stack`, above the fill and inside of the border. */
+  private backdrop(block: Block, box: Box | undefined): Shape[] {
+    const backdrop: unknown = block.element?.props.backdrop;
+    if (!(backdrop instanceof Backdrop)) return [];
+    const inset = box?.border === undefined ? 0 : (box.borderWidth ?? 1);
+    const inside = { x: inset, y: inset, width: block.width - 2 * inset, height: block.height - 2 * inset };
+    if (inside.width <= 0 || inside.height <= 0) return [];
+    const radius = (box?.radius ?? 0) - inset;
+    const clip: Clip = radius > 0 ? { ...inside, round: { ...inside, radius } } : inside;
+    const size = { width: block.width, height: block.height };
+    return this.drawn(backdrop.drawings(size, this.behind.isStill, this.behind.onBackdropError), size, 1, clip).map((shape) => ({ ...shape, backdrop: true }));
   }
 
   private resolveCanvasColor(c: CanvasColor): number {

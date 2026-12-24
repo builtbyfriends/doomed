@@ -136,6 +136,8 @@ export interface SurfaceOptions {
   render(): Element[];
   draw(shapes: Shape[], page: Page): void;
   copy(text: string): void;
+  /** Gets what a `backdrop` throws, which then isn't drawn. Without this, `draw` throws it. */
+  onBackdropError?(error: unknown): void;
   /** Opens a validated external URL (`https:`, `http:`, `mailto:`). */
   onOpenUrl?(url: string): void;
   /** Updates the OS pointer cursor shape on hover. */
@@ -311,7 +313,7 @@ export class Surface {
   private agentCursorState: AgentCursorState | null = null;
   private readonly animator: Animator;
   private readonly animationsEnabled: boolean;
-  private readonly reducedMotionFlag: boolean;
+  private reducedMotionFlag: boolean;
   readonly perf: PerfTracker;
   private virtualNowMs = 0;
   private usingVirtualClock = false;
@@ -342,13 +344,23 @@ export class Surface {
     this.themeOverride = options.design?.theme ?? "system";
     this.systemIsDark = Boolean(options.isDark);
     this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
-    this.layout = new Layout(options.metrics, this.attention, this.look);
+    this.layout = this.newLayout();
     this.marks = new Marks(() => this.changed(), options.state?.styles);
     this.animationsEnabled = Boolean(options.animate);
     this.reducedMotionFlag = Boolean(options.reducedMotion || this.look.reducedMotion);
     this.usingVirtualClock = Boolean(options.virtualClock);
     this.animator = new Animator(this.reducedMotionFlag);
     this.perf = new PerfTracker(options.perfThresholds);
+  }
+
+  private newLayout(): Layout {
+    const surface = this;
+    return new Layout(this.options.metrics, this.attention, this.look, {
+      get isStill() {
+        return surface.isReducedMotion;
+      },
+      onBackdropError: this.options.onBackdropError,
+    });
   }
 
   private resolvedDesign(): Design | undefined {
@@ -370,7 +382,7 @@ export class Surface {
     if (this.themeOverride === theme) return;
     this.themeOverride = theme;
     this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
-    this.layout = new Layout(this.options.metrics, this.attention, this.look);
+    this.layout = this.newLayout();
     this.block = undefined;
     this.animator.snapLayout();
     this.changed();
@@ -962,11 +974,12 @@ export class Surface {
         this.systemIsDark = event.isDark;
         this.look = lookOf(this.resolvedDesign(), this.resolvedIsDark());
         // The one before it remembers colors.
-        this.layout = new Layout(this.options.metrics, this.attention, this.look);
+        this.layout = this.newLayout();
         this.block = undefined;
         this.animator.snapLayout();
         break;
       case "reducedMotion":
+        this.reducedMotionFlag = event.enabled;
         this.animator.setReducedMotion(event.enabled);
         break;
       case "scroll":

@@ -35,6 +35,7 @@ function createMockDom() {
     closePath: () => {},
     fill: () => canvasOps.push("fill"),
     stroke: () => canvasOps.push("stroke"),
+    translate: (x: number, y: number) => canvasOps.push(`translate:${x},${y}`),
     fillText: (t: string) => canvasOps.push(`fillText:${t}`),
   });
 
@@ -271,6 +272,46 @@ describe("web bundle target", () => {
     }
   });
 
+  test("a backdrop is a hidden canvas after the children, and moves without a change to them", async () => {
+    const dom = createMockDom();
+    const before = (globalThis as any).document;
+    (globalThis as any).document = dom.document;
+    const Demo = feature("demo", {
+      state: { x: number(0), title: text("Hello") },
+      actions: { move: { run: (s) => void s.x++ }, rename: { run: (s) => void (s.title = "Bye") } },
+      view: (s, a) => (
+        <Stack>
+          <Surface label="Card" backdrop={({ width }) => [rects(1).add(s.x, width / 2, 5, 5, "accent")]}>
+            <Text>{s.title}</Text>
+          </Surface>
+          <Press label="Move" onPress={() => a.move()} />
+          <Press label="Rename" onPress={() => a.rename()} />
+        </Stack>
+      ),
+    });
+    const unmount = mountWebApp(app({ title: "Demo", features: [Demo], view: () => <Demo /> }), { root: dom.root });
+    try {
+      const canvas = findAll(dom.root, (n) => n.className === "dm-backdrop")[0];
+      const card = canvas.parentNode;
+      expect(card.children.indexOf(canvas)).toBe(1);
+      expect(canvas.getAttribute("aria-hidden")).toBe("true");
+      const [paragraph] = card.children;
+      const [move, rename] = findAll(dom.root, (n) => n.tagName === "BUTTON");
+      dom.canvasOps.length = 0;
+      move.dispatch("click");
+      await Promise.resolve();
+      expect(dom.canvasOps).toContain("fillRect:1,50,5,5");
+      rename.dispatch("click");
+      await Promise.resolve();
+      expect(card.children).toEqual([paragraph, canvas]);
+      expect(paragraph.textContent).toBe("Bye");
+      expect(findAll(dom.root, (n) => n.className === "dm-backdrop")).toHaveLength(1);
+    } finally {
+      unmount();
+      (globalThis as any).document = before;
+    }
+  });
+
   test("bundles examples/shop into a tiny browser app with zero Node/Bun imports and stripped checks", async () => {
     const temp = mkdtempSync(join(tmpdir(), "doomed-web-shop-"));
     try {
@@ -278,7 +319,7 @@ describe("web bundle target", () => {
       const built = await buildWeb(project, { outDir: temp, stripChecks: true });
       expect(built.files).toEqual(["index.html", "styles.css", "app.js"]);
       expect(built.totalBytes).toBeGreaterThan(2_000);
-      expect(built.totalBytes).toBeLessThan(175_000);
+      expect(built.totalBytes).toBeLessThan(180_000);
 
       const js = readFileSync(join(temp, "app.js"), "utf8");
       const html = readFileSync(join(temp, "index.html"), "utf8");
@@ -299,7 +340,7 @@ describe("web bundle target", () => {
       const optOutDir = join(temp, "no-mcp");
       const optOutBuilt = await buildWeb({ ...project, config: { ...project.config, webMcp: false } }, { outDir: optOutDir, stripChecks: true });
       const optOutJs = readFileSync(join(optOutDir, "app.js"), "utf8");
-      expect(optOutBuilt.totalBytes).toBeLessThan(168_000);
+      expect(optOutBuilt.totalBytes).toBeLessThan(173_000);
       expect(optOutBuilt.totalBytes).toBeLessThan(built.totalBytes);
       expect(optOutJs).not.toContain("doomed_snapshot");
       expect(optOutJs).not.toContain("doomed_act");
