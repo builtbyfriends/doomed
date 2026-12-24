@@ -16,7 +16,7 @@
 - **Interact**: `press`, `type`, `submit`, `choose`, `draw` (all take `--in "Group"` / `--nth N`), `do feature.action '{}'`, `set feature '{}'`, `wait 5s`, `sleep 60s`
 - **Sync & Replay**: `offline`, `online`, `push`, `pull`, `reject mutator "code" "msg"`, `data [path] ['json']`, `open [file]`, `rewind N`, `reset`, `assert "text" [--in "Group"]`, `save-test file.test.ts ["name"]`
 - **Media**: `shot file.png|jpg [--at N --theme dark]`, `clip file.gif [--from 0 --to N --fps 6]`, `motion [file.png] [--json]`, `motion-gallery [file.png] [--json]`
-- **Verify**: `test ["filter"] [--json]`, `explore [--runs 300 --replay TOKEN --json]`, `chaos [--runs 20 --clients 4 --json]`, `check [--strict --no-cache --runs N --sign-receipt --json]`
+- **Verify**: `test ["filter"] [--json]`, `explore [--runs 300 --exhaustive --max-states N --max-depth N --replay TOKEN --json]`, `chaos [--runs 20 --clients 4 --json]`, `check [--strict --no-cache --runs N --exhaustive --against prev.tsx --recording rec.jsonl --sign-receipt --mutation-gate --min-mutation-score 0.5 --json]`
 
 ## JSON & Exit Code Contract
 - With `--json`, `stdout` emits one valid JSON payload (`ok`, command data, optional `error_code`/`remediation`, and `next_actions[]` templates).

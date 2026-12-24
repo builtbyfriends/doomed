@@ -239,15 +239,16 @@ test("random use types values that the server has, and finds the shortest way to
 
 test("random use in other threads finds the same as in one", async () => {
   const loaded = await loadEntry(join(import.meta.dir, "fixtures", "rare-problem.tsx"));
-  const alone = await explore(loaded, 300, Infinity);
+  // Opt out of BFS (`maxStates: 0`) so this test specifically exercises multi-threaded swarm worker parity.
+  const alone = await explore(loaded, 300, Infinity, { maxStates: 0 });
   expect(alone!.run).toBeGreaterThan(10);
-  expect(await explore(loaded, 300, 0)).toEqual(alone);
-  expect(await explore(loaded, alone!.run - 1, 0)).toBeUndefined();
+  expect(await explore(loaded, 300, 0, { maxStates: 0 })).toEqual(alone);
+  expect(await explore(loaded, alone!.run - 1, 0, { maxStates: 0 })).toBeUndefined();
 });
 
 test("a thread of random use that can't load the app is an error", async () => {
   const loaded = await loadEntry(join(import.meta.dir, "fixtures", "rare-problem.tsx"));
-  await expect(explore({ ...loaded, entry: join(import.meta.dir, "missing.tsx") }, 300, 0)).rejects.toThrow("missing.tsx");
+  await expect(explore({ ...loaded, entry: join(import.meta.dir, "missing.tsx") }, 300, 0, { maxStates: 0 })).rejects.toThrow("missing.tsx");
 });
 
 test("an object that moves to another list isn't shared, and one that stays in its list isn't copied", () => {

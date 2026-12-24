@@ -60,6 +60,10 @@ export interface SyncBackend {
   snapshotData(): Record<string, Record<string, any>[]>;
   /** Replaces all records from a plain snapshot (used by `Session` replay and `doomed data`). */
   restoreData(data: Record<string, Record<string, any>[]>): void;
+  /** Full exact state checkpoint (version, records, tombstones, client mutation watermarks) for BFS branching. */
+  checkpoint?(): unknown;
+  /** Restores exact backend state from a prior `checkpoint()`. */
+  restore?(snap: unknown): void;
   close?(): void;
 }
 
@@ -192,6 +196,40 @@ export function memorySyncBackend(options: { seed?: Record<string, Record<string
       records = nextRecords;
       tombstones = new Map();
     },
+    checkpoint() {
+      const recSnap: [string, [string, { row: Record<string, any>; version: number }][]][] = [];
+      for (const [col, m] of records) {
+        const entries: [string, { row: Record<string, any>; version: number }][] = [];
+        for (const [id, e] of m) entries.push([id, { row: structuredClone(e.row), version: e.version }]);
+        recSnap.push([col, entries]);
+      }
+      const tombSnap: [string, [string, number][]][] = [];
+      for (const [col, m] of tombstones) tombSnap.push([col, [...m.entries()]]);
+      const groupSnap: [string, [string, number][]][] = [];
+      for (const [g, m] of clientGroups) groupSnap.push([g, [...m.entries()]]);
+      return {
+        version,
+        records: recSnap,
+        tombstones: tombSnap,
+        clientGroups: groupSnap,
+        clientToGroup: [...clientToGroup.entries()],
+      };
+    },
+    restore(raw: any) {
+      version = raw.version;
+      records = new Map();
+      for (const [col, entries] of raw.records) {
+        const m = new Map<string, { row: Record<string, any>; version: number }>();
+        for (const [id, e] of entries) m.set(id, { row: structuredClone(e.row), version: e.version });
+        records.set(col, m);
+      }
+      tombstones = new Map();
+      for (const [col, entries] of raw.tombstones) tombstones.set(col, new Map(entries));
+      clientGroups.clear();
+      for (const [g, entries] of raw.clientGroups) clientGroups.set(g, new Map(entries));
+      clientToGroup.clear();
+      for (const [c, g] of raw.clientToGroup) clientToGroup.set(c, g);
+    },
   };
 }
 
@@ -265,12 +303,31 @@ export interface SyncServerStats {
   rbsrSkippedItems: number;
 }
 
+export interface SyncServerCheckpoint {
+  backend: unknown;
+  cvrSeq: number;
+  cvrById: Array<{
+    id: string;
+    clientKey: string;
+    version: number;
+    scopesHash: string;
+    schemaHash: string;
+    rows: [string, [string, number][]][];
+  }>;
+  clientCvrLru: [string, string[]][];
+}
+
 export interface SyncServer<S extends SyncSchema<any, any, any> = SyncSchema<any, any, any>> {
   readonly schema: S;
   readonly backend: SyncBackend;
+  readonly hasScopeFilter: boolean;
   /** Plain data view (useful in tests `t.server` and `doomed data`). */
   get data(): Record<string, Record<string, any>[]>;
   set data(next: Record<string, Record<string, any>[]>);
+  /** Exact state checkpoint for fast visited-state BFS branching and rollback. */
+  checkpoint(): SyncServerCheckpoint;
+  /** Restores exact server + CVR state from a prior `checkpoint()`. */
+  restore(snap: SyncServerCheckpoint): void;
   push(req: PushRequest, opts?: { actor?: string | null; now?: number }): PushResponse;
   pull(req: PullRequest, opts?: { actor?: string | null }): PullResponse;
   updatePresence(
@@ -1230,12 +1287,50 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   return {
     schema,
     backend,
+    hasScopeFilter: Boolean(options.scopeFilter),
     get data() {
       return backend.snapshotData();
     },
     set data(next: Record<string, Record<string, any>[]>) {
       backend.restoreData(next);
       broadcastPokeAll(backend.getVersion());
+    },
+    checkpoint(): SyncServerCheckpoint {
+      const cvrEntries: SyncServerCheckpoint["cvrById"] = [];
+      for (const rec of cvrById.values()) {
+        const rows: [string, [string, number][]][] = [];
+        for (const [col, m] of rec.rows) rows.push([col, [...m.entries()]]);
+        cvrEntries.push({
+          id: rec.id,
+          clientKey: rec.clientKey,
+          version: rec.version,
+          scopesHash: rec.scopesHash,
+          schemaHash: rec.schemaHash,
+          rows,
+        });
+      }
+      return {
+        backend: backend.checkpoint ? backend.checkpoint() : { fallbackData: backend.snapshotData() },
+        cvrSeq,
+        cvrById: cvrEntries,
+        clientCvrLru: [...clientCvrLru.entries()].map(([k, ids]) => [k, [...ids]]),
+      };
+    },
+    restore(snap: SyncServerCheckpoint): void {
+      if (backend.restore && !(snap.backend as any)?.fallbackData) {
+        backend.restore(snap.backend);
+      } else if ((snap.backend as any)?.fallbackData) {
+        backend.restoreData((snap.backend as any).fallbackData);
+      }
+      cvrSeq = snap.cvrSeq;
+      cvrById.clear();
+      for (const rec of snap.cvrById) {
+        const rows = new Map<string, Map<string, number>>();
+        for (const [col, entries] of rec.rows) rows.set(col, new Map(entries));
+        cvrById.set(rec.id, { ...rec, rows });
+      }
+      clientCvrLru.clear();
+      for (const [k, ids] of snap.clientCvrLru) clientCvrLru.set(k, [...ids]);
     },
     push,
     pull,

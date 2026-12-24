@@ -14,6 +14,7 @@ export {
   type ServerMutatorOverrides,
   type SyncBackend,
   type SyncServer,
+  type SyncServerCheckpoint,
   type SyncServerOptions,
   type SyncServerStats,
 } from "./server/core";

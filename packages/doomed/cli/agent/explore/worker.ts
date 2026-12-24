@@ -1,6 +1,6 @@
-// Runs in a thread of its own. See `exploreInThreads`.
-import { explorerOf, type Explorer, type ExploreResult, type ExploreTask } from "./explore";
-import { loadEntry } from "./load";
+// Runs a swarm explore slice in a worker thread. See `exploreInThreads` in `../explore.ts`.
+import { explorerOf, type Explorer, type ExploreResult, type ExploreTask } from "../explore";
+import { loadEntry } from "../load";
 
 declare const self: Worker;
 

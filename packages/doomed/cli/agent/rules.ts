@@ -15,6 +15,7 @@ export type RuleId =
   | "no-console-log"
   | "layer-pure-component"
   | "layer-screen-composition"
+  | "tautological-check"
   | "max-lines";
 
 export interface RuleViolation {
@@ -71,6 +72,10 @@ const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string 
   "layer-screen-composition": {
     guideTopic: "interactions",
     fixExample: 'export const HomeScreen = screen("home", { path: "/", view: ({ navigate }) => <Stack><Tasks /></Stack> });',
+  },
+  "tautological-check": {
+    guideTopic: "testing",
+    fixExample: 'checks: { "count stays non-negative": (s) => s.count >= 0 }',
   },
   "max-lines": {
     guideTopic: "ui",
@@ -319,6 +324,11 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
     }
   }
 
+  // 10. Anti-reward-hacking lint: reject vacuous/tautological `checks: { ... }` invariants
+  if (!isTest) {
+    inspectTautologicalChecks(tokens, report);
+  }
+
   if (lines.length > MAX_LINES && !isTest) {
     const meta = RULE_REMEDIATION["max-lines"];
     violations.push({
@@ -333,6 +343,240 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
   }
 
   return violations;
+}
+
+/**
+ * Inspects `checks: { ... }` object blocks for vacuous or tautological invariants that AI agents
+ * sometimes emit to satisfy verification without testing real domain constraints:
+ * - constant literal `true` / `!false`
+ * - ignoring all declared parameters (no reference to state/db/uses/derived)
+ * - reflexive comparisons (`s.x === s.x`, `s.x >= s.x`)
+ * - `|| true` short-circuits
+ * - redundant primitive `typeof s.x === "number"|"string"|"boolean"` checks (already enforced by Doomed fields)
+ */
+function inspectTautologicalChecks(
+  tokens: Token[],
+  report: (rule: RuleId, line: number, correction: string) => void,
+): void {
+  const findMatching = (openIdx: number, openCh: string, closeCh: string): number => {
+    let depth = 0;
+    for (let k = openIdx; k < tokens.length; k++) {
+      const v = tokens[k]!.value;
+      if (v === openCh) depth++;
+      else if (v === closeCh) {
+        depth--;
+        if (depth === 0) return k;
+      }
+    }
+    return -1;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "ident" || tok.value !== "checks") continue;
+    if (tokens[i + 1]?.value !== ":" || tokens[i + 2]?.value !== "{") continue;
+    const prev = tokens[i - 1];
+    if (prev && prev.value !== "," && prev.value !== "{" && prev.value !== ";") continue;
+
+    const blockStart = i + 2;
+    const blockEnd = findMatching(blockStart, "{", "}");
+    if (blockEnd === -1) continue;
+
+    // Scan top-level entries inside `checks: { ... }`
+    let p = blockStart + 1;
+    while (p < blockEnd) {
+      if (tokens[p]!.value === ",") {
+        p++;
+        continue;
+      }
+      const keyTok = tokens[p]!;
+      const entryLine = keyTok.line;
+      let cursor = p + 1;
+      if (tokens[cursor]?.value === ":") cursor++;
+
+      // Find end of this check property value at depth 0
+      let entryEnd = cursor;
+      let braceD = 0;
+      let parenD = 0;
+      let bracketD = 0;
+      while (entryEnd < blockEnd) {
+        const v = tokens[entryEnd]!.value;
+        if (v === "{") braceD++;
+        else if (v === "}") braceD--;
+        else if (v === "(") parenD++;
+        else if (v === ")") parenD--;
+        else if (v === "[") bracketD++;
+        else if (v === "]") bracketD--;
+        else if (v === "," && braceD === 0 && parenD === 0 && bracketD === 0) break;
+        entryEnd++;
+      }
+
+      const fnTokens = tokens.slice(cursor, entryEnd);
+      if (fnTokens.length > 0) {
+        const reason = detectTautologyInCheckFn(fnTokens);
+        if (reason) report("tautological-check", entryLine, reason);
+      }
+
+      p = entryEnd + 1;
+    }
+
+    i = blockEnd;
+  }
+}
+
+function detectTautologyInCheckFn(fnTokens: Token[]): string | undefined {
+  // Locate arrow `=>` at paren/brace depth 0 (or method body `{ ... }`)
+  let arrowIdx = -1;
+  let parenD = 0;
+  let braceD = 0;
+  for (let i = 0; i < fnTokens.length - 1; i++) {
+    const v = fnTokens[i]!.value;
+    if (v === "(") parenD++;
+    else if (v === ")") parenD--;
+    else if (v === "{") braceD++;
+    else if (v === "}") braceD--;
+    else if (parenD === 0 && braceD === 0 && v === "=" && fnTokens[i + 1]?.value === ">") {
+      arrowIdx = i;
+      break;
+    }
+  }
+  if (arrowIdx === -1) return undefined;
+
+  const paramTokens = fnTokens.slice(0, arrowIdx);
+  let bodyTokens = fnTokens.slice(arrowIdx + 2);
+  if (bodyTokens.length === 0) return undefined;
+
+  // Strip surrounding `{ return <expr>; }` block if it's a single return statement
+  if (bodyTokens[0]?.value === "{" && bodyTokens.at(-1)?.value === "}") {
+    const inner = bodyTokens.slice(1, -1);
+    if (inner[0]?.kind === "ident" && inner[0].value === "return") {
+      bodyTokens = inner.slice(1);
+      if (bodyTokens.at(-1)?.value === ";") bodyTokens = bodyTokens.slice(0, -1);
+    }
+  }
+  // Strip outer parentheses around expression: `((true))`
+  while (bodyTokens.length >= 2 && bodyTokens[0]?.value === "(" && bodyTokens.at(-1)?.value === ")") {
+    let d = 0;
+    let wrapsAll = true;
+    for (let k = 0; k < bodyTokens.length - 1; k++) {
+      if (bodyTokens[k]!.value === "(") d++;
+      else if (bodyTokens[k]!.value === ")") d--;
+      if (d === 0) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll) break;
+    bodyTokens = bodyTokens.slice(1, -1);
+  }
+
+  // Extract parameter identifiers (skipping type annotations after `:`)
+  const params = new Set<string>();
+  let inType = false;
+  let angleD = 0;
+  for (let i = 0; i < paramTokens.length; i++) {
+    const t = paramTokens[i]!;
+    if (t.value === ":") {
+      inType = true;
+      continue;
+    }
+    if (inType) {
+      if (t.value === "<") angleD++;
+      else if (t.value === ">") angleD = Math.max(0, angleD - 1);
+      else if ((t.value === "," || t.value === ")") && angleD === 0) inType = false;
+      continue;
+    }
+    if (t.kind === "ident" && t.value !== "function") {
+      // Skip destructured object keys (`{ a: alias }` -> keep `alias`, not `a`)
+      if (paramTokens[i + 1]?.value === ":") continue;
+      params.add(t.value);
+    }
+  }
+
+  // 1. Constant boolean literal `true` or `!false`
+  if (
+    (bodyTokens.length === 1 && bodyTokens[0]!.kind === "ident" && bodyTokens[0]!.value === "true") ||
+    (bodyTokens.length === 2 && bodyTokens[0]!.value === "!" && bodyTokens[1]!.value === "false")
+  ) {
+    return "Check always returns `true` (tautology). Assert a real invariant over feature state or synced collections";
+  }
+
+  // 2. Short-circuit `|| true` at top level
+  for (let i = 0; i < bodyTokens.length - 2; i++) {
+    if (bodyTokens[i]!.value === "|" && bodyTokens[i + 1]!.value === "|" && bodyTokens[i + 2]!.value === "true") {
+      return "Check contains `|| true` short-circuit tautology. Remove `|| true` so the invariant can actually fail";
+    }
+  }
+
+  // 3. No parameter referenced at all (e.g. `() => 1 === 1` or `(s) => MAX > 0`)
+  const nonIgnoredParams = [...params].filter((p) => !p.startsWith("_"));
+  if (params.size === 0) {
+    return "Check takes no state/db parameters and cannot verify live app invariants. Inspect `(s)` or `(s, db)`";
+  }
+  const refsAnyParam = bodyTokens.some((t, idx) => {
+    if (t.kind !== "ident") return false;
+    if (bodyTokens[idx - 1]?.value === ".") return false;
+    return params.has(t.value);
+  });
+  if (!refsAnyParam && nonIgnoredParams.length >= 0) {
+    return "Check never references any state/db parameter. Assert a real property of state or synced collections";
+  }
+
+  // 4. Trivial reflexive comparison (`s.count === s.count`, `s.x >= s.x`, `s.x <= s.x`)
+  const reflexiveReason = detectReflexiveComparison(bodyTokens);
+  if (reflexiveReason) return reflexiveReason;
+
+  // 5. Redundant whole-body `typeof <expr> === "number"|"string"|"boolean"` (Doomed schemas already enforce field types)
+  if (bodyTokens[0]?.kind === "ident" && bodyTokens[0].value === "typeof") {
+    let eqIdx = -1;
+    for (let i = 1; i < bodyTokens.length - 2; i++) {
+      if (bodyTokens[i]!.value === "=" && bodyTokens[i + 1]!.value === "=") {
+        eqIdx = i;
+        break;
+      }
+    }
+    if (eqIdx > 1) {
+      const rhsStart = bodyTokens[eqIdx + 2]?.value === "=" ? eqIdx + 3 : eqIdx + 2;
+      const rhs = bodyTokens.slice(rhsStart);
+      if (rhs.length === 1 && rhs[0]!.kind === "string" && ["number", "string", "boolean"].includes(rhs[0]!.value)) {
+        return `Check only tests \`typeof ... === "${rhs[0]!.value}"\`, which Doomed field schemas already guarantee. Assert a domain invariant instead`;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function detectReflexiveComparison(bodyTokens: Token[]): string | undefined {
+  // Split at top-level `===`, `==`, `<=`, `>=`
+  let parenD = 0;
+  let braceD = 0;
+  let bracketD = 0;
+  for (let i = 0; i < bodyTokens.length - 1; i++) {
+    const v = bodyTokens[i]!.value;
+    if (v === "(") parenD++;
+    else if (v === ")") parenD--;
+    else if (v === "{") braceD++;
+    else if (v === "}") braceD--;
+    else if (v === "[") bracketD++;
+    else if (v === "]") bracketD--;
+    if (parenD !== 0 || braceD !== 0 || bracketD !== 0) continue;
+
+    let opLen = 0;
+    if (v === "=" && bodyTokens[i + 1]?.value === "=") {
+      opLen = bodyTokens[i + 2]?.value === "=" ? 3 : 2;
+    } else if ((v === "<" || v === ">") && bodyTokens[i + 1]?.value === "=") {
+      opLen = 2;
+    }
+    if (opLen > 0) {
+      const lhs = bodyTokens.slice(0, i).map((t) => `${t.kind}:${t.value}`).join(" ");
+      const rhs = bodyTokens.slice(i + opLen).map((t) => `${t.kind}:${t.value}`).join(" ");
+      if (lhs.length > 0 && lhs === rhs) {
+        return "Check compares an expression to itself (reflexive tautology). Assert a real invariant against a bound or related field";
+      }
+    }
+  }
+  return undefined;
 }
 
 /** Returns structured rule violations across all app `.ts`/`.tsx` files in `directory`. */

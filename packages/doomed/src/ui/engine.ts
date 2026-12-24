@@ -1239,6 +1239,11 @@ export class Engine {
     return outcome;
   }
 
+  /** Evaluates all declared feature `checks` against current state & synced collections (used by hot-swap verification). */
+  checkInvariants(): string[] {
+    return this.failedChecks();
+  }
+
   private failedChecks(): string[] {
     if (this.checkedFeatures.length === 0) return [];
     const failed: string[] = [];

@@ -1,12 +1,36 @@
-// Fuzzes the app at random — including offline/online partitions, delayed push/pull,
-// server rejections, crash relaunches, canvas strokes, and timers — until a check fails,
-// shrinks to the shortest repro, and emits a copy-pasteable `dm1_` replay token & test block.
+// Bounded visited-state BFS (Layer 2) + Frontier-launched swarm DST (Layer 3) + universal un-gameable
+// oracles (Layer 1) over Doomed's real Engine & SyncServer, with shrinking and `dm1_` replay tokens.
 import { availableParallelism } from "node:os";
-import { FRAME_MS, type Entry, type Snapshot } from "../../src/ui/engine";
-import type { Element } from "../../src/ui/feature";
-import { controls, optionsOf } from "../../src/ui/screen";
-import { Simulation } from "../../src/ui/inspect/simulation";
+import type { Entry } from "../../src/ui/engine";
+import { exploreBfs, exploreSwarmFromFrontier, replayStepsStrict } from "./explore/bfs";
+import type { UniversalOracleFinding } from "./explore/oracles";
 import type { LoadedApp } from "./load";
+
+export type { UniversalOracleFinding } from "./explore/oracles";
+export { canonicalStateHash, coarseStateBucket, screenSignature } from "./explore/canonical";
+export {
+  exploreBfs,
+  exploreSwarmFromFrontier,
+  replayStepsStrict,
+  type BfsOptions,
+  type BfsOutcome,
+} from "./explore/bfs";
+export {
+  replayRecordingAgainst,
+  verifyLiveUpgrade,
+  type LiveUpgradeFailure,
+  type LiveUpgradeOptions,
+  type LiveUpgradeReport,
+  type RecordingReplayOptions,
+  type RecordingReplayReport,
+} from "./explore/upgrade";
+export {
+  runMutationGate,
+  type MutationGateOptions,
+  type MutationGateReport,
+  type MutationTarget,
+  type TestCaseLike,
+} from "./explore/mutation";
 
 /** Steps name what is on the screen or network, so a shorter list is still something real. */
 export type ExploreStep =
@@ -28,6 +52,34 @@ export interface Found {
   token: string;
 }
 
+export interface ExploreOptions {
+  runs?: number;
+  aloneMs?: number;
+  /** Enables deep exhaustive BFS (defaults to `maxStates: 2000` when true, `120` when false). */
+  exhaustive?: boolean;
+  /** Maximum unique canonical states to explore during BFS (`0` disables BFS). */
+  maxStates?: number;
+  /** Maximum transition depth to explore during BFS (default `12`). */
+  maxDepth?: number;
+  /** Enables Layer 1 universal oracles (strict view errors, GGPO rebase, UI graph, scopeFilter). Default `true`. */
+  oracles?: boolean;
+  /** Fails exploration on Layer 1 UI-graph error findings (dead-end screens, silent-drop controls). Default `true`. */
+  strictOracles?: boolean;
+}
+
+export interface ExploreReport {
+  ok: boolean;
+  exhaustivelyVerified: boolean;
+  statesVisited: number;
+  transitionsExplored: number;
+  maxDepthReached: number;
+  uniqueBuckets: number;
+  residualDiscoveryRate: number;
+  swarmRuns: number;
+  oracleFindings: UniversalOracleFinding[];
+  found?: Found;
+}
+
 export interface ExploreTask {
   entry: string;
   run: number;
@@ -40,14 +92,10 @@ export interface ExploreResult {
   error?: string;
 }
 
-const STEPS = 40;
-const STEP_MS = 700;
-/** Text that often finds mistakes, next to the values that the server has. */
-const TEXTS = ["", "a", "5", "zz"];
-const MAX_VALUES = 200;
 /** Each has the whole app in memory. */
 const MAX_THREADS = 8;
 const TOKEN_PREFIX = "dm1_";
+const SWARM_BATCH = 16;
 
 /** Encodes a deterministic shrunk failing sequence into a copy-pasteable `dm1_...` replay token. */
 export function encodeReplayToken(run: number, steps: ExploreStep[]): string {
@@ -90,44 +138,180 @@ export function stepsToTestSnippet(steps: ExploreStep[], name = "repro from expl
   return `test(${JSON.stringify(name)}, (t) => {\n${lines.join("\n")}\n});`;
 }
 
-/** Replays a `dm1_` replay token deterministically against `loaded`. */
+/** Replays a `dm1_` replay token deterministically against `loaded` with strict Layer 1 oracles. */
 export function replayExplore(loaded: LoadedApp, token: string): { run: number; result: Run } {
   const { run, steps } = decodeReplayToken(token);
-  return { run, result: perform(loaded, (_, index) => steps[index]) };
+  return { run, result: replayStepsStrict(loaded, steps, true) };
 }
 
-/** A run's number says all of its steps, so it's the same run in every thread. */
+/** A run's number determines all of its swarm weights and steps, so it's identical in every worker thread. */
 export type Explorer = (run: number) => Run;
 
 export function explorerOf(loaded: LoadedApp): Explorer {
-  const srv = loaded.createServer();
-  const values = [...TEXTS, ...textsOf(srv?.data ?? {})];
-  return (run) => perform(loaded, randomSteps(randomFrom(run * 7919), values));
+  return (run) => {
+    const out = exploreSwarmFromFrontier(loaded, { runs: 1, startSeed: run, oracles: true });
+    return out.found?.found ?? { steps: [], entries: [] };
+  };
 }
 
-export async function explore(loaded: LoadedApp, runs: number, aloneMs = 1_000): Promise<Found | undefined> {
-  const performRun = explorerOf(loaded);
-  const start = performance.now();
-  for (let run = 1; run <= runs; run++) {
-    if (loaded.entry && performance.now() - start >= aloneMs) {
-      const first = await exploreInThreads(loaded.entry, run, runs);
-      if (!first) return undefined;
-      const found = shorten(loaded, first.found);
-      return { run: first.run, found, token: encodeReplayToken(first.run, found.steps) };
+/**
+ * Full Layers 1–3 verification pass:
+ * 1. Bounded visited-state FIFO BFS with strict Layer 1 universal oracles (view errors, GGPO rebase, UI graph, scopeFilter).
+ * 2. If BFS proves the entire finite state space, finishes immediately with `exhaustivelyVerified: true`.
+ * 3. Otherwise, launches frontier-seeded swarm-weighted DST walks (spilling to worker threads past `aloneMs`).
+ */
+export async function exploreDetailed(loaded: LoadedApp, options: ExploreOptions = {}): Promise<ExploreReport> {
+  const runs = options.runs ?? 300;
+  const aloneMs = options.aloneMs ?? 1_000;
+  const exhaustive = Boolean(options.exhaustive);
+  const maxStates = options.maxStates ?? (exhaustive ? 2_000 : 120);
+  const maxDepth = options.maxDepth ?? 12;
+  const oracles = options.oracles !== false;
+  const strictOracles = options.strictOracles !== false;
+
+  let statesVisited = 0;
+  let transitionsExplored = 0;
+  let maxDepthReached = 0;
+  let uniqueBuckets = 0;
+  let residualDiscoveryRate = 0;
+  let oracleFindings: UniversalOracleFinding[] = [];
+  let frontier: ReturnType<typeof exploreBfs>["frontier"] = [];
+
+  if (maxStates > 0) {
+    const bfs = exploreBfs(loaded, { maxStates, maxDepth, oracles, strictOracles });
+    statesVisited = bfs.statesVisited;
+    transitionsExplored = bfs.transitionsExplored;
+    maxDepthReached = bfs.maxDepthReached;
+    uniqueBuckets = bfs.uniqueBuckets;
+    residualDiscoveryRate = bfs.residualDiscoveryRate;
+    oracleFindings = bfs.oracleFindings;
+    frontier = bfs.frontier;
+
+    if (bfs.found) {
+      const shrunk = shorten(loaded, bfs.found, oracles);
+      return {
+        ok: false,
+        exhaustivelyVerified: bfs.exhaustivelyVerified,
+        statesVisited,
+        transitionsExplored,
+        maxDepthReached,
+        uniqueBuckets,
+        residualDiscoveryRate,
+        swarmRuns: 0,
+        oracleFindings,
+        found: { run: 0, found: shrunk, token: encodeReplayToken(0, shrunk.steps) },
+      };
     }
-    const found = performRun(run);
-    if (found.problem) {
-      const shrunk = shorten(loaded, found);
-      return { run, found: shrunk, token: encodeReplayToken(run, shrunk.steps) };
+
+    if (bfs.exhaustivelyVerified) {
+      return {
+        ok: true,
+        exhaustivelyVerified: true,
+        statesVisited,
+        transitionsExplored,
+        maxDepthReached,
+        uniqueBuckets,
+        residualDiscoveryRate: 0,
+        swarmRuns: 0,
+        oracleFindings,
+      };
     }
   }
+
+  if (runs <= 0) {
+    return {
+      ok: true,
+      exhaustivelyVerified: false,
+      statesVisited,
+      transitionsExplored,
+      maxDepthReached,
+      uniqueBuckets,
+      residualDiscoveryRate,
+      swarmRuns: 0,
+      oracleFindings,
+    };
+  }
+
+  const start = performance.now();
+  let executed = 0;
+  while (executed < runs) {
+    if (loaded.entry && performance.now() - start >= aloneMs) {
+      const first = await exploreInThreads(loaded.entry, executed + 1, runs);
+      if (first) {
+        const shrunk = shorten(loaded, first.found, oracles);
+        return {
+          ok: false,
+          exhaustivelyVerified: false,
+          statesVisited,
+          transitionsExplored,
+          maxDepthReached,
+          uniqueBuckets,
+          residualDiscoveryRate,
+          swarmRuns: first.run,
+          oracleFindings,
+          found: { run: first.run, found: shrunk, token: encodeReplayToken(first.run, shrunk.steps) },
+        };
+      }
+      executed = runs;
+      break;
+    }
+
+    const batch = Math.min(SWARM_BATCH, runs - executed);
+    const swarm = exploreSwarmFromFrontier(loaded, {
+      runs: batch,
+      frontier,
+      oracles,
+      startSeed: executed + 1,
+    });
+    executed += swarm.runsExecuted;
+    uniqueBuckets = Math.max(uniqueBuckets, swarm.uniqueBuckets);
+    if (swarm.runsExecuted > 0) residualDiscoveryRate = swarm.residualDiscoveryRate;
+
+    if (swarm.found) {
+      const shrunk = shorten(loaded, swarm.found.found, oracles);
+      return {
+        ok: false,
+        exhaustivelyVerified: false,
+        statesVisited,
+        transitionsExplored,
+        maxDepthReached,
+        uniqueBuckets,
+        residualDiscoveryRate,
+        swarmRuns: swarm.found.run,
+        oracleFindings,
+        found: { run: swarm.found.run, found: shrunk, token: encodeReplayToken(swarm.found.run, shrunk.steps) },
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    exhaustivelyVerified: false,
+    statesVisited,
+    transitionsExplored,
+    maxDepthReached,
+    uniqueBuckets,
+    residualDiscoveryRate,
+    swarmRuns: executed,
+    oracleFindings,
+  };
+}
+
+export async function explore(
+  loaded: LoadedApp,
+  runs: number,
+  aloneMs = 1_000,
+  options?: Omit<ExploreOptions, "runs" | "aloneMs">,
+): Promise<Found | undefined> {
+  const report = await exploreDetailed(loaded, { ...options, runs, aloneMs });
+  return report.found;
 }
 
 async function exploreInThreads(entry: string, from: number, to: number): Promise<{ run: number; found: Run } | undefined> {
   let next = from;
   let first: { run: number; found: Run } | undefined;
   const threads = Math.min(availableParallelism(), MAX_THREADS, to - from + 1);
-  const workers = Array.from({ length: threads }, () => new Worker(new URL("./explore-worker.ts", import.meta.url).href));
+  const workers = Array.from({ length: threads }, () => new Worker(new URL("./explore/worker.ts", import.meta.url).href));
   const work = (worker: Worker) =>
     new Promise<void>((resolve, reject) => {
       const giveNext = () => {
@@ -151,200 +335,19 @@ async function exploreInThreads(entry: string, from: number, to: number): Promis
   }
 }
 
-function textsOf(data: any): string[] {
-  const found = new Set<string>();
-  const visit = (value: any) => {
-    if (found.size >= MAX_VALUES) return;
-    if (typeof value === "string" && value.length <= 40) found.add(value);
-    if (typeof value !== "object" || value === null) return;
-    if (!Array.isArray(value)) Object.keys(value).forEach((key) => found.add(key));
-    Object.values(value).forEach(visit);
-  };
-  visit(data);
-  return [...found];
-}
+function shorten(loaded: LoadedApp, found: Run, checkOracles: boolean): Run {
+  // Only delta-minimize when step-by-step replay reproduces the exact problem string
+  // (graph-level findings like silent-drop controls already hold their shortest BFS witness).
+  const check = replayStepsStrict(loaded, found.steps, checkOracles);
+  if (check.problem !== found.problem) return found;
 
-const usableOf = new WeakMap<Element[], Element[]>();
-const canvasesOf = new WeakMap<Element[], Element[]>();
-
-function collectCanvases(elements: Element[], out: Element[] = []): Element[] {
-  for (const el of elements) {
-    if (el.type === "Canvas" && !el.props.disabled && (el.props.onStart || el.props.onMove)) out.push(el);
-    else if (el.props.children) collectCanvases(el.props.children, out);
-  }
-  return out;
-}
-
-function usableOn(screen: Element[]): Element[] {
-  let found = usableOf.get(screen);
-  if (!found) usableOf.set(screen, (found = controls(screen).filter(({ props }) => !props.disabled)));
-  return found;
-}
-
-function usableCanvases(screen: Element[]): Element[] {
-  let found = canvasesOf.get(screen);
-  if (!found) canvasesOf.set(screen, (found = collectCanvases(screen)));
-  return found;
-}
-
-type Next = (simulation: Simulation, index: number) => ExploreStep | undefined;
-
-function randomSteps(random: () => number, values: string[]): Next {
-  const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)]!;
-  return (simulation, index) => {
-    if (index >= STEPS) return undefined;
-    const hasSync = Boolean(simulation.engine.syncStore);
-    const pending = simulation.engine.pendingCount;
-    const timers = simulation.engine.timers();
-    const screen = simulation.screen();
-    const usable = usableOn(screen);
-    const canvases = usableCanvases(screen);
-    const kind = random();
-
-    if (hasSync && !simulation.engine.syncStore!.bootstrapped && simulation.online && kind < 0.5) {
-      return { kind: "sync", action: "pull" };
-    }
-    if (hasSync && kind < 0.28) {
-      const r = random();
-      if (!simulation.online) return r < 0.25 ? { kind: "sync", action: "relaunch" } : { kind: "sync", action: "online" };
-      if (pending > 0 && r < 0.55) return { kind: "sync", action: "push" };
-      if (r < 0.68) {
-        const muts = Object.keys(simulation.engine.syncSchema?.mutators ?? {});
-        if (muts.length > 0) return { kind: "sync", action: "reject", mutator: pick(muts) };
-      }
-      if (r < 0.78) return { kind: "sync", action: "relaunch" };
-      if (r < 0.9) return { kind: "sync", action: "offline" };
-      return { kind: "sync", action: "pull" };
-    }
-    if (timers.length > 0 && kind < 0.45) return { kind: "timer", name: pick(timers).name };
-    if (canvases.length > 0 && kind < 0.52) {
-      const c = pick(canvases);
-      const w = Math.max(10, Number(c.props.width) || 100);
-      const h = Math.max(10, Number(c.props.height) || 100);
-      return {
-        kind: "draw",
-        label: c.props.label,
-        points: [
-          Math.round(random() * w),
-          Math.round(random() * h),
-          Math.round(random() * w),
-          Math.round(random() * h),
-        ],
-      };
-    }
-    if (usable.length === 0) return hasSync && !simulation.online ? { kind: "sync", action: "online" } : undefined;
-    const element = pick(usable);
-    const { type } = element;
-    const { label, onSubmit } = element.props;
-    if (type === "Press" || type === "Link") return { kind: "use", type, label };
-    if (type === "Choice") return { kind: "use", type, label, value: pick(optionsOf(element)).value };
-    if (onSubmit && random() < 0.3) return { kind: "submit", label };
-    return { kind: "use", type, label, value: pick(values) };
-  };
-}
-
-function perform(loaded: LoadedApp, next: Next): Run {
-  const run: Run = { steps: [], entries: [] };
-  let index = 0;
-  const server = loaded.createServer();
-  const makeSim = (from?: Snapshot, opts?: { online?: boolean; paused?: boolean }) =>
-    new Simulation(
-      loaded.app,
-      server,
-      {
-        seed: () => run.entries.length + 1,
-        onEntry: (entry) => void run.entries.push(entry),
-        onOutcome({ label, error, failedChecks }) {
-          if (failedChecks[0]) run.problem ??= `Check failed: ${failedChecks[0]}`;
-          if (error) run.problem ??= `Error in ${label}: ${error}`;
-        },
-      },
-      from,
-      { paused: true, ...opts },
-    );
-
-  let simulation: Simulation | undefined;
-  try {
-    simulation = makeSim();
-    // Initial bootstrap pull if synced
-    if (simulation.engine.syncStore) simulation.pull();
-    for (let step = next(simulation, index); step && !run.problem; step = next(simulation, ++index)) {
-      simulation.now += STEP_MS;
-      if (step.kind === "sync" && step.action === "relaunch") {
-        const { now, online, paused } = simulation;
-        const saved: Snapshot = {
-          state: simulation.engine.savedState(),
-          ...(simulation.engine.syncStore && { sync: simulation.engine.syncStore.snapshot() }),
-        };
-        simulation.disconnect();
-        simulation = makeSim(saved, { online, paused });
-        simulation.now = now;
-        run.steps.push(step);
-        continue;
-      }
-      if (doStep(simulation, step)) run.steps.push(step);
-    }
-    if (!run.problem) simulation.screen();
-  } catch (error) {
-    run.problem ??= `The view failed: ${error instanceof Error ? error.message : error}`;
-  } finally {
-    simulation?.disconnect();
-  }
-  return run;
-}
-
-function doStep(simulation: Simulation, step: ExploreStep): boolean {
-  if (step.kind === "sync") {
-    if (!simulation.engine.syncStore) return false;
-    if (step.action === "offline") {
-      if (!simulation.online) return false;
-      simulation.setOffline();
-      return true;
-    }
-    if (step.action === "online") {
-      if (simulation.online) return false;
-      simulation.setOnline();
-      return true;
-    }
-    if (step.action === "reject") {
-      if (!step.mutator) return false;
-      simulation.nextRejections.set(step.mutator, { code: "rejected", error: "Injected rejection" });
-      return true;
-    }
-    if (step.action === "push") return simulation.push();
-    return simulation.pull();
-  }
-  if (step.kind === "timer") {
-    const timer = simulation.engine.timers().find(({ name }) => name === step.name);
-    if (!timer) return false;
-    simulation.now += timer.every === "frame" ? FRAME_MS : timer.every;
-    simulation.apply({ type: "timer", name: timer.name });
-    return true;
-  }
-  if (step.kind === "draw") {
-    const canvas = usableCanvases(simulation.screen()).find(({ props }) => props.label === step.label);
-    if (!canvas) return false;
-    simulation.draw(step.label, [step.points]);
-    return true;
-  }
-  const type = step.kind === "submit" ? "Input" : step.type;
-  const element = usableOn(simulation.screen()).find(({ type: found, props }) => found === type && props.label === step.label);
-  if (!element) return false;
-  if (step.kind === "submit") element.props.onSubmit?.();
-  else if (type === "Press") element.props.onPress();
-  else if (type === "Link") element.props.onOpen?.(element.props.href);
-  else element.props.onChange?.(step.value);
-  return true;
-}
-
-function shorten(loaded: LoadedApp, found: Run): Run {
-  let shortest = found;
+  let shortest = check;
   for (let before = Infinity; shortest.steps.length < before; ) {
     before = shortest.steps.length;
     for (const size of [4, 3, 2, 1]) {
       for (let start = shortest.steps.length - size; start >= 0; start--) {
         const steps = shortest.steps.toSpliced(start, size);
-        const run = perform(loaded, (_, index) => steps[index]);
+        const run = replayStepsStrict(loaded, steps, checkOracles);
         if (run.problem !== found.problem) continue;
         shortest = run;
         start = Math.min(start, shortest.steps.length - size + 1);
@@ -352,9 +355,4 @@ function shorten(loaded: LoadedApp, found: Run): Run {
     }
   }
   return shortest;
-}
-
-function randomFrom(seed: number): () => number {
-  let current = seed;
-  return () => ((current = (current * 48271) % 2147483647) - 1) / 2147483646;
 }

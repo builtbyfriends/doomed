@@ -25,9 +25,10 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 - **Multiplayer & restarts**: `movePointer(x, y)`, `leavePointer()`, `setPresence(partial)`, `client(presence?)`, `open()`, `relaunch()` (preserves SQLite/outbox & feature state across restarts)
 - **Assertions & inspection**: `sees(text, group)`, `seesNo(text, group)`, `enabled(label)`, `disabled(label)`, `equal(got, expected)`, `scopedState(id)`, `derivedOf(key)`, `widgetState(id)`, `audit()`, `checkPattern(pattern)`, `auditMotion(trigger)`, `budget(limits, run)`, `screen(group)`, `db`, `server`, `pushed`
 
-## Fuzzing, Chaos & Time-Travel Debugging
-- `doomed explore --runs 300 --json`: Fuzzes actions, offline/online partitions, server rejections, timers, and relaunches; emits minimized steps + a copy-pasteable `dm1_...` replay token.
-- `doomed explore --replay dm1_...`: Replays the exact failing seed deterministically and loads it into the headless session.
-- `doomed chaos --clients 4 --steps 150 --seed 1 --json`: Multi-client deterministic sync fuzzer with automatic `ddmin` trace shrinking (`--http --profile flaky-wifi`, `--herd` open-loop reconnect storm with Coordinated Omission correction, or `--proxy --port 4100`).
+## Model Checking, Swarm Fuzzing, Live-Upgrade & Replay
+- `doomed explore [--exhaustive] [--max-states N] [--max-depth N] [--runs 300] [--json]`: Runs bounded visited-state FIFO BFS (proving finite flows with `exhaustivelyVerified: true`) + frontier-launched swarm DST + universal un-gameable oracles (strict view errors, GGPO forced-rebase purity, dead-end screen & silent-drop control audits, cross-tenant `scopeFilter` isolation), emitting minimized steps and a `dm1_...` replay token.
+- `doomed explore --replay dm1_...`: Replays the exact failing token deterministically into the headless session.
+- `doomed check --against src/prev.tsx --recording dist/rec.jsonl --json`: Verifies live `hotSwap(vN -> vN+1)` across dirty states & pending offline outboxes plus historical recording replay.
+- `doomed chaos --clients 4 --steps 150 --seed 1 --json`: Multi-client deterministic sync fuzzer with `ddmin` trace shrinking (`--http --profile flaky-wifi`, `--herd`, or `--proxy --port 4100`).
 - `doomed open [recording.jsonl]` -> `doomed log --last 20` -> `doomed rewind N`: Rewind to the step right before a bug, edit code, and verify the fix.
 - `doomed assert "text" --in "Group"` + `doomed save-test file.test.ts "name"`: Export interactive headless steps straight into a `.test.ts` file.

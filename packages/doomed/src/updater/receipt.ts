@@ -46,6 +46,7 @@ export interface DoomedCheckReceipt {
     audit: { ok: boolean; errors: number; warnings: number };
     tests: { ok: boolean; passed: number; total: number; cached: number };
     explore: { ok: boolean; runs: number; cached: boolean; token: string | null };
+    mutation?: { ok: boolean; killed: number; total: number; killRate: number; minKillRate: number };
   };
   ok: boolean;
   durationMs: number;
@@ -99,6 +100,13 @@ export function verifyCheckReceipt(receipt: unknown, expectedApp: string, public
   }
   if (!r.ok || r.veinReceipt.exit_code !== 0) {
     return { ok: false, code: "check_failed", reason: "Receipt records a failing check run" };
+  }
+  if (r.checks?.mutation && !r.checks.mutation.ok) {
+    return {
+      ok: false,
+      code: "check_failed",
+      reason: `Receipt mutation kill rate ${Math.round(r.checks.mutation.killRate * 100)}% is below required ${Math.round(r.checks.mutation.minKillRate * 100)}%`,
+    };
   }
   if (r.savedShapeCompatible === false) {
     return {

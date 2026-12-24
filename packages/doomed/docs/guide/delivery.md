@@ -2,7 +2,7 @@
 
 ## Cryptographic Check Receipts (Ed25519 + RFC 8709 OpenSSH `SSHSIG`)
 - `doomed keys --ssh`: Exports the app's Ed25519 public key in Vein `allowed_signers` format (`<app-id> ssh-ed25519 ...`).
-- `doomed check --sign-receipt --json`: Runs types, AST rules, audit, saved-shape check, feature-cone incremental tests (`dist/feature-cache.json`), and `explore`, then writes `dist/check-receipt.json` containing both a `doomed-ed25519` signature and an OpenSSH `SSHSIG` `veinReceipt`.
+- `doomed check --sign-receipt --json`: Runs types, AST rules (including tautological `checks` lint), audit, saved-shape check, optional `--against` live-upgrade & `--recording` replay, feature-cone incremental tests, BFS+swarm `explore`, and an in-memory semantic mutation gate (requiring `>= 50%` mutant kill rate via `--min-mutation-score`), then writes `dist/check-receipt.json` with both `doomed-ed25519` and OpenSSH `SSHSIG` signatures.
 - Pass `--no-cache` or `--strict` for clean Tier-2 / central verification without incremental cache reuse.
 - Forward Vein metadata flags when invoked from a Vein hook: `--bundle-id`, `--check-name`, `--tree-sha`, `--test-suite-sha`, `--runner-id`.
 

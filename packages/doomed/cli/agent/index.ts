@@ -8,7 +8,7 @@ import { createAgent } from "../../src/ui/inspect/agent-bridge";
 import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "../../src/ui/inspect/audit";
 import { short } from "../../src/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "../../src/ui/inspect";
-import { recordingPath } from "../../src/ui/inspect/recording";
+import { readRecording, recordingPath } from "../../src/ui/inspect/recording";
 import type { RouterFeature } from "../../src/ui/router";
 import { findGroup, toText, type Where } from "../../src/ui/screen";
 import { Surface } from "../../src/ui/surface";
@@ -16,7 +16,16 @@ import { unreadable } from "../../src/ui/tokens";
 import { outputPath, type Project } from "../project";
 import { analyzeApp, formatAnalysis } from "./analyze";
 import { runChaosCli } from "./chaos";
-import { explore, replayExplore, stepsToTestSnippet } from "./explore";
+import {
+  exploreDetailed,
+  replayExplore,
+  replayRecordingAgainst,
+  runMutationGate,
+  stepsToTestSnippet,
+  verifyLiveUpgrade,
+  type MutationGateReport,
+  type TestCaseLike,
+} from "./explore";
 import {
   buildSignedCheckReceipt,
   computeDoomedTestSuiteSha,
@@ -27,7 +36,7 @@ import {
   loadFeatureCache,
   saveFeatureCache,
 } from "./feature-cache";
-import { loadApp, type LoadedApp } from "./load";
+import { loadApp, loadEntry, type LoadedApp } from "./load";
 import { linesOf } from "./path";
 import { formatRuleViolations, inspectRules } from "./rules";
 import { formatOf, renderMotionGallery, renderMotionXRay, saveClip, saveScreenshot } from "./screenshot";
@@ -65,7 +74,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   clip file.gif [--from 0 --to N] Animated GIF across ticks (macOS). Also takes --fps 6 --theme dark
   motion [file.png] [--at N] [--theme dark] [--json]  Motion X-Ray chronophotograph + choreography report
   motion-gallery [file.png] [--at N] [--theme dark] [--json]  Compare crisp, balanced, expressive, reduced presets
-  explore [--runs 300] [--replay TOKEN] [--json]  Fuzz the app and emit a copy-pasteable dm1_ replay token
+  explore [--runs 300] [--exhaustive] [--max-states N] [--max-depth N] [--replay TOKEN] [--json]  BFS model-check + frontier swarm fuzzing with dm1_ replay tokens
   chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --herd / --proxy)
   test ["part of a name"] [--json] Run the tests in files that end in .test.ts
   check [--strict] [--no-cache] [--receipt [file]] [--json]  Types, rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt
@@ -80,6 +89,9 @@ export interface AgentOptions {
   in?: string;
   last?: number;
   runs?: number;
+  exhaustive?: boolean;
+  maxStates?: number;
+  maxDepth?: number;
   clients?: number;
   steps?: number;
   seed?: number;
@@ -95,10 +107,14 @@ export interface AgentOptions {
   dead?: boolean;
   motion?: boolean;
   replay?: string;
+  against?: string;
+  recording?: string;
   strict?: boolean;
   noCache?: boolean;
   receipt?: string;
   signReceipt?: boolean;
+  mutationGate?: boolean;
+  minMutationScore?: number;
   bundleId?: string;
   checkName?: string;
   treeSha?: string;
@@ -173,12 +189,39 @@ async function runExplore({ loaded, session, options }: Context): Promise<boolea
     return ok;
   }
   const runs = options.runs ?? 300;
-  const result = await explore(loaded, runs);
-  if (!result) {
-    if (options.json) console.log(JSON.stringify({ ok: true, runs }));
-    else console.log(`explore: ${runs} runs, no failed checks or errors`);
+  const report = await exploreDetailed(loaded, {
+    runs,
+    exhaustive: options.exhaustive,
+    maxStates: options.maxStates,
+    maxDepth: options.maxDepth,
+  });
+  if (!report.found) {
+    if (options.json) {
+      console.log(
+        JSON.stringify({
+          ok: true,
+          runs: report.swarmRuns,
+          exhaustivelyVerified: report.exhaustivelyVerified,
+          statesVisited: report.statesVisited,
+          transitionsExplored: report.transitionsExplored,
+          maxDepthReached: report.maxDepthReached,
+          uniqueBuckets: report.uniqueBuckets,
+          residualDiscoveryRate: report.residualDiscoveryRate,
+          oracleFindings: report.oracleFindings,
+        }),
+      );
+    } else if (report.exhaustivelyVerified) {
+      console.log(
+        `explore: exhaustively verified (${report.statesVisited} unique states, ${report.transitionsExplored} transitions, depth ${report.maxDepthReached})`,
+      );
+    } else {
+      console.log(
+        `explore: ${report.statesVisited} BFS states + ${report.swarmRuns} swarm runs, no failed checks or errors (residual discovery ~${Math.round(report.residualDiscoveryRate * 100)}%)`,
+      );
+    }
     return true;
   }
+  const result = report.found;
   const log = await session.load(result.found.entries);
   const snippet = stepsToTestSnippet(result.found.steps, `explore repro (run ${result.run})`);
   if (options.json) {
@@ -190,10 +233,15 @@ async function runExplore({ loaded, session, options }: Context): Promise<boolea
         token: result.token,
         steps: result.found.steps,
         testSnippet: snippet,
+        exhaustivelyVerified: report.exhaustivelyVerified,
+        statesVisited: report.statesVisited,
+        transitionsExplored: report.transitionsExplored,
+        oracleFindings: report.oracleFindings,
       }),
     );
   } else {
-    console.log(`explore: ${result.found.problem}\nFound on run ${result.run}. The shortest steps are:\n${describeAll(log)}`);
+    const source = result.run === 0 ? "BFS" : `run ${result.run}`;
+    console.log(`explore: ${result.found.problem}\nFound via ${source}. The shortest steps are:\n${describeAll(log)}`);
     console.log(`Replay with: doomed explore --replay ${result.token}`);
     console.log(`Test snippet:\n${snippet}`);
     console.log("These steps are now the session. Try: screen --at N, state --at N");
@@ -536,6 +584,14 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const audit = runAudit(context);
     const savedShape = await inspectSavedShapeCompatibility(project, loaded);
 
+    // Optional Layer 4 behavioral live-upgrade & historical recording verification
+    const liveUpgrade = options.against
+      ? verifyLiveUpgrade(await loadEntry(resolve(project.directory, options.against)), loaded)
+      : undefined;
+    const recordingReplay = options.recording
+      ? replayRecordingAgainst(readRecording(resolve(project.directory, options.recording)), loaded)
+      : undefined;
+
     // Run tests with feature-cone incremental caching (invalidated when the test suite or shared code changes).
     const testFiles = readdirSync(loaded.directory, { recursive: true })
       .map(String)
@@ -590,18 +646,24 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const exploreRuns = options.runs ?? 300;
     const expKey = exploreCacheKey(analysis, codeSha, exploreRuns);
     let exploreCached = false;
-    let exploreFound: Awaited<ReturnType<typeof explore>> = undefined;
-    if (useCache && cache.explore?.key === expKey && cache.explore.runs >= exploreRuns) {
+    let exploreReport: Awaited<ReturnType<typeof exploreDetailed>> | undefined;
+    if (useCache && cache.explore?.key === expKey && cache.explore.runs >= exploreRuns && !options.exhaustive) {
       exploreCached = true;
     } else {
-      exploreFound = await explore(loaded, exploreRuns);
-      if (exploreFound) {
-        await session.load(exploreFound.found.entries);
+      exploreReport = await exploreDetailed(loaded, {
+        runs: exploreRuns,
+        exhaustive: options.exhaustive,
+        maxStates: options.maxStates,
+        maxDepth: options.maxDepth,
+      });
+      if (exploreReport.found) {
+        await session.load(exploreReport.found.found.entries);
         delete cache.explore;
       } else {
         cache.explore = { key: expKey, runs: exploreRuns, timestamp: Date.now() };
       }
     }
+    const exploreFound = exploreReport?.found;
 
     if (types.ok && rules.ok && audit.ok) {
       await saveFeatureCache(project, cache);
@@ -609,20 +671,63 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
 
     const testsOk = testFailures.length === 0;
     const exploreOk = !exploreFound;
-    const ok = types.ok && rules.ok && audit.ok && savedShape.compatible && testsOk && exploreOk;
+    const liveUpgradeOk = !liveUpgrade || liveUpgrade.ok;
+    const recordingOk = !recordingReplay || recordingReplay.ok;
+    const baseOk = types.ok && rules.ok && audit.ok && savedShape.compatible && liveUpgradeOk && recordingOk && testsOk && exploreOk;
+
+    // Layer 5: Anti-reward-hacking semantic mutation gate (enabled automatically on `--sign-receipt` or `--mutation-gate`).
+    const wantReceipt = Boolean(options.receipt || options.signReceipt);
+    const wantMutationGate = Boolean(options.mutationGate || wantReceipt);
+    let mutation: MutationGateReport | undefined;
+    if (wantMutationGate && baseOk) {
+      const allTestCases: TestCaseLike[] = [];
+      for (const file of testFiles) {
+        cases.length = 0;
+        const abs = resolve(loaded.directory, file);
+        await import(`${abs}?doomed_mut=${codeSha}`);
+        for (const tc of cases) allTestCases.push({ name: tc.name, run: tc.run });
+      }
+      mutation = runMutationGate(loaded, allTestCases, project.config.design, {
+        ...(options.minMutationScore !== undefined ? { minKillRate: options.minMutationScore } : {}),
+      });
+    }
+    const mutationOk = !mutation || mutation.ok;
+    const ok = baseOk && mutationOk;
     const durationMs = Date.now() - startedAt;
 
-    const wantReceipt = Boolean(options.receipt || options.signReceipt);
     const receiptPath = options.receipt || outputPath(project, "check-receipt.json");
     const logLines: string[] = [
       types.output,
       rules.ok ? "rules: ok" : rules.broken.join("\n"),
       formatAudit(audit.findings),
       savedShape.compatible ? "saved-shape: ok" : `saved-shape: ${savedShape.issues.join("; ")}`,
+      ...(liveUpgrade
+        ? [
+            liveUpgrade.ok
+              ? `live-upgrade: ok (${liveUpgrade.statesTested} dirty vN states, ${liveUpgrade.dirtyOutboxStatesTested} with pending outbox)`
+              : `live-upgrade: FAILED [${liveUpgrade.failure?.phase}] ${liveUpgrade.failure?.message}`,
+          ]
+        : []),
+      ...(recordingReplay
+        ? [
+            recordingReplay.ok
+              ? `recording-replay: ok (${recordingReplay.entriesReplayed} entries)`
+              : `recording-replay: FAILED at entry #${(recordingReplay.failure?.entryIndex ?? 0) + 1}: ${recordingReplay.failure?.message}`,
+          ]
+        : []),
       `tests: ${passedTests} of ${totalTests} passed${cachedTests > 0 ? ` (${cachedTests} cached)` : ""}`,
       exploreOk
-        ? `explore: ${exploreRuns} runs, no failed checks or errors${exploreCached ? " (cached)" : ""}`
+        ? exploreReport?.exhaustivelyVerified
+          ? `explore: exhaustively verified (${exploreReport.statesVisited} states, ${exploreReport.transitionsExplored} transitions)`
+          : `explore: ${exploreRuns} runs, no failed checks or errors${exploreCached ? " (cached)" : ""}`
         : `explore: ${exploreFound!.found.problem} (replay: doomed explore --replay ${exploreFound!.token})`,
+      ...(mutation
+        ? [
+            mutation.ok
+              ? `mutation-gate: ok (${mutation.killedMutants}/${mutation.totalMutants} killed, ${Math.round(mutation.killRate * 100)}%, ${mutation.durationMs}ms)`
+              : `mutation-gate: FAILED (${mutation.killedMutants}/${mutation.totalMutants} killed, ${Math.round(mutation.killRate * 100)}% < ${Math.round(mutation.minKillRate * 100)}% required; survived: ${mutation.survived.slice(0, 5).map((s) => `${s.feature}.${s.target}[${s.kind}]`).join(", ")})`,
+          ]
+        : []),
     ];
 
     let signedReceipt: Awaited<ReturnType<typeof buildSignedCheckReceipt>> | undefined;
@@ -643,6 +748,17 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
           },
           tests: { ok: testsOk, passed: passedTests, total: totalTests, cached: cachedTests },
           explore: { ok: exploreOk, runs: exploreRuns, cached: exploreCached, token: exploreFound?.token ?? null },
+          ...(mutation
+            ? {
+                mutation: {
+                  ok: mutation.ok,
+                  killed: mutation.killedMutants,
+                  total: mutation.totalMutants,
+                  killRate: mutation.killRate,
+                  minKillRate: mutation.minKillRate,
+                },
+              }
+            : {}),
         },
         ok,
         durationMs,
@@ -708,6 +824,13 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
           remediation.push(`Add \`was(...)\` migrations or \`dropped\` entries: ${savedShape.issues.join("; ")}`);
           next_actions.push({ command: "doomed guide evolution --json", description: "Read schema evolution (`was` / `dropped`) guide" });
         }
+        if (liveUpgrade && !liveUpgrade.ok && liveUpgrade.failure) {
+          remediation.push(`Live upgrade hot-swap failed (${liveUpgrade.failure.phase}): ${liveUpgrade.failure.message}`);
+          next_actions.push({ command: "doomed guide evolution --json", description: "Fix live hot-swap migration or pending outbox handling" });
+        }
+        if (recordingReplay && !recordingReplay.ok && recordingReplay.failure) {
+          remediation.push(`Historical recording replay failed: ${recordingReplay.failure.message}`);
+        }
         if (!testsOk) {
           remediation.push(`Fix ${testFailures.length} failing test(s) in \`tests.failures\`.`);
           next_actions.push({ command: "doomed test --json", description: "Re-run deterministic test suite" });
@@ -718,6 +841,16 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
             command: `doomed explore --replay ${exploreFound.token}`,
             description: "Deterministically replay the minimized invariant failure",
           });
+        }
+        if (mutation && !mutation.ok) {
+          const sample = mutation.survived
+            .slice(0, 4)
+            .map((s) => `${s.feature}.${s.target} (${s.kind})`)
+            .join(", ");
+          remediation.push(
+            `Mutation gate failed (${mutation.killedMutants}/${mutation.totalMutants} killed = ${Math.round(mutation.killRate * 100)}%, requires >= ${Math.round(mutation.minKillRate * 100)}%). Add real assertions in .test.ts or stronger feature \`checks\` covering: ${sample}`,
+          );
+          next_actions.push({ command: "doomed guide testing --json", description: "Read how to write stronger tests and invariants" });
         }
         if (next_actions.length === 0) {
           next_actions.push({ command: "doomed guide cli --json", description: "Review CLI verification commands" });
@@ -733,10 +866,32 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
           rules: { ok: rules.ok, violations: rules.ruleViolations, contrast: rules.contrastIssues },
           audit,
           savedShape,
+          ...(liveUpgrade ? { liveUpgrade } : {}),
+          ...(recordingReplay ? { recordingReplay } : {}),
+          ...(mutation ? { mutation } : {}),
           tests: { ok: testsOk, passed: passedTests, total: totalTests, cached: cachedTests, failures: testFailures },
           explore: exploreFound
-            ? { ok: false, run: exploreFound.run, problem: exploreFound.found.problem, token: exploreFound.token, cached: false }
-            : { ok: true, runs: exploreRuns, cached: exploreCached },
+            ? {
+                ok: false,
+                run: exploreFound.run,
+                problem: exploreFound.found.problem,
+                token: exploreFound.token,
+                cached: false,
+                ...(exploreReport ? { statesVisited: exploreReport.statesVisited, exhaustivelyVerified: exploreReport.exhaustivelyVerified } : {}),
+              }
+            : {
+                ok: true,
+                runs: exploreRuns,
+                cached: exploreCached,
+                ...(exploreReport
+                  ? {
+                      exhaustivelyVerified: exploreReport.exhaustivelyVerified,
+                      statesVisited: exploreReport.statesVisited,
+                      transitionsExplored: exploreReport.transitionsExplored,
+                      residualDiscoveryRate: exploreReport.residualDiscoveryRate,
+                    }
+                  : {}),
+              },
           ...(signedReceipt ? { receiptPath, receipt: signedReceipt } : {}),
           ...(remediation.length > 0 ? { remediation } : {}),
           next_actions,
