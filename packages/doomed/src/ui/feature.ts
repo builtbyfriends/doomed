@@ -437,7 +437,7 @@ const foundation = <Props>(name: string): ((props: Props) => Element) => Object.
 export type TextWeight = "regular" | "medium" | "bold";
 
 /**
- * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono`, `serif` or `italic`:
+ * Text. A `Text` inside another one is a part of its sentence with its own `color`, `weight`, `mono`, `serif`, `italic`, `mark` or `bar`:
  * `<Text mono><Text color="keyword">const</Text> rate = <Text color="number">0.2</Text></Text>`
  */
 export const Text = foundation<
@@ -453,6 +453,10 @@ export const Text = foundation<
     serif?: boolean;
     /** Slanted, for stress, titles of works and foreign words. */
     italic?: boolean;
+    /** Colors the room behind the text, such as behind words that are new. */
+    mark?: Signal;
+    /** A thin upright line before the text, as high as the row. It takes no room, so the text stays where it is. It shows where words are gone. */
+    bar?: Signal;
     /** A line under the text or through it. */
     line?: "under" | "through";
     /** Horizontal text alignment within the available width. */
