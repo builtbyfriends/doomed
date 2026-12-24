@@ -1679,6 +1679,7 @@ const DEFAULT_UI_CONTROLS: UiControls = {
   openUrl() {},
   setTheme() {},
   theme: "system",
+  setPalette() {},
   focus() {},
 };
 function randomFrom(seed: number): () => number {

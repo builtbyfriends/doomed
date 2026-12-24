@@ -16,7 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
-import type { CodeColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
+import type { CodeColor, Colors, OwnColor, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
   type: any;
@@ -68,6 +68,8 @@ export interface UiControls {
   setTheme(theme: "system" | "light" | "dark"): void;
   /** Current theme mode (`"system" | "light" | "dark"`). */
   readonly theme: "system" | "light" | "dark";
+  /** Replaces a palette of the design until the app closes, or adds one, such as for an accent that a person picks. */
+  setPalette(name: string, colors: Colors): void;
   /** Programmatically moves keyboard focus to the first enabled control with this label. */
   focus(label: string): void;
 }
@@ -292,8 +294,12 @@ export const app = <S extends SyncSchema<any, any, any> | undefined = undefined>
 // The foundations. There are no other elements or styles.
 
 export type Space = "xs" | "sm" | "md" | "lg" | "xl";
+/** A token, or pixels where a design needs an exact size. */
+export type Gap = "none" | Space | number;
 /** The same all around, or `x` for the sides and `y` for the top and bottom. */
-export type Padding = "none" | "xs" | "sm" | "md" | "lg" | { x: "none" | Space; y: "none" | Space };
+export type Padding = "none" | "xs" | "sm" | "md" | "lg" | number | { x: Gap; y: Gap };
+/** The same as `Padding`, but only with tokens. */
+export type TokenPadding = "none" | Space | { x: "none" | Space; y: "none" | Space };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -505,6 +511,7 @@ export type CanvasColor =
   | "contrast"
   | "onAccent"
   | "onContrast"
+  | OwnColor
   | number;
 
 /** From the `color` of a box or a circle to another one. */
@@ -566,7 +573,7 @@ export type TextWeight = "regular" | "medium" | "bold";
 export const Text = foundation<
   WithChildren & {
     size?: TextSize;
-    color?: "text" | "muted" | Signal | CodeColor;
+    color?: "text" | "muted" | Signal | CodeColor | OwnColor;
     role?: "heading" | "status" | "alert";
     /** Explicit font weight without misusing `role="heading"`. */
     weight?: TextWeight;
@@ -746,13 +753,17 @@ export const Stack = foundation<
   WithChildren &
     InteractiveProps &
     BackdropProps & {
-    gap?: "none" | Space;
+    gap?: Gap;
+    /** Space inside: one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    padding?: TokenPadding;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
     /** Maximum content width in logical pixels (centers/clamps wide prose columns). */
     maxWidth?: number;
+    /** The least height in pixels. A row keeps its children in the middle of it, or where `align` puts them. */
+    minHeight?: number;
     /** Stretches the stack to fill available vertical height (pins `end` slot to bottom). */
     height?: HeightRole;
     /** Where the children of a column go when it's taller than they are. */
@@ -799,20 +810,22 @@ export const Surface = foundation<
   WithChildren &
     InteractiveProps &
     BackdropProps & {
-    color?: SurfaceTone | Signal | "control" | "contrast";
+    color?: SurfaceTone | Signal | "control" | "contrast" | OwnColor;
     /** Gives the color tokens other values in this surface and everything in it: a name from `design.palettes`. */
     palette?: string;
     /** Light or dark for this surface and everything in it, whatever the app has. `system` follows the computer. */
     theme?: "system" | "light" | "dark";
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
     width?: WidthRole;
-    /** Maximum content width in logical pixels. */
+    /** Maximum content width in logical pixels. A `sidebar` is this wide, instead of `design.layout.sidebar`. */
     maxWidth?: number;
+    /** The least height in pixels, with its padding. */
+    minHeight?: number;
     /** Stretches the surface to fill available vertical height. */
     height?: HeightRole;
     /** How much of a `bento` grid it takes. */
     tile?: TileSize;
-    /** Space inside (defaults to `md`): one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
+    /** Space inside (defaults to `md`): one token or number of pixels all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
     padding?: Padding;
     /** Corner radius token (defaults to `md`; use `none` for full-bleed panes or `full` for pills). */
     radius?: "none" | RadiusName;
@@ -852,6 +865,8 @@ export const Press = foundation<
     radius?: "none" | RadiusName;
     /** Tighter inner padding for sidebar rows, top-bar tabs, and compact icon buttons. */
     compact?: boolean;
+    /** Space inside, in place of what `compact` or the usual button has: one token all around, or `{ x, y }`. */
+    padding?: TokenPadding;
     /** No inner padding, for a part of a dense row, such as the number of a line of code. */
     flush?: boolean;
     /**
@@ -914,9 +929,13 @@ export const Scroll = foundation<
   WithChildren &
     InteractiveProps & {
       label?: string;
-      /** `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more. */
+      /**
+       * `row` is one line that moves sideways, such as a strip of tags or pictures. It fades out where there is more.
+       * With `height="fill"` it takes the height that is left, as for the columns of a board. A child with `height="fill"`
+       * is as high as the row, and one with `width="fill"` is as wide as its `maxWidth`, or as the row if that is less.
+       */
       direction?: "column" | "row";
-      gap?: "none" | Space;
+      gap?: Gap;
       width?: WidthRole;
       height?: HeightRole;
       maxHeight?: number;
@@ -945,7 +964,7 @@ export const Grid = foundation<
       layout?: "rows" | "bento";
       /** Minimum track width in logical pixels when `columns="auto"` (default 220) or `layout="bento"` (default 240). */
       minColumnWidth?: number;
-      gap?: "none" | Space;
+      gap?: Gap;
       width?: WidthRole;
       roving?: RovingOrientation;
       label?: string;

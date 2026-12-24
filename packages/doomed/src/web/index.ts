@@ -13,7 +13,7 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "../u
 import { CursorOverlay } from "../ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "../ui/engine";
 import { Backdrop } from "../ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gradient, type Ink, type Point, type Space } from "../ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point } from "../ui/feature";
 import { SidebarFold } from "../ui/fold";
 import { ICON_DATA, type IconName } from "../ui/kit/icons";
 import { toMarkdown } from "../ui/inspect";
@@ -28,7 +28,7 @@ import { alongAxis, createVelocityTracker, type VelocityTracker } from "../ui/mo
 import { isSafeUrl } from "../ui/surface";
 import { createGlide, type Glide } from "./glide";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
-import { codeColorNames, type GlassTone, lookOf, scopedLook, type Design, type Look, unmix } from "../ui/tokens";
+import { codeColorNames, type GlassTone, lookOf, scopedLook, type Colors, type Design, type Look, unmix, colorOf, isOwnColor, ownColorNames, ownColorOf } from "../ui/tokens";
 
 type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
@@ -320,6 +320,12 @@ function tokenVars(look: Look, colorsOnly = false): string {
     ...codeColorNames.map((name) => `  --code-${name}: ${hex(look.code[name])};`),
     `  --contrast: ${hex(look.color.contrast)};`,
     `  --on-contrast: ${hex(look.color.onContrast)};`,
+    ...ownColorNames(look.design).flatMap((name) => {
+      // Without a value outside a palette that has it, it's only known in there.
+      if (!(name in look.color)) return [];
+      const { fill, on, ink } = ownColorOf(look, name);
+      return [`  --own-${name}: ${hex(fill)};`, `  --own-${name}-on: ${hex(on)};`, `  --own-${name}-ink: ${hex(ink)};`];
+    }),
   ];
   if (colorsOnly) return colors.join("\n");
   return [
@@ -352,7 +358,7 @@ const overlayHex = (below: string, solid: string): string => {
   return `${hex(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 };
 
-const cssColors = (look: Look): [string, string][] => tokenVars(look, true).split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
+const cssColors = (look: Look): [string, string][] => [tokenVars(look, true), ...glassVars(look)].join("\n").split("\n").map((line) => { const [name, value] = line.trim().slice(0, -1).split(": "); return [name!, value!]; });
 
 /** What the app's own fonts are called in CSS. A browser passes over the ones that the app doesn't have. */
 const FAMILIES = {
@@ -387,15 +393,16 @@ function fontFaces({ fonts = {} }: Design = {}): string {
 /** What floats over the page is glass without saying so. */
 const FLOATS = ".dm-popover > .dm-surfaceHigh, .dm-toast > .dm-surfaceHigh, .dm-modal-card > .dm-surfaceHigh";
 
-/** How the glass of a color blurs what is behind it. */
-function glassVars(look: Look): string {
-  return Object.entries(look.glass)
-    .map(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
-      const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
-      return `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: ${opacity * 100}%; --glass-blur: blur(${blur}px)${colors.join("")}; --glass-room: ${3 * blur}px; }`;
-    })
+/** How the glass of each color blurs what is behind it. It is with the colors, because another theme can have other glass. */
+const glassVars = (look: Look): string[] =>
+  Object.entries(look.glass).flatMap(([tone, { opacity, blur, saturate, contrast, brightness }]) => {
+    const colors = [["saturate", saturate], ["contrast", contrast], ["brightness", brightness]].filter(([, by]) => by !== 1).map(([name, by]) => ` ${name}(${by})`);
+    return [`  --glass-${tone}: ${opacity * 100}%;`, `  --glass-${tone}-blur: blur(${blur}px)${colors.join("")};`, `  --glass-${tone}-room: ${3 * blur}px;`];
+  });
+const glassTones = (look: Look): string =>
+  Object.keys(look.glass)
+    .map((tone) => `.dm-glass-${tone}${tone === "surfaceHigh" ? `, ${FLOATS}` : ""} { --glass: var(--glass-${tone}); --glass-blur: var(--glass-${tone}-blur); --glass-room: var(--glass-${tone}-room); }`)
     .join("\n");
-}
 
 /**
  * The glass is a layer of its own, because a surface with a `backdrop-filter` hides what is behind it from the glass in it.
@@ -423,6 +430,8 @@ ${glass}::after {
   mask: var(--shape);
 }
 ${glass}.dm-rad-none { --glass-corner: 0px; }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full) { border-left-color: transparent; }
+.dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full)::after { left: calc(-1 * var(--glass-side) - 1px); background-image: linear-gradient(var(--border) 0 0); background-position: var(--glass-side) 0; background-size: 1px 100%; background-repeat: no-repeat; }
 ${glass}.dm-h-fill.dm-h-fill { overflow: visible; --glass-side: var(--glass-room); }
 ${glass}:is(.dm-rad-full, .dm-modal-card > *)::after { inset: 0; padding: 0; border-radius: inherit; -webkit-mask: none; mask: none; }
 .dm-glass.dm-glass-clear::after { display: none; }
@@ -460,7 +469,7 @@ export function designCss(design?: Design): string {
 
   const glass = !design?.glass
     ? ""
-    : `${glassVars(mode === "dark" ? dark : light)}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n${glassVars(dark)}\n}\n` : ""}${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
+    : `:root {\n${glassVars(mode === "dark" ? dark : light).join("\n")}\n}\n${mode === "system" ? `@media (prefers-color-scheme: dark) {\n  :root {\n${glassVars(dark).join("\n")}\n  }\n}\n` : ""}${glassTones(light)}\n${glassCss(design.glass.surfaceHigh ? `:is(.dm-glass, ${FLOATS})` : ".dm-surface.dm-glass")}`;
 
   const evenPx = (n: number) => Math.max(12, Math.round(n / 2) * 2);
   const lhXs = evenPx(light.textSize.xs * 1.35);
@@ -499,10 +508,15 @@ html, body {
 }
 .dm-stack { display: flex; flex-direction: column; min-width: 0; }
 .dm-stack.dm-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.dm-stack.dm-row.dm-align-start { align-items: flex-start; }
+.dm-stack.dm-row.dm-align-end { align-items: flex-end; }
 .dm-stack.dm-row.dm-flex-row { flex-wrap: nowrap; align-items: flex-start; }
 .dm-stack.dm-row > .dm-btn, .dm-stack.dm-row > .dm-choice, .dm-stack.dm-row > .dm-link, .dm-stack.dm-row > .dm-surface.dm-pad-xs.dm-rad-full { align-self: auto; }
 .dm-stack.dm-row.dm-has-end { flex-wrap: nowrap; width: 100%; }
 .dm-stack.dm-row.dm-has-end > :first-child { min-width: 0; }
+.dm-stack.dm-row.dm-least { align-content: center; }
+.dm-stack.dm-row.dm-least.dm-align-start { align-content: flex-start; }
+.dm-stack.dm-row.dm-least.dm-align-end { align-content: flex-end; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
@@ -511,6 +525,7 @@ html, body {
 .dm-full-bleed .dm-surface.dm-h-fill, .dm-full-bleed .dm-flex-row > .dm-surface.dm-w-fill { overflow-y: auto; }
 .dm-w-sidebar, .dm-stack.dm-row > .dm-w-sidebar { flex: 0 0 var(--sidebar-width); width: var(--sidebar-width); }
 .dm-gap-none { gap: 0; }
+.dm-gap-own { gap: var(--gap); }
 .dm-gap-xs { gap: var(--space-xs); }
 .dm-gap-sm { gap: var(--space-sm); }
 .dm-gap-md { gap: var(--space-md); }
@@ -532,6 +547,7 @@ html, body {
 .dm-stack:not(.dm-row).dm-align-end > .dm-w-fill { align-self: flex-end; }
 /* As much space above a line as below it. */
 .dm-divided { --divide: 0px; }
+.dm-divided.dm-gap-own { --divide: var(--gap); }
 .dm-divided.dm-gap-xs { --divide: var(--space-xs); }
 .dm-divided.dm-gap-sm { --divide: var(--space-sm); }
 .dm-divided.dm-gap-md { --divide: var(--space-md); }
@@ -580,9 +596,10 @@ html, body {
 .dm-surface.dm-warning { background: var(--tint-warning); border-color: var(--tint-warning-border); color: var(--tint-warning-ink); }
 .dm-surface.dm-danger { background: var(--tint-danger); border-color: var(--tint-danger-border); color: var(--tint-danger-ink); }
 .dm-surface.dm-success { background: var(--tint-success); border-color: var(--tint-success-border); color: var(--tint-success-ink); }
+${ownColorNames(design).map((name) => `.dm-surface.dm-own-${name} { background: var(--own-${name}); border-color: transparent; color: var(--own-${name}-on); }\n.dm-text.dm-color-${name}, .dm-text .dm-color-${name} { color: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
-.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto 0 0; }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto var(--dock-x) var(--dock-y); }
 .dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
 .dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
@@ -622,6 +639,8 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 @property --dm-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes dm-fade { 0%, 95% { --dm-fade: 28px; } 100% { --dm-fade: 0px; } }
 .dm-scroll.dm-strip { flex-direction: row; align-items: center; min-width: 0; max-width: 100%; overflow: auto hidden; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - var(--dm-fade)), transparent); animation: dm-fade linear both; animation-timeline: scroll(self inline); }
+.dm-scroll.dm-strip.dm-h-fill { align-items: flex-start; }
+.dm-strip > .dm-h-fill { flex: 0 0 auto; align-self: stretch; height: auto; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
@@ -776,11 +795,26 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 `;
 }
 
-const spaceVar = (space: "none" | Space): string => (space === "none" ? "0" : `var(--space-${space})`);
+const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);
+
+/** `left` is what is at the left besides the padding. */
+function paddingCss(padding: Padding | undefined, left = 0): string {
+  if (padding === undefined) return "";
+  const { x, y } = typeof padding === "object" ? padding : { x: padding, y: padding };
+  const all = `${spaceVar(y)} ${spaceVar(x)}`;
+  return left > 0 ? `${all} ${spaceVar(y)} calc(${left}px + ${spaceVar(x)})` : all;
+}
+
+/** A gap in pixels isn't in the stylesheet, so the element brings it. */
+function syncGap(node: DomElement, gap: Gap | undefined): string[] {
+  const isOwn = typeof gap === "number";
+  node.style.setProperty?.("--gap", isOwn ? `${gap}px` : "");
+  return gap === undefined ? [] : [`dm-gap-${isOwn ? "own" : gap}`];
+}
 
 function inkHex(look: Look, ink: CanvasColor | undefined): string {
   if (typeof ink === "number") return hex(ink);
-  return hex(look.color[ink ?? "text"]);
+  return hex(colorOf(look, ink ?? "text"));
 }
 
 function addRoundRectPath(ctx: DomCtx2D, x: number, y: number, w: number, h: number, radius: number): void {
@@ -1497,6 +1531,8 @@ function tagFor(element: Element): string {
 let pageWidth: number | undefined;
 /** Whether the app changed the theme, so the colors in the stylesheet are no longer right. */
 let hasOwnTheme = false;
+/** The palettes that the app changed, which the stylesheet has with their old colors. */
+const ownPalettes = new Map<string, Colors>();
 /** While a press on a drawing gives the focus to one of its parts. */
 let isPartPress = false;
 const skippable = new WeakMap<Element, boolean>();
@@ -1670,6 +1706,7 @@ function syncElement(
       if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
+      if (!at) node.style.padding = paddingCss(props.padding);
       node.setAttribute("type", "button");
       node.setAttribute("aria-label", props.label);
       if (props.selected !== undefined) node.setAttribute("aria-pressed", String(Boolean(props.selected)));
@@ -1765,13 +1802,12 @@ function syncElement(
       return;
     }
     case "Scroll": {
-      const classes = ["dm-scroll"];
-      if (props.gap) classes.push(`dm-gap-${props.gap}`);
+      const classes = ["dm-scroll", ...syncGap(node, props.gap)];
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       const isStrip = props.direction === "row";
       if (isStrip) classes.push("dm-strip");
-      else if (props.height === "fill" || props.maxHeight === undefined) classes.push("dm-h-fill");
+      if (props.height === "fill" || (!isStrip && props.maxHeight === undefined)) classes.push("dm-h-fill");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
@@ -1815,7 +1851,7 @@ function syncElement(
     }
     case "Grid": {
       const isBento = props.layout === "bento";
-      const classes = ["dm-grid", `dm-gap-${props.gap ?? "sm"}`];
+      const classes = ["dm-grid", ...syncGap(node, props.gap ?? "sm")];
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
       if (endClass) classes.push(endClass);
@@ -1963,7 +1999,7 @@ function syncElement(
       const radius = props.radius ?? (isSidebar ? "none" : "md");
       const border = props.border ?? (isSidebar ? "none" : undefined);
       const classes = ["dm-surface"];
-      if (color && color !== "surface") classes.push(`dm-${color}`);
+      if (color && color !== "surface") classes.push(isOwnColor(color) ? `dm-own-${color}` : `dm-${color}`);
       if (props.palette !== undefined) classes.push(`dm-palette-${props.palette}`);
       if (typeof props.padding === "string" && props.padding !== "md") classes.push(`dm-pad-${props.padding}`);
       if (radius && radius !== "md") classes.push(`dm-rad-${radius}`);
@@ -1981,12 +2017,14 @@ function syncElement(
       if (glass) classes.push("dm-glass", `dm-glass-${color}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
-      node.style.padding = typeof props.padding === "object" ? `${spaceVar(props.padding.y)} ${spaceVar(props.padding.x)}` : "";
+      node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
+      node.style.padding = typeof props.padding === "string" ? "" : paddingCss(props.padding);
+      node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
       // The stylesheet has each palette in the theme of the page. A surface with its own theme brings its colors.
-      const own = props.theme === undefined && !(hasOwnTheme && props.palette !== undefined) ? undefined : scoped;
+      const own = props.theme === undefined && !(props.palette !== undefined && (hasOwnTheme || ownPalettes.has(props.palette))) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
       if (glass) {
         const below = hex(scoped.color[color as GlassTone]);
@@ -1998,7 +2036,8 @@ function syncElement(
       for (const name of node.__dmVars?.keys() ?? []) if (!vars.has(name)) node.style.setProperty?.(name, "");
       for (const [name, value] of vars) if (node.__dmVars?.get(name) !== value) node.style.setProperty?.(name, value);
       node.__dmVars = vars;
-      node.style.color = own ? "var(--text)" : "";
+      // A tint has a color for its own text.
+      node.style.color = own && ["surface", "surfaceLow", "surfaceHigh", "control"].includes(color) ? "var(--text)" : "";
       glassBelow = glass ? { tone: color, opacity: glass.opacity } : undefined;
       patchChildren(doc, node, props.children, scoped, dpr, -1, false);
       glassBelow = around;
@@ -2010,7 +2049,7 @@ function syncElement(
       const hasSidebar = isRow && props.children.some((c: Element) => c.props?.width === "sidebar");
       const gap = props.gap ?? (hasSidebar ? "none" : "sm");
       const divided = props.divided !== undefined ? props.divided : hasSidebar;
-      const classes = ["dm-stack", `dm-gap-${gap}`];
+      const classes = ["dm-stack", ...syncGap(node, gap)];
       if (props.children.some(isPart)) classes.push("dm-parts");
       if (isRow) {
         classes.push("dm-row");
@@ -2024,7 +2063,16 @@ function syncElement(
       if (props.isDocked) classes.push("dm-docked");
       if (!isRow && props.justify) classes.push(`dm-justify-${props.justify}`);
       if (props.indent) classes.push(props.guide ? "dm-guide" : `dm-indent-${props.indent}`);
-      if (props.align) classes.push(`dm-align-${props.align}`);
+      const align = props.align ?? (isRow && props.minHeight !== undefined ? "center" : undefined);
+      if (align) classes.push(`dm-align-${align}`);
+      node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
+      node.style.padding = paddingCss(props.padding, props.indent ? (props.guide ? 12 : props.indent === "sm" ? 16 : 28) : 0);
+      if (props.isDocked) {
+        const { x, y } = typeof props.padding === "object" ? props.padding : { x: props.padding ?? "none", y: props.padding ?? "none" };
+        node.style.setProperty?.("--dock-x", spaceVar(x));
+        node.style.setProperty?.("--dock-y", spaceVar(y));
+      }
+      if (isRow && props.minHeight !== undefined) classes.push("dm-least");
       if (!isRow && props.divided) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
@@ -2051,7 +2099,7 @@ function syncElement(
 
 /** Places the cards. It does so again when the grid gets another width, because that can change the number of columns. */
 function syncBento(node: DomElement, props: any, look: Look): void {
-  const gap = props.gap === "none" ? 0 : look.space[(props.gap ?? "sm") as keyof Look["space"]];
+  const gap = typeof props.gap === "number" ? props.gap : props.gap === "none" ? 0 : look.space[(props.gap ?? "sm") as keyof Look["space"]];
   const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
   const tiles = (props.children as Element[]).map(({ type, props: { tile } }) => (type === "Overlay" ? null : tile));
   const previous = node.__dmBento;
@@ -2295,7 +2343,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   let themeOverride: "system" | "light" | "dark" = currentDesign?.theme ?? "system";
   let userToggledTheme = false;
   const resolvedDark = () => (themeOverride === "system" ? Boolean(media?.matches) : themeOverride === "dark");
-  const resolvedDesign = () => (currentDesign || themeOverride !== "system" ? { ...currentDesign, theme: themeOverride } : undefined);
+  const resolvedDesign = () =>
+    currentDesign || themeOverride !== "system" || ownPalettes.size > 0
+      ? { ...currentDesign, theme: themeOverride, ...(ownPalettes.size > 0 && { palettes: { ...currentDesign?.palettes, ...Object.fromEntries(ownPalettes) } }) }
+      : undefined;
   let look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
   let elements: Element[] = [];
   let renderQueued = false;
@@ -2344,6 +2395,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     },
     get theme() {
       return themeOverride;
+    },
+    setPalette: (name: string, colors: Colors) => {
+      ownPalettes.set(name, colors);
+      look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
+      scheduleRender();
     },
     focus: (label: string) => {
       // What it names is often only there once the page shows what the action changed.
@@ -3051,6 +3107,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
 
   const unmount = () => {
     disposed = true;
+    ownPalettes.clear();
     for (const node of [...backdrops]) if (isInside(node, options.root)) dropBackdrop(node, node.__dmBackdrop!);
     if (doc.__dmDragged && isInside(doc.__dmDragged, options.root)) doc.__dmDragged.__dmCancelDrag?.();
     doc.__dmGlide?.forget(options.root);

@@ -121,7 +121,7 @@
 | | |
 | --- | --- |
 | `Text` | Text, headings, statuses, alerts, styled parts |
-| `Stack` | Rows and columns with gaps, `align`, `divided`, `spread`, and `start`/`end` slots |
+| `Stack` | Rows and columns with gaps, `padding`, `align`, `divided`, `spread`, and `start`/`end` slots |
 | `Divider` | 1px horizontal rule between sections |
 | `Surface` | Box with background and border |
 | `Press` | Button with a label |
@@ -131,6 +131,7 @@
 | `Sound` | Sound files in browsers |
 | `backdrop` | Moving shapes behind content |
 | `glass` | Surfaces that show what is behind them, blurred |
+| `Scroll` | Lists, strips, and boards that scroll |
 | `dock` | Content that stays at the bottom, over a list |
 
 Built-in UI kit: `Badge`, `Banner`, `Bento`, `BentoCard`, `Button`, `Card`, `IconButton`, `ListRow`, `Section`, `Toggle`, `Progress`, `EmptyState`, `FieldRow`.
@@ -140,6 +141,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
+- Apps name their own colors
 - Padding per side pair
 - Named palettes for one surface
 - Apps bring their own fonts

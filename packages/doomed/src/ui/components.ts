@@ -1,6 +1,26 @@
 // Remembers what the components in a view returned, so that only those with other props run again.
 import type { Element } from "./feature";
 
+/** The components that one component, or the view itself, has directly in it. */
+class Inside {
+  readonly instances = new Map<unknown, Map<unknown, Instance>>();
+  /** How many without a key there were of each component in this run, because then the order is all there is. */
+  readonly withoutKey = new Map<unknown, number>();
+
+  /** Forgets what wasn't used since that run. Returns the oldest run that something was used in. */
+  prune(since: number): number {
+    let oldest = Infinity;
+    for (const [component, instances] of this.instances) {
+      for (const [key, { usedIn, inside }] of instances) {
+        if (usedIn < since) instances.delete(key);
+        else oldest = Math.min(oldest, usedIn, inside?.prune(since) ?? Infinity);
+      }
+      if (instances.size === 0) this.instances.delete(component);
+    }
+    return oldest;
+  }
+}
+
 interface Instance {
   props: any;
   elements: Element[];
@@ -10,6 +30,11 @@ interface Instance {
   mustRun: boolean;
   /** Descendant `defineInteraction` widget versions observed during this component's last render. */
   widgets?: Map<string, number>;
+  /**
+   * Its own components. If two parents shared one, the elements that the first parent kept would call the functions that
+   * the second one gave it.
+   */
+  inside?: Inside;
 }
 
 /** Rows that a filter hides often come back a moment later, so they stay for this many runs of the view. */
@@ -17,9 +42,7 @@ const KEPT_RUNS = 20;
 
 /** The components in one view. */
 export class Components {
-  private readonly instances = new Map<unknown, Map<unknown, Instance>>();
-  /** How many without a key there were of each component, because then the order is all there is. */
-  private readonly withoutKey = new Map<unknown, number>();
+  private readonly inside = new Inside();
   private run = 0;
   private lastPruned = 0;
   /** Stack of currently executing component instances so descendant widgets register as dependencies. */
@@ -37,7 +60,7 @@ export class Components {
     this.stack.length = 0;
     this.widgetVersion = widgetVersion;
     this.onWidgetUsed = onWidgetUsed;
-    this.withoutKey.clear();
+    this.inside.withoutKey.clear();
     let result: T;
     try {
       result = view();
@@ -48,15 +71,7 @@ export class Components {
     }
     // Skip scanning thousands of cached row instances when nothing can be older than KEPT_RUNS yet.
     if (this.run - this.lastPruned > KEPT_RUNS) {
-      let oldest = this.run;
-      for (const [component, instances] of this.instances) {
-        for (const [key, { usedIn }] of instances) {
-          if (usedIn < this.run - KEPT_RUNS) instances.delete(key);
-          else if (usedIn < oldest) oldest = usedIn;
-        }
-        if (instances.size === 0) this.instances.delete(component);
-      }
-      this.lastPruned = oldest;
+      this.lastPruned = Math.min(this.run, this.inside.prune(this.run - KEPT_RUNS));
     }
     return result;
   }
@@ -83,11 +98,13 @@ export class Components {
 
   /** What a component shows. `make` runs it, and is only called when that can be different from last time. */
   elements(component: unknown, props: any, make: (props: any, before: Element[], by: object) => Element[]): Element[] {
-    let instances = this.instances.get(component);
-    if (!instances) this.instances.set(component, (instances = new Map()));
+    const parent = this.stack.at(-1);
+    const { instances: all, withoutKey } = parent ? (parent.inside ??= new Inside()) : this.inside;
+    let instances = all.get(component);
+    if (!instances) all.set(component, (instances = new Map()));
     const explicitKey = props.key !== undefined ? props.key : props.id !== undefined ? `id:${String(props.id)}` : undefined;
-    const nth = explicitKey === undefined ? (this.withoutKey.get(component) ?? 0) : undefined;
-    if (nth !== undefined) this.withoutKey.set(component, nth + 1);
+    const nth = explicitKey === undefined ? (withoutKey.get(component) ?? 0) : undefined;
+    if (nth !== undefined) withoutKey.set(component, nth + 1);
     // A number can also be a key.
     const key = nth === undefined ? explicitKey : `without key ${nth}`;
     const known = instances.get(key);
@@ -110,6 +127,7 @@ export class Components {
       widgets: undefined,
     });
     instances.set(key, instance);
+    instance.inside?.withoutKey.clear();
     this.stack.push(instance);
     try {
       instance.elements = make(this.lasting(instance), instance.elements, instance);

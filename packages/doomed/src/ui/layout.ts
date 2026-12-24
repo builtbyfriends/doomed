@@ -5,13 +5,13 @@ import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Ink, type Lines, type Padding, type Placement, type Rects, type Space } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects, type TokenPadding } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
 import { isInFlow, isPart, placeOf } from "./parts";
 import { optionsOf, pathTo, runsOf, type TextRun, textOf } from "./screen";
-import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone } from "./tokens";
+import { type CodeColor, type GlassTone, inkOn, mix, type Look, type RadiusName, type Scope, scopedLook, type Signal, type SurfaceTone, colorOf, type OwnColor, ownColorOf } from "./tokens";
 
 export { computeAnchoredPosition };
 
@@ -83,7 +83,9 @@ const isInteractiveContainer = (element: Element | undefined): boolean =>
   (element.type === "Surface" || element.type === "Stack" || element.type === "Scroll" || element.type === "Grid") &&
   Boolean(element.props.drag || element.props.onDragStart || element.props.onDragMove || element.props.onDragEnd || element.props.onHoverChange || element.props.onContextMenu);
 
-/** Active scrollable container region recorded in page coordinates during draw. */
+const areaIn = ({ x, y, width, height }: Area): Area => ({ x, y, width, height });
+
+/** The part of a `Scroll` that shows, in page coordinates. */
 export interface ScrollRegion {
   id: string;
   element: Element;
@@ -518,7 +520,7 @@ export class Layout {
       this.attention.scrollOffsets?.set(sid, left);
       const view = { x, y, width: block.width, height: block.height };
       const scrollClip = outerClip ? intersectClip(outerClip, view) : view;
-      scrollRegions?.push({ id: sid, element: el, ...view, contentHeight: block.height, isStrip: true, maxScroll, scrollTop: left, stickToBottom: false });
+      scrollRegions?.push({ id: sid, element: el, ...areaIn(scrollClip), contentHeight: block.height, isStrip: true, maxScroll, scrollTop: left, stickToBottom: false });
       for (const { block: inner, x: at, y: down } of blocks) {
         const innerX = x + at - left;
         if (innerX >= x + block.width || innerX + inner.width <= x) continue;
@@ -552,10 +554,7 @@ export class Layout {
       scrollRegions?.push({
         id: sid,
         element: el,
-        x,
-        y,
-        width: block.width,
-        height: block.height,
+        ...areaIn(scrollClip),
         contentHeight,
         maxScroll,
         scrollTop,
@@ -1118,15 +1117,21 @@ export class Layout {
     return width;
   }
 
-  private gapPx(gap: "none" | Space | undefined): number {
-    return gap === "none" ? 0 : this.look.space[(gap ?? "sm") as Space];
+  private gapPx(gap: Gap = "sm"): number {
+    return typeof gap === "number" ? gap : gap === "none" ? 0 : this.look.space[gap];
   }
 
   private indentPx(indent: "sm" | "md" | undefined): number {
     return indent === "sm" ? 16 : indent === "md" ? 28 : 0;
   }
 
+  private tokenPadding(padding: TokenPadding = "none"): { x: number; y: number } {
+    const { x, y } = typeof padding === "object" ? padding : { x: padding, y: padding };
+    return { x: this.gapPx(x), y: this.gapPx(y) };
+  }
+
   private pressPadding({ props }: Element): { x: number; y: number } {
+    if (props.padding !== undefined) return this.tokenPadding(props.padding);
     if (props.flush) return { x: 0, y: 0 };
     const isIconOnly = props.children.length === 1 && props.children[0]!.type === "Icon";
     if (isIconOnly && props.radius === "full") {
@@ -1192,7 +1197,7 @@ export class Layout {
       case "Grid":
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
       default: {
-        const indent = this.indentPx(props.indent);
+        const indent = this.indentPx(props.indent) + 2 * this.tokenPadding(props.padding).x;
         const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
@@ -1250,7 +1255,10 @@ export class Layout {
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
   private estimate(element: Element): Size {
     let size = this.estimates.get(element);
-    if (!size) this.estimates.set(element, (size = this.unwrapped(element)));
+    if (!size) {
+      const { width, height } = this.unwrapped(element);
+      this.estimates.set(element, (size = { width, height: Math.max(height, element.props?.minHeight ?? 0) }));
+    }
     return size;
   }
 
@@ -1314,12 +1322,13 @@ export class Layout {
         if (props.height === "fill" || props.indent || props.guide || props.maxWidth !== undefined) return { width: Infinity, height: 0 };
         const flow = (props.children as Element[]).filter(isInFlow);
         const gap = this.gapPx(props.gap);
-        if (props.direction !== "row") return below(flow, gapOf(gap, props.divided));
+        const pad = this.tokenPadding(props.padding);
+        if (props.direction !== "row") return below(flow, gapOf(gap, props.divided), pad);
         if (flow.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
           return { width: Infinity, height: 0 };
         }
         const sizes: Size[] = flow.map((child: Element) => this.estimate(child));
-        return { width: sizes.reduce((sum, { width }) => sum + width + gap, 0), height: this.sideBySide(flow, sizes).height };
+        return { width: sizes.reduce((sum, { width }) => sum + width + gap, 2 * pad.x), height: this.sideBySide(flow, sizes).height + 2 * pad.y };
       }
     }
   }
@@ -1344,6 +1353,7 @@ export class Layout {
       const scoped = scopedLook(this.look, props);
       if (scoped !== this.look) return this.within(scoped, () => this.contents(element, width, ink, minHeight, fullBleedPane, dockRoom));
     }
+    if (type === "Stack" && props.padding !== undefined) return this.padded(element, width, ink, minHeight, fullBleedPane);
     const below = (
       rawChildren: Element[],
       inner: number,
@@ -1495,18 +1505,7 @@ export class Layout {
       case "Choice":
         return this.options(element, width);
       case "Scroll": {
-        if (isStrip(element)) {
-          const gap = this.gapPx(props.gap);
-          let x = 0;
-          const items = (props.children as Element[]).filter(isInFlow).map((child) => {
-            const block = this.place(child, this.naturalWidth(child), ink);
-            const left = x;
-            x += block.width + gap;
-            return { block, x: left };
-          });
-          const height = Math.max(0, ...items.map(({ block }) => block.height));
-          return { height, inside: items.map(({ block, x }) => ({ block, x, y: Math.round((height - block.height) / 2) })), scrollContentWidth: Math.max(0, x - gap) };
-        }
+        if (isStrip(element)) return this.strip(props, width, ink, minHeight);
         const innerW = width > 60 ? width - 10 : width;
         const inner = below(props.children, innerW, this.gapPx(props.gap), 0, 0, ink);
         const contentHeight = inner.height + dockRoom;
@@ -1555,7 +1554,7 @@ export class Layout {
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
         const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
         const { inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH);
-        const height = Math.max(inner + 2 * pad.y, minHeight);
+        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radiusProp = props.radius ?? (isEdgePane ? "none" : "md");
         const corner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
         const radius = corner > 0 ? Math.min(corner, Math.floor(height / 2)) : 0;
@@ -1586,14 +1585,18 @@ export class Layout {
         if (props.direction === "row") {
           const flow = (props.children as Element[]).filter(isInFlow);
           const divided = props.divided !== undefined ? props.divided : hasSidebar;
-          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align, divided, minHeight, hasSidebar);
+          return this.row(flow, width, gap, ink, props.spread, props.endCount, props.align ?? (props.minHeight === undefined ? undefined : "center"), divided, minHeight, hasSidebar, props.minHeight);
         }
         if (props.isDocked) {
           const { children, isDocked, ...column } = props;
           return this.docked(children, width, ink, (others) => this.contents({ ...element, props: { ...column, children: others } }, width, ink, minHeight, fullBleedPane));
         }
         const indent = this.indentPx(props.indent);
-        const res = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, minHeight, props.justify);
+        // Only these use the room that `minHeight` adds.
+        const usesRoom = props.justify || props.endCount || (props.children as Element[]).some((child) => child.props?.height === "fill");
+        const room = usesRoom ? Math.max(minHeight, props.minHeight ?? 0) : minHeight;
+        const placed = below(props.children, Math.max(0, width - indent), gap, indent, 0, ink, props.divided, props.align, props.endCount ?? 0, room, props.justify);
+        const res = { ...placed, height: Math.max(placed.height, props.minHeight ?? 0) };
         const parts = (props.children as Element[]).filter(isPart);
         if (parts.length > 0 && res.inside[0]) return { height: res.height, inside: [...res.inside, ...this.parts(parts, res.inside[0], ink)] };
         if (props.guide && indent > 0 && res.inside.length > 0) {
@@ -1611,6 +1614,42 @@ export class Layout {
         return res;
       }
     }
+  }
+
+  /** A `Stack` with room around what it has. */
+  private padded({ type, props }: Element, width: number, ink: number, minHeight: number, fullBleedPane: boolean): Content {
+    const { padding, ...others } = props;
+    const { x, y } = this.tokenPadding(padding);
+    const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - 2 * y) };
+    const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - 2 * x), ink, Math.max(0, minHeight - 2 * y), fullBleedPane);
+    return {
+      ...content,
+      height: content.height + 2 * y,
+      inside: content.inside?.map((placed) => ({ ...moved(placed, x, y), line: placed.line === undefined ? undefined : placed.line + y })),
+      ...(content.shapes && { shapes: content.shapes.map((shape) => movedShape(shape, x, y)) }),
+    };
+  }
+
+  /** One line that moves sideways. */
+  private strip(props: any, width: number, ink: number, minHeight: number): Content {
+    const gap = this.gapPx(props.gap);
+    const isFilled = props.height === "fill" && minHeight > 0;
+    const most = props.maxHeight ?? Infinity;
+    const children = (props.children as Element[]).filter(isInFlow);
+    const fills = (child: Element) => child.props?.height === "fill" || isScrollPane(child);
+    const widthOf = ({ props: own }: Element) => (own?.width === "fill" ? width : own?.width === "sidebar" ? Math.min(width, own.maxWidth ?? this.look.layout.sidebar) : undefined);
+    const placeAll = (height: number) => children.map((child) => this.place(child, widthOf(child) ?? this.naturalWidth(child), ink, fills(child) ? height : 0));
+    let blocks = placeAll(isFilled ? Math.min(minHeight, most) : 0);
+    const height = Math.min(isFilled ? minHeight : Math.max(0, ...blocks.map((block) => block.height)), most);
+    // What takes the full height is as high as the highest one next to it.
+    if (!isFilled && children.some(fills)) blocks = placeAll(height);
+    let x = 0;
+    const inside = blocks.map((block, index): Placed => {
+      const left = x;
+      x += block.width + gap;
+      return { block, x: left, y: isFilled || fills(children[index]!) ? 0 : Math.round((height - block.height) / 2) };
+    });
+    return { height, inside, scrollContentWidth: Math.max(0, x - gap) };
   }
 
   /** Where a list behind a dock ends: where the lowest surface of the dock starts to get round. Below that, bits of rows would show beside it. */
@@ -1694,7 +1733,10 @@ export class Layout {
     isDivided = false,
     minHeight = 0,
     hasSidebar = false,
+    /** What the row itself asks for. Its children don't get higher by it, except with `height="fill"`. */
+    leastHeight = 0,
   ): Content {
+    const down = (free: number, side: Align) => (free <= 0 || side === "start" ? 0 : side === "center" ? Math.round(free / 2) : free);
     const hasFlex = children.some((child) => child.props?.width === "fill" || child.props?.width === "sidebar");
     if (hasFlex && children.length > 0) {
       let fixed = 0;
@@ -1705,7 +1747,7 @@ export class Layout {
           fills++;
           return -1;
         }
-        const w = role === "sidebar" ? Math.min(width, this.look.layout.sidebar) : Math.min(width, this.naturalWidth(child));
+        const w = role === "sidebar" ? Math.min(width, child.props.maxWidth ?? this.look.layout.sidebar) : Math.min(width, this.naturalWidth(child));
         fixed += w;
         return w;
       });
@@ -1749,7 +1791,9 @@ export class Layout {
         line.map(({ block }) => block),
         align ?? "start",
       );
-      const height = Math.max(naturalH, minHeight);
+      const height = Math.max(naturalH, minHeight, leastHeight);
+      const moved = down(height - Math.max(naturalH, minHeight), align ?? "start");
+      for (const index of tops.keys()) tops[index]! += moved;
       // A pane that takes the full height is as high as the highest one next to it, as on the web.
       for (const [index, placed] of line.entries()) {
         const child = children[index]!;
@@ -1802,7 +1846,9 @@ export class Layout {
       y += height + gap;
       return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
     });
-    return { inside, height: Math.max(0, y - gap) };
+    const height = Math.max(0, y - gap);
+    const moved = down(leastHeight - height, align ?? "center");
+    return { inside: moved > 0 ? inside.map((placed) => ({ ...placed, y: placed.y + moved })) : inside, height: Math.max(height, leastHeight) };
   }
 
   /** Where things on one line go. Single lines of text stand on the same line, whatever their size, unless `align` overrides it. */
@@ -1914,7 +1960,8 @@ export class Layout {
   private textInk(name: string | undefined, ink: number): number {
     if (name === undefined) return ink;
     if (name === "text" || name === "muted") return this.look.color[name];
-    return name in this.look.code ? this.look.code[name as CodeColor] : this.look.tint[name as Signal].ink;
+    if (name in this.look.code) return this.look.code[name as CodeColor];
+    return this.look.tint[name as Signal]?.ink ?? ownColorOf(this.look, name).ink;
   }
 
   /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
@@ -2070,20 +2117,23 @@ export class Layout {
 
   private surfacePadding(size: Padding = "md"): { x: number; y: number } {
     if (typeof size === "object") return { x: this.gapPx(size.x), y: this.gapPx(size.y) };
+    if (typeof size === "number") return { x: size, y: size };
     if (size === "none") return { x: 0, y: 0 };
     if (size === "xs") return { x: 7, y: 2 };
     if (size === "sm") return { x: 10, y: 8 };
     return { x: this.look.space[size], y: this.look.space[size] };
   }
 
-  private boxColors(name: SurfaceTone | Signal | "control" | "contrast" = "surface"): [fill: number, border: number | undefined, ink: number] {
+  private boxColors(name: SurfaceTone | Signal | "control" | "contrast" | OwnColor = "surface"): [fill: number, border: number | undefined, ink: number] {
     const { color, tint } = this.look;
     if (name === "surface") return [color.surface, color.border, color.text];
     if (name === "surfaceLow") return [color.surfaceLow, color.border, color.text];
     if (name === "surfaceHigh") return [color.surfaceHigh, color.borderStrong, color.text];
     if (name === "control") return [color.control, undefined, color.text];
     if (name === "contrast") return [color.contrast, undefined, color.onContrast];
-    return [tint[name].fill, tint[name].border, tint[name].ink];
+    if (name in tint) return [tint[name as Signal].fill, tint[name as Signal].border, tint[name as Signal].ink];
+    const { fill, on } = ownColorOf(this.look, name);
+    return [fill, undefined, on];
   }
 
   private button(element: Element, width: number, height: number): { box: Box | undefined; ink: number } {
@@ -2456,7 +2506,7 @@ export class Layout {
   }
 
   private resolveCanvasColor(c: CanvasColor): number {
-    return typeof c === "number" ? c : this.look.color[c];
+    return typeof c === "number" ? c : colorOf(this.look, c);
   }
 
   private drawing(drawing: Exclude<Drawing, Rects | Circles | Lines>): Shape {

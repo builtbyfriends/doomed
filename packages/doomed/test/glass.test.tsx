@@ -88,8 +88,16 @@ describe("Glass in a window", () => {
 describe("Glass in a browser", () => {
   test("blurs as the design says, and is solid for people who want that", () => {
     const css = designCss(design);
-    expect(css).toContain("--glass-blur: blur(48px) saturate(0.7)");
+    expect(css).toMatch(/--glass-surfaceHigh-blur: blur\(48px\) saturate\(0.7\);/);
+    expect(css).toMatch(/\.dm-glass-surfaceHigh, [^{]+\{ --glass: var\(--glass-surfaceHigh\); --glass-blur: var\(--glass-surfaceHigh-blur\);/);
     expect(css).toContain("prefers-reduced-transparency: reduce");
+  });
+
+  test("goes on below the line between two panes, and has the line on it", () => {
+    const pane = ".dm-stack.dm-row.dm-row-divided > * + .dm-glass:not(.dm-glass-clear, .dm-rad-full)";
+    const css = designCss(design);
+    expect(css).toContain(`${pane} { border-left-color: transparent; }`);
+    expect(css).toContain(`${pane}::after { left: calc(-1 * var(--glass-side) - 1px); background-image: linear-gradient(var(--border) 0 0);`);
   });
 
   test("adds nothing to an app without it", () => expect(designCss({ page: 0 })).not.toContain("glass"));
