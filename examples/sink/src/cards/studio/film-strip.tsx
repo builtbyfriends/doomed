@@ -1,0 +1,98 @@
+// A year of film frames. Only the ones in sight are drawn.
+import { type Drawing, feature, type KeyEvent, number, Pad, Press, projectDistance, Stack, Text } from "doomed";
+import { Labeled, Tool } from "../../components/parts";
+
+const FRAME = 66;
+const DAYS = 365;
+const LATEST = 306;
+const VIEW = { width: 640, height: 124 };
+const END = DAYS * FRAME - VIEW.width;
+const clamp = (x: number) => Math.max(0, Math.min(END, x));
+const HOME = clamp((LATEST + 0.5) * FRAME - VIEW.width / 2);
+const dates = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** Always the same number from 0 to 1 for a day. */
+const noise = (day: number, seed: number) => {
+  const wave = Math.sin(day * 12.9898 + seed * 78.233) * 43758.5453;
+  return wave - Math.floor(wave);
+};
+const SKIES = [0xa9cdf0, 0xb7d6ee, 0x9cc3e8, 0xf2b98c, 0xeda27f];
+const GROUNDS = [[0x5d7fa8, 0x6f8fb3], [0x4f9a5c, 0x6aab54], [0xb9973a, 0xc7a648], [0xa85a32, 0xb96a3a]];
+
+/** A small landscape in the colors of the season. */
+function frame(day: number, x: number): Drawing[] {
+  const width = FRAME - 8;
+  const blank = day > LATEST;
+  const label: Drawing[] = [
+    { x: x + 4, y: 14, text: String(day + 1), size: "xs", mono: true, color: "muted" },
+    { x: x + 4, y: 94, text: dates.format(Date.UTC(2026, 0, day + 1)), size: "xs", color: day === LATEST ? "accent" : "muted", bold: day === LATEST },
+  ];
+  if (blank) return [...label, { box: true, x: x + 4, y: 34, width, height: 56, radius: 4, color: "control" }];
+  const horizon = 24 + noise(day, 5) * 16;
+  const grounds = GROUNDS[Math.floor(((day + 20) % 365) / 91.25)]!;
+  return [
+    ...label,
+    { box: true, x: x + 4, y: 34, width, height: 56, radius: 4, color: SKIES[Math.floor(noise(day, 2) * SKIES.length)]! },
+    ...(noise(day, 6) > 0.4 ? [{ circle: true as const, x: x + 14 + noise(day, 7) * (width - 20), y: 34 + horizon - 9, radius: 4, color: 0xfff3cf }] : []),
+    { box: true, x: x + 4, y: 34 + horizon, width, height: 56 - horizon, radius: 4, color: grounds[Math.floor(noise(day, 1) * 2)]! },
+    ...(day === LATEST ? [{ points: [x + 4, 34, x + 4 + width, 34, x + 4 + width, 90, x + 4, 90, x + 4, 34], stroke: 2, color: "accent" as const }] : []),
+  ];
+}
+
+export const FilmStrip = feature("studio-film", {
+  state: { at: number(HOME), to: number(HOME), grab: number(0) },
+  actions: {
+    grab: { input: { x: number() }, run: (s, { x }) => { s.grab = x; s.to = s.at; } },
+    drag: { input: { x: number() }, run: (s, { x }) => { s.at = s.to = clamp(s.at + s.grab - x); s.grab = x; } },
+    /** It rolls on with the speed of the pointer. */
+    drop: { input: { vx: number() }, run: (s, { vx }) => { s.to = clamp(s.at - projectDistance(vx)); } },
+    roll: { input: { by: number() }, run: (s, { by }) => { s.to = clamp(s.to + by); } },
+    latest: { run: (s) => { s.to = HOME; } },
+  },
+  timers: {
+    glide: { every: (s) => (s.at === s.to ? null : "frame"), run: (s) => { s.at = Math.abs(s.to - s.at) < 0.5 ? s.to : s.at + (s.to - s.at) * 0.14; } },
+  },
+  checks: { "it stays in the year": (s) => s.at >= 0 && s.at <= END },
+  view: (s, a) => {
+    const first = Math.floor(s.at / FRAME);
+    const days = Array.from({ length: Math.min(DAYS - first, Math.ceil(VIEW.width / FRAME) + 1) }, (_, i) => first + i);
+    const holes: Drawing[] = Array.from({ length: Math.ceil(VIEW.width / 16) + 2 }, (_, i) => i * 16 - (s.at % 16)).flatMap((x) => [
+      { box: true, x, y: 5, width: 8, height: 5, radius: 2, color: "borderStrong" },
+      { box: true, x, y: 114, width: 8, height: 5, radius: 2, color: "borderStrong" },
+    ]);
+    const page = VIEW.width * 0.8;
+    const steps: Record<string, number> = { ArrowRight: FRAME, ArrowLeft: -FRAME, PageDown: VIEW.width, PageUp: -VIEW.width, Home: -DAYS * FRAME, End: DAYS * FRAME };
+    const onKey = (e: KeyEvent) => {
+      if (!steps[e.key]) return;
+      a.roll({ by: steps[e.key]! });
+      return true;
+    };
+    return (
+      <Stack gap="xs">
+        <Stack
+          direction="row"
+          align="center"
+          start={<Stack direction="row" gap="sm" align="center"><Labeled icon="film-strip" weight="medium">One frame a day</Labeled><Text size="xs" color="muted">{`${days.length} of ${DAYS} rendered`}</Text></Stack>}
+          end={
+            <Stack direction="row" gap="xs" align="center">
+              <Tool id="film-back" icon="caret-left" label="Earlier frames" outline onPress={() => a.roll({ by: -page })} />
+              <Press label="Latest" compact variant="outline" onPress={() => a.latest()} />
+              <Tool id="film-next" icon="caret-right" label="Later frames" outline onPress={() => a.roll({ by: page })} />
+            </Stack>
+          }
+        />
+        <Pad
+          id="film"
+          label={`Frames from ${dates.format(Date.UTC(2026, 0, Math.round(s.to / FRAME) + 1))}`}
+          framed
+          {...VIEW}
+          shapes={[{ box: true, x: 0, y: 0, ...VIEW, color: "surface" }, ...holes, ...days.flatMap((day) => frame(day, day * FRAME - s.at))]}
+          onStart={({ x }) => a.grab({ x })}
+          onMove={({ x }) => a.drag({ x })}
+          onEnd={({ vx }) => a.drop({ vx })}
+          onKey={onKey}
+        />
+      </Stack>
+    );
+  },
+});

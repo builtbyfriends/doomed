@@ -1,0 +1,20 @@
+// A heart that is on or off.
+import { feature, flag, Stack, Text } from "doomed";
+import { Ends, Labeled, Panel, Tool } from "../../components/parts";
+
+export const SaveHotel = feature("forms-save-hotel", {
+  state: { saved: flag(false) },
+  actions: { toggle: { run: (s) => { s.saved = !s.saved; } } },
+  view: (s, a) => (
+    <Panel maxWidth={290} padding="md">
+      <Stack gap="lg">
+        <Stack
+          direction="row"
+          start={<Stack gap="xs"><Text size="md" serif weight="bold">Casa Albergaria Dona Sofia</Text><Labeled icon="star-fill" size="xs" color="muted">Porto, Ribeira · 4.8</Labeled></Stack>}
+          end={<Tool id="hotel-save" icon={s.saved ? "heart-fill" : "heart"} label="Save hotel" color={s.saved ? "danger" : undefined} outline onPress={() => a.toggle()} />}
+        />
+        <Ends start={<Text size="sm" weight="medium">€186 / night</Text>} end={<Text size="xs" color="muted" role="status">{s.saved ? "Saved to Summer in Portugal" : ""}</Text>} />
+      </Stack>
+    </Panel>
+  ),
+});

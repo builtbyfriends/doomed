@@ -9,6 +9,7 @@ Workspace member apps built with Doomed (`examples/*` in the root `package.json`
 | [`board/`](board/) | Long virtualized list and interactive `Canvas` with backend API |
 | [`review/`](review/) | Code review with `Diff`, `FileTree` and comments between lines (`@doomed/code`) |
 | [`playground/`](playground/) | Interactive showcase of Doomed UI kit components, behaviors, and screens (`src/{components,features,screens,stories}`) |
+| [`sink/`](sink/) | 145 cards ported from the ui-sdk sink, each with its interactions (forms, dragging, gestures, dialogs, lists) |
 | [`workspace/`](workspace/) | Multi-screen routed workspace app (`src/{components,features,screens}`) |
 | [`vein/`](vein/) | Operator control plane for Vein (`builtbyfriends/vein`) with its own [`AGENTS.md`](vein/AGENTS.md) and [`README.md`](vein/README.md) |
 | [`motion/`](motion/) | Motion intelligence and collaborative pointer demos ([`README.md`](motion/README.md)) |

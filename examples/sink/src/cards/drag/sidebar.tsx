@@ -1,0 +1,95 @@
+// A sidebar with an edge to drag. Under its smallest width it resists, and then it closes.
+import { Canvas, type Drawing, feature, number, Press, Stack, Surface, Text } from "doomed";
+import { Ends, Tool } from "../../components/parts";
+import { glyph, type SinkIcon } from "../../icons";
+
+const PLACES: { label: string; icon: SinkIcon; count: number }[] = [{ label: "All notes", icon: "note-pencil", count: 24 }, { label: "Field logs", icon: "notebook", count: 9 }, { label: "Specimens", icon: "images", count: 31 }, { label: "Site maps", icon: "map-trifold", count: 4 }];
+const COUNTS = [3, 4, 4, 6, 8, 7, 11, 12, 14];
+const [MIN, MAX] = [168, 300];
+const HEIGHT = 384;
+
+/** Under the smallest width, the edge stays near 0 or near the smallest width, whichever is closer. */
+function edge(at: number): { width: number; landing: number } {
+  if (at >= MIN) return { width: Math.min(MAX, Math.round(at)), landing: -1 };
+  const part = Math.max(0, at) / MIN;
+  const eased = part < 0.5 ? 4 * part ** 3 : 1 - (-2 * part + 2) ** 3 / 2;
+  return { width: Math.round(eased * MIN), landing: part < 0.5 ? 0 : MIN };
+}
+
+export const SidebarDemo = feature("drag-sidebar", {
+  state: { width: number(216), opened: number(216), draft: number(-1), landing: number(-1) },
+  actions: {
+    drag: { input: { by: number() }, run: (s, { by }) => { const next = edge(s.width + by); s.draft = next.width; s.landing = next.landing; } },
+    drop: { run: (s) => { if (s.draft >= 0) set(s, s.landing >= 0 ? s.landing : s.draft); s.draft = s.landing = -1; } },
+    cancel: { run: (s) => { s.draft = s.landing = -1; } },
+    set: { input: { to: number() }, run: (s, { to }) => set(s, to) },
+    toggle: { run: (s) => set(s, s.width ? 0 : s.opened) },
+  },
+  checks: { "it's closed or wide enough": (s) => s.width === 0 || (s.width >= MIN && s.width <= MAX) },
+  view: (s, a) => {
+    const shown = s.draft >= 0 ? s.draft : s.width;
+    const hint = s.landing === 0 ? "Release to collapse" : s.landing > 0 ? `Release to ${s.width ? "rest" : "open"} at ${MIN} px` : s.draft >= 0 ? `${shown} px` : s.width ? "Drag the edge, or press Enter on it" : "Drag the edge right to open";
+    const right = Math.max(MIN, shown);
+    const nav: Drawing[] = [
+      { box: true, x: 0, y: 0, width: right, height: HEIGHT, color: "surfaceHigh" },
+      { box: true, x: 12, y: 14, width: 26, height: 26, radius: 8, color: "accent" },
+      ...glyph("waves", 17, 19, 16, "onAccent"),
+      { x: 46, y: 18, text: "Cove survey", size: "sm", bold: true, color: "text" },
+      ...PLACES.flatMap(({ label, icon, count }, i): Drawing[] => {
+        const y = 58 + i * 34;
+        return [...(i === 1 ? [{ box: true as const, x: 8, y, width: right - 16, height: 30, radius: 8, color: "surface" as const, border: "border" as const }] : []), ...glyph(icon, 17, y + 7, 16, i === 1 ? "accent" : "muted"), { x: 42, y: y + 6, text: label, size: "sm", bold: i === 1, color: "text" }, { x: right - 18, y: y + 7, text: String(count), size: "xs", align: "end", color: "muted" }];
+      }),
+    ];
+    return (
+      <Surface radius="lg" border="default" padding="none" label="Notebook">
+        <Stack direction="row" gap="none">
+          {shown > 0 && <Canvas label="Cove survey: All notes 24, Field logs 9, Specimens 31, Site maps 4" width={shown} height={HEIGHT} shapes={nav} />}
+          <Press
+            id="sidebar-edge"
+            label="Resize sidebar"
+            variant="ghost"
+            compact
+            cursor="ew-resize"
+            dragSlop={0}
+            a11y={{ role: "slider", valueMin: 0, valueMax: MAX, valueNow: shown }}
+            onPress={() => {}}
+            onDragMove={(e) => { if (e.dx || s.draft >= 0) a.drag({ by: e.dx }); }}
+            onDragEnd={(e) => { if (e.cancelled) a.cancel(); else a.drop(); }}
+            onKey={(e) => {
+              const by = e.shift ? 48 : 16;
+              const to = { Enter: s.width ? 0 : s.opened, ArrowLeft: s.width - by < MIN ? 0 : s.width - by, ArrowRight: s.width ? Math.min(MAX, s.width + by) : MIN, Home: 0, End: MAX }[e.key];
+              if (to === undefined) return;
+              a.set({ to });
+              return true;
+            }}
+          >
+            <Canvas plain label="" width={10} height={HEIGHT - 20} shapes={[{ box: true, x: 3, y: HEIGHT / 2 - 32, width: 4, height: 40, radius: 2, color: s.draft >= 0 ? "accent" : "borderStrong" }]} />
+          </Press>
+          <Stack width="fill">
+            <Surface padding="md" radius="none" border="none" color="surface">
+              <Stack gap="md">
+                <Ends
+                  start={<Stack direction="row" gap="xs" align="center"><Tool icon="sidebar-simple" label={s.width ? "Hide sidebar" : "Show sidebar"} onPress={() => a.toggle()} /><Text size="sm" weight="medium">Field logs</Text></Stack>}
+                  end={<Text size="xs" mono color="muted">{shown ? `${shown} px` : "Hidden"}</Text>}
+                />
+                <Stack gap="xs">
+                  <Text size="xs" color="muted">Nov 3 · Low tide 06:42</Text>
+                  <Text size="lg" serif weight="bold">Ochre sea stars return</Text>
+                  <Text size="sm">Fourteen adults on the north ledge of transect B, up from three in March. Most sit just under the kelp line, out of the afternoon sun.</Text>
+                </Stack>
+                <Canvas plain label="Adults counted, March to November" width={220} height={64} shapes={COUNTS.map((count, i): Drawing => ({ box: true, x: i * 24, y: 64 - (count / 14) * 60, width: 16, height: (count / 14) * 60, radius: 3, color: "accent", alpha: i === 8 ? 1 : 0.45 }))} />
+                <Text size="xs" color="muted">Adults counted, March to November</Text>
+                <Text size="xs" color={s.landing === 0 ? "danger" : s.draft >= 0 ? "accent" : "muted"} role="status">{hint}</Text>
+              </Stack>
+            </Surface>
+          </Stack>
+        </Stack>
+      </Surface>
+    );
+  },
+});
+
+function set(s: { width: number; opened: number }, to: number): void {
+  s.width = to;
+  if (to) s.opened = to;
+}

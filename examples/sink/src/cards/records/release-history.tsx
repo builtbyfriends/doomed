@@ -1,0 +1,65 @@
+// Releases on a line. Drag along it, or use the arrows.
+import { type Drawing, feature, number, Pad, Stack, Text } from "doomed";
+import { Action } from "../../components/parts";
+
+const RELEASES = [
+  { version: "3.0", date: "Mar 4", name: "The rewrite", summary: "A new sync engine and a sidebar you can collapse.", commits: 1204 },
+  { version: "3.1", date: "Apr 15", name: "Shared links", summary: "Links remember the folder they were opened from.", commits: 318 },
+  { version: "3.2", date: "Jun 2", name: "Search in files", summary: "Search matches what's inside a file, not only its name.", commits: 402 },
+  { version: "3.3", date: "Jul 21", name: "Resumable uploads", summary: "Uploads pick up where they stopped after the network drops.", commits: 276 },
+  { version: "3.4", date: "Sep 8", name: "Dark mode", summary: "Follows your system, with sharper avatars and icons.", commits: 189 },
+  { version: "3.5", date: "Nov 12", name: "Offline drafts", summary: "Write without a connection. Drafts sync when you're back.", commits: 441 },
+  { version: "3.6", date: "Jan 20", name: "Comments", summary: "Threads on any line, with mentions and email replies.", commits: 97 },
+];
+const LATEST = 5;
+const VIEW = { width: 630, height: 64 };
+const STEP = VIEW.width / RELEASES.length;
+const place = (i: number) => (i + 0.5) * STEP;
+
+export const ReleaseHistory = feature("collections-release-history", {
+  state: { at: number(LATEST) },
+  actions: { select: { input: { at: number() }, run: (s, { at }) => { s.at = Math.max(0, Math.min(RELEASES.length - 1, at)); } } },
+  checks: { "the release exists": (s) => RELEASES[s.at] !== undefined },
+  view: (s, a) => {
+    const release = RELEASES[s.at]!;
+    const shapes: Drawing[] = [
+      { points: [place(0), 14, place(LATEST), 14], stroke: 2, color: "accent" },
+      { points: [place(LATEST), 14, place(RELEASES.length - 1), 14], stroke: 2, color: "borderStrong" },
+      ...RELEASES.flatMap(({ version, date }, i): Drawing[] => [
+        ...(i === s.at ? [{ circle: true as const, x: place(i), y: 14, radius: 11, color: "control" as const }] : []),
+        { circle: true, x: place(i), y: 14, radius: i === s.at ? 7 : 5, color: i <= LATEST ? "accent" : "surface", border: i <= LATEST ? "accent" : "borderStrong", borderWidth: 2 },
+        { x: place(i), y: 30, text: version, size: "xs", bold: i === s.at, align: "center", color: "text" },
+        { x: place(i), y: 46, text: date, size: "xs", align: "center", color: "muted" },
+      ]),
+    ];
+    const select = ({ x }: { x: number }) => { const at = Math.floor(x / STEP); if (at !== s.at) a.select({ at }); };
+    return (
+      <Stack gap="md">
+        <Stack gap="xs">
+          <Stack direction="row" gap="sm" align="center" end={s.at !== LATEST && <Action compact variant="ghost" label="Jump to latest" onPress={() => a.select({ at: LATEST })} />}>
+            <Text size="lg" weight="bold">{`v${release.version}`}</Text>
+            <Text size="xs" color={s.at === LATEST ? "accent" : "muted"} role="status">{s.at === LATEST ? "Latest" : s.at > LATEST ? "Planned" : "Shipped"}</Text>
+          </Stack>
+          <Text size="md" weight="medium">{release.name}</Text>
+          <Text size="sm" color="muted">{release.summary}</Text>
+          <Text size="xs" color="muted">{`${release.date} · ${release.commits.toLocaleString("en-US")} commits`}</Text>
+        </Stack>
+        <Pad
+          id="releases-line"
+          label={`Release ${release.version}`}
+          {...VIEW}
+          shapes={shapes}
+          value={{ min: 0, max: RELEASES.length - 1, now: s.at }}
+          onStart={select}
+          onMove={select}
+          onKey={(e) => {
+            const to = { ArrowLeft: s.at - 1, ArrowRight: s.at + 1, Home: 0, End: RELEASES.length - 1 }[e.key];
+            if (to === undefined) return;
+            a.select({ at: to });
+            return true;
+          }}
+        />
+      </Stack>
+    );
+  },
+});

@@ -1,0 +1,56 @@
+// A popover with a search in it.
+import { feature, flag, Input, Overlay, Press, Stack, Surface, Text, text, number, type KeyEvent } from "doomed";
+import { Column, Ends, Initials } from "../../components/parts";
+
+const PEOPLE = [
+  { id: "none", name: "No assignee" },
+  { id: "amara", name: "Amara Diallo" },
+  { id: "kenji", name: "Kenji Sato" },
+  { id: "elif", name: "Elif Kaya" },
+  { id: "owen", name: "Owen Price" },
+  { id: "yusuf", name: "Yusuf Demir" },
+];
+const find = (query: string) => PEOPLE.filter(({ name }) => name.toLowerCase().includes(query.trim().toLowerCase()));
+
+export const Assignee = feature("overlays-assignee", {
+  state: { who: text("kenji"), open: flag(false), query: text(""), at: number(0) },
+  actions: {
+    setOpen: { input: { open: flag() }, run: (s, { open }, { ui }) => { s.open = open; s.query = ""; s.at = Math.max(0, PEOPLE.findIndex(({ id }) => id === s.who)); if (open) ui.focus("Assign to"); } },
+    search: { input: { to: text() }, run: (s, { to }) => { s.query = to; s.at = 0; } },
+    move: { input: { by: number() }, run: (s, { by }) => { const count = find(s.query).length; if (count) s.at = (s.at + by + count) % count; } },
+    assign: { input: { to: text() }, run: (s, { to }) => { s.who = to; s.open = false; } },
+  },
+  view: (s, a) => {
+    const person = PEOPLE.find(({ id }) => id === s.who)!;
+    const found = find(s.query);
+    const onKey = (e: KeyEvent) => {
+      const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (by) a.move({ by });
+      return Boolean(by);
+    };
+    return (
+      <Column maxWidth={270}>
+        <Text size="xs" color="danger">● ENG-482 · Urgent</Text>
+        <Text size="md" weight="bold">Webhook retries drop payloads</Text>
+        <Press id="assignee-open" label={`Assignee: ${person.name}`} variant="outline" width="fill" a11y={{ expanded: s.open }} onPress={() => a.setOpen({ open: !s.open })}>
+          <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={person.name} size={22} /><Text size="sm">{s.who === "none" ? "Unassigned" : person.name}</Text></Stack>} end={<Text size="xs" color="muted">▾</Text>} />
+        </Press>
+        <Overlay label="Assign" open={s.open} kind="popover" anchor="assignee-open" onDismiss={() => a.setOpen({ open: false })}>
+          <Surface radius="lg" padding="xs" shadow="lg" onKey={onKey}>
+            <Stack gap="xs">
+              <Input label="Assign to" placeholder="Assign to…" value={s.query} onChange={(to) => a.search({ to })} onSubmit={() => { if (found[s.at]) a.assign({ to: found[s.at]!.id }); }} />
+              {found.length === 0 && <Text size="sm" color="muted">No teammate by that name</Text>}
+              <Stack gap="none" label="Teammates">
+                {found.map(({ id, name }, i) => (
+                  <Press key={id} id={`assign-${id}`} label={name} variant="ghost" compact width="fill" selected={i === s.at} onPress={() => a.assign({ to: id })}>
+                    <Ends start={<Stack direction="row" gap="xs" align="center"><Initials of={name} size={22} /><Text size="sm">{name}</Text></Stack>} end={id === s.who ? <Text size="xs">✓</Text> : undefined} />
+                  </Press>
+                ))}
+              </Stack>
+            </Stack>
+          </Surface>
+        </Overlay>
+      </Column>
+    );
+  },
+});
