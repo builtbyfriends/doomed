@@ -3,11 +3,11 @@ import type {
   AuthCredentials,
   CursorPoint,
   PeerPresence,
+  PendingMutation,
   PullResponse,
   PushResponse,
   RbsrClientMessage,
   SyncCookie,
-  WireMutation,
 } from "@doomed/protocol/sync";
 import type { Fonts } from "@doomed/protocol/tokens";
 import type { AppWindow, CursorKind, FileChoice, InputEvent, Page, Shape, Size } from ".";
@@ -65,6 +65,8 @@ export type SyncCommand =
       schemaHash: string;
       clientGroupId: string;
       clientId: string;
+      /** Other clients with mutations in the outbox, such as browser tabs that are closed now. */
+      clientIds?: string[];
       cookie: SyncCookie;
       scopes: Record<string, unknown> | null;
       presence?: { cursor: CursorPoint | null; state: Record<string, any> };
@@ -72,17 +74,20 @@ export type SyncCommand =
       hasPresence: boolean;
       reconcile?: RbsrClientMessage;
     }
-  | { type: "push"; mutations: WireMutation[]; cookie: SyncCookie; scopes: Record<string, unknown> | null }
+  | { type: "push"; mutations: PendingMutation[]; cookie: SyncCookie; scopes: Record<string, unknown> | null }
   | { type: "pull"; cookie: SyncCookie; scopes: Record<string, unknown> | null; reconcile?: RbsrClientMessage }
   | { type: "scopes"; scopes: Record<string, unknown> | null; cookie: SyncCookie; reconcile?: RbsrClientMessage }
   | { type: "presence"; seq: number; cursor?: CursorPoint | null; state?: Record<string, any> }
-  | { type: "auth"; credentials: AuthCredentials | null }
+  /** `null` signs out. The group is then a new one, so that nothing of the last person gets in. */
+  | { type: "auth"; credentials: AuthCredentials | null; clientGroupId?: string }
   | { type: "retry" };
 
 /** Events delivered from the window-process SyncTransport back to the app process. */
 export type SyncEvent =
-  | { type: "pushed"; response: PushResponse }
-  | { type: "pulled"; response: PullResponse }
+  /** `clientId` is the client whose mutations were pushed. */
+  | { type: "pushed"; response: PushResponse; clientGroupId?: string; clientId?: string }
+  /** `clientGroupId` is the group that asked. Someone can have signed out since then. */
+  | { type: "pulled"; response: PullResponse; clientGroupId?: string }
   | { type: "status"; online?: boolean; syncing?: boolean; authRequired?: boolean; error?: string | null }
   | { type: "presence:snapshot"; peers: PeerPresence[] }
   | { type: "presence:update"; clientId: string; seq: number; cursor?: CursorPoint | null; state?: Record<string, any>; updatedAt: number }

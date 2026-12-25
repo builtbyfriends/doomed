@@ -128,7 +128,7 @@ export class Simulation {
 
     // Propagate immediate presence/scope/signOut side effects when online.
     const eff = outcome.syncEffect;
-    if (eff.authChanged === null) {
+    if (eff.signedOut) {
       this.disconnectLive(true);
     } else if (eff.scopesChanged && this.online && this.server && this.engine.syncStore) {
       this.connectLive();

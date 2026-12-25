@@ -21,7 +21,8 @@ export interface SyncStorage {
   dismissRejection(mutationId: number): void;
   saveFeatureState(version: number, state: Record<string, any>): void;
   loadFeatureState(version: number): Promise<Record<string, any> | undefined> | Record<string, any> | undefined;
-  clearSyncData(): void;
+  /** For `signOut()`. What comes next belongs to the new client group. */
+  clearSyncData(clientGroupId?: string): void;
   flush?(): Promise<void>;
   close(): void;
 }

@@ -1,6 +1,6 @@
 // Runtime-agnostic Doomed Sync Server Core (zero `bun:*` or `node:*` imports).
 // Implements HTTP push/pull + WebSocket live / SSE fallback + presence rooms + CVR diffing + RBSR cold recovery.
-import { carryShape, firstValues, mergeRichTextShape, normalize, shapeHasRichText, shapeProblem } from "@doomed/protocol/fields";
+import { carryShape, deepEquals, firstValues, mergeRichTextShape, normalize, shapeHasRichText, shapeProblem } from "@doomed/protocol/fields";
 import { unwrap } from "@doomed/protocol/recorder";
 import {
   PROTOCOL_VERSION,
@@ -253,6 +253,17 @@ export interface SyncServerOptions<S extends SyncSchema<any, any, any>> {
   /** Optional row-level scope filter applied during `pull`. */
   scopeFilter?: (collection: string, row: Record<string, any>, scopes: Record<string, unknown> | null, actor: string | null) => boolean;
   /**
+   * Whether someone may see and send presence in a scope, such as cursors and selections. Without it, everyone who is
+   * signed in may. Required with `authenticate` and `scopeFilter` if the schema has presence, because `scopeFilter` only
+   * decides about rows. Someone who may not join still gets their rows live.
+   */
+  canJoin?: (scopes: Record<string, unknown> | null, actor: string | null) => boolean | Promise<boolean>;
+  /**
+   * How many times a mutator can throw an error other than `reject()` for one mutation before that mutation is rejected
+   * with the code `"failed"` (default `5`). Errors of the backend don't count, so an outage rejects nothing.
+   */
+  maxMutationAttempts?: number;
+  /**
    * Enables per-client Client View Record (CVR) diffing so dynamic `scopeFilter` permission changes emit
    * explicit `{ op: "del" }` revocations and `{ op: "put" }` grants without `{ op: "clear" }` re-bootstraps.
    * Defaults to `true` whenever `scopeFilter` is provided.
@@ -264,7 +275,7 @@ export interface SyncServerOptions<S extends SyncSchema<any, any, any>> {
   maxCvrClients?: number;
   /** Return an inline `pull` delta inside `POST /sync/push` responses to cut writes to 1 RTT (default `true`). */
   inlinePullOnPush?: boolean;
-  /** Max concurrent cold-bootstrap pulls before shedding with HTTP 503 + `Retry-After` (default `64`). */
+  /** Max cold-bootstrap pulls that run or wait before shedding with HTTP 503 + `Retry-After` (default `64`). */
   maxConcurrentBootstraps?: number;
   /** Base `Retry-After` seconds sent when shedding excess bootstraps (default `1`). */
   bootstrapRetryAfterSec?: number;
@@ -370,6 +381,8 @@ export const syncJsonResponse = (body: unknown, status = 200, extraHeaders?: Rec
 export const syncScopeKeyOf = (scopes: Record<string, unknown> | null | undefined): string =>
   scopes ? JSON.stringify(scopes) : "default";
 
+export const isPresence = (frame: LiveServerFrame): boolean => frame.type.startsWith("presence:");
+
 const encoder = new TextEncoder();
 const sseFrame = (event: string, data: unknown) => encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 const sseKeepalive = encoder.encode(": keepalive\n\n");
@@ -392,15 +405,27 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   const bootstrapRetryAfterSec = Math.max(1, options.bootstrapRetryAfterSec ?? 1);
   const maxPresenceBackpressureBytes = Math.max(0, options.maxPresenceBackpressureBytes ?? 65_536);
   const maxMutationsPerPush = Math.max(1, options.maxMutationsPerPush ?? 500);
+  const maxMutationAttempts = Math.max(1, options.maxMutationAttempts ?? 5);
   const enableBackgroundTimers = options.enableBackgroundTimers ?? true;
+  const { cursors, state: presenceState } = schema.presence;
+  if (options.authenticate && options.scopeFilter && !options.canJoin && (cursors || Object.keys(presenceState).length > 0)) {
+    throw new Error(
+      "createSyncServer needs `canJoin: (scopes, actor) => boolean`. `scopeFilter` only decides who gets rows, so without it everyone who is signed in sees the presence of every scope. Return true to allow that",
+    );
+  }
+  const canJoin = async (scopes: Record<string, unknown> | null | undefined, actor: string | null): Promise<boolean> =>
+    options.canJoin ? await options.canJoin(scopes ?? null, actor) : true;
 
   const scopedClientId = (clientId: string, actor: string | null) => (actor ? `${actor}\0${clientId}` : clientId);
   const scopedGroupId = (groupId: string, actor: string | null) => (actor ? `${actor}\0${groupId}` : groupId);
-  const unwrapLastMutationIds = (raw: Record<string, number>, actor: string | null): Record<string, number> => {
-    if (!actor) return raw;
-    const prefix = `${actor}\0`;
+  const lastMutationIdsFor = (req: PullRequest, internalGroupId: string, actor: string | null): Record<string, number> => {
+    const prefix = actor ? `${actor}\0` : "";
+    const asked = req.clientIds && new Set([...req.clientIds, req.clientId]);
     const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(raw)) out[k.startsWith(prefix) ? k.slice(prefix.length) : k] = v;
+    for (const [key, id] of Object.entries(backend.getLastMutationIds(internalGroupId))) {
+      const clientId = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      if (!asked || asked.has(clientId)) out[clientId] = id;
+    }
     return out;
   };
 
@@ -460,6 +485,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
   const cvrById = new Map<string, ClientViewRecord>();
   const clientCvrLru = new Map<string, string[]>();
   let activeBootstraps = 0;
+  let lastBootstrap: Promise<void> = Promise.resolve();
   let droppedPresenceFrames = 0;
   let rateLimitedRequests = 0;
   let rbsrReconciliations = 0;
@@ -537,6 +563,8 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
 
   const presenceRooms = new Map<string, Map<string, PeerPresence>>();
   const presenceOwners = new Map<string, string>();
+  /** The newest live connection of each client in a scope. When an older one closes, the client is still there. */
+  const presenceConnections = new Map<string, object>();
   const presenceOwnerKey = (scopeKey: string, clientId: string) => `${scopeKey}\0${clientId}`;
   const subscribers = new Map<string, Set<{ clientId: string; listener: LiveSubscriber }>>();
 
@@ -563,19 +591,40 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     options.onPoke?.(cookie);
   }
 
+  /** Errors of the backend, such as a full disk. The mutation that ran into one can still work later. */
+  const backendErrors = new WeakSet<object>();
+  function stored<T>(use: () => T): T {
+    try {
+      return use();
+    } catch (error) {
+      if (typeof error === "object" && error !== null) backendErrors.add(error);
+      throw error;
+    }
+  }
+
+  /** How often each mutation that throws was tried. Only the newest ones, because it is in memory. */
+  const failedAttempts = new Map<string, number>();
+  function countFailure(key: string): number {
+    const count = (failedAttempts.get(key) ?? 0) + 1;
+    failedAttempts.delete(key);
+    failedAttempts.set(key, count);
+    if (failedAttempts.size > 10_000) failedAttempts.delete(failedAttempts.keys().next().value!);
+    return count;
+  }
+
   function createServerTx(writeVersion: number): SyncTx<S["collections"]> {
     const out: Record<string, CollectionTx<any, any>> = {};
     for (const [key, col] of Object.entries<CollectionSchema>(schema.collections)) {
       const readRow = (id: string) => {
-        const raw = backend.getRecord(key, id);
+        const raw = stored(() => backend.getRecord(key, id));
         return raw ? migrateRow(key, raw) : undefined;
       };
-      const readAll = () => backend.getAllRecords(key).map((row) => migrateRow(key, row));
+      const readAll = () => stored(() => backend.getAllRecords(key)).map((row) => migrateRow(key, row));
       out[key] = {
         get: readRow,
-        has: (id) => backend.getRecord(key, id) !== undefined,
+        has: (id) => stored(() => backend.getRecord(key, id)) !== undefined,
         all: readAll,
-        count: () => backend.getAllRecords(key).length,
+        count: () => stored(() => backend.getAllRecords(key)).length,
         by: (indexName, ...values) => {
           const fields = (col.indexes as Record<string, readonly string[]>)[indexName];
           if (!fields) throw new Error(`Collection "${key}" has no index "${indexName}"`);
@@ -590,7 +639,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
             const existing = readRow(normalized.id);
             if (existing) normalized = mergeRichTextShape(col.fields, existing, normalized);
           }
-          backend.putRecord(key, normalized, writeVersion);
+          stored(() => backend.putRecord(key, normalized, writeVersion));
         },
         patch: (id, rawFields) => {
           const existing = readRow(id);
@@ -601,9 +650,9 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           if (richTextCollections.has(key)) {
             merged = mergeRichTextShape(col.fields, existing, merged);
           }
-          backend.putRecord(key, merged, writeVersion);
+          stored(() => backend.putRecord(key, merged, writeVersion));
         },
-        delete: (id) => backend.deleteRecord(key, id, writeVersion),
+        delete: (id) => stored(() => backend.deleteRecord(key, id, writeVersion)),
       };
     }
     return out as SyncTx<S["collections"]>;
@@ -640,6 +689,8 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         continue;
       }
 
+      const attemptKey = `${internalClientId}\0${m.id}`;
+      let mutatorError: { error: unknown } | undefined;
       try {
         backend.transaction(() => {
           const writeVersion = backend.nextVersion();
@@ -650,9 +701,15 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
             clientId,
             clientGroupId,
           };
-          handler(tx, input, ctx);
+          try {
+            handler(tx, input, ctx);
+          } catch (error) {
+            mutatorError = { error };
+            throw error;
+          }
           backend.recordClientMutation(internalGroupId, internalClientId, m.id);
         });
+        failedAttempts.delete(attemptKey);
         lastMutationId = m.id;
         anyCommitted = true;
         results.push({ id: m.id, status: "ok" });
@@ -661,9 +718,21 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           backend.recordClientMutation(internalGroupId, internalClientId, m.id);
           lastMutationId = m.id;
           results.push({ id: m.id, status: "rejected", code: err.code, error: err.message });
-        } else {
-          throw err;
+          failedAttempts.delete(attemptKey);
+          continue;
         }
+        const isOfMutator = mutatorError?.error === err && !backendErrors.has(err as object);
+        if (isOfMutator && countFailure(attemptKey) >= maxMutationAttempts) {
+          console.error(`Mutator "${m.name}" failed ${maxMutationAttempts} times, so the mutation is rejected:`, err);
+          failedAttempts.delete(attemptKey);
+          backend.recordClientMutation(internalGroupId, internalClientId, m.id);
+          lastMutationId = m.id;
+          results.push({ id: m.id, status: "rejected", code: "failed", error: err instanceof Error ? err.message : String(err) });
+          continue;
+        }
+        // The client must hear what became of the ones before this one. It sends the rest again.
+        if (results.length === 0) throw err;
+        break;
       }
     }
 
@@ -681,6 +750,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           clientId,
           cookie: req.cookie,
           scopes: req.scopes ?? null,
+          ...(req.clientIds && { clientIds: req.clientIds }),
         },
         { actor: opts.actor },
       );
@@ -716,7 +786,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     rbsrReconciliations++;
     rbsrSkippedItems += step.reconcile.skippedItems;
 
-    const lastMutationIds = unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor);
+    const lastMutationIds = lastMutationIdsFor(req, internalGroupId, actor);
     if (!step.done) {
       return {
         cookie: req.cookie,
@@ -765,7 +835,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         touchClientCvr(internalGroupId);
         return {
           cookie: { version: prevCvr!.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash, cvrId: prevCvr!.id },
-          lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
+          lastMutationIds: lastMutationIdsFor(req, internalGroupId, actor),
           patch: [],
         };
       }
@@ -808,7 +878,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           touchClientCvr(internalGroupId);
           return {
             cookie: { version: prevCvr!.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash, cvrId: prevCvr!.id },
-            lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
+            lastMutationIds: lastMutationIdsFor(req, internalGroupId, actor),
             patch: [],
           };
         }
@@ -821,7 +891,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         });
         return {
           cookie: { version: currentVersion, scopesHash: reqScopesHash, schemaHash: req.schemaHash, ...(cvrId && { cvrId }) },
-          lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
+          lastMutationIds: lastMutationIdsFor(req, internalGroupId, actor),
           patch,
         };
       }
@@ -842,7 +912,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
       });
       return {
         cookie: { version: currentVersion, scopesHash: reqScopesHash, schemaHash: req.schemaHash, ...(cvrId && { cvrId }) },
-        lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
+        lastMutationIds: lastMutationIdsFor(req, internalGroupId, actor),
         patch,
       };
     }
@@ -892,7 +962,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
 
     return {
       cookie: { version: delta.version, scopesHash: reqScopesHash, schemaHash: req.schemaHash },
-      lastMutationIds: unwrapLastMutationIds(backend.getLastMutationIds(internalGroupId), actor),
+      lastMutationIds: lastMutationIdsFor(req, internalGroupId, actor),
       patch,
     };
   }
@@ -935,6 +1005,14 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     return peer;
   }
 
+  /** What someone shows as they connect. If an older connection of theirs is still open, only what changed since then. */
+  function joinPresence(scopeKey: string, clientId: string, { cursor, state }: { cursor?: CursorPoint | null; state?: Record<string, any> }): void {
+    const before = presenceRooms.get(scopeKey)?.get(clientId);
+    if (!before) return void updatePresence(scopeKey, clientId, 1, cursor, state);
+    const isSame = deepEquals([before.cursor, before.state], [cursor === undefined ? before.cursor : cursor, { ...before.state, ...state }]);
+    if (!isSame) updatePresence(scopeKey, clientId, before.seq + 1, cursor, state);
+  }
+
   function removePresence(scopeKey: string, clientId: string): boolean {
     presenceOwners.delete(presenceOwnerKey(scopeKey, clientId));
     const room = presenceRooms.get(scopeKey);
@@ -942,6 +1020,13 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     if (room.size === 0) presenceRooms.delete(scopeKey);
     broadcast(scopeKey, { type: "presence:leave", clientId }, clientId);
     return true;
+  }
+
+  function leavePresence(scopeKey: string, clientId: string, connection: object): void {
+    const key = presenceOwnerKey(scopeKey, clientId);
+    if (presenceConnections.get(key) !== connection) return;
+    presenceConnections.delete(key);
+    removePresence(scopeKey, clientId);
   }
 
   function claimPresenceOwner(scopeKey: string, clientId: string, actor: string | null): boolean {
@@ -1023,6 +1108,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     actor: string | null;
     scopeKey?: string;
     clientId?: string;
+    canJoin?: boolean;
     unsubscribe?: () => void;
     queue?: Promise<void>;
     closed?: boolean;
@@ -1065,17 +1151,22 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     }
     if (frame.type === "join") {
       const scopeKey = syncScopeKeyOf(frame.scopes);
-      if (!claimPresenceOwner(scopeKey, frame.clientId, data.actor)) {
+      const isAllowed = await canJoin(frame.scopes, data.actor);
+      if (data.closed) return;
+      if (isAllowed && !claimPresenceOwner(scopeKey, frame.clientId, data.actor)) {
         ws.close(4403, "Forbidden");
         return;
       }
       if (data.unsubscribe) {
         data.unsubscribe();
-        if (data.scopeKey && data.clientId) removePresence(data.scopeKey, data.clientId);
+        if (data.scopeKey && data.clientId) leavePresence(data.scopeKey, data.clientId, data);
       }
       data.scopeKey = scopeKey;
       data.clientId = frame.clientId;
+      data.canJoin = isAllowed;
+      if (isAllowed) presenceConnections.set(presenceOwnerKey(scopeKey, frame.clientId), data);
       data.unsubscribe = subscribe(scopeKey, frame.clientId, (out) => {
+        if (!isAllowed && isPresence(out)) return;
         if (out.type === "presence:update") {
           const buffered = typeof ws.getBufferedAmount === "function" ? ws.getBufferedAmount() : (ws.bufferedAmount ?? 0);
           if (buffered > maxPresenceBackpressureBytes) {
@@ -1087,13 +1178,11 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
           ws.send(JSON.stringify(out));
         } catch {}
       });
-      ws.send(JSON.stringify({ type: "presence:snapshot", peers: getPresenceSnapshot(scopeKey, frame.clientId) } satisfies LiveServerFrame));
-      if (frame.presence) {
-        updatePresence(scopeKey, frame.clientId, 1, frame.presence.cursor, frame.presence.state);
-      }
+      ws.send(JSON.stringify({ type: "presence:snapshot", peers: isAllowed ? getPresenceSnapshot(scopeKey, frame.clientId) : [] } satisfies LiveServerFrame));
+      if (isAllowed && frame.presence) joinPresence(scopeKey, frame.clientId, frame.presence);
       return;
     }
-    if (frame.type === "presence" && data.scopeKey && data.clientId) {
+    if (frame.type === "presence" && data.canJoin && data.scopeKey && data.clientId) {
       if (!canModifyPresence(data.scopeKey, data.clientId, data.actor)) return;
       updatePresence(data.scopeKey, data.clientId, frame.seq, frame.cursor, frame.state);
     }
@@ -1106,14 +1195,19 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
     },
     message(ws: any, raw: string | Uint8Array) {
       const data = ws.data as WsState;
-      data.queue = (data.queue ?? Promise.resolve()).then(() => handleWsMessage(ws, data, raw));
+      data.queue = (data.queue ?? Promise.resolve()).then(() => handleWsMessage(ws, data, raw)).catch((error) => {
+        // The client connects again and starts over. An open socket that lost a message would look fine and do nothing.
+        console.error("Doomed sync connection failed:", error);
+        ws.close(1011, "Internal error");
+      });
+      return data.queue;
     },
     close(ws: any) {
       const data = ws.data as WsState | undefined;
       if (!data) return;
       data.closed = true;
       data.unsubscribe?.();
-      if (data.scopeKey && data.clientId) removePresence(data.scopeKey, data.clientId);
+      if (data.scopeKey && data.clientId) leavePresence(data.scopeKey, data.clientId, data);
     },
   };
 
@@ -1175,12 +1269,17 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
             return syncJsonResponse({ error: "Server busy bootstrapping clients" }, 503, { "Retry-After": String(retryAfter) });
           }
           activeBootstraps++;
+          // One at a time, with a turn for other requests between them. A pull never waits itself, so without this
+          // they would never be active together, and the limit would do nothing.
+          lastBootstrap = lastBootstrap.then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+          await lastBootstrap;
         }
         return syncJsonResponse(pull(body, { actor: auth.actor }));
       } catch (error) {
         return syncJsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
       } finally {
-        if (isBootstrap && activeBootstraps > 0) activeBootstraps--;
+        // A turn later, so that requests that came in while this one ran are counted with it.
+        if (isBootstrap) setTimeout(() => activeBootstraps--, 0);
       }
     }
 
@@ -1196,7 +1295,8 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         }
       }
       const scopeKey = syncScopeKeyOf(scopes);
-      if (clientId && !claimPresenceOwner(scopeKey, clientId, auth.actor)) {
+      const isAllowed = await canJoin(scopes, auth.actor);
+      if (isAllowed && clientId && !claimPresenceOwner(scopeKey, clientId, auth.actor)) {
         return syncJsonResponse({ error: "Forbidden" }, 403);
       }
       let cleanup: (() => void) | undefined;
@@ -1209,13 +1309,16 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
             if (cleaned) return;
             cleaned = true;
             unsub?.();
-            if (streamEntry) sseStreams.delete(streamEntry);
-            if (clientId) removePresence(scopeKey, clientId);
+            if (!streamEntry) return;
+            sseStreams.delete(streamEntry);
+            if (clientId) leavePresence(scopeKey, clientId, streamEntry);
           };
           streamEntry = { controller, cleanup };
           sseStreams.add(streamEntry);
-          controller.enqueue(sseFrame("presence:snapshot", { peers: getPresenceSnapshot(scopeKey, clientId) }));
+          if (isAllowed && clientId) presenceConnections.set(presenceOwnerKey(scopeKey, clientId), streamEntry);
+          controller.enqueue(sseFrame("presence:snapshot", { peers: isAllowed ? getPresenceSnapshot(scopeKey, clientId) : [] }));
           unsub = subscribe(scopeKey, clientId, (frame) => {
+            if (!isAllowed && isPresence(frame)) return;
             try {
               controller.enqueue(sseFrame(frame.type, frame));
             } catch {
@@ -1255,7 +1358,7 @@ export function createSyncServer<S extends SyncSchema<any, any, any>>(
         return syncJsonResponse({ error: "Invalid presence payload" }, 400);
       }
       const scopeKey = syncScopeKeyOf(body.scopes);
-      if (!claimPresenceOwner(scopeKey, body.clientId, auth.actor)) {
+      if (!(await canJoin(body.scopes, auth.actor)) || !claimPresenceOwner(scopeKey, body.clientId, auth.actor)) {
         return syncJsonResponse({ error: "Forbidden" }, 403);
       }
       updatePresence(scopeKey, body.clientId, body.seq, body.cursor, body.state);

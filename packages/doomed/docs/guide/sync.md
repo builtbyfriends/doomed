@@ -12,10 +12,12 @@
 - **Optimistic mutators** are pure synchronous `(tx, input, { now, actor }) => void` applied in 0 ms via a copy-on-write overlay, persisted to SQLite WAL (desktop) or IndexedDB / `OpfsSqliteSyncStorage` (web), pushed idempotently over `POST /sync/push`, and rebased on `POST /sync/pull`. With client view records (`cvr`, on with `scopeFilter`), a restarted server sends only differences (RBSR). Without them, one that lost its data sends all rows again.
 - Optional `coalesceKey` coalesces unsent tail mutations; optional `inverse` enables origin-scoped `sync.undo()` / `sync.redo()`.
 - **Mutation-bound optimistic UI**: `mutate.<name>(input)` returns the pending `mutationId: number`. Bind local rollback with `sync.revertOnReject(mid, { draft: prev, open: true })` (serializable across hot-swaps, auto-applied before `onRejected` on permanent rejection, auto-pruned on confirmation).
+- **Rejections**: in a server mutator, `throw reject(code, message)` if a change isn't allowed. The client rolls it back and runs `onRejected`. After any other error, the client tries again. The 5th time (`maxMutationAttempts`), the change is rejected with the code `"failed"`. Backend errors don't count.
+- **Rich text**: records in a `list()` with `richText()` need an `id`, so that merges match them. `compactRichText(doc)` drops old history.
 - **Sync server adapters**: `"doomed/server"` provides `createSyncServer` with `memorySyncBackend` and `sqliteSyncBackend`; `"doomed/server/edge"` (zero Node/Bun imports) provides `durableObjectSyncBackend` + `createDurableObjectSyncAdapter` for Cloudflare Durable Objects SQLite + Hibernatable WebSockets.
 
 ## Actions, Timers, Checks & Presence
 - **Actions**: `run(s, input, { now, random, uid, scopeId, db, mutate, sync, presence, derived, emit, ui, uses })`. Exceptions roll back state, emitted listeners, pending reverts, and optimistic mutations atomically.
 - **Timers**: `every: (s, db) => number | "frame" | null`, `run: (s, ctx) => void`.
 - **Checks**: `(s, db, uses, derived) => boolean` invariants enforced after every step and stripped from production builds.
-- **Presence**: `presence: { cursors: true, state: { ... } }` drives 120 FPS spring-interpolated remote cursors (`db.presence.peers`, `presence.set(...)`).
+- **Presence**: `presence: { cursors: true, state: { ... } }` drives 120 FPS spring-interpolated remote cursors (`db.presence.peers`, `presence.set(...)`). `scopeFilter` only checks rows, so a server with it, `authenticate`, and presence needs `canJoin: (scopes, actor) => boolean` to say who sees and sends presence.

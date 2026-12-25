@@ -1,5 +1,5 @@
 // Field types. A field gives a value's type, its first value, and what an agent can see and try.
-import { isRichTextDoc, mergeRichText, richTextFrom, type RichTextDoc } from "./richtext";
+import { isRichTextDoc, mergeRichText, richTextFrom, sharedEdits, type RichTextDoc } from "./richtext";
 
 export interface Field<T> {
   kind: "text" | "number" | "flag" | "choice" | "optional" | "list" | "map" | "record" | "richtext";
@@ -185,6 +185,49 @@ export function shapeHasRichText(shape: Shape): boolean {
   return false;
 }
 
+/** How much history the rich texts in two list items share. Two versions of one item share some, and different items share none. */
+function sharedHistory(field: Field<any>, a: any, b: any): number {
+  if (field.kind === "richtext") return isRichTextDoc(a) && isRichTextDoc(b) ? sharedEdits(a, b) : 0;
+  if (field.kind === "optional") return sharedHistory(field.of, a, b);
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return 0;
+  if (field.kind === "record") return Object.entries<Field<any>>(field.of).reduce((sum, [key, of]) => sum + sharedHistory(of, a[key], b[key]), 0);
+  if (field.kind === "list" || field.kind === "map") return Object.keys(a).reduce((sum, key) => sum + sharedHistory(field.of, a[key], b[key]), 0);
+  return 0;
+}
+
+/**
+ * For each incoming list item, what it was before. Records with an `id` match by it. Others match by the history of their
+ * rich text, because an item changes its position when one before it goes away.
+ */
+function itemsBefore(of: Field<any>, existing: readonly any[], incoming: readonly any[]): any[] {
+  const item = of.kind === "optional" ? of.of : of;
+  if (item.kind === "record" && item.of.id?.kind === "text") {
+    const byId = new Map(existing.map((value) => [value?.id, value]));
+    return incoming.map((value) => byId.get(value?.id));
+  }
+  const before: any[] = new Array(incoming.length).fill(undefined);
+  const isTaken = new Array(existing.length).fill(false);
+  const isFound = incoming.map((value, index) => index < existing.length && deepEquals(value, existing[index]));
+  const take = (to: number, from: number) => {
+    before[to] = existing[from];
+    isFound[to] = isTaken[from] = true;
+  };
+  for (let index = 0; index < incoming.length; index++) if (isFound[index]) take(index, index);
+  const pairs: { to: number; from: number; shared: number }[] = [];
+  for (let to = 0; to < incoming.length; to++) {
+    if (isFound[to]) continue;
+    for (let from = 0; from < existing.length; from++) {
+      const shared = isTaken[from] ? 0 : sharedHistory(of, existing[from], incoming[to]);
+      if (shared > 0) pairs.push({ to, from, shared });
+    }
+  }
+  pairs.sort((x, y) => y.shared - x.shared || Math.abs(x.to - x.from) - Math.abs(y.to - y.from));
+  for (const { to, from } of pairs) if (!isFound[to] && !isTaken[from]) take(to, from);
+  // Two people can start to type in the same empty item, which gives texts that share no history.
+  if (existing.length === incoming.length) for (let index = 0; index < incoming.length; index++) if (!isFound[index] && !isTaken[index]) take(index, index);
+  return before;
+}
+
 function mergeRichTextField(field: Field<any>, existing: any, incoming: any): any {
   if (existing === undefined || existing === null) return incoming;
   if (field.merge) {
@@ -196,11 +239,11 @@ function mergeRichTextField(field: Field<any>, existing: any, incoming: any): an
   if (field.kind === "record" && isObject(existing) && isObject(incoming)) {
     return mergeRichTextShape(field.of, existing, incoming);
   }
-  if (field.kind === "list" && Array.isArray(existing) && Array.isArray(incoming)) {
+  if (field.kind === "list" && Array.isArray(existing) && Array.isArray(incoming) && shapeHasRichText({ item: field.of })) {
+    const before = itemsBefore(field.of, existing, incoming);
     let changed = false;
     const out = incoming.map((item, index) => {
-      if (index >= existing.length) return item;
-      const merged = mergeRichTextField(field.of, existing[index], item);
+      const merged = mergeRichTextField(field.of, before[index], item);
       if (merged !== item) changed = true;
       return merged;
     });

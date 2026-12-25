@@ -18,7 +18,7 @@ import {
   type PushResponse,
   type RbsrClientMessage,
   type SyncCookie,
-  type WireMutation,
+  type PendingMutation,
 } from "@doomed/protocol/sync";
 import type { AuthStorage } from "./storage";
 
@@ -27,6 +27,8 @@ const FIRST_RETRY_MS = 250;
 const MAX_RETRY_MS = 30_000;
 const HEARTBEAT_MS = 15_000;
 const SILENCE_MS = 40_000;
+/** The server's own limit for one push. */
+const MAX_PUSH = 500;
 
 /** Parses an HTTP `Retry-After` header (delta-seconds or HTTP-date) into milliseconds, or `null` if invalid/absent. */
 export function parseRetryAfterMs(header: string | null, now = Date.now()): number | null {
@@ -71,13 +73,22 @@ interface Configured {
   pendingReconcile?: RbsrClientMessage;
 }
 
+const liveKeyOf = ({ url, clientGroupId, clientId, scopes }: Pick<Configured, "url" | "clientGroupId" | "clientId" | "scopes">): string =>
+  `${url}|${clientGroupId}|${clientId}|${JSON.stringify(scopes)}`;
+
 export class SyncTransport {
   private config: Configured | undefined;
   private credentials: AuthCredentials | null = null;
   private disposed = false;
 
   // Durable push/pull state
-  private pendingPush: WireMutation[] = [];
+  private pendingPush: PendingMutation[] = [];
+  /** How many mutations to send at once. Smaller after a server refused that many. */
+  private maxPush = MAX_PUSH;
+  /** Clients whose mutations this transport sends, so that pulls confirm them. */
+  private clientIds = new Set<string>();
+  /** Goes up when someone signs out. An answer to a request from before that is ignored. */
+  private epoch = 0;
   private pushing = false;
   private pulling = false;
   private pullQueued = false;
@@ -106,6 +117,7 @@ export class SyncTransport {
   constructor(
     private readonly onEvent: (event: SyncEvent) => void,
     private readonly authStorage?: AuthStorage,
+    private readonly options: { heartbeatMs?: number } = {},
   ) {
     this.credentials = authStorage?.load() ?? null;
   }
@@ -115,7 +127,7 @@ export class SyncTransport {
     switch (command.type) {
       case "configure": {
         const nextUrl = command.url.replace(/\/$/, "");
-        const nextKey = `${nextUrl}|${command.clientGroupId}|${command.clientId}|${JSON.stringify(command.scopes)}`;
+        const nextKey = liveKeyOf({ ...command, url: nextUrl });
         const sameLive = this.config && this.liveKey === nextKey && (this.ws || this.sseAbort);
         this.config = {
           url: nextUrl,
@@ -129,6 +141,7 @@ export class SyncTransport {
           lastPresence: command.presence,
           pendingReconcile: command.reconcile,
         };
+        for (const id of [command.clientId, ...(command.clientIds ?? [])]) this.clientIds.add(id);
         if (!sameLive) {
           this.liveKey = nextKey;
           this.connectLive();
@@ -141,6 +154,7 @@ export class SyncTransport {
         this.config.cookie = command.cookie;
         this.config.scopes = command.scopes;
         this.pendingPush = command.mutations;
+        for (const { clientId } of command.mutations) if (clientId) this.clientIds.add(clientId);
         this.schedulePush(0);
         return;
       }
@@ -157,7 +171,7 @@ export class SyncTransport {
         this.config.scopes = command.scopes;
         this.config.cookie = command.cookie;
         if (command.reconcile !== undefined) this.config.pendingReconcile = command.reconcile;
-        const nextKey = `${this.config.url}|${this.config.clientGroupId}|${this.config.clientId}|${JSON.stringify(command.scopes)}`;
+        const nextKey = liveKeyOf(this.config);
         if (nextKey !== this.liveKey) {
           this.liveKey = nextKey;
           this.connectLive();
@@ -178,10 +192,7 @@ export class SyncTransport {
         this.credentials = command.credentials;
         this.authStorage?.save(command.credentials);
         if (command.credentials === null) {
-          // Sign out: disconnect live stream & clear pending push queue.
-          this.pendingPush = [];
-          this.authPaused = false;
-          this.disconnectLive(true);
+          this.signOut(command.clientGroupId);
         } else {
           this.authPaused = false;
           this.pushRetryMs = FIRST_RETRY_MS;
@@ -204,6 +215,25 @@ export class SyncTransport {
         return;
       }
     }
+  }
+
+  /** Forgets the last person, and ignores the answers to their requests that are still on the way. */
+  private signOut(clientGroupId: string | undefined): void {
+    this.disconnectLive(true);
+    clearTimeout(this.pushTimer);
+    clearTimeout(this.pullTimer);
+    this.epoch++;
+    this.pendingPush = [];
+    this.pushing = this.pulling = this.pullQueued = false;
+    this.refreshingAuth = undefined;
+    this.queuedPresence = undefined;
+    this.authPaused = false;
+    if (this.config) {
+      this.clientIds = new Set([this.config.clientId]);
+      this.config = { ...this.config, clientGroupId: clientGroupId ?? this.config.clientGroupId, cookie: null, pendingReconcile: undefined };
+      this.liveKey = liveKeyOf(this.config);
+    }
+    this.emitStatus({ syncing: false });
   }
 
   close(): void {
@@ -238,7 +268,8 @@ export class SyncTransport {
       return false;
     }
     if (this.refreshingAuth) return this.refreshingAuth;
-    this.refreshingAuth = (async () => {
+    const { epoch } = this;
+    const refreshing = (async () => {
       try {
         const refreshUrl = this.config!.authRefreshPath!.startsWith("http")
           ? this.config!.authRefreshPath!
@@ -251,20 +282,23 @@ export class SyncTransport {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as Partial<AuthCredentials>;
+        if (this.epoch !== epoch) return false;
         if (!data.token) throw new Error("Missing token in refresh response");
         this.credentials = { token: data.token, refreshToken: data.refreshToken ?? this.credentials!.refreshToken };
         this.authStorage?.save(this.credentials);
         this.authPaused = false;
         return true;
       } catch {
+        if (this.epoch !== epoch) return false;
         this.authPaused = true;
         this.emitStatus({ syncing: false, authRequired: true, error: "Session expired" });
         return false;
       } finally {
-        this.refreshingAuth = undefined;
+        if (this.epoch === epoch) this.refreshingAuth = undefined;
       }
     })();
-    return this.refreshingAuth;
+    this.refreshingAuth = refreshing;
+    return refreshing;
   }
 
   private emitStatus(patch: Omit<Extract<SyncEvent, { type: "status" }>, "type">): void {
@@ -288,19 +322,30 @@ export class SyncTransport {
     this.pushTimer = setTimeout(() => void this.runPush(), delayMs);
   }
 
+  /** The next mutations to send, in order. One request has mutations of only one client. */
+  private nextBatch(own: string): { clientId: string; mutations: PushRequest["mutations"] } {
+    const clientId = this.pendingPush[0]!.clientId ?? own;
+    const end = this.pendingPush.findIndex((m) => (m.clientId ?? own) !== clientId);
+    const batch = this.pendingPush.slice(0, Math.min(this.maxPush, end === -1 ? Infinity : end));
+    return { clientId, mutations: batch.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })) };
+  }
+
   private async runPush(): Promise<void> {
     if (this.disposed || this.authPaused || this.pushing || !this.config || this.pendingPush.length === 0) return;
     this.pushing = true;
     this.emitStatus({ syncing: true, error: null });
-    const batch = [...this.pendingPush];
+    const { epoch } = this;
+    const { clientGroupId, clientId: own } = this.config;
+    const { clientId, mutations } = this.nextBatch(own);
     const body: PushRequest = {
       protocolVersion: PROTOCOL_VERSION,
       schemaHash: this.config.schemaHash,
-      clientGroupId: this.config.clientGroupId,
-      clientId: this.config.clientId,
-      mutations: batch,
+      clientGroupId,
+      clientId,
+      mutations,
       cookie: this.config.cookie,
       scopes: this.config.scopes,
+      clientIds: [...this.clientIds],
     };
 
     const usedToken = this.credentials?.token ?? null;
@@ -311,6 +356,13 @@ export class SyncTransport {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       });
+      if (this.epoch !== epoch) return;
+      if (res.status === 413 && mutations.length > 1) {
+        this.maxPush = Math.ceil(mutations.length / 2);
+        this.pushing = false;
+        this.schedulePush(0);
+        return;
+      }
       if (res.status === 401) {
         this.pushing = false;
         if (await this.handleUnauthorized(usedToken)) this.schedulePush(0);
@@ -322,16 +374,18 @@ export class SyncTransport {
         throw new HttpRetryError(text || `Push failed with HTTP ${res.status}`, res.status, retryAfterMs);
       }
       const data = (await res.json()) as PushResponse;
+      if (this.epoch !== epoch) return;
       this.markOnline();
       this.pushRetryMs = FIRST_RETRY_MS;
-      this.pendingPush = this.pendingPush.filter((m) => m.id > data.lastMutationId);
+      this.pendingPush = this.pendingPush.filter((m) => (m.clientId ?? own) !== clientId || m.id > data.lastMutationId);
       if (data.pull) this.config.cookie = data.pull.cookie;
-      this.onEvent({ type: "pushed", response: data });
+      this.onEvent({ type: "pushed", response: data, clientGroupId, clientId });
       if (!data.pull) this.requestPull();
       this.pushing = false;
       if (this.pendingPush.length > 0) this.schedulePush(0);
       else if (!this.pulling) this.emitStatus({ syncing: false, error: null });
     } catch (err) {
+      if (this.epoch !== epoch) return;
       this.pushing = false;
       const isNetwork = err instanceof TypeError || (err as Error)?.name === "TimeoutError";
       const retryAfterMs = err instanceof HttpRetryError ? err.retryAfterMs : null;
@@ -360,14 +414,16 @@ export class SyncTransport {
     this.pulling = true;
     this.pullQueued = false;
     this.emitStatus({ syncing: true });
-    const reconcile = this.config.pendingReconcile;
+    const { epoch } = this;
+    const { clientGroupId, pendingReconcile: reconcile } = this.config;
     const body: PullRequest = {
       protocolVersion: PROTOCOL_VERSION,
       schemaHash: this.config.schemaHash,
-      clientGroupId: this.config.clientGroupId,
+      clientGroupId,
       clientId: this.config.clientId,
       cookie: this.config.cookie,
       scopes: this.config.scopes,
+      clientIds: [...this.clientIds],
       ...(reconcile && { reconcile }),
     };
 
@@ -379,6 +435,7 @@ export class SyncTransport {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       });
+      if (this.epoch !== epoch) return;
       if (res.status === 401) {
         this.pulling = false;
         if (await this.handleUnauthorized(usedToken)) this.requestPull();
@@ -390,15 +447,17 @@ export class SyncTransport {
         throw new HttpRetryError(text || `Pull failed with HTTP ${res.status}`, res.status, retryAfterMs);
       }
       const data = (await res.json()) as PullResponse;
+      if (this.epoch !== epoch) return;
       this.markOnline();
       this.pullRetryMs = FIRST_RETRY_MS;
       if (this.config.pendingReconcile === reconcile) this.config.pendingReconcile = undefined;
       if (!data.reconcile || data.reconcile.done) this.config.cookie = data.cookie;
-      this.onEvent({ type: "pulled", response: data });
+      this.onEvent({ type: "pulled", response: data, clientGroupId });
       this.pulling = false;
       if (this.pullQueued) this.requestPull();
       else if (!this.pushing) this.emitStatus({ syncing: false, error: null });
     } catch (err) {
+      if (this.epoch !== epoch) return;
       this.pulling = false;
       const isNetwork = err instanceof TypeError || (err as Error)?.name === "TimeoutError";
       const retryAfterMs = err instanceof HttpRetryError ? err.retryAfterMs : null;
@@ -462,11 +521,11 @@ export class SyncTransport {
     }
     this.ws = ws;
     let wsAuthToken: string | null = null;
+    let isWaiting = false;
 
     ws.onopen = () => {
       if (this.ws !== ws || !this.config) return;
       this.wsOpened = true;
-      this.liveRetryMs = FIRST_RETRY_MS;
       this.markOnline();
       wsAuthToken = this.credentials?.token ?? null;
       if (wsAuthToken) {
@@ -482,14 +541,21 @@ export class SyncTransport {
         } satisfies LiveClientFrame),
       );
       this.wsHeartbeat = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping" } satisfies LiveClientFrame));
+        if (isWaiting) {
+          // Nothing came since the last ping, so the connection is dead, even if it still looks open.
+          this.disconnectLive(false);
+          this.scheduleLiveReconnect();
+          return;
         }
-      }, HEARTBEAT_MS);
+        isWaiting = true;
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" } satisfies LiveClientFrame));
+      }, this.options.heartbeatMs ?? HEARTBEAT_MS);
     };
 
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
+      isWaiting = false;
+      this.liveRetryMs = FIRST_RETRY_MS;
       try {
         const frame = JSON.parse(String(event.data)) as LiveServerFrame;
         this.handleLiveFrame(frame, wsAuthToken);
@@ -533,6 +599,7 @@ export class SyncTransport {
     };
 
     const usedToken = this.credentials?.token ?? null;
+    let isReplaced = false;
     let sseRetryAfterMs: number | null = null;
     try {
       resetSilence();
@@ -544,7 +611,7 @@ export class SyncTransport {
       });
       if (res.status === 401) {
         clearTimeout(silenceTimer);
-        if (await this.handleUnauthorized(usedToken)) this.connectLive();
+        if (this.sseAbort === abort && (await this.handleUnauthorized(usedToken))) this.connectLive();
         return;
       }
       if (!res.ok || !res.body) {
@@ -578,9 +645,12 @@ export class SyncTransport {
       // Handled below via reconnect backoff.
     } finally {
       clearTimeout(silenceTimer);
-      if (this.sseAbort === abort) this.sseAbort = undefined;
+      isReplaced = this.sseAbort !== abort;
+      if (!isReplaced) this.sseAbort = undefined;
     }
 
+    // Closed on purpose, and there can be a newer connection by now.
+    if (isReplaced) return;
     if (!this.disposed && !this.authPaused) this.scheduleLiveReconnect(sseRetryAfterMs);
   }
 

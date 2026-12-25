@@ -21,9 +21,20 @@ export interface RichTextOp {
   readonly len?: number;
 }
 
+/** The text and history that `compactRichText` folded into one snapshot. */
+export interface RichTextBase {
+  readonly text: string;
+  /** The highest folded `seq` of each agent, sorted by agent. */
+  readonly version: readonly RichTextId[];
+  /** The tips of the folded history. An edit made on top of the snapshot has these as parents. */
+  readonly frontier: readonly RichTextId[];
+}
+
 export interface RichTextDoc {
   /** Materialized plain text snapshot for O(1) rendering in `<Text>` and `<Input>`. */
   readonly text: string;
+  /** Present after `compactRichText`. `ops` then has only the edits made since. */
+  readonly base?: RichTextBase;
   /** Compact causal edit DAG (raw user-space `pos` edits, zero persisted CRDT tombstones). */
   readonly ops: readonly RichTextOp[];
   /** Minimal causal frontier (tips of the DAG with no children), canonically sorted. */
@@ -46,11 +57,18 @@ function isRichTextId(v: unknown): v is RichTextId {
   return Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "number" && Number.isInteger(v[1]) && v[1] >= 0;
 }
 
+function isRichTextBase(v: unknown): v is RichTextBase {
+  if (typeof v !== "object" || v === null) return false;
+  const { text, version, frontier } = v as Record<string, unknown>;
+  return typeof text === "string" && Array.isArray(version) && version.every(isRichTextId) && Array.isArray(frontier) && frontier.every(isRichTextId);
+}
+
 /** Structural runtime validator for `richText()` schema fields. */
 export function isRichTextDoc(value: unknown): value is RichTextDoc {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const doc = value as Record<string, unknown>;
   if (typeof doc.text !== "string" || !Array.isArray(doc.ops) || !Array.isArray(doc.frontier)) return false;
+  if (doc.base !== undefined && !isRichTextBase(doc.base)) return false;
   for (const id of doc.frontier) {
     if (!isRichTextId(id)) return false;
   }
@@ -83,7 +101,7 @@ export function richTextFrom(initial = "", agent = "_init"): RichTextDoc {
 }
 
 function nextSeqFor(doc: RichTextDoc, agent: string): number {
-  let max = 0;
+  let max = doc.base?.version.find(([known]) => known === agent)?.[1] ?? 0;
   for (const op of doc.ops) {
     if (op.id[0] === agent && op.id[1] > max) max = op.id[1];
   }
@@ -104,6 +122,7 @@ export function richTextInsert(doc: RichTextDoc, agent: string, pos: number, tex
     text,
   };
   return {
+    ...doc,
     text: doc.text.slice(0, clamped) + text + doc.text.slice(clamped),
     ops: [...doc.ops, op],
     frontier: [id],
@@ -125,6 +144,7 @@ export function richTextDelete(doc: RichTextDoc, agent: string, pos: number, len
     len: clampedLen,
   };
   return {
+    ...doc,
     text: doc.text.slice(0, clampedPos) + doc.text.slice(clampedPos + clampedLen),
     ops: [...doc.ops, op],
     frontier: [id],
@@ -161,9 +181,39 @@ export function richTextDiff(doc: RichTextDoc, agent: string, nextText: string):
   return richTextSplice(doc, agent, prefix, deleteLen, inserted);
 }
 
-/** Explicit snapshot compaction once all collaborating peers have synced past a checkpoint. */
-export function compactRichText(doc: RichTextDoc, agent = "_snap"): RichTextDoc {
-  return richTextFrom(doc.text, agent);
+/**
+ * Drops the edit history and keeps the text. The result replaces the history that it folded, so merging it with a copy
+ * that still has that history doesn't repeat the text. Compact once all collaborating peers have synced.
+ */
+export function compactRichText(doc: RichTextDoc): RichTextDoc {
+  if (doc.ops.length === 0) return doc;
+  const frontier = sortIds(doc.frontier);
+  return { text: doc.text, base: { text: doc.text, version: versionOf(doc), frontier }, ops: [], frontier };
+}
+
+/** How many edits two documents have in common. An agent can use the same number in two texts, so the edits themselves must match. */
+export function sharedEdits(a: RichTextDoc, b: RichTextDoc): number {
+  const keys = new Set(a.ops.map((op) => JSON.stringify([op.id, op.text ?? op.len])));
+  let shared = a.text === b.text ? 1 : 0;
+  for (const op of b.ops) if (keys.has(JSON.stringify([op.id, op.text ?? op.len]))) shared++;
+  // A snapshot has only the numbers of its edits. Every text can start with "_init", so that says nothing.
+  const foldedIn = (known: RichTextDoc, ids: Iterable<RichTextId>) => {
+    const folded = foldedBy(known);
+    for (const id of ids) if (id[0] !== "_init" && isFolded(folded, id)) shared++;
+  };
+  if (a.base) foldedIn(a, b.ops.map(({ id }) => id));
+  if (b.base) foldedIn(b, a.ops.map(({ id }) => id));
+  if (a.base && b.base) foldedIn(a, b.base.version);
+  return shared;
+}
+
+/** The highest `seq` that a document knows of each agent, sorted by agent. */
+function versionOf(...docs: RichTextDoc[]): RichTextId[] {
+  const seqs = new Map<string, number>();
+  for (const { base, ops } of docs) {
+    for (const [agent, seq] of [...(base?.version ?? []), ...ops.map(({ id }) => id)]) seqs.set(agent, Math.max(seq, seqs.get(agent) ?? 0));
+  }
+  return sortIds([...seqs]);
 }
 
 // ---- Ephemeral Eg-walker + FugueMax merge engine ----
@@ -283,44 +333,122 @@ function findDeleteTargets(root: FugueNode, pos: number, len: number): FugueNode
   return targets;
 }
 
+interface Knowledge {
+  folded: Map<string, number>;
+  ops: Set<string>;
+}
+
+const isFolded = (folded: Map<string, number>, [agent, seq]: RichTextId): boolean => seq <= (folded.get(agent) ?? 0);
+const foldedBy = (doc: RichTextDoc): Map<string, number> => new Map(doc.base?.version);
+const knowledgeOf = (doc: RichTextDoc): Knowledge => ({ folded: foldedBy(doc), ops: new Set(doc.ops.map(({ id }) => idKey(id))) });
+
+/** Whether a document has every edit of another one, either as an edit or in its snapshot. */
+function knowsAll(known: Knowledge, doc: RichTextDoc): boolean {
+  const has = (id: RichTextId) => isFolded(known.folded, id) || known.ops.has(idKey(id));
+  if (!doc.ops.every(({ id }) => has(id))) return false;
+  return (doc.base?.version ?? []).every(([agent, seq]) => {
+    // An agent numbers its edits without gaps, so the edits after the snapshot are the ones to look for.
+    for (let at = seq; at > (known.folded.get(agent) ?? 0); at--) if (!known.ops.has(idKey([agent, at]))) return false;
+    return true;
+  });
+}
+
+/** Whether every edit was made on top of all of the snapshot, so that its positions can be read against the snapshot's text. */
+function isOnTopOf(base: RichTextBase | undefined, ops: ReadonlyMap<string, RichTextOp>): boolean {
+  if (!base) return true;
+  const known = new Map<string, boolean>();
+  const reaches = (start: RichTextOp): boolean => {
+    const stack = [start];
+    while (stack.length > 0) {
+      const op = stack.at(-1)!;
+      const key = idKey(op.id);
+      if (known.has(key)) {
+        stack.pop();
+        continue;
+      }
+      const parents = op.parents.map((id) => ops.get(idKey(id))).filter((parent) => parent !== undefined);
+      const open = parents.filter(({ id }) => !known.has(idKey(id)));
+      if (open.length > 0) {
+        stack.push(...open);
+        continue;
+      }
+      const direct = new Set(op.parents.map(idKey));
+      known.set(key, base.frontier.every((id) => direct.has(idKey(id))) || parents.some(({ id }) => known.get(idKey(id))));
+      stack.pop();
+    }
+    return known.get(idKey(start.id))!;
+  };
+  for (const op of ops.values()) if (!reaches(op)) return false;
+  return true;
+}
+
 /**
  * Merges two `RichTextDoc`s deterministically (commutative, associative, idempotent).
  * - Linear extensions short-circuit in O(|ops|) with zero CRDT construction.
  * - Concurrent branches run an ephemeral Eg-walker + FugueMax replay with maximal non-interleaving,
  *   then immediately discard the CRDT tree.
+ * - A compacted document replaces the history that it folded. If the other one has an edit made without all of that
+ *   history, the result keeps the full history instead.
  */
 export function mergeRichText(a: RichTextDoc, b: RichTextDoc): RichTextDoc {
   if (a === b) return a;
-  if (a.ops.length === 0) return b;
-  if (b.ops.length === 0) return a;
+  if (a.ops.length === 0 && !a.base) return b;
+  if (b.ops.length === 0 && !b.base) return a;
 
-  const byKey = new Map<string, RichTextOp>();
-  const aKeys = new Set<string>();
-  for (const op of a.ops) {
-    const k = idKey(op.id);
-    aKeys.add(k);
-    byKey.set(k, op);
-  }
-  let bHasNew = false;
-  const bKeys = new Set<string>();
-  for (const op of b.ops) {
-    const k = idKey(op.id);
-    bKeys.add(k);
-    if (!byKey.has(k)) {
-      byKey.set(k, op);
-      bHasNew = true;
-    }
-  }
-  if (!bHasNew) return a;
-  let aHasOnlyInA = false;
-  for (const k of aKeys) {
-    if (!bKeys.has(k)) {
-      aHasOnlyInA = true;
-      break;
-    }
-  }
-  if (!aHasOnlyInA) return b;
+  const inA = knowledgeOf(a);
+  const inB = knowledgeOf(b);
+  const aKnowsB = knowsAll(inA, b);
+  const bKnowsA = knowsAll(inB, a);
+  if (aKnowsB && bKnowsA) return b.ops.length < a.ops.length ? b : a;
+  if (aKnowsB) return a;
+  if (bKnowsA) return b;
 
+  // Keeps the larger snapshot. If an edit was made without all of it, the smaller one, with the history between the two.
+  for (const [doc, other] of foldedCount(a) >= foldedCount(b) ? [[a, b], [b, a]] as const : [[b, a], [a, b]] as const) {
+    const folded = foldedBy(doc);
+    const ops = new Map<string, RichTextOp>();
+    for (const op of [...doc.ops, ...other.ops]) if (!isFolded(folded, op.id)) ops.set(idKey(op.id), op);
+    if (knowsAll({ folded, ops: new Set(ops.keys()) }, other) && isOnTopOf(doc.base, ops)) return replay(doc.base, ops);
+  }
+  return mergeTexts(a, b);
+}
+
+const foldedCount = (doc: RichTextDoc): number => (doc.base?.version ?? []).reduce((sum, [, seq]) => sum + seq, 0);
+
+/**
+ * For copies that lack each other's history, because one was compacted before the other had synced. Finds the last text
+ * that both had, and puts what each one changed since then next to each other.
+ */
+function mergeTexts(a: RichTextDoc, b: RichTextDoc): RichTextDoc {
+  const [first, second] = [a, b].sort((x, y) => (x.text < y.text ? -1 : x.text > y.text ? 1 : 0)) as [RichTextDoc, RichTextDoc];
+  const text = commonText(first, second) ?? commonText(second, first) ?? sameEnds(first.text, second.text);
+  const frontier: RichTextId[] = [["_start", 1]];
+  const start: RichTextDoc = { text, base: { text, version: frontier, frontier }, ops: [], frontier };
+  const merged = mergeRichText(richTextDiff(start, "1", first.text), richTextDiff(start, "2", second.text));
+  const version = versionOf(a, b);
+  return { text: merged.text, base: { text: merged.text, version, frontier: version }, ops: [], frontier: version };
+}
+
+/** What the text of a document was when it only had edits that the other one's snapshot folded. */
+function commonText(doc: RichTextDoc, { base }: RichTextDoc): string | undefined {
+  const folded = new Map<string, number>(base?.version);
+  if (!base || !(doc.base?.version ?? []).every((id) => isFolded(folded, id))) return undefined;
+  const ops = new Map(doc.ops.filter(({ id }) => isFolded(folded, id)).map((op) => [idKey(op.id), op]));
+  return replay(doc.base, ops).text;
+}
+
+/** The start and the end that two texts share. */
+function sameEnds(a: string, b: string): string {
+  const least = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < least && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < least - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return a.slice(0, start) + a.slice(a.length - end);
+}
+
+/** The document that a snapshot and the edits on top of it give. */
+function replay(base: RichTextBase | undefined, byKey: Map<string, RichTextOp>): RichTextDoc {
   // Canonical topological sort (Kahn's algorithm breaking ties deterministically by `compareId`).
   const keys = [...byKey.keys()];
   const inDegree = new Map<string, number>();
@@ -416,6 +544,14 @@ export function mergeRichText(a: RichTextDoc, b: RichTextDoc): RichTextDoc {
     prepareDelCount: 0,
     effectDelCount: 0,
   };
+
+  // The snapshot is one run of text that every edit already has.
+  let last = root;
+  for (const [offset, char] of (base?.text ?? "").split("").entries()) {
+    const node: FugueNode = { agent: "", seq: 0, offset, char, parent: null, leftChildren: [], rightChildren: [], inPrepare: true, prepareDelCount: 0, effectDelCount: 0 };
+    attachFugueNode(last, null, node);
+    last = node;
+  }
 
   const opInsertedNodes: (FugueNode[] | undefined)[] = new Array(n);
   const opDeletedNodes: (FugueNode[] | undefined)[] = new Array(n);
@@ -516,6 +652,7 @@ export function mergeRichText(a: RichTextDoc, b: RichTextDoc): RichTextDoc {
 
   return {
     text: chars.join(""),
+    ...(base && { base }),
     ops: sortedOps,
     frontier,
   };
