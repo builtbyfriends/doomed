@@ -304,7 +304,7 @@ export class Engine {
     /** Whether each step describes its changes. Only tests, commands and agents read them. */
     private readonly describes = keepsLog,
     /** Optional durable data loaded from SQLite/IndexedDB on cold startup. */
-    persistedSync?: PersistedSyncData,
+    persistedSync?: PersistedSyncData | Pick<PersistedSyncData, "clientGroupId" | "clientId">,
   ) {
     for (const feature of app.features) {
       if (this.features.has(feature.feature)) throw new Error(`Two features are named "${feature.feature}"`);
@@ -957,6 +957,7 @@ export class Engine {
       const before = changes.mark();
       let prevPresence: PresenceSnapshot | undefined;
       let prevReverts: PendingRevert[] | undefined;
+      const prevAuth = syncEffect.authChanged;
       const prevPresenceHook = beforePresenceMutate;
       const prevRevertsHook = beforeRevertsMutate;
       beforePresenceMutate = () => {
@@ -1006,6 +1007,8 @@ export class Engine {
         changes.undoTo(before);
         this.syncStore?.rollbackTransaction();
         if (prevReverts) this.pendingReverts = prevReverts;
+        // A sign-out that didn't happen must not wipe the storage either.
+        if (syncEffect.authChanged === null) syncEffect.authChanged = prevAuth;
         if (prevPresence && this.presenceStore) {
           this.presenceStore.applySnapshot(prevPresence.peers);
           // Restore local presence state if mutated before throwing
@@ -1110,7 +1113,6 @@ export class Engine {
           const { rejected, pullCommit } = this.syncStore.applyPushResponse(entry.response, entry.at);
           if (pullCommit) {
             syncEffect.pullCommit = pullCommit;
-            pruneConfirmedReverts(pullCommit.prunedMutationIds);
             if (this.describes && pullCommit.changedCollections.length > 0) {
               outcome.changes.push(`synced: ${pullCommit.changedCollections.join(", ")}`);
             }
@@ -1148,6 +1150,8 @@ export class Engine {
               );
             }
           }
+          // Only now, because an inline pull also prunes the mutations that the server rejected.
+          if (pullCommit) pruneConfirmedReverts(pullCommit.prunedMutationIds);
         } catch (error) {
           outcome.error = error instanceof Error ? error.message : String(error);
         }

@@ -1,8 +1,11 @@
 // A menu with its own button, and with checks that keep it open.
 import { expect, test } from "bun:test";
-import { app, choice, feature, list, Menu, Text } from "../src";
+import { app, choice, feature, list, Menu, Surface as Card, Text } from "../src";
 import { AppTest } from "@doomed/ui/test";
 import { controls, toText } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
+import { estimatedMetrics } from "@doomed/window/text";
+import { isBox, type Shape } from "@doomed/window";
 
 const STATES = ["open", "done"] as const;
 
@@ -40,4 +43,29 @@ test("checks keep the menu open, and the button shows what the app gives it", ()
   t.press("Clear");
   expect(t.engine.state.filter.on).toEqual([]);
   t.seesNo("Clear");
+});
+
+test("a menu has the colors around its button, or those of its own palette", () => {
+  const [near, far] = [0x101010, 0x202020];
+  const boxes = (palette?: string) => {
+    const Page = feature("page", {
+      state: {},
+      actions: {},
+      view: () => (
+        <Card palette="near">
+          <Menu id="more" label="More" palette={palette} items={[{ id: "in", label: "Inside", items: [{ id: "deep", label: "Deep", onSelect: () => {} }] }]} />
+        </Card>
+      ),
+    });
+    const t = new AppTest(app({ title: "Colors", features: [Page], view: () => <Page /> }));
+    t.press("More");
+    t.press("Inside");
+    let shapes: Shape[] = [];
+    const palettes = { near: { surfaceHigh: { light: near, dark: near } }, far: { surfaceHigh: { light: far, dark: far } } };
+    new Surface({ metrics: estimatedMetrics, width: 500, height: 300, design: { palettes }, render: () => t.engine.render(() => {}), draw: (drawn) => void (shapes = drawn), copy() {} }).draw();
+    return shapes.filter(isBox).map(({ color }) => color).filter((color) => color === near || color === far);
+  };
+  // The menu and its submenu.
+  expect(boxes()).toEqual([near, near]);
+  expect(boxes("far")).toEqual([far, far]);
 });

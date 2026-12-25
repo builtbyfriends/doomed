@@ -24,7 +24,7 @@ export const Stops = feature("language-stops", {
       <Surface color="surfaceHigh" border="none" padding="xs">
         <Stack gap="none" roving="vertical" active={`stop-${s.at}`} label="Itinerary" a11y={{ role: "listbox" }}>
           {s.stops.map((stop) => (
-            <Press key={stop} id={`stop-${stop}`} label={stop} variant="ghost" compact width="fill" motion="spatial" a11y={{ role: "option" }} onPress={() => { }} onKey={(e) => { if (e.key !== "Delete" && e.key !== "Backspace") return; a.remove({ stop }); return true; }}>
+            <Press key={stop} id={`stop-${stop}`} label={stop} variant="ghost" compact padding={{ x: "xs", y: "none" }} width="fill" motion="spatial" a11y={{ role: "option" }} onPress={() => { }} onKey={(e) => { if (e.key !== "Delete" && e.key !== "Backspace") return; a.remove({ stop }); return true; }}>
               <Ends start={<Stack direction="row" gap="sm" align="center"><Text size="xs" mono color="muted">{DAYS[stop]!}</Text><Text size="sm" weight="medium">{stop}</Text></Stack>} end={<IconButton icon="x" label={`Remove ${stop}`} onPress={() => a.remove({ stop })} />} />
             </Press>
           ))}

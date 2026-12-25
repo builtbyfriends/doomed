@@ -8,6 +8,7 @@ import { runGuideCommand } from "./agent/guide";
 import { build, start } from "./build";
 import { devDesktop, devWeb } from "./dev";
 import { buildDmg } from "./dmg";
+import { flagsCommand } from "./flags";
 import { keychainCommand } from "./keychain";
 import { exportPublicKey, exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "./keys";
 import { runMcpServer } from "./mcp";
@@ -24,6 +25,7 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
   build     Build the app as one executable
   web       Bundle the app for browsers (--out dist/web  --serve  --watch  --port 3000)
   dmg       Package the app for macOS as a disk image
+  flags     Inspect resolved experimental feature flags and dev usage counts (--channel CH  --json)
   keychain  Inspect macOS signing, provisioning profile, and prompt-free Keychain backend (--json)
   publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt  --json)
   promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force  --json)
@@ -75,6 +77,7 @@ const { positionals, values } = parseArgs({
     deps: { type: "boolean" },
     dead: { type: "boolean" },
     motion: { type: "boolean" },
+    design: { type: "boolean" },
     replay: { type: "string" },
     against: { type: "string" },
     recording: { type: "string" },
@@ -149,6 +152,7 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
       ? devWeb(project, { out: values.out, port: numberOf(values.port), host: values.host })
       : webCommand(project, { out: values.out, serve: values.serve, port: numberOf(values.port), host: values.host }),
   dmg: buildDmg,
+  flags: (project) => flagsCommand(project, { channel: values.channel, json: values.json }),
   keychain: (project) => keychainCommand(project, { json: values.json }),
   publish: (project) =>
     publish(project, {
@@ -273,6 +277,7 @@ try {
       deps: values.deps,
       dead: values.dead,
       motion: values.motion,
+      design: values.design,
       replay: values.replay,
       against: values.against,
       recording: values.recording,

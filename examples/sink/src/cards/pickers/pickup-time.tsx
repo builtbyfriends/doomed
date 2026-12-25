@@ -24,7 +24,7 @@ export const PickupTime = feature("forms-pickup-time", {
   },
   view: (s, a) => (
     <Column maxWidth={302} gap="md">
-      <Labeled icon="van-fill" weight="medium">Lisbon Airport, Terminal 1</Labeled>
+      <Labeled icon="van-fill" weight="bold">Lisbon Airport, Terminal 1</Labeled>
       <Stack direction="row" gap="sm">
         <Stack gap="xs">
           <Text size="xs" color="muted">Date</Text>

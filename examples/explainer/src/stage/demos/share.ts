@@ -3,6 +3,7 @@ import type { DrawStage } from "../../lessons/types";
 import { card, line, title, WIDTH, words } from "../drawings";
 import { burst, dots, glow, hand, ring, waves } from "../marks";
 import { fade, flash, popIn, spring, travel } from "../motion";
+import { colors } from "../../colors";
 
 const SERVER: [x: number, y: number] = [230, 70];
 const ANN: [x: number, y: number] = [100, 260];
@@ -97,14 +98,14 @@ export const rejected: DrawStage = {
       ...ways(),
       ...chip(travel(t, first - 300, 700, wayOf(BO)), "−1", "info"),
       ...chip(travel(t, arrives - 700, 1000, wayOf(ANN)), "−1", "accent"),
-      ...(t >= isRefused ? [...glow(158, 32, 144, 76, 0xf85149, 1 - fade(t, isRefused, 1500)), ...burst(waiting[0], 40, "✕", t - isRefused)] : []),
+      ...(t >= isRefused ? [...glow(158, 32, 144, 76, colors.wrong, 1 - fade(t, isRefused, 1500)), ...burst(waiting[0], 40, "✕", t - isRefused)] : []),
       ...chip(travel(t, isBack - WAY, WAY, back(ANN)), "✕", "danger"),
       ...counter(SERVER, "", [[0, 1], [first + 400, 0]], t),
       title(230, 8, "Server"),
       ...counter(ANN, "Ann", [[0, 1], [both + 100, 0], [isBack, 1], [isBack + 500, 0]], t),
       ...counter(BO, "Bo", [[0, 1], [both + 100, 0]], t),
       ...(t >= both + 200 && t < arrives - 700 ? chip([166, 222], "−1", "accent", popIn(t, both + 200)) : []),
-      ...(t >= tell - 400 ? [...card(130, 354, 236, 40, { scale: popIn(t, tell - 400, 1.08), color: 0x161616, border: "warning" }), words(130, 345, "Sorry, Bo got the last one.", { align: "center", alpha: fade(t, tell - 250), size: "sm" })] : []),
+      ...(t >= tell - 400 ? [...card(130, 354, 236, 40, { scale: popIn(t, tell - 400, 1.08), color: "surfaceHigh", border: "warning" }), words(130, 345, "Sorry, Bo got the last one.", { align: "center", alpha: fade(t, tell - 250), size: "sm" })] : []),
     ];
   },
 };

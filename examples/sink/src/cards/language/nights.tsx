@@ -1,5 +1,5 @@
 // Days to add to a date.
-import { feature, Icon, number, Press, Stack, Text } from "doomed";
+import { feature, number, RepeatPress, Stack, Text } from "doomed";
 import { addDays, formatDate } from "../../dates";
 
 const ARRIVAL = "2026-10-03";
@@ -24,9 +24,9 @@ export const Nights = feature("language-nights", {
           return true;
         }}
       >
-        <Press label="One day fewer" radius="full" disabled={days === 1} onPress={() => a.set({ days: days - 1 })}><Icon name="minus" /></Press>
+        <RepeatPress id="days-less" label="One day fewer" icon="minus" variant="default" radius="full" disabled={days === 1} onStep={() => a.set({ days: days - 1 })} />
         <Text size="xl" serif role="status">{String(days)}</Text>
-        <Press label="One day more" radius="full" disabled={days === 90} onPress={() => a.set({ days: days + 1 })}><Icon name="plus" /></Press>
+        <RepeatPress id="days-more" label="One day more" icon="plus" variant="default" radius="full" disabled={days === 90} onStep={() => a.set({ days: days + 1 })} />
       </Stack>
       <Text size="sm">{`In ${short(ARRIVAL)} → out ${short(addDays(ARRIVAL, days))}`}</Text>
     </Stack>

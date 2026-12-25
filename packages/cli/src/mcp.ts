@@ -153,6 +153,7 @@ const FULL_TOOLS: ToolDef[] = [
         at: { type: "number", description: "Optional tick/step index" },
         theme: { type: "string", enum: ["light", "dark"] },
         motion: { type: "boolean", description: "Also audit animation stability across the transition into this step" },
+        design: { type: "boolean", description: "Also run experimental mechanical design, APCA/CVD color, typography, and Gestalt checks" },
         strict: { type: "boolean", description: "Treat warnings as errors" },
         json: { type: "boolean", description: "Emit structured JSON findings" },
       },
@@ -400,6 +401,7 @@ const FULL_TOOLS: ToolDef[] = [
       properties: {
         runs: { type: "number" },
         strict: { type: "boolean" },
+        design: { type: "boolean", description: "Include experimental mechanical design checks with admissible-alternative fixes" },
         json: { type: "boolean" },
       },
     },
@@ -677,7 +679,7 @@ async function invokeTool(
         case "doomed_navigate":
           return { cmd: "navigate", args: [a.path], options: { replace: a.replace } };
         case "doomed_audit":
-          return { cmd: "audit", args: [], options: { at: a.at, theme: a.theme, motion: a.motion, strict: a.strict, json: a.json } };
+          return { cmd: "audit", args: [], options: { at: a.at, theme: a.theme, motion: a.motion, design: a.design, strict: a.strict, json: a.json } };
         case "doomed_log":
           return { cmd: "log", args: [], options: { last: a.last } };
         case "doomed_press":
@@ -739,7 +741,7 @@ async function invokeTool(
         case "doomed_chaos":
           return { cmd: "chaos", args: [], options: { runs: a.runs, clients: a.clients, steps: a.steps, seed: a.seed, json: a.json } };
         case "doomed_check":
-          return { cmd: "check", args: [], options: { runs: a.runs, strict: a.strict, json: a.json } };
+          return { cmd: "check", args: [], options: { runs: a.runs, strict: a.strict, design: a.design, json: a.json } };
         default:
           throw new Error(`Unknown tool: ${name}`);
       }

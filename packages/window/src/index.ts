@@ -1,3 +1,4 @@
+import type { Bold } from "./text";
 import type { Fonts } from "@doomed/protocol/tokens";
 import type { ShmHost } from "./shm";
 
@@ -72,7 +73,7 @@ export interface TextLine extends Drawn {
   y: number;
   text: string;
   size: number;
-  bold: boolean;
+  bold: Bold;
   /** Uses a monospace system font when true. */
   mono?: boolean;
   /** Uses an editorial serif font when true. */

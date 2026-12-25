@@ -1,5 +1,5 @@
 // Faithful Seven Years center Project Chat pane (`01-ProjectChat` Launch Pad).
-import { Icon, IconButton, Input, Press, Stack, Surface, Text } from "doomed";
+import { Icon, IconButton, Input, Menu, Press, Stack, Surface, Text } from "doomed";
 import { EMPTY_STATE_OPTIONS } from "./project-data";
 
 export interface ChatPaneProps {
@@ -14,7 +14,10 @@ export interface ChatPaneProps {
   onDraftChange: (value: string) => void;
   onSend: () => void;
   onNewTab: () => void;
+  invited: boolean;
+  showBoard: boolean;
   onInvite: () => void;
+  onToggleBoard: () => void;
 }
 
 export function ChatPane({
@@ -29,7 +32,10 @@ export function ChatPane({
   onDraftChange,
   onSend,
   onNewTab,
+  invited,
+  showBoard,
   onInvite,
+  onToggleBoard,
 }: ChatPaneProps) {
   const canSend = draft.trim().length > 0;
 
@@ -74,12 +80,17 @@ export function ChatPane({
           }
           end={
             <Stack direction="row" gap="xs" align="center">
-              <Press label="Invite" variant="ghost" compact onPress={onInvite}>
+              <Press label={invited ? "Invite link copied" : "Invite"} variant="ghost" compact onPress={onInvite}>
                 <Text size="sm" role="heading">
-                  Invite
+                  {invited ? "Invite link copied" : "Invite"}
                 </Text>
               </Press>
-              <IconButton icon="more" label="Chat options" onPress={onInvite} ink="muted" />
+              <Menu
+                id="chat-options"
+                label="Chat options"
+                triggerIcon="more"
+                items={[{ id: "board", label: showBoard ? "Hide the board" : "Show the board", onSelect: onToggleBoard }]}
+              />
             </Stack>
           }
         />

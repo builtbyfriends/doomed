@@ -31,18 +31,18 @@ export function Card({ tile, tags, picked, onPick }: { key?: string; tile: Tile;
   return (
     <Surface id={id} label={title} tile={size} palette={tone} color="surfaceLow" border="none" radius="lg" padding="lg" backdrop={frame(tone)}>
       <Stack height="fill" gap="md">
-        <Stack height="fill" justify={size === "large" ? "start" : "center"} gap="sm">
+        <Stack height="fill" justify="center" gap="sm">
           <Demo />
         </Stack>
         <Stack gap="sm">
-          <Text size="md" color="muted">
+          <Text size="md" color="muted" lineHeight={20}>
             <Text weight="bold" color="text">{title}</Text>
             {` ${blurb}`}
           </Text>
           <Scroll label={`Made with, ${title}`} direction="row" gap="xs" roving="horizontal">
             {tags.map((tag) => (
               <Press key={tag} label={tag} compact radius="none" variant="line" selected={picked.includes(tag)} onPress={() => onPick(tag)}>
-                <Text size="xs" mono color={picked.includes(tag) ? undefined : "muted"}>{tag}</Text>
+                <Text size="xs" mono lineHeight={13} color={picked.includes(tag) ? undefined : "muted"}>{tag}</Text>
               </Press>
             ))}
           </Scroll>

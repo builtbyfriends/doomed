@@ -50,7 +50,8 @@ export const loadApp = ({ directory, config }: Project, options?: { fresh?: bool
 
 /** Loads an app and its optional sync server (`api.ts`, or an automatic in-memory `SyncServer` if `app.sync` is set). */
 export async function loadEntry(entry: string, name = entry, fresh = false): Promise<LoadedApp> {
-  const { default: app } = await import(fresh ? importFreshUrl(entry) : entry);
+  const { default: app, start } = await import(fresh ? importFreshUrl(entry) : entry);
+  if (!app?.features && start) throw new Error(`${name} exports start() and draws by itself, so it has no state or view to work with. Only app({ ... }) as the default export has them.`);
   if (!app?.features) throw new Error(`${name} must have an app as its default export`);
   const api = resolve(dirname(entry), "api.ts");
   const createServer = existsSync(api)

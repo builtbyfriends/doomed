@@ -1,6 +1,7 @@
 // Finds which parts of the window a change touches, so that only those are drawn again.
 import type { Area, Box, Clip, Shape, Size, TextLine } from ".";
 import { movedClip } from "./clip";
+import { boldKey } from "./text";
 
 /** Smooth edges and slanted letters can reach a little outside a shape. */
 const MARGIN = 2;
@@ -77,7 +78,7 @@ const gradientKey = (g: Box["gradient"]) => (g ? `${g.to},${g.toAlpha ?? 1},${g.
 
 function keyOf(shape: Shape): string {
   if ("text" in shape) {
-    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${shape.bold ? 1 : 0}|${shape.mono ? 1 : 0}|${shape.serif ? 1 : 0}|${shape.italic ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
+    return `T|${roundInt(shape.x)},${roundInt(shape.y)},${roundInt(shape.width)},${roundInt(shape.height)}|${shape.size}|${boldKey(shape.bold)}|${shape.mono ? 1 : 0}|${shape.serif ? 1 : 0}|${shape.italic ? 1 : 0}|${shape.color}|${alphaKey(shape.alpha)}|${clipKey(shape.clip)}|${shape.text}`;
   }
   if ("batch" in shape) {
     const src = shape.shm ? `s:${shape.shm.slot}:${shape.shm.offset}:${shape.shm.gen}` : shape.data ? `d:${shape.data.byteLength}:${Bun.hash(shape.data)}` : "";

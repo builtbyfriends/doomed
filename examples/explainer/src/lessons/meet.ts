@@ -1,5 +1,6 @@
 import { counterBelow, keyboard, readers, twoProducts } from "../stage/demos/meet";
 import type { Chapter } from "./types";
+import { colors } from "../colors";
 
 const FILE = "src/counter.tsx";
 
@@ -131,11 +132,11 @@ Press, action, view. Every Doomed app is this loop, also the big ones.`,
             file: FILE,
             code: VIEW,
             steps: [
-              { on: "calls", focus: ["onPress"], hand: "a.increment", glow: { text: "a.increment()", color: 0x58a6ff } },
-              { on: "action", focus: ["increment: {", "run:"], hand: "run", glow: { text: "s.count++", color: 0x58a6ff } },
+              { on: "calls", focus: ["onPress"], hand: "a.increment", glow: { text: "a.increment()", color: colors.runs } },
+              { on: "action", focus: ["increment: {", "run:"], hand: "run", glow: { text: "s.count++", color: colors.runs } },
               { on: ["count", 2], hand: "s.count++", burst: { text: "s.count++", symbol: "+1" } },
               { on: "view", focus: ["view:", "label="], hand: "view", glow: null },
-              { on: "reads", hand: "${s.count}", glow: { text: "${s.count}", color: 0x58a6ff } },
+              { on: "reads", hand: "${s.count}", glow: { text: "${s.count}", color: colors.runs } },
               { on: "every", focus: null, hand: null, glow: null },
             ],
             below: counterBelow,
@@ -158,8 +159,8 @@ Remember this one. In the third chapter it turns into a *time machine*.`,
               { on: "cart", focus: ["s.cart"], hand: "cart" },
               { on: "clever", code: CLEVER, focus: ["async", "fetch", "price }"], hand: null },
               { on: "server", hand: "fetch" },
-              { on: "async", hand: "async", glow: { text: "async", color: 0xf85149 }, burst: { text: "async", symbol: "✕" } },
-              { on: "fetch", hand: "fetch", glow: { text: "await fetch(PRICES + name)", color: 0xf85149 }, burst: { text: "fetch", symbol: "✕" } },
+              { on: "async", hand: "async", glow: { text: "async", color: colors.wrong }, burst: { text: "async", symbol: "✕" } },
+              { on: "fetch", hand: "fetch", glow: { text: "await fetch(PRICES + name)", color: colors.wrong }, burst: { text: "fetch", symbol: "✕" } },
               { on: "strict", code: LOAD, focus: null, hand: null, glow: null },
               { on: "state", hand: "(s" },
               { on: "input", hand: "{ name }" },

@@ -93,15 +93,14 @@ export const SeatMap = feature("forms-seat-map", {
           onHover={(at) => { const seat = at?.part ?? ""; if (seat !== s.hovered) a.hover({ seat }); }}
           onKey={onKey}
         />
-        <Stack gap="sm">
+        {/* Always as wide, so that the map stays in place under the pointer. */}
+        <Stack gap="sm" width="fill" maxWidth={150}>
           <Stack gap="none">
             <Display size="xl">{shown || "—"}</Display>
             <Text size="sm" color="muted">{info ? `${info.kind}${info.legroom ? " · extra legroom" : ""}` : "Pick an open seat"}</Text>
             <Text size="sm" weight="medium">{info ? `$${info.price}` : " "}</Text>
           </Stack>
           <Action id="seat-hold" wide label="Hold seat" says={s.phase === "busy" ? "Holding" : s.held && s.held === s.seat ? "Seat held" : "Hold seat"} icon={s.phase === "busy" ? "circle-notch" : s.held && s.held === s.seat ? "check" : undefined} disabled={!s.seat} onPress={() => a.hold()} />
-          {/* Keeps the width, so that the map stays in place under the pointer. */}
-          <Canvas plain label="" width={150} height={1} shapes={[]} />
         </Stack>
       </Stack></Stack>
     );

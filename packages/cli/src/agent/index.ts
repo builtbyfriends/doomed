@@ -6,6 +6,7 @@ import { AppTest, cases } from "@doomed/ui/test";
 import { estimatedMetrics } from "@doomed/window/text";
 import { createAgent } from "@doomed/ui/inspect/agent-bridge";
 import { auditEngine, auditMotion, formatAudit, type AuditFinding } from "@doomed/ui/inspect/audit";
+import { auditDesign, formatDesignAudit, type DesignFinding } from "@doomed/ui/inspect/design";
 import { short } from "@doomed/ui/engine";
 import { describeAll, outline, stateText, step, toMarkdown, valueAt } from "@doomed/ui/inspect";
 import { readRecording, recordingPath } from "@doomed/ui/inspect/recording";
@@ -47,7 +48,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   map [--at N]                   Semantic Markdown UI map: screen controls, live state, sync status, and actions
   screen [--at N]                The screen as text
   state [path] [--at N]          State and synced collections, such as: state db.issues
-  audit [--at N] [--theme dark] [--motion] [--json]  Audit layout, a11y, contrast, hover shift, and motion stability
+  audit [--at N] [--theme dark] [--motion] [--design] [--json]  Audit layout, a11y, contrast, hover shift, motion, and experimental design checks
   do feature.action '{"a":1}'    Run an action
   interact widgetId trans '{}'   Run a transition on a defineInteraction widget
   navigate "/path" [--replace]   Navigate a createRouter() screen route
@@ -77,7 +78,7 @@ export const AGENT_USAGE = `  outline [--deps] [--dead] [--json]  Sync schema, f
   explore [--runs 300] [--exhaustive] [--max-states N] [--max-depth N] [--replay TOKEN] [--json]  BFS model-check + frontier swarm fuzzing with dm1_ replay tokens
   chaos [--runs 20 --clients 4] [--json]  Multi-client deterministic chaos fuzzer (or --http / --herd / --proxy)
   test ["part of a name"] [--json] Run the tests in files that end in .test.ts
-  check [--strict] [--no-cache] [--receipt [file]] [--json]  Types, rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt
+  check [--strict] [--design] [--no-cache] [--receipt [file]] [--json]  Types, rules, audit, saved-shape, feature-cached tests, explore, and optional signed receipt
   reset                          Start again cleanly`;
 
 export interface AgentOptions {
@@ -106,6 +107,7 @@ export interface AgentOptions {
   deps?: boolean;
   dead?: boolean;
   motion?: boolean;
+  design?: boolean;
   replay?: string;
   against?: string;
   recording?: string;
@@ -280,7 +282,7 @@ async function checkTypes({ project }: Context): Promise<{ ok: boolean; output: 
 }
 
 function checkRules({ loaded, project }: Context) {
-  const ruleViolations = inspectRules(loaded.directory);
+  const ruleViolations = inspectRules(loaded.directory, project.config.design);
   const contrastIssues = unreadable(project.config.design);
   const broken = [...formatRuleViolations(ruleViolations), ...contrastIssues];
   return { ok: broken.length === 0, ruleViolations, contrastIssues, broken };
@@ -337,9 +339,38 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
 
   audit(context) {
     const { ok, findings } = runAudit(context);
-    if (context.options.json) console.log(JSON.stringify({ ok, findings }));
-    else console.log(formatAudit(findings));
-    return ok;
+    const preset = context.options.design ? "full" : "core";
+    const engine = context.session.replay(context.options.at);
+    const surface = new Surface({
+      metrics: estimatedMetrics,
+      width: context.project.config.window.width,
+      height: context.project.config.window.height,
+      design: context.project.config.design,
+      isDark: context.options.theme === "dark",
+      render: () => engine.render(() => {}),
+      draw() {},
+      copy() {},
+    });
+    let designFindings: DesignFinding[] = [];
+    try {
+      designFindings = auditDesign(surface, { preset });
+    } finally {
+      surface.close();
+    }
+    // Core design rules are non-blocking best-practice guidance by default; `--design` blocks on errors, `--strict` blocks on any finding.
+    const designOk = context.options.strict
+      ? designFindings.length === 0
+      : context.options.design
+        ? designFindings.every((f) => f.severity !== "error")
+        : true;
+    const allOk = ok && designOk;
+    if (context.options.json) {
+      console.log(JSON.stringify({ ok: allOk, findings, design: { ok: designOk, preset, findings: designFindings }, ...(context.options.design ? { designFindings } : {}) }));
+    } else {
+      console.log(formatAudit(findings));
+      if (context.options.design || designFindings.length > 0) console.log(formatDesignAudit(designFindings));
+    }
+    return allOk;
   },
 
   sync({ session, options }) {
@@ -582,6 +613,32 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const types = await checkTypes(context);
     const rules = checkRules(context);
     const audit = runAudit(context);
+    const designPreset = options.design ? "full" : "core";
+    let designFindings: DesignFinding[] = [];
+    {
+      const engine = session.replay(options.at);
+      const surface = new Surface({
+        metrics: estimatedMetrics,
+        width: project.config.window.width,
+        height: project.config.window.height,
+        design: project.config.design,
+        isDark: options.theme === "dark",
+        render: () => engine.render(() => {}),
+        draw() {},
+        copy() {},
+      });
+      try {
+        designFindings = auditDesign(surface, { preset: designPreset });
+      } finally {
+        surface.close();
+      }
+    }
+    // Always-on core checks emit non-blocking best-practice warnings unless `--strict` or `--design` (blocking on errors).
+    const designOk = options.strict
+      ? designFindings.length === 0
+      : options.design
+        ? designFindings.every((f) => f.severity !== "error")
+        : true;
     const savedShape = await inspectSavedShapeCompatibility(project, loaded);
 
     // Optional Layer 4 behavioral live-upgrade & historical recording verification
@@ -673,7 +730,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
     const exploreOk = !exploreFound;
     const liveUpgradeOk = !liveUpgrade || liveUpgrade.ok;
     const recordingOk = !recordingReplay || recordingReplay.ok;
-    const baseOk = types.ok && rules.ok && audit.ok && savedShape.compatible && liveUpgradeOk && recordingOk && testsOk && exploreOk;
+    const baseOk = types.ok && rules.ok && audit.ok && designOk && savedShape.compatible && liveUpgradeOk && recordingOk && testsOk && exploreOk;
 
     // Layer 5: Anti-reward-hacking semantic mutation gate (enabled automatically on `--sign-receipt` or `--mutation-gate`).
     const wantReceipt = Boolean(options.receipt || options.signReceipt);
@@ -700,6 +757,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
       types.output,
       rules.ok ? "rules: ok" : rules.broken.join("\n"),
       formatAudit(audit.findings),
+      ...(options.design || designFindings.length > 0 ? [formatDesignAudit(designFindings)] : []),
       savedShape.compatible ? "saved-shape: ok" : `saved-shape: ${savedShape.issues.join("; ")}`,
       ...(liveUpgrade
         ? [
@@ -820,6 +878,12 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
           remediation.push("Fix blocking layout/a11y/contrast findings from `audit.findings`.");
           next_actions.push({ command: "doomed audit --json", description: "Inspect detailed layout and contrast findings" });
         }
+        if (designFindings && !designOk) {
+          for (const f of designFindings.filter((item) => options.strict || item.severity === "error").slice(0, 5)) {
+            remediation.push(`[${f.family}/${f.rule}] ${f.detail} — fix: ${f.fix}`);
+          }
+          next_actions.push({ command: "doomed audit --design --json", description: "Inspect experimental design checks and admissible fixes" });
+        }
         if (!savedShape.compatible) {
           remediation.push(`Add \`was(...)\` migrations or \`dropped\` entries: ${savedShape.issues.join("; ")}`);
           next_actions.push({ command: "doomed guide evolution --json", description: "Read schema evolution (`was` / `dropped`) guide" });
@@ -865,6 +929,7 @@ export const agentCommands: Record<string, (context: Context) => Promise<boolean
           types,
           rules: { ok: rules.ok, violations: rules.ruleViolations, contrast: rules.contrastIssues },
           audit,
+          design: { ok: designOk, preset: designPreset, findings: designFindings },
           savedShape,
           ...(liveUpgrade ? { liveUpgrade } : {}),
           ...(recordingReplay ? { recordingReplay } : {}),

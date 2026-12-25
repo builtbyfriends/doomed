@@ -1,6 +1,7 @@
 // Measures and draws text with CoreText, because loading AppKit would make the app's process slower to start.
 import { dlopen } from "bun:ffi";
 import type { FontFiles, Fonts } from "@doomed/protocol/tokens";
+import { boldKey, fontFile, type Bold } from "../text";
 import { getClass, kept, message, nsString, type ObjectPointer, selector, withAutoreleasePool } from "../objc";
 
 const { symbols: coreText } = dlopen("/System/Library/Frameworks/CoreText.framework/CoreText", {
@@ -68,16 +69,16 @@ const descriptors = kept((url: string) => {
 
 const slanted = (font: ObjectPointer, size: number) => released(coreText.CTFontCreateCopyWithAttributes(font, size, SLANT, null));
 
-function appFont(files: FontFiles, size: number, bold: boolean, italic: boolean): ObjectPointer {
-  const own = italic ? (bold ? files.boldItalic : files.italic) : undefined;
-  const font = released(coreText.CTFontCreateWithFontDescriptor(descriptors(own ?? (bold && files.bold ? files.bold : files.regular)), size, null));
-  return italic && !own ? slanted(font, size) : font;
+function appFont(files: FontFiles, size: number, bold: Bold, italic: boolean): ObjectPointer {
+  const { file, leans } = fontFile(files, bold, italic);
+  const font = released(coreText.CTFontCreateWithFontDescriptor(descriptors(file), size, null));
+  return leans ? slanted(font, size) : font;
 }
 
 const fonts = kept((key: string) => {
   const [size, bold, mono, serif, italic] = key.split(" ").map(Number) as [number, number, number, number, number];
   const files = appFonts[serif ? "serif" : mono ? "mono" : "sans"];
-  if (files) return appFont(files, size, bold === 1, italic === 1);
+  if (files) return appFont(files, size, bold === 2 ? "medium" : bold === 1, italic === 1);
   const font = systemFont(size, bold, mono, serif);
   if (!italic) return font;
   const own = coreText.CTFontCreateCopyWithSymbolicTraits(font, size, null, ITALIC, ITALIC);
@@ -97,7 +98,7 @@ function systemFont(size: number, bold: number, mono: number, serif: number): Ob
   const descriptor = released(coreText.CTFontDescriptorCreateCopyWithAttributes(released(coreText.CTFontCopyFontDescriptor(regular)), traits));
   return released(coreText.CTFontCreateWithFontDescriptor(descriptor, size, null));
 }
-const keyOf = (size: number, bold: boolean, mono = false, serif = false, italic = false) => `${size} ${bold ? 1 : 0} ${mono ? 1 : 0} ${serif ? 1 : 0} ${italic ? 1 : 0} ${fontsVersion}`;
+const keyOf = (size: number, bold: Bold, mono = false, serif = false, italic = false) => `${size} ${boldKey(bold)} ${mono ? 1 : 0} ${serif ? 1 : 0} ${italic ? 1 : 0} ${fontsVersion}`;
 
 const attributes = kept((key: string) => {
   const both = get(getClass("NSMutableDictionary"), selector("dictionary"))!;
@@ -117,16 +118,16 @@ const lineWidth = (line: string, attributes: ObjectPointer): number =>
   coreText.CTLineGetTypographicBounds(released(createLine(line, attributes)), null, null, null);
 
 /** The width of the widest line. */
-export const textWidth = (text: string, size: number, bold: boolean, mono = false, serif = false, italic = false): number =>
+export const textWidth = (text: string, size: number, bold: Bold, mono = false, serif = false, italic = false): number =>
   withAutoreleasePool(() => Math.max(...text.split(LINE_BREAK).map((line) => lineWidth(line, attributes(keyOf(size, bold, mono, serif, italic))))));
 
-export function textHeight(size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+export function textHeight(size: number, bold: Bold, mono = false, serif = false, italic = false): number {
   const font = fonts(keyOf(size, bold, mono, serif, italic));
   return coreText.CTFontGetAscent(font) + coreText.CTFontGetDescent(font) + coreText.CTFontGetLeading(font);
 }
 
 /** AppKit rounds it too, so text is sharp. */
-export const textAscent = (size: number, bold: boolean, mono = false, serif = false, italic = false): number => Math.round(coreText.CTFontGetAscent(fonts(keyOf(size, bold, mono, serif, italic))));
+export const textAscent = (size: number, bold: Bold, mono = false, serif = false, italic = false): number => Math.round(coreText.CTFontGetAscent(fonts(keyOf(size, bold, mono, serif, italic))));
 
 /** More than one window shows. */
 const MAX_LINES = 2_000;
@@ -134,7 +135,7 @@ let lines = new Map<string, ObjectPointer[]>();
 let older = new Map<string, ObjectPointer[]>();
 
 /** The same text mostly shows again in the next picture, and finding its letters takes longer than drawing them. */
-export function linesOf(text: string, size: number, bold: boolean, mono = false, serif = false, italic = false): ObjectPointer[] {
+export function linesOf(text: string, size: number, bold: Bold, mono = false, serif = false, italic = false): ObjectPointer[] {
   const font = keyOf(size, bold, mono, serif, italic);
   const key = `${font} ${text}`;
   let found = lines.get(key);
@@ -160,13 +161,13 @@ export function trimTextCache(all = false): void {
 }
 
 /** The line-to-line step used when drawing multiline text. */
-export function textLineHeight(size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+export function textLineHeight(size: number, bold: Bold, mono = false, serif = false, italic = false): number {
   const font = fonts(keyOf(size, bold, mono, serif, italic));
   return textAscent(size, bold, mono, serif, italic) + Math.round(coreText.CTFontGetDescent(font)) + Math.round(coreText.CTFontGetLeading(font));
 }
 
 /** Where a position in a text is, from the start of its line. */
-export function widthBefore(text: string, index: number, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
+export function widthBefore(text: string, index: number, size: number, bold: Bold, mono = false, serif = false, italic = false): number {
   return withAutoreleasePool(() => {
     const before = text.slice(0, index).split(LINE_BREAK);
     const line = linesOf(text, size, bold, mono, serif, italic)[before.length - 1]!;
@@ -175,7 +176,7 @@ export function widthBefore(text: string, index: number, size: number, bold: boo
 }
 
 /** Draws text in the context's color, below each other if it has several lines. `moveTo` puts the start of a line at 0, 0. */
-export function drawLines(context: ObjectPointer, text: string, size: number, bold: boolean, moveTo: (down: number, draw: () => void) => void, mono = false, serif = false, italic = false): void {
+export function drawLines(context: ObjectPointer, text: string, size: number, bold: Bold, moveTo: (down: number, draw: () => void) => void, mono = false, serif = false, italic = false): void {
   const ascent = textAscent(size, bold, mono, serif, italic);
   const height = textLineHeight(size, bold, mono, serif, italic);
   linesOf(text, size, bold, mono, serif, italic).forEach((line, index) => {

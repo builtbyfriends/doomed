@@ -61,7 +61,7 @@ export const StickyChat = feature("studio-chat", {
       <Stack gap="sm">
         <Stack direction="row" gap="sm" align="center">
           <Avatar size={32} name="Inês Duarte" color={0xe5654f} />
-          <TwoLines title="Inês Duarte" detail="Clay studio" />
+          <TwoLines title="Inês Duarte" detail="Clay studio" weight="bold" />
         </Stack>
         <Scroll id="chat-log" label="Messages with Inês" maxHeight={360} stickToBottom scrollTop={s.jumpTo ?? undefined} onScroll={(_, atEnd) => a.scrolled({ atEnd })} gap="xs">
           {s.messages.map((message, i) => {

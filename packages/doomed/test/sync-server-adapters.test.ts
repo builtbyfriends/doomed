@@ -319,6 +319,69 @@ describe("Cloudflare Durable Objects SQLite + Hibernatable WS Adapter", () => {
   });
 });
 
+describe("Live connections of the Durable Object adapter", () => {
+  test("accept the cookie that also signs in HTTP requests, and close without one", async () => {
+    const env = createMockDurableObjectEnv();
+    try {
+      const adapter = createDurableObjectSyncAdapter(itemSchema, env.ctx, {
+        createWebSocketPair: env.makePair,
+        authenticate: (request, token) => {
+          if (token === "ann-token" || request.headers.get("cookie") === "session=ann") return { actor: "ann" };
+          return null;
+        },
+      });
+      const connect = async (headers: Record<string, string>) => {
+        const before = new Set(env.ctx.getWebSockets());
+        await adapter.fetch(new Request("https://do.local/sync/live", { headers: { upgrade: "websocket", ...headers } }));
+        return env.ctx.getWebSockets().find((ws) => !before.has(ws))! as DurableObjectWebSocketLike & { sent: any[]; closed?: { code?: number } };
+      };
+      const join = JSON.stringify({ type: "join", clientGroupId: "cg", clientId: "cl", scopes: null });
+
+      const withCookie = await connect({ cookie: "session=ann" });
+      await adapter.webSocketMessage(withCookie, join);
+      expect(withCookie.closed).toBeUndefined();
+      expect(withCookie.sent[0]?.type).toBe("presence:snapshot");
+
+      const withFrame = await connect({});
+      await adapter.webSocketMessage(withFrame, JSON.stringify({ type: "auth", token: "ann-token" }));
+      await adapter.webSocketMessage(withFrame, join);
+      expect(withFrame.closed).toBeUndefined();
+
+      const withNothing = await connect({});
+      await adapter.webSocketMessage(withNothing, join);
+      expect(withNothing.closed?.code).toBe(4401);
+    } finally {
+      env.db.close();
+    }
+  });
+
+  test("keep the name of a person who only moves the pointer after hibernation", async () => {
+    const env = createMockDurableObjectEnv();
+    try {
+      const wake = () => createDurableObjectSyncAdapter(itemSchema, env.ctx, { createWebSocketPair: env.makePair });
+      const upgrade = () => new Request("https://do.local/sync/live", { headers: { upgrade: "websocket" } });
+      let adapter = wake();
+      await adapter.fetch(upgrade());
+      const alice = env.ctx.getWebSockets()[0]!;
+      await adapter.webSocketMessage(
+        alice,
+        JSON.stringify({ type: "join", clientGroupId: "cgA", clientId: "clA", scopes: null, presence: { cursor: null, state: { name: "Alice" } } }),
+      );
+
+      adapter = wake();
+      await adapter.webSocketMessage(alice, JSON.stringify({ type: "presence", seq: 2, cursor: { x: 30, y: 40 } }));
+      await adapter.fetch(upgrade());
+      const bob = env.ctx.getWebSockets().find((ws) => ws !== alice)! as DurableObjectWebSocketLike & { sent: any[] };
+      await adapter.webSocketMessage(bob, JSON.stringify({ type: "join", clientGroupId: "cgB", clientId: "clB", scopes: null }));
+
+      const [peer] = bob.sent.find((frame) => frame.type === "presence:snapshot").peers;
+      expect(peer).toMatchObject({ clientId: "clA", cursor: { x: 30, y: 40 }, state: { name: "Alice" } });
+    } finally {
+      env.db.close();
+    }
+  });
+});
+
 describe("Range-Based Set Reconciliation (RBSR) Cold Recovery", () => {
   test("recovers from CVR LRU eviction / server restart with ZERO clears and minimal diffs (even with concurrent writes)", () => {
     const seedItems = Array.from({ length: 180 }, (_, i) => ({

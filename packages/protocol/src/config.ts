@@ -1,3 +1,4 @@
+import type { ExperimentalConfig } from "./flags";
 import type { Design } from "./tokens";
 
 export type MacKeychainMode = "auto" | "data-protection" | "legacy" | "file";
@@ -77,6 +78,11 @@ export interface DoomedConfig {
    * the browser agent bridge from production web bundles.
    */
   webMcp?: boolean;
+  /**
+   * Experimental feature flags (`experimental.<key>` or `allFlags: true`).
+   * Flags default to ON in `local`/`dev` builds and OFF in releases unless opted in.
+   */
+  experimental?: ExperimentalConfig;
   /** Leave this out for an app that never updates itself. */
   updates?: {
     /** Where installed apps listen for updates. It becomes part of the app when it is built. */

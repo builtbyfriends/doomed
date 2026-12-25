@@ -13,7 +13,7 @@ export const SchemeScope = feature("language-scheme", {
         <Stack gap="md">
           <Surface color="surfaceHigh" radius="sm" padding="sm">
             <Stack gap="none">
-              <Text size="xs" color="muted">Nightjet 466</Text>
+              <Text size="xs" weight="bold" color="muted">Nightjet 466</Text>
               <Text size="md" weight="bold">Wien Hbf → Venezia</Text>
               <Text size="xs" mono color="muted">Couchette 4 · 21:27</Text>
             </Stack>

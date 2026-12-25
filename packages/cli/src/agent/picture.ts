@@ -19,8 +19,8 @@ export async function openPictures(design?: Design): Promise<Pictures> {
     return { metrics: await loadTextMetrics(design?.fonts), shapesToImage };
   }
   if (process.platform === "linux") {
-    const { cairoMetrics, shapesToImage } = await import("@doomed/window/cairo-picture");
-    return { metrics: cairoMetrics(), shapesToImage };
+    const { shapesToImage } = await import("@doomed/window/cairo/picture");
+    return { metrics: await loadTextMetrics(design?.fonts), shapesToImage };
   }
   throw new Error("Pictures need macOS or Linux. Use screen or map instead");
 }

@@ -24,7 +24,7 @@ export const Amount = feature("language-amount", {
         <Stack align="center"><SegmentedControl id="amount-place" label="Locale of the amount" options={PLACES} value={s.place} onChange={(place) => a.choose({ place })} /></Stack>
         <Stack gap="xs">
           <Text size="xs" weight="medium">Transfer amount</Text>
-          <Framed end={<Surface border="none" padding="xs"><Text size="xs" mono color="muted">{currency}</Text></Surface>}><Input label="Transfer amount" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} /></Framed>
+          <Framed end={<Surface border="none" padding="xs"><Text size="xs" mono color="muted">{currency}</Text></Surface>}><Input label="Transfer amount" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} onBlur={() => a.finish()} /></Framed>
         </Stack>
         {s.refused ? <Text size="xs" color="danger" role="alert">{`“${s.refused}” has no place in a ${s.place} number`}</Text> : <Stack direction="row" gap="xs" align="center"><Text size="xs" color="muted">Groups</Text><Kbd>{nameOf(group)}</Kbd><Text size="xs" color="muted">Decimal</Text><Kbd>{nameOf(decimal)}</Kbd></Stack>}
         <Divider />

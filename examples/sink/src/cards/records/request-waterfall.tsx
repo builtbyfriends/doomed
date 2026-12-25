@@ -82,7 +82,7 @@ export const RequestWaterfall = feature("collections-request-waterfall", {
                         </Stack>
                       }
                       size={item.size}
-                      time={<Canvas plain label={`${item.time} ms`} width={WIDTH} height={22} shapes={[...MARKS, { box: true, x: x(item.start), y: 6, width: x(item.time), height: 10, radius: 3, color: COLORS[item.kind] }]} />}
+                      time={<Canvas plain label={`${item.time} ms`} width={WIDTH} height={26} shapes={[...MARKS, { box: true, x: x(item.start), y: 8, width: x(item.time), height: 10, radius: 3, color: COLORS[item.kind] }]} />}
                     />
                   </Press>
                 );

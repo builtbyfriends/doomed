@@ -18,7 +18,7 @@ export const Note = feature("overlays-discard", {
       <Stack gap="sm">
         <Stack direction="row" gap="sm">
           <Canvas plain label="Not done" width={18} height={18} shapes={[{ box: true, x: 1, y: 1, width: 16, height: 16, radius: 5, color: "surface", border: "borderStrong", borderWidth: 1.5 }]} />
-          <TwoLines title="Rotate the staging keys" detail="Due today · Infra" />
+          <TwoLines title="Rotate the staging keys" detail="Due today · Infra" weight="bold" />
         </Stack>
         <Action id="note-open" variant="default" wide start icon="pencil-simple" label="Edit the note" says={s.note || "Add a note"} onPress={() => a.open()} />
         <Popover id="note" label="Edit note" open={s.open} anchor="note-open" onDismiss={() => a.dismiss()}>

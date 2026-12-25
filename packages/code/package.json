@@ -2,6 +2,7 @@
   "name": "@doomed/code",
   "version": "0.1.0",
   "type": "module",
+  "sideEffects": false,
   "files": ["src"],
   "exports": {
     ".": "./src/index.ts"
@@ -20,7 +21,6 @@
   },
   "devDependencies": {
     "@shikijs/langs-precompiled": "4.8.2",
-    "@types/bun": "catalog:",
-    "doomed": "workspace:*"
+    "@types/bun": "^1.5.0"
   }
 }

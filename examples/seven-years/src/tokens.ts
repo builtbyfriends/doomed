@@ -10,6 +10,7 @@ const surfDark = oklch(0.205, 0.007, 258.37); // --gray-3 (dark content)
 export const sevenYearsDesign: Design = {
   theme: "system",
   page: 0, // Full-bleed edge-to-edge desktop split panes
+  minContrast: 5, // The diff and call counts also stand on `control` and `surfaceLow`
   color: {
     // M3 tonal surface hierarchy mapped from Seven Years surface roles
     background: { light: bgLight, dark: bgDark },

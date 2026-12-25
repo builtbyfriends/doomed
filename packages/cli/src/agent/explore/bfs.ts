@@ -1,7 +1,7 @@
 // Bounded visited-state FIFO BFS (Layer 2) + Frontier-Launched Swarm DST (Layer 3) over Doomed's real Engine & Simulation.
 import type { SyncServer, SyncServerCheckpoint } from "@doomed/sync/server";
 import { FRAME_MS, type Entry, type Snapshot } from "@doomed/ui/engine";
-import type { Element } from "@doomed/ui/feature";
+import type { Element, UiControls } from "@doomed/ui/feature";
 import { Simulation } from "@doomed/ui/inspect/simulation";
 import { controls, optionsOf } from "@doomed/ui/screen";
 import type { ExploreStep, Run } from "../explore";
@@ -20,6 +20,9 @@ const STEP_MS = 700;
 const BFS_INPUT_VALUES = ["a", "5", ""];
 const SWARM_TEXTS = ["", "a", "5", "zz"];
 const MAX_VALUES = 200;
+/** In how many more states a control that did nothing is tried. */
+const LATER_STATES = 100;
+const OTHER_USES = ["onKey", "onDragStart", "onDragMove", "onDragEnd"];
 
 export interface FrontierState {
   engineSnapshot: Snapshot;
@@ -119,8 +122,35 @@ function makeStrictSimulation(
     throw error;
   };
   if (opts?.now !== undefined) sim.now = opts.now;
+  watchUi(sim);
   return sim;
 }
+
+/** How often each simulation did something that isn't in the state or on the screen, such as opening a link. */
+const uiEffects = new WeakMap<Simulation, number>();
+
+function watchUi(simulation: Simulation): void {
+  let theme: UiControls["theme"] = "system";
+  const count = () => void uiEffects.set(simulation, uiEffectsOf(simulation) + 1);
+  simulation.engine.setUi({
+    copy: count,
+    openUrl: count,
+    focus: count,
+    setPalette: count,
+    setTheme(next) {
+      if (next !== theme) count();
+      theme = next;
+    },
+    get theme() {
+      return theme;
+    },
+  });
+  // The look of the first screen isn't an effect of a control.
+  simulation.engine.showLook();
+  uiEffects.delete(simulation);
+}
+
+const uiEffectsOf = (simulation: Simulation): number => uiEffects.get(simulation) ?? 0;
 
 export function applyExploreStep(
   simulation: Simulation,
@@ -224,6 +254,12 @@ const isSelectedPress = (screen: Element[], step: ExploreStep) =>
   step.kind === "use" &&
   step.type === "Press" &&
   usableOn(screen).some(({ type, props }) => type === "Press" && props.selected && String(props.label ?? "") === step.label);
+
+/** A press may do nothing on what people drag, hold or use with keys, such as a slider. */
+const hasOtherUse = (screen: Element[], step: ExploreStep) =>
+  step.kind === "use" &&
+  step.type === "Press" &&
+  usableOn(screen).some(({ type, props }) => type === "Press" && Boolean(OTHER_USES.some((use) => props[use])) && String(props.label ?? "") === step.label);
 
 function enumerateEnabledSteps(simulation: Simulation, screen: Element[], depth: number, sampleTexts: string[]): ExploreStep[] {
   const steps: ExploreStep[] = [];
@@ -488,9 +524,9 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
 
         // Track Layer 1 silent-drop control effect stats
         const ck = controlKeyOf(step);
-        const hasEffect = childHash !== item.hash || childSig !== parentSig;
+        const hasEffect = childHash !== item.hash || childSig !== parentSig || uiEffectsOf(childSim!) > 0;
         // What is selected already has nothing left to do, like the option that a Choice shows.
-        if (ck && (hasEffect || !isSelectedPress(parentScreen, step))) {
+        if (ck && (hasEffect || (!isSelectedPress(parentScreen, step) && !hasOtherUse(parentScreen, step)))) {
           let obs = controlStats.get(ck.key);
           if (!obs) {
             obs = { type: ck.type, label: ck.label, seen: 0, effects: 0, firstSteps: nextSteps };
@@ -545,6 +581,31 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
       now: q.now,
       steps: q.steps,
     }));
+
+    // A big app can reach the limit on its first screen, where a button such as "Reset" has nothing to do yet.
+    const tryLater = (obs: ControlObservation, step: ExploreStep): void => {
+      for (const item of queue.slice(1, 1 + LATER_STATES)) {
+        if (server && item.serverCheckpoint) server.restore(item.serverCheckpoint);
+        const sim = makeStrictSimulation(loaded, server, { steps: [], entries: [] }, structuredClone(item.engineSnapshot), { online: item.online, now: item.now });
+        try {
+          const before = screenSignature(sim.screen());
+          const applied = applyExploreStep(sim, step, () => sim);
+          if (!applied.applied) continue;
+          obs.seen++;
+          if (uiEffectsOf(sim) > 0 || canonicalStateHash(sim) !== item.hash || screenSignature(sim.screen()) !== before) {
+            obs.effects++;
+            return;
+          }
+        } catch {
+          // The search itself reports what fails.
+        } finally {
+          sim.disconnect();
+        }
+      }
+    };
+    if (runOracles && !exhaustivelyVerified) {
+      for (const obs of controlStats.values()) if (obs.effects === 0) tryLater(obs, obs.firstSteps.at(-1)!);
+    }
 
     if (runOracles) {
       const graphFindings = auditUiGraph({

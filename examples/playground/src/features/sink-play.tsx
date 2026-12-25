@@ -47,6 +47,7 @@ export const SinkPlay = feature("sink-play", {
     tabs: { ...list(text()), first: Object.keys(TAB_TEXT) },
     trash: number(38),
     format: text("flac"),
+    downloaded: text(""),
     styles: list(text()),
     align: text("start"),
     folder: text("hymns"),
@@ -57,6 +58,7 @@ export const SinkPlay = feature("sink-play", {
     emptyTrash: { run: (s) => { s.trash = 0; } },
     putBack: { run: (s) => { s.trash = 38; } },
     setFormat: { input: { v: text() }, run: (s, { v }) => { s.format = v; } },
+    download: { run: (s) => { s.downloaded = s.format; } },
     setStyles: { input: { ids: list(text()) }, run: (s, { ids }) => { s.styles = ids; } },
     setAlign: { input: { v: text() }, run: (s, { v }) => { s.align = v; } },
     setFolder: { input: { id: text() }, run: (s, { id }) => { s.folder = id; } },
@@ -125,8 +127,9 @@ export const SinkPlay = feature("sink-play", {
             id="sink-download"
             label={`Download ${FORMATS.find((f) => f.value === s.format)!.label}, ${FORMATS.find((f) => f.value === s.format)!.meta}`}
             variant="outline"
-            onPress={() => {}}
+            onPress={() => a.download()}
           />
+          {s.downloaded !== "" && <Text size="xs" role="status">{`${FORMATS.find((f) => f.value === s.downloaded)!.label} downloaded`}</Text>}
         </BentoCard>
 
         <BentoCard size="wide" color="surfaceLow" label="One Tab Stop" title="One Tab stop." detail="Tab enters the bar once. Arrows, Home and End move inside it." tags={["Toolbar", "ToggleGroup"]}>

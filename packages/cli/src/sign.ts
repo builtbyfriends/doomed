@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { infoPlist } from "./info-plist";
-import { outputPath, type Project } from "./project";
+import { fileNameOf, outputPath, type Project } from "./project";
 
 /** The Developer ID certificate to sign with. Without one, apps only open freely on the Mac that built them. */
 export const signingIdentity = (): string | undefined => process.env.MAC_SIGN_IDENTITY?.trim() || undefined;
@@ -327,9 +327,9 @@ export async function assembleSignedAppBundle(
   stagingDir: string,
 ): Promise<SignedAppBundle> {
   const { config } = project;
-  const app = join(stagingDir, `${config.name}.app`);
+  const app = join(stagingDir, `${fileNameOf(config)}.app`);
   const contents = join(app, "Contents");
-  const executable = join(contents, "MacOS", config.name);
+  const executable = join(contents, "MacOS", fileNameOf(config));
   const plist = infoPlist(config);
   const profilePath = provisioningProfilePath(project);
 

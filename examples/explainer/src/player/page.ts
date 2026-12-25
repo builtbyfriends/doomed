@@ -57,7 +57,10 @@ export function rowsOf(chapter: number, frame: Frame, prompt?: number): Row[] {
 }
 
 /** Room below the last section, so that it can be in the middle too. */
-export const bottomOf = (frame: Frame) => Math.round(frame.height * 0.45);
+const bottomOf = (frame: Frame) => Math.round(frame.height * 0.45);
+
+/** How high the column is with that room. */
+export const totalOf = (rows: readonly Row[], frame: Frame) => rows.at(-1)!.top + rows.at(-1)!.height + bottomOf(frame);
 
 /** If a section is higher than the room for it. Then the column follows the words. */
 export const isTall = (section: Section, frame: Frame) => place(section, frame.width).height > frame.height - BAR;
@@ -67,7 +70,7 @@ export function scrollFor(chapter: number, index: number, frame: Frame, at = 0):
   const rows = rowsOf(chapter, frame);
   const row = rows.find((row) => row.kind === "section" && row.index === index);
   if (!row) return 0;
-  const total = rows.at(-1)!.top + rows.at(-1)!.height + bottomOf(frame);
+  const total = totalOf(rows, frame);
   const { section } = row as Row & { kind: "section" };
   let middle = row.height / 2;
   if (isTall(section, frame)) middle = Math.max((frame.height - BAR) / 2, (place(section, frame.width).words.findLast((word) => at >= word.start)?.y ?? 0) + LINE);

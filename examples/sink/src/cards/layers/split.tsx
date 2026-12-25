@@ -37,7 +37,7 @@ export const Split = feature("overlays-split", {
           second={
             <Stack gap="xs">
               <Labeled icon="envelope-simple" size="xs" color="muted">Ines Moreau</Labeled>
-              <Text size="sm" weight="medium" truncate>Friday review moved</Text>
+              <Text size="sm" weight="bold" truncate>Friday review moved</Text>
               <Canvas plain label="Message" width={90} height={26} shapes={[90, 82, 54].map((width, i) => ({ box: true, x: 0, y: i * 10, width, height: 5, radius: 2.5, color: "control" }))} />
             </Stack>
           }

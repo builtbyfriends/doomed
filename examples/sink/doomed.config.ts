@@ -1,4 +1,5 @@
 import { defineConfig } from "doomed";
+import { colors } from "./src/colors";
 
 /** The same value in both themes: a card keeps its color. */
 const both = (rgb: number) => ({ light: rgb, dark: rgb });
@@ -59,8 +60,8 @@ export default defineConfig({
     // White on the original's orange has a contrast of 3.4 to 3.7.
     minContrast: 3.3,
     fonts: {
-      sans: { regular: "fonts/Geist-Regular.ttf", bold: "fonts/Geist-SemiBold.ttf", italic: "fonts/Geist-Italic.ttf" },
-      mono: { regular: "fonts/GeistMono-Regular.ttf", bold: "fonts/GeistMono-SemiBold.ttf" },
+      sans: { regular: "fonts/Geist-Regular.ttf", medium: "fonts/Geist-Medium.ttf", bold: "fonts/Geist-SemiBold.ttf", italic: "fonts/Geist-Italic.ttf" },
+      mono: { regular: "fonts/GeistMono-Regular.ttf", medium: "fonts/GeistMono-Medium.ttf", bold: "fonts/GeistMono-SemiBold.ttf" },
       serif: { regular: "fonts/GeistSerif-Regular.ttf" },
     },
     text: { lg: 26, xl: 46 },
@@ -68,6 +69,7 @@ export default defineConfig({
     space: { md: 14, lg: 22 },
     radius: { sm: 10, md: 14, lg: 22 },
     color: palette(DAY),
+    customColors: colors,
     // The colors of the cards. On a card, `surfaceLow` is the card and `surface` is a panel on it.
     palettes: {
       /** White, also for a panel on a card with another color. */

@@ -45,9 +45,9 @@ export class Simulation {
     server: SyncServer | undefined,
     private readonly events: SimulationEvents,
     from?: Snapshot,
-    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any> } = {},
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any>; device?: { clientGroupId: string; clientId: string } } = {},
   ) {
-    this.engine = new Engine(app, from);
+    this.engine = new Engine(app, from, true, true, options.device);
     this.server = server ?? (this.engine.syncSchema ? createSyncServer(this.engine.syncSchema) : undefined);
     this.online = options.online ?? true;
     this.paused = options.paused ?? false;

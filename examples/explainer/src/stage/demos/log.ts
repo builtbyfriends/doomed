@@ -3,6 +3,7 @@ import type { DrawStage } from "../../lessons/types";
 import { card, line, title, WIDTH, words } from "../drawings";
 import { burst, dots, glow, hand } from "../marks";
 import { fade, popIn, spring } from "../motion";
+import { colors } from "../../colors";
 
 const LOG = [
   { kind: "add", name: "Mug" },
@@ -30,7 +31,7 @@ function cart(items: readonly string[], since: number): Drawing[] {
     title(115, 14, "Cart"),
     ...items.flatMap((name, i): Drawing[] => {
       const scale = i === items.length - 1 ? popIn(since, 0, 1.08) : 1;
-      return [...card(115, 78 + i * 50, 158, 40, { scale, color: 0x141414, border: COLORS[name]! }), ...(scale > 0.8 ? [words(50, 69 + i * 50, name, { bold: true }), words(180, 69 + i * 50, `$${PRICES[name]}`, { align: "end", color: "muted", mono: true })] : [])];
+      return [...card(115, 78 + i * 50, 158, 40, { scale, color: "control", border: COLORS[name]! }), ...(scale > 0.8 ? [words(50, 69 + i * 50, name, { bold: true }), words(180, 69 + i * 50, `$${PRICES[name]}`, { align: "end", color: "muted", mono: true })] : [])];
     }),
     line([20, 246, 210, 246], "border"),
     words(40, 260, "Total", { color: "muted" }),
@@ -66,7 +67,7 @@ export const writeDown: DrawStage = {
     const last = times[count - 1] ?? 0;
     return [
       ...cart(cartAfter(count), count === 3 ? 1000 : t - last),
-      ...(t >= asked ? glow(240, 40, 200, 250, 0xffff64, fade(t, asked) * 0.7) : []),
+      ...(t >= asked ? glow(240, 40, 200, 250, colors.marker, fade(t, asked) * 0.7) : []),
       ...log(count, count - 1, (i) => (i === count - 1 ? fade(t, last + 250) : 1)),
       ...(count > 0 ? [words(340, 306, `${count} ${count === 1 ? "line" : "lines"}`, { mono: true, size: "xs", align: "center", color: "muted" })] : []),
     ];
@@ -125,7 +126,7 @@ export const replay: DrawStage = {
           ...(i <= step ? [words(352 + shake, 61 + i * 42, isBad ? "✕" : "✓", { align: "end", color: isBad ? "danger" : "success", bold: true })] : []),
         ];
       }),
-      ...(t >= nothing && t < runs[1]![0] ? [...card(230, 306, 210, 40, { scale: popIn(t, nothing), color: 0x161616 }), words(230, 297, "“I did nothing.”", { align: "center", alpha: fade(t, nothing + 150) })] : []),
+      ...(t >= nothing && t < runs[1]![0] ? [...card(230, 306, 210, 40, { scale: popIn(t, nothing), color: "surfaceHigh" }), words(230, 297, "“I did nothing.”", { align: "center", alpha: fade(t, nothing + 150) })] : []),
       ...(isOver && !isFixed ? burst(330, 226, "✕", t - at - FAILS * 200) : []),
       ...(isOver && isFixed ? burst(330, 226, "✓", t - at - FAILS * 200) : []),
       ...(t >= saved ? [...card(230, 326, 280, 44, { scale: popIn(t, saved, 1.08), color: 0x0d1f14, border: "success" }), words(230, 317, "✓ cart.test.ts", { mono: true, align: "center", alpha: fade(t, saved + 150) })] : []),
@@ -155,13 +156,13 @@ export const explore: DrawStage = {
       ...Array.from({ length: 300 }, (_, i): Drawing => ({ box: true, x: 32 + (i % 50) * 8, y: 316 + Math.floor(i / 50) * 8, width: 5, height: 5, color: isFixed ? "success" : i === 211 && count === 7 ? "danger" : 0xffffff, alpha: i < runs ? 0.7 : 0.12 })),
       words(230, 292, `${runs} runs`, { mono: true, size: "xs", align: "center", color: "muted", alpha: fade(t, starts) }),
       ...card(230, 86, 200, 100, { color: "background", border: isFixed ? "success" : isBad ? "danger" : "borderStrong", scale: 1 + (isBad ? 0.06 * Math.max(0, 1 - (t - names[6]!) / 400) : 0) }),
-      ...(isBad ? glow(130, 36, 200, 100, 0xf85149, 0.8) : []),
+      ...(isBad ? glow(130, 36, 200, 100, colors.wrong, 0.8) : []),
       words(230, 48, "count", { mono: true, size: "xs", align: "center", color: "muted" }),
       words(230, 74, String(shownValue).replace("-", "−"), { size: "xl", bold: true, align: "center", color: isBad ? "danger" : "text" }),
       ...PRESSES.slice(0, count).flatMap((press, i): Drawing[] => {
         const x = lerp(62 + i * 56, 230, isSmall && i === 6 ? spring(t - left + 300, 500) : 0);
         const alpha = 1 - dropped[i]!;
-        return alpha <= 0 ? [] : [...card(x, 210, 44, 44, { scale: popIn(t, names[i]!), alpha, color: 0x141414, border: press === "+" ? "success" : "danger" }), words(x, 196, press, { size: "lg", bold: true, align: "center", alpha: alpha * fade(t, names[i]! + 100) })];
+        return alpha <= 0 ? [] : [...card(x, 210, 44, 44, { scale: popIn(t, names[i]!), alpha, color: "control", border: press === "+" ? "success" : "danger" }), words(x, 196, press, { size: "lg", bold: true, align: "center", alpha: alpha * fade(t, names[i]! + 100) })];
       }),
       words(230, 246, isFixed ? "Fixed. 300 of 300 runs pass." : "The shortest way: 1 press", { mono: true, align: "center", color: isFixed ? "success" : "danger", alpha: fade(t, left) }),
       ...(isFixed ? burst(230, 40, "✓", t - fixed) : []),

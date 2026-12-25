@@ -39,6 +39,16 @@ describe("padding", () => {
     expect(at("After").y).toBe(column.y + column.height);
   });
 
+  test("of a divided row is on both sides of the line", () => {
+    const at = open(() => (
+      <Stack direction="row" gap="lg" divided>
+        <Stack width="fill"><Part name="A" /></Stack>
+        <Stack width="fill"><Part name="B" /></Stack>
+      </Stack>
+    ));
+    expect(at("B").x - at("A").width).toBe(24 + 1 + 24);
+  });
+
   test("is a part of `minHeight`, and of a height that fills", () => {
     const at = open(() => (
       <Stack height="fill" gap="none" padding="lg">
@@ -51,6 +61,25 @@ describe("padding", () => {
     expect(at("Row").height).toBe(60);
     expect(at("A").y - at("Row").y).toBe(20);
     expect(at("Rest").y + at("Rest").height).toBe(300 - 24);
+  });
+
+  test("can be for some sides only, in tokens or pixels", () => {
+    const at = open(() => (
+      <Stack gap="none" align="start">
+        <Stack gap="none" padding={{ x: 12, bottom: "md" }} label="Column">
+          <Part name="A" />
+        </Stack>
+        <Stack direction="row" gap="none" minHeight={60} padding={{ left: 3, top: 10, y: 4 }} label="Row">
+          <Press label="B" onPress={press} />
+        </Stack>
+        <Part name="After" />
+      </Stack>
+    ));
+    const [column, row, b] = [at("Column"), at("Row"), at("B")];
+    expect([at("A").x - column.x, at("A").y - column.y, column.height]).toEqual([12, 0, 20 + 16]);
+    expect([b.x - row.x, row.height, at("After").y]).toEqual([3, 60, row.y + 60]);
+    // In the middle of what the padding leaves.
+    expect(b.y - row.y).toBe(10 + Math.round((60 - 14 - b.height) / 2));
   });
 
   test("leaves the usual room of a button, unless it has its own", () => {

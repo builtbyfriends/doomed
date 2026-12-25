@@ -12,6 +12,7 @@ import { isPart } from "../parts";
 import { Surface } from "../surface";
 import { contrast, READABLE } from "@doomed/protocol/tokens";
 import { raggedColumns } from "./columns";
+import { emptySpacers } from "./spacers";
 
 /** The color of a box at a place, for one with a gradient from edge to edge. */
 function colorAt(box: Box, x: number, y: number): number {
@@ -40,6 +41,7 @@ export type AuditRule =
   | "ambiguous-label"
   | "low-contrast"
   | "ragged-columns"
+  | "empty-spacer"
   | "hover-layout-shift"
   | "focus-layout-shift"
   | "motion-pixel-jitter"
@@ -336,7 +338,17 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     });
   }
 
-  // 6. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
+  // 6. Empty drawings that hold others apart
+  const spacers = emptySpacers(surface.elements);
+  if (spacers) {
+    push({
+      rule: "empty-spacer",
+      severity: "warning",
+      detail: `${spacers.count} empty drawings only take up space (${spacers.sizes}). Use gap, padding, minHeight or end on what is around them`,
+    });
+  }
+
+  // 7. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
   const idCounts = new Map<string, number>();
   const collectIds = (list: Element[]) => {
     for (const el of list) {
@@ -431,7 +443,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
   walkAria(surface.elements, new Set());
 
-  // 7. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
+  // 8. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
   if ((options.checkLayoutShift ?? true) && targets.length > 0) {
     const tol = options.shiftTolerancePx ?? 0.5;
     const limit = options.maxShiftProbes ?? 16;

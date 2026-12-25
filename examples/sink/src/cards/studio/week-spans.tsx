@@ -88,7 +88,7 @@ export const WeekSpans = feature("studio-week", {
           <Stack align="center">
             <Canvas plain label="Days" width={WIDTH} height={24} shapes={DAYS.map((day, i) => ({ x: dayX(i), y: 4, text: `${day} ${i + 2}`, size: "xs", bold: true, color: "text" }))} />
           </Stack>
-          <Scroll label="Hours" maxHeight={168} scrollTop={24}>
+          <Scroll label="Hours" maxHeight={140} scrollTop={24}>
             <Pad
               id="week"
               label="Plans of the week"

@@ -8,7 +8,7 @@ import { createRelease, TARGET, type Bundle } from "@doomed/updater/release";
 import { computeProjectTreeSha } from "./agent/feature-cache";
 import { compile, windowContract } from "./compile";
 import { readPrivateKey, readPublicKey } from "./keys";
-import { outputPath, updateServerOf, type Project } from "./project";
+import { fileNameOf, outputPath, updateServerOf, type Project } from "./project";
 import { addLatest, latestVersions, readLatest, removeLatest } from "./releases";
 import { checkState, recordState } from "./saved-shape";
 import { assembleSignedAppBundle } from "./sign";
@@ -101,7 +101,7 @@ export async function publish(project: Project, options: PublishOptions = {}): P
       const signed = await assembleSignedAppBundle(project, compiled, staging);
       executable = await Bun.file(signed.executable).bytes();
       bundle = {
-        name: config.name,
+        name: fileNameOf(config),
         infoPlist: signed.infoPlist,
         codeResources: signed.codeResources,
         ...(signed.provisioningProfile && { provisioningProfile: signed.provisioningProfile }),

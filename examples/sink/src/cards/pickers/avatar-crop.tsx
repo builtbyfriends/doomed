@@ -18,7 +18,7 @@ export const AvatarCrop = feature("forms-avatar-crop", {
       <Stack width="fill" gap="md">
         <Stack direction="row" gap="sm" align="center">
           {s.isSaved ? <Canvas label="Your new avatar" plain width={48} height={48} shapes={cropShapes({ picture: PORTRAIT, frame: s.saved, ...SIZE, cover: "surfaceLow" })} /> : <Avatar color="control" name="Maya Okafor" size={48} />}
-          <TwoLines title="Maya Okafor" detail={s.isSaved ? "Photo updated" : "No photo yet"} />
+          <TwoLines title="Maya Okafor" weight="bold" detail={s.isSaved ? "Photo updated" : "No photo yet"} />
         </Stack>
         <Stack gap="none">
           <Text size="xs" color="muted">Zoom</Text>

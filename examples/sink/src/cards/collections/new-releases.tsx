@@ -19,7 +19,7 @@ export const NewReleases = feature("collections-new-releases", {
       slides={RELEASES.map(([title, artist, hue]) => ({
         id: title,
         label: `${title} by ${artist}`,
-        draw: (x, y) => [...coverShapes(hue, x, y, 116, title), { x, y: y + 121, text: title, size: "xs", bold: true, color: "text" }, { x, y: y + 137, text: artist, size: "xs", color: "muted" }],
+        draw: (x, y) => [...coverShapes(hue, x, y, 116, title), { x, y: y + 121, text: title, size: "xs", bold: "medium", color: "text" }, { x, y: y + 137, text: artist, size: "xs", color: "muted" }],
       }))}
       onSelect={(title) => a.play({ title })}
     />

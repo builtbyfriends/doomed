@@ -6,15 +6,25 @@ import type { Changes, Fold, Line, Pair } from "./rows";
 /** From one place in a line up to another. */
 type Range = readonly [start: number, end: number];
 
-/** An old line and what it is now, which are alike enough to show as one. */
-export interface Edit {
-  type: "edit";
-  before: Line;
-  after: Line;
+/** What changed in a line. */
+export interface Changed {
   /** Where the new words are in the new line. */
   added: readonly Range[];
   /** The places in the new line where words are gone. */
   gone: readonly number[];
+  /** Where those words are in the old line. */
+  removed: readonly Range[];
+}
+/** An old line and what it is now, which are alike enough to show as one. */
+export interface Edit extends Changed {
+  type: "edit";
+  before: Line;
+  after: Line;
+}
+/** The same, with the places of the two lines in their lists. */
+export interface LineEdit extends Changed {
+  before: number;
+  after: number;
 }
 export interface Removed {
   type: "removed";
@@ -42,57 +52,66 @@ function without(code: string, ranges: readonly Range[]): string {
 }
 const inkOf = (code: string) => code.replace(/\s+/g, "").length;
 
+/** Where words are. Two with only a space between them are one place, and spaces alone, such as an indent, are none. */
+function places(code: string, ranges: readonly Range[]): Range[] {
+  const out: [number, number][] = [];
+  for (const [from, to] of ranges) {
+    const part = code.slice(from, to);
+    if (!part.trim()) continue;
+    const [start, end] = [from + part.length - part.trimStart().length, to - part.length + part.trimEnd().length];
+    const last = out.at(-1);
+    if (last && !code.slice(last[1], start).trim()) last[1] = end;
+    else out.push([start, end]);
+  }
+  return out;
+}
+
 /** What changed in a line, or nothing if the two lines don't have enough in common. */
-export function editOf(before: string, after: string): (Pick<Edit, "added" | "gone"> & { alike: number }) | undefined {
-  if (before === after) return { added: [], gone: [], alike: 1 };
+export function editOf(before: string, after: string): (Changed & { alike: number }) | undefined {
+  if (before === after) return { added: [], gone: [], removed: [], alike: 1 };
   if (Math.max(before.length, after.length) > MAX_LINE_LENGTH) return undefined;
   const { deletion, addition } = new LineDiffRangeCache("word", MAX_LINE_LENGTH).get(0, before, after);
   const longer = Math.max(inkOf(before), inkOf(after));
   const alike = longer > 0 ? inkOf(without(after, addition)) / longer : 1;
   if (alike < ALIKE) return undefined;
 
-  // Two new words with only a space between them are one place.
-  const added: [number, number][] = [];
-  for (const [start, end] of addition) {
-    const last = added.at(-1);
-    if (last && !after.slice(last[1], start).trim()) last[1] = end;
-    else added.push([start, end]);
-  }
-  for (const range of added) {
-    const marked = after.slice(...range);
-    if (marked.trim()) range[1] -= marked.length - marked.trimEnd().length;
-  }
-
+  const added = places(after, addition);
   const gone = new Set<number>();
-  let removed = 0;
+  let cut = 0;
   for (const [start, end] of deletion) {
     // As far into the new line as there is text before it that stayed.
-    let place = start - removed;
+    let place = start - cut;
     for (const [from, to] of addition) if (from < place) place += to - from;
-    removed += end - start;
-    gone.add(added.find(([from, to]) => from < place && place <= to)?.[0] ?? place);
+    cut += end - start;
+    if (!before.slice(start, end).trim()) continue;
+    const at = added.find(([from, to]) => from < place && place <= to)?.[0] ?? place;
+    // Words with only a space between them went together.
+    const last = [...gone].at(-1);
+    if (last === undefined || after.slice(last, at).trim()) gone.add(at);
   }
-  return { added, gone: [...gone], alike };
+  return { added, gone: [...gone], removed: places(before, deletion), alike };
 }
 
 /** With more pairs of lines than this in one change, only the lines that Pierre puts next to each other are compared. */
 const MAX_COMPARED = 600;
 
-/** The lines of one change that are the same line, edited, in the order of both files. All together they are as alike as possible. */
-function editsOf(old: Line[], now: Line[], before: string[], after: string[]): Edit[] {
-  const compare = (from: Line, to: Line) => {
-    const found = editOf(before[from.index]!, after[to.index]!);
-    return found && { alike: found.alike, edit: { type: "edit", before: from, after: to, added: found.added, gone: found.gone } satisfies Edit };
+/** Which removed lines of one change became which added ones, in the order of both. All together they are as alike as possible. */
+export function editsOf(old: readonly string[], now: readonly string[]): LineEdit[] {
+  const compare = (before: number, after: number) => {
+    const found = editOf(old[before]!, now[after]!);
+    if (!found) return undefined;
+    const { alike, ...changed } = found;
+    return { alike, edit: { before, after, ...changed } satisfies LineEdit };
   };
-  if (old.length * now.length > MAX_COMPARED) return old.slice(0, now.length).flatMap((line, at) => compare(line, now[at]!)?.edit ?? []);
-  const compared = old.map((from) => now.map((to) => compare(from, to)));
+  if (old.length * now.length > MAX_COMPARED) return old.slice(0, now.length).flatMap((_, at) => compare(at, at)?.edit ?? []);
+  const compared = old.map((_, before) => now.map((_, after) => compare(before, after)));
   // best[i][j] is for the old lines from i on and the new ones from j on.
   const best = Array.from({ length: old.length + 1 }, () => new Array<number>(now.length + 1).fill(0));
   const together = (i: number, j: number) => (compared[i]![j] ? compared[i]![j].alike + best[i + 1]![j + 1]! : -1);
   for (let i = old.length - 1; i >= 0; i--) {
     for (let j = now.length - 1; j >= 0; j--) best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, together(i, j));
   }
-  const edits: Edit[] = [];
+  const edits: LineEdit[] = [];
   for (let [i, j] = [0, 0]; i < old.length && j < now.length; ) {
     if (together(i, j) === best[i]![j]) edits.push(compared[i++]![j++]!.edit);
     else if (best[i + 1]![j] === best[i]![j]) i++;
@@ -111,11 +130,10 @@ export function blend({ rows, before, after }: Changes): Blended[] {
       if (oldEnd > i) out.push({ type: "removed", lines: old.slice(i, oldEnd) });
       for (const line of now.slice(j, newEnd)) out.push({ type: "added", after: line });
     };
-    for (const edit of editsOf(old, now, before, after)) {
-      const [oldAt, newAt] = [old.indexOf(edit.before), now.indexOf(edit.after)];
-      rest(oldAt, newAt);
-      out.push(edit);
-      [i, j] = [oldAt + 1, newAt + 1];
+    for (const edit of editsOf(old.map(({ index }) => before[index]!), now.map(({ index }) => after[index]!))) {
+      rest(edit.before, edit.after);
+      out.push({ ...edit, type: "edit", before: old[edit.before]!, after: now[edit.after]! });
+      [i, j] = [edit.before + 1, edit.after + 1];
     }
     rest(old.length, now.length);
     [old, now] = [[], []];

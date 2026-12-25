@@ -1,6 +1,8 @@
 /** @jsxImportSource doomed */
 // Tests for elements with less room than they ask for: a drawing gets smaller, and the parts of a row share the row.
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { loadProject } from "@doomed/cli/project";
 import { app, Canvas, feature, Pad, rects, Stack, Surface as Card, Text, type Element, type Point } from "../src";
 import { estimatedMetrics } from "@doomed/window/text";
 import { Engine } from "@doomed/ui/engine";
@@ -145,6 +147,21 @@ describe("As in the browser", () => {
     expect(c.width).toBeGreaterThan(300);
   });
 
+  test("in a row in the middle, what has a maxWidth is that wide with any text", () => {
+    const leftOf = (text: string) => {
+      const shapes = shapesOf(() => (
+        <Stack align="center">
+          <Stack direction="row" gap="none">
+            <Canvas label="Map" plain width={100} height={30} shapes={[{ box: true, x: 0, y: 0, width: 100, height: 30, color: 0xff0000 }]} />
+            <Stack width="fill" maxWidth={150}><Text>{text}</Text></Stack>
+          </Stack>
+        </Stack>
+      ));
+      return shapes.find((shape) => shape.color === 0xff0000).x;
+    };
+    expect(leftOf("17A")).toBe(leftOf("16C, with extra room"));
+  });
+
   test("what is at the end of a row stays there, and what is before it breaks into lines", () => {
     const shapes = shapesOf(() => (
       <Card maxWidth={260} padding="none">
@@ -167,4 +184,16 @@ describe("As in the browser", () => {
     const [a, b] = shapes.filter((shape) => shape.border !== undefined);
     expect([b.y, b.height]).toEqual([a.y, a.height]);
   });
+});
+
+test("the first page of the explainer has its start button next to the title of the chapters", async () => {
+  const { directory, config } = await loadProject(join(import.meta.dir, "../../../examples/explainer"));
+  const { default: explainer } = await import(join(directory, config.entry!));
+  const engine = new Engine(explainer);
+  let shapes: Shape[] = [];
+  const surface = new Surface({ metrics: estimatedMetrics, width: 1280, height: 808, render: () => engine.render(() => {}), draw: (drawn) => void (shapes = drawn), copy() {} });
+  surface.draw();
+  const heightOf = (text: string) => (shapes as any[]).find((shape) => shape.text === text)?.y;
+  expect(heightOf("C H A P T E R S")).toBeNumber();
+  expect(heightOf("GET STARTED")).toBe(heightOf("C H A P T E R S")!);
 });

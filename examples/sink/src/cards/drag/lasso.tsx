@@ -7,9 +7,11 @@ const PHOTOS = ["Dunes", "Fjord", "Lagoon", "Glacier", "Mesa", "Aurora"];
 const LOCKED = ["Lagoon", "Mesa"];
 /** The sky, the land, and what is in front. */
 const LOOKS: Record<string, [number, number, number]> = { Dunes: [0xf3cf9a, 0xd9954e, 0xb4682f], Fjord: [0xb7d3e6, 0x4d7390, 0x25475f], Lagoon: [0xc7efe6, 0x4fb9b0, 0xf0ddb0], Glacier: [0xdcecf7, 0xa3c9e2, 0x6a9cc0], Mesa: [0xf6b98c, 0xb4502f, 0x7c3120], Aurora: [0x1c2a4a, 0x3fae86, 0x101a30] };
-const VIEW = { width: 300, height: 150 };
+const VIEW = { width: 316, height: 164 };
+/** Room around the photos, where a frame can start too. */
+const EDGE = 12;
 const PHOTO = { width: 92, height: 67 };
-const boxes = PHOTOS.map((name, i) => ({ name, x: 4 + (i % 3) * 100, y: 4 + Math.floor(i / 3) * 75 }));
+const boxes = PHOTOS.map((name, i) => ({ name, x: EDGE + (i % 3) * 100, y: EDGE + Math.floor(i / 3) * 75 }));
 const nameOf = (part?: string) => PHOTOS.find((name) => name.toLowerCase() === part) ?? "";
 
 export const LassoDemo = feature("drag-lasso", {

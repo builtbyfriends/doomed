@@ -60,7 +60,7 @@ export const Stay = feature("language-stay", {
           />
         </Stack>
         <Stack gap="xs">
-          <Text size="sm" color="muted">Alfama, Lisbon</Text>
+          <Text size="sm" weight="bold">Alfama, Lisbon</Text>
           <Stack direction="row" gap="xs" align="center"><Text size="xl" serif>{String(nights)}</Text><Text size="md">{nights === 1 ? "night" : "nights"}</Text></Stack>
           <Text size="sm" role="status">{s.to ? formatRange(s.from, s.to, "en-GB", { day: "numeric", month: "short", year: "numeric" }) : "Pick check-in, then check-out"}</Text>
         </Stack>

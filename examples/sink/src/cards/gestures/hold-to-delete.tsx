@@ -14,7 +14,7 @@ export const HoldToDelete = feature("motion-hold", {
       <Surface padding="sm" border="none" shadow="sm">
         <Stack direction="row" gap="sm" align="center">
           <IconTile name="trash" color="danger" soft />
-          <TwoLines title="acme-storefront" detail="Production · 128 deploys" />
+          <TwoLines title="acme-storefront" detail="Production · 128 deploys" weight="bold" />
         </Stack>
       </Surface>
       {s.deleted ? (

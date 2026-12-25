@@ -1,6 +1,7 @@
 // Drag a frame around the pins to select them.
 import { type Drawing, feature, flag, list, number, Pad, text } from "doomed";
 import { mapPin } from "../../components/parts";
+import { colors } from "../../colors";
 
 const VIEW = { width: 310, height: 200 };
 const PINS = [["lumen", "Café Lumen", 18, 28], ["copper", "Copper Kettle", 40, 18], ["dock", "Dockside Roasters", 66, 34], ["fig", "Fig & Bean", 30, 62], ["north", "North Pour", 56, 70], ["owl", "Night Owl Espresso", 82, 60]].map(([id, name, x, y]) => ({ id: String(id), name: String(name), x: (Number(x) / 100) * VIEW.width, y: (Number(y) / 100) * VIEW.height }));
@@ -33,7 +34,7 @@ export const PinLasso = feature("motion-lasso", {
       }),
       ...(s.drawing ? [{ box: true as const, x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), width: Math.abs(s.x2 - s.x1), height: Math.abs(s.y2 - s.y1), radius: 3, color: "accent" as const, border: "accent" as const, borderWidth: 1.5, alpha: 0.25 }] : []),
       { box: true, x: 8, y: VIEW.height - 28, width: 128, height: 20, radius: 6, color: 0xffffff },
-      { x: 72, y: VIEW.height - 26, text: count ? `${count} ${count === 1 ? "pin" : "pins"} selected` : "Drag across the map", size: "xs", align: "center", color: 0x201914 },
+      { x: 72, y: VIEW.height - 26, text: count ? `${count} ${count === 1 ? "pin" : "pins"} selected` : "Drag across the map", size: "xs", align: "center", color: colors.ink },
     ];
     return (
       <Pad

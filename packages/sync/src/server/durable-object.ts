@@ -371,12 +371,11 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
       if (options.authenticate) {
         const authHeader = request.headers.get("authorization");
         const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-        if (token) {
-          const auth = await options.authenticate(request, token);
-          if (auth) {
-            authenticated = true;
-            actor = auth.actor;
-          }
+        // Also without a token, because the request can carry a cookie. If this fails, the client can still send an `auth` frame.
+        const auth = await options.authenticate(request, token);
+        if (auth) {
+          authenticated = true;
+          actor = auth.actor;
         }
       }
       const [clientWs, serverWs] = createPair();
@@ -492,7 +491,8 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
       if (frame.state !== undefined) att.state = nextState;
       ws.serializeAttachment(att);
 
-      server.updatePresence(att.scopeKey, att.clientId, frame.seq, frame.cursor, frame.state, now);
+      // All of the state, because the server forgot it if the Durable Object hibernated since the last frame.
+      server.updatePresence(att.scopeKey, att.clientId, frame.seq, frame.cursor, nextState, now);
       broadcastHibernatable(
         att.scopeKey,
         {

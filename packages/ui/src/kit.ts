@@ -8,12 +8,23 @@ import { clamp, type MotionPreset } from "./motion";
 import type { ColorToken, PaletteToken, Signal, SurfaceTone } from "@doomed/protocol/tokens";
 
 /** Compact semantic status tag inheriting M3 `on*Container` contrast automatically. */
-export function Badge({ label, color = "accent" }: { label: string; color?: Signal | ColorToken }) {
+/** Compact pill badge for status labels, counts, or tags. Accepts `label` or `children`. */
+export function Badge({
+  label,
+  children,
+  color = "accent",
+}: {
+  key?: string | number;
+  label?: string;
+  children?: string | number;
+  color?: Signal | ColorToken;
+}) {
+  const content = label ?? (children !== undefined ? String(children) : "");
   return jsx(Surface, {
     color,
     padding: "xs",
     radius: "full",
-    children: jsx(Text, { size: "xs", children: label }),
+    children: jsx(Text, { size: "xs", children: content }),
   });
 }
 

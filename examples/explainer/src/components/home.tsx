@@ -3,6 +3,7 @@ import { CHAPTERS, sectionsOf } from "../lessons";
 import { BAR, type Room } from "../player/page";
 import { dots, glow, ring, waves } from "../stage/marks";
 import { Button, icon, Line, progress, small } from "./parts";
+import { colors } from "../colors";
 
 const FACTS = ["No browser inside", "Updates without a restart", "Every action can be played again", "Works in a tunnel", "Written by agents, used by people", "This page is a Doomed app"];
 const LETTER = 8.4;
@@ -16,7 +17,7 @@ function tape(width: number, t: number): Drawing[] {
   for (let i = 0; x < width; i++) {
     const fact = FACTS[i % FACTS.length]!;
     const size = fact.length * LETTER;
-    if (x + size > 0) drawings.push(small(x, 17, fact, "muted"), { box: true, x: x + size + SPACE / 2 - 3, y: 21, width: 5, height: 5, color: 0x6a6a6a });
+    if (x + size > 0) drawings.push(small(x, 17, fact, "muted"), { box: true, x: x + size + SPACE / 2 - 3, y: 21, width: 5, height: 5, color: colors.dim });
     x += size + SPACE;
   }
   for (let i = 0; i < 12; i++) {
@@ -46,7 +47,7 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
       <Line height={room.height} />
       <Stack gap="none" height="fill" width="fill" maxWidth={width}>
         <Stack direction="row" gap="none">
-          <Canvas plain label="Doomed, explained" width={width - 112} height={BAR} shapes={[small(20, 17, "DOOMED, EXPLAINED", 0xdadada, { bold: true })]} />
+          <Canvas plain label="Doomed, explained" width={width - 112} height={BAR} shapes={[small(20, 17, "DOOMED, EXPLAINED", colors.bright, { bold: true })]} />
           <Line height={BAR} />
           <Button label="GitHub" onPress={onSource} width={111} shapes={[...icon("github", 24, 24), small(42, 17, "GITHUB")]} />
         </Stack>
@@ -73,15 +74,20 @@ export function Home({ room, time, done, onOpen, onSource }: HomeProps) {
             height={80}
             shapes={[
               { box: true, x: 0, y: 0, width, height: 80, color: 0x080808 },
-              { x: 22, y: 18, text: "Lessons about Doomed that talk", size: "md", mono: true, color: 0xdadada },
+              { x: 22, y: 18, text: "Lessons about Doomed that talk", size: "md", mono: true, color: colors.bright },
               small(22, 46, width > 520 ? "Eleven minutes. Code and drawings move with each word." : "Code and drawings move with it."),
             ]}
           />
           <Line width={width} />
-          <Stack direction="row" gap="none">
-            <Canvas plain label="Chapters" width={width - title - 1} height={BAR} shapes={[small(22, 17, "C H A P T E R S")]} />
-            <Line height={BAR} />
-            <Button label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 17, isStarted ? "CONTINUE" : "GET STARTED", 0xdadada), ...icon("right", title - 24, 24)]} />
+          <Stack
+            direction="row"
+            gap="none"
+            end={[
+              <Line key="line" height={BAR} />,
+              <Button key="next" label={isStarted ? "Continue" : "Get started"} width={title} onPress={() => onOpen(next)} shapes={[small(18, 17, isStarted ? "CONTINUE" : "GET STARTED", colors.bright), ...icon("right", title - 24, 24)]} />,
+            ]}
+          >
+            <Canvas plain label="Chapters" width={150} height={BAR} shapes={[small(22, 17, "C H A P T E R S")]} />
           </Stack>
           <Line width={width} />
           {CHAPTERS.map((chapter, index) => {

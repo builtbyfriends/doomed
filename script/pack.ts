@@ -95,7 +95,7 @@ function resolveCatalog(
         if (!resolved) throw new Error(`Missing catalog entry for "${name}"`);
         return [name, resolved];
       }
-      if (spec.startsWith("workspace:")) {
+      if (spec.startsWith("workspace:") || (spec.startsWith("file:../") && workspaceSpecs.has(name))) {
         const resolved = workspaceSpecs.get(name);
         if (!resolved) throw new Error(`Missing workspace package "${name}"`);
         return [name, resolved];

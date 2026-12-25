@@ -1,10 +1,12 @@
 // Windows desktop window with hardware-accelerated Direct2D/DirectWrite (DirectX) rendering,
 // double-buffered GDI fallback, and full Win32 mouse, wheel, keyboard, clipboard, resize, and theme input.
-import { CFunction, dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
-import { decodeBatch, rgbFloat, WIN32_KEYS, win32Point, win32WheelDelta } from "./batch";
+import { dlopen, JSCallback, ptr, read, toArrayBuffer, type Pointer } from "bun:ffi";
+import { decodeBatch, WIN32_KEYS, win32Point, win32WheelDelta } from "./batch";
 import { UIA_CONTROL_TYPE, WIN32_CURSOR_ID } from "./platform-maps";
 import type { ShmHost } from "./shm";
 import { Viewport } from "./viewport";
+import { Direct2DRenderer } from "./windows/direct2d";
+import { advancesOf, faceOf, textAscent, useFonts, wideString } from "./windows/text";
 import type { A11yNode, AppWindow, Area, Box, CursorKind, InputEvent, Line, Shape, TextLine, WindowOptions } from ".";
 
 const { symbols: kernel32 } = dlopen("kernel32.dll", {
@@ -54,6 +56,7 @@ const { symbols: gdi32 } = dlopen("gdi32.dll", {
     args: ["i32", "i32", "i32", "i32", "i32", "u32", "u32", "u32", "u32", "u32", "u32", "u32", "u32", "ptr"],
     returns: "ptr",
   },
+  AddFontResourceExW: { args: ["ptr", "u32", "ptr"], returns: "i32" },
   GetStockObject: { args: ["i32"], returns: "ptr" },
   DeleteObject: { args: ["ptr"], returns: "i32" },
   RoundRect: { args: ["ptr", "i32", "i32", "i32", "i32", "i32", "i32"], returns: "i32" },
@@ -63,7 +66,8 @@ const { symbols: gdi32 } = dlopen("gdi32.dll", {
   Polygon: { args: ["ptr", "ptr", "i32"], returns: "i32" },
   SetBkMode: { args: ["ptr", "i32"], returns: "i32" },
   SetTextColor: { args: ["ptr", "u32"], returns: "u32" },
-  TextOutW: { args: ["ptr", "i32", "i32", "ptr", "i32"], returns: "i32" },
+  ExtTextOutW: { args: ["ptr", "i32", "i32", "u32", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
+  SetTextAlign: { args: ["ptr", "u32"], returns: "u32" },
   SaveDC: { args: ["ptr"], returns: "i32" },
   RestoreDC: { args: ["ptr", "i32"], returns: "i32" },
   IntersectClipRect: { args: ["ptr", "i32", "i32", "i32", "i32"], returns: "i32" },
@@ -97,11 +101,14 @@ const PS_SOLID = 0;
 const PS_NULL = 5;
 const NULL_BRUSH = 5;
 const TRANSPARENT = 1;
-const FW_NORMAL = 400;
-const FW_BOLD = 700;
 const DEFAULT_CHARSET = 1;
 const CLEARTYPE_QUALITY = 5;
 const IDC_ARROW = 32512 as Pointer;
+const TA_BASELINE = 24;
+/** Only this process sees the font. */
+const FR_PRIVATE = 0x10;
+/** The files of the app's own fonts that GDI knows already. */
+const gdiFonts = new Set<string>();
 const WNDCLASSEXW_BYTES = 80;
 const PAINTSTRUCT_BYTES = 72;
 const MSG_BYTES = 48;
@@ -109,357 +116,10 @@ const WHEEL_DELTA = 120;
 const WHEEL_STEP = 48;
 const FRAME_MS = 1000 / 60;
 
-// COM IIDs for Direct2D 1.0 and DirectWrite.
-const IID_ID2D1Factory = new Uint8Array([0xbb, 0x52, 0x15, 0x06, 0x5d, 0x9f, 0x43, 0x40, 0x87, 0xa1, 0x60, 0x2d, 0xbe, 0x40, 0x4d, 0xd2]);
-const IID_IDWriteFactory = new Uint8Array([0x5a, 0xee, 0x59, 0xb8, 0x38, 0xd8, 0x5b, 0x4b, 0xa5, 0xe8, 0xda, 0x1d, 0x5c, 0x5c, 0x05, 0x65]);
-const D2DERR_RECREATE_TARGET = 0x8899000c;
-
-const wideString = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 /** Windows COLORREF is 0x00BBGGRR. */
 const bgr = (rgb: number): number => ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
 const createBrush = (rgb: number): Pointer | bigint => gdi32.CreateSolidBrush(bgr(rgb))!;
 const keyDown = (vk: number): boolean => (user32.GetKeyState(vk) & 0x8000) !== 0;
-
-/** Reads a COM vtable function pointer at index `slot` on `comObject` and returns an invoker taking `(thisPtr, ...args)`. */
-function comMethod<Ret extends "void" | "u32" | "i32">(
-  comObject: Pointer,
-  slot: number,
-  args: readonly ("ptr" | "u32" | "i32" | "u64" | "f32")[],
-  returns: Ret,
-): { call: (...params: any[]) => Ret extends "void" ? void : number } {
-  const vtable = read.ptr(comObject, 0) as Pointer;
-  const fnPtr = read.ptr(vtable, slot * 8) as Pointer;
-  const fn = CFunction({ ptr: fnPtr, args: ["ptr", ...args] as any, returns }) as unknown as (...params: any[]) => any;
-  return { call: (...params: any[]) => fn(...params) };
-}
-
-/** Hardware-accelerated Direct2D + DirectWrite renderer backed by DirectX on Windows. */
-class Direct2DRenderer {
-  private readonly factory: Pointer;
-  private readonly dwrite: Pointer;
-  private target: Pointer | null = null;
-  private brush: Pointer | null = null;
-  private setBrushColorFn: ((brush: Pointer, color: Pointer) => void) | null = null;
-  private rtFns: {
-    beginDraw: (t: Pointer) => void;
-    endDraw: (t: Pointer, tag1: null, tag2: null) => number;
-    clear: (t: Pointer, color: Pointer) => void;
-    fillRect: (t: Pointer, rect: Pointer, brush: Pointer) => void;
-    drawRect: (t: Pointer, rect: Pointer, brush: Pointer, stroke: number, style: null) => void;
-    fillRound: (t: Pointer, rect: Pointer, brush: Pointer) => void;
-    drawRound: (t: Pointer, rect: Pointer, brush: Pointer, stroke: number, style: null) => void;
-    fillEllipse: (t: Pointer, ellipse: Pointer, brush: Pointer) => void;
-    drawLine: (t: Pointer, p1: bigint, p2: bigint, brush: Pointer, stroke: number, style: null) => void;
-    drawText: (t: Pointer, str: Pointer, len: number, fmt: Pointer, rect: Pointer, brush: Pointer, opts: number, mode: number) => void;
-    pushClip: (t: Pointer, rect: Pointer, aa: number) => void;
-    popClip: (t: Pointer) => void;
-    resize: (t: Pointer, size: Pointer) => number;
-  } | null = null;
-  private readonly fonts = new Map<string, Pointer>();
-  private readonly colorBuf = new Float32Array(4);
-  private readonly rectBuf = new Float32Array(4);
-  private readonly roundedBuf = new Float32Array(6);
-  private readonly ellipseBuf = new Float32Array(4);
-  private readonly ptPair = new Float32Array(2);
-  private readonly ptU64 = new BigUint64Array(this.ptPair.buffer);
-
-  private constructor(
-    factory: Pointer,
-    dwrite: Pointer,
-    private readonly hwnd: Pointer,
-  ) {
-    this.factory = factory;
-    this.dwrite = dwrite;
-  }
-
-  static create(hwnd: Pointer, width: number, height: number): Direct2DRenderer | undefined {
-    try {
-      const { symbols: d2d1 } = dlopen("d2d1.dll", {
-        D2D1CreateFactory: { args: ["u32", "ptr", "ptr", "ptr"], returns: "u32" },
-      });
-      const { symbols: dw } = dlopen("dwrite.dll", {
-        DWriteCreateFactory: { args: ["u32", "ptr", "ptr"], returns: "u32" },
-      });
-      const outFactory = new BigUint64Array(1);
-      if (d2d1.D2D1CreateFactory(0, ptr(IID_ID2D1Factory), null, ptr(outFactory)) !== 0 || !outFactory[0]) return undefined;
-      const outDWrite = new BigUint64Array(1);
-      if (dw.DWriteCreateFactory(0, ptr(IID_IDWriteFactory), ptr(outDWrite)) !== 0 || !outDWrite[0]) {
-        comMethod(Number(outFactory[0]) as Pointer, 2, [], "u32").call(Number(outFactory[0]) as Pointer);
-        return undefined;
-      }
-      const renderer = new Direct2DRenderer(Number(outFactory[0]) as Pointer, Number(outDWrite[0]) as Pointer, hwnd);
-      if (!renderer.ensureTarget(width, height)) {
-        renderer.destroy();
-        return undefined;
-      }
-      return renderer;
-    } catch {
-      return undefined;
-    }
-  }
-
-  private ensureTarget(width: number, height: number): boolean {
-    if (this.target) return true;
-    // D2D1_RENDER_TARGET_PROPERTIES (28 bytes, default hardware acceleration = 0).
-    const rtProps = new Uint32Array(7);
-    // D2D1_HWND_RENDER_TARGET_PROPERTIES: hwnd (8), pixelSize.width (4), pixelSize.height (4), presentOptions (4) + pad (4).
-    const hwndProps = new Uint32Array(6);
-    new BigUint64Array(hwndProps.buffer, 0, 1)[0] = BigInt(this.hwnd);
-    hwndProps[2] = Math.max(1, width);
-    hwndProps[3] = Math.max(1, height);
-    const outTarget = new BigUint64Array(1);
-    const createHwnd = comMethod(this.factory, 14, ["ptr", "ptr", "ptr"], "u32");
-    if (createHwnd.call(this.factory, ptr(rtProps), ptr(hwndProps), ptr(outTarget)) !== 0 || !outTarget[0]) return false;
-    this.target = Number(outTarget[0]) as Pointer;
-
-    const outBrush = new BigUint64Array(1);
-    this.setColorBuf(0xffffff);
-    const createBrushFn = comMethod(this.target, 8, ["ptr", "ptr", "ptr"], "u32");
-    if (createBrushFn.call(this.target, ptr(this.colorBuf), null, ptr(outBrush)) !== 0 || !outBrush[0]) {
-      this.releaseTarget();
-      return false;
-    }
-    this.brush = Number(outBrush[0]) as Pointer;
-    this.setBrushColorFn = comMethod(this.brush, 8, ["ptr"], "void").call;
-    this.rtFns = {
-      beginDraw: comMethod(this.target, 48, [], "void").call,
-      endDraw: comMethod(this.target, 49, ["ptr", "ptr"], "u32").call,
-      clear: comMethod(this.target, 47, ["ptr"], "void").call,
-      fillRect: comMethod(this.target, 17, ["ptr", "ptr"], "void").call,
-      drawRect: comMethod(this.target, 16, ["ptr", "ptr", "f32", "ptr"], "void").call,
-      fillRound: comMethod(this.target, 19, ["ptr", "ptr"], "void").call,
-      drawRound: comMethod(this.target, 18, ["ptr", "ptr", "f32", "ptr"], "void").call,
-      fillEllipse: comMethod(this.target, 21, ["ptr", "ptr"], "void").call,
-      drawLine: comMethod(this.target, 15, ["u64", "u64", "ptr", "f32", "ptr"], "void").call,
-      drawText: comMethod(this.target, 27, ["ptr", "u32", "ptr", "ptr", "ptr", "u32", "u32"], "void").call,
-      pushClip: comMethod(this.target, 45, ["ptr", "u32"], "void").call,
-      popClip: comMethod(this.target, 46, [], "void").call,
-      resize: comMethod(this.target, 58, ["ptr"], "u32").call,
-    };
-    return true;
-  }
-
-  resize(width: number, height: number): void {
-    if (!this.target || !this.rtFns) return;
-    const size = new Uint32Array([Math.max(1, width), Math.max(1, height)]);
-    this.rtFns.resize(this.target, ptr(size));
-  }
-
-  private setColorBuf(rgb: number): void {
-    const [r, g, b] = rgbFloat(rgb);
-    this.colorBuf[0] = r;
-    this.colorBuf[1] = g;
-    this.colorBuf[2] = b;
-    this.colorBuf[3] = 1;
-  }
-
-  private setBrushColor(rgb: number): void {
-    this.setColorBuf(rgb);
-    this.setBrushColorFn!(this.brush!, ptr(this.colorBuf));
-  }
-
-  private pointBits(x: number, y: number): bigint {
-    this.ptPair[0] = x;
-    this.ptPair[1] = y;
-    return this.ptU64[0]!;
-  }
-
-  private textFormat(size: number, bold: boolean): Pointer | null {
-    const key = `${size}:${bold ? 1 : 0}`;
-    const existing = this.fonts.get(key);
-    if (existing) return existing;
-    const outFmt = new BigUint64Array(1);
-    const createFmt = comMethod(this.dwrite, 15, ["ptr", "ptr", "u32", "u32", "u32", "f32", "ptr", "ptr"], "u32");
-    const hr = createFmt.call(
-      this.dwrite,
-      ptr(wideString("Segoe UI")),
-      null,
-      bold ? FW_BOLD : FW_NORMAL,
-      0, // DWRITE_FONT_STYLE_NORMAL
-      5, // DWRITE_FONT_STRETCH_NORMAL
-      size,
-      ptr(wideString("en-US")),
-      ptr(outFmt),
-    );
-    if (hr !== 0 || !outFmt[0]) return null;
-    const fmt = Number(outFmt[0]) as Pointer;
-    this.fonts.set(key, fmt);
-    return fmt;
-  }
-
-  render(shapes: Shape[], width: number, height: number, background: number, shm?: ShmHost): boolean {
-    if (!this.ensureTarget(width, height)) return false;
-    const target = this.target!;
-    const brush = this.brush!;
-    const { beginDraw, endDraw, clear, fillRect, drawRect, fillRound, drawRound, fillEllipse, drawLine, drawText, pushClip, popClip } = this.rtFns!;
-
-    beginDraw(target);
-    this.setColorBuf(background);
-    clear(target, ptr(this.colorBuf));
-
-    const withClip = (clip: Area | undefined, draw: () => void) => {
-      if (clip) {
-        this.rectBuf[0] = clip.x;
-        this.rectBuf[1] = clip.y;
-        this.rectBuf[2] = clip.x + clip.width;
-        this.rectBuf[3] = clip.y + clip.height;
-        pushClip(target, ptr(this.rectBuf), 0);
-      }
-      draw();
-      if (clip) popClip(target);
-    };
-
-    for (const shape of shapes) {
-      if ("batch" in shape) {
-        const batch = decodeBatch(shape, shm);
-        if (!batch) continue;
-        withClip(shape.clip, () => {
-          const { floats, uints, stride, count, palette } = batch;
-          let lastColor = -1;
-          const ox = shape.x;
-          const oy = shape.y;
-          if (batch.kind === "rects") {
-            for (let i = 0; i < count; i++) {
-              const o = i * stride;
-              const color = palette[uints[o + 4]!] ?? palette[0] ?? 0;
-              if (color !== lastColor) {
-                this.setBrushColor(color);
-                lastColor = color;
-              }
-              const x = ox + floats[o]!;
-              const y = oy + floats[o + 1]!;
-              this.rectBuf[0] = x;
-              this.rectBuf[1] = y;
-              this.rectBuf[2] = x + floats[o + 2]!;
-              this.rectBuf[3] = y + floats[o + 3]!;
-              fillRect(target, ptr(this.rectBuf), brush);
-            }
-          } else if (batch.kind === "circles") {
-            for (let i = 0; i < count; i++) {
-              const o = i * stride;
-              const color = palette[uints[o + 3]!] ?? palette[0] ?? 0;
-              if (color !== lastColor) {
-                this.setBrushColor(color);
-                lastColor = color;
-              }
-              const r = floats[o + 2]!;
-              this.ellipseBuf[0] = ox + floats[o]!;
-              this.ellipseBuf[1] = oy + floats[o + 1]!;
-              this.ellipseBuf[2] = r;
-              this.ellipseBuf[3] = r;
-              fillEllipse(target, ptr(this.ellipseBuf), brush);
-            }
-          } else {
-            for (let i = 0; i < count; i++) {
-              const o = i * stride;
-              const color = palette[uints[o + 5]!] ?? palette[0] ?? 0;
-              if (color !== lastColor) {
-                this.setBrushColor(color);
-                lastColor = color;
-              }
-              const p1 = this.pointBits(ox + floats[o]!, oy + floats[o + 1]!);
-              const p2 = this.pointBits(ox + floats[o + 2]!, oy + floats[o + 3]!);
-              drawLine(target, p1, p2, brush, floats[o + 4]!, null);
-            }
-          }
-        });
-      } else if ("text" in shape) {
-        const fmt = this.textFormat(shape.size, shape.bold);
-        if (!fmt) continue;
-        withClip(shape.clip, () => {
-          this.setBrushColor(shape.color);
-          const utf16 = Buffer.from(shape.text, "utf16le");
-          this.rectBuf[0] = shape.x;
-          this.rectBuf[1] = shape.y;
-          this.rectBuf[2] = shape.x + (shape.width ?? width);
-          this.rectBuf[3] = shape.y + (shape.height ?? shape.size * 2);
-          drawText(target, ptr(utf16), shape.text.length, fmt, ptr(this.rectBuf), brush, 0, 0);
-        });
-      } else if ("points" in shape) {
-        withClip(shape.clip, () => {
-          const pts = shape.points;
-          if (pts.length < 4 || shape.stroke <= 0) return;
-          this.setBrushColor(shape.color);
-          for (let i = 0; i + 3 < pts.length; i += 2) {
-            const p1 = this.pointBits(shape.x + pts[i]!, shape.y + pts[i + 1]!);
-            const p2 = this.pointBits(shape.x + pts[i + 2]!, shape.y + pts[i + 3]!);
-            drawLine(target, p1, p2, brush, shape.stroke, null);
-          }
-        });
-      } else if ("image" in shape) {
-        this.setBrushColor(0xe5e7eb);
-        this.rectBuf[0] = shape.x;
-        this.rectBuf[1] = shape.y;
-        this.rectBuf[2] = shape.x + shape.width;
-        this.rectBuf[3] = shape.y + shape.height;
-        fillRect(target, ptr(this.rectBuf), brush);
-      } else {
-        const box = shape as Box;
-        this.setBrushColor(box.color);
-        if (box.radius && box.radius > 0) {
-          this.roundedBuf[0] = box.x;
-          this.roundedBuf[1] = box.y;
-          this.roundedBuf[2] = box.x + box.width;
-          this.roundedBuf[3] = box.y + box.height;
-          this.roundedBuf[4] = box.radius;
-          this.roundedBuf[5] = box.radius;
-          fillRound(target, ptr(this.roundedBuf), brush);
-          if (box.border !== undefined) {
-            const bw = box.borderWidth ?? 1;
-            const half = bw / 2;
-            this.setBrushColor(box.border);
-            this.roundedBuf[0] = box.x + half;
-            this.roundedBuf[1] = box.y + half;
-            this.roundedBuf[2] = box.x + box.width - half;
-            this.roundedBuf[3] = box.y + box.height - half;
-            drawRound(target, ptr(this.roundedBuf), brush, bw, null);
-          }
-        } else {
-          this.rectBuf[0] = box.x;
-          this.rectBuf[1] = box.y;
-          this.rectBuf[2] = box.x + box.width;
-          this.rectBuf[3] = box.y + box.height;
-          fillRect(target, ptr(this.rectBuf), brush);
-          if (box.border !== undefined) {
-            const bw = box.borderWidth ?? 1;
-            const half = bw / 2;
-            this.setBrushColor(box.border);
-            this.rectBuf[0] = box.x + half;
-            this.rectBuf[1] = box.y + half;
-            this.rectBuf[2] = box.x + box.width - half;
-            this.rectBuf[3] = box.y + box.height - half;
-            drawRect(target, ptr(this.rectBuf), brush, bw, null);
-          }
-        }
-      }
-    }
-
-    const hr = endDraw(target, null, null);
-    if (hr === D2DERR_RECREATE_TARGET) this.releaseTarget();
-    return hr === 0;
-  }
-
-  private releaseTarget(): void {
-    this.rtFns = null;
-    this.setBrushColorFn = null;
-    if (this.brush) {
-      comMethod(this.brush, 2, [], "u32").call(this.brush);
-      this.brush = null;
-    }
-    if (this.target) {
-      comMethod(this.target, 2, [], "u32").call(this.target);
-      this.target = null;
-    }
-  }
-
-  destroy(): void {
-    this.releaseTarget();
-    for (const fmt of this.fonts.values()) comMethod(fmt, 2, [], "u32").call(fmt);
-    this.fonts.clear();
-    comMethod(this.dwrite, 2, [], "u32").call(this.dwrite);
-    comMethod(this.factory, 2, [], "u32").call(this.factory);
-  }
-}
 
 /** Double-buffered GDI fallback for environments without Direct2D hardware acceleration. */
 function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, background: number, shm?: ShmHost): void {
@@ -533,13 +193,18 @@ function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, 
     } else if ("text" in shape) {
       const line = shape as TextLine;
       withClip(line.clip, () => {
+        const face = faceOf(line.bold, line.mono, line.serif, line.italic);
+        if (face.path && !gdiFonts.has(face.path)) {
+          gdi32.AddFontResourceExW(wideString(face.path), FR_PRIVATE, null);
+          gdiFonts.add(face.path);
+        }
         const font = gdi32.CreateFontW(
           -Math.round(line.size),
           0,
           0,
           0,
-          line.bold ? FW_BOLD : FW_NORMAL,
-          0,
+          face.gdiWeight,
+          line.italic ? 1 : 0,
           0,
           0,
           DEFAULT_CHARSET,
@@ -547,12 +212,16 @@ function paintGdi(hdc: Pointer, shapes: Shape[], width: number, height: number, 
           0,
           CLEARTYPE_QUALITY,
           0,
-          wideString("Segoe UI"),
+          wideString(face.name),
         );
         const oldFont = gdi32.SelectObject(memDc, font);
         gdi32.SetTextColor(memDc, bgr(line.color));
         const utf16 = Buffer.from(line.text, "utf16le");
-        gdi32.TextOutW(memDc, Math.round(line.x), Math.round(line.y), utf16, line.text.length);
+        // Each letter goes where the layout measured it.
+        const advances = advancesOf(line.text, line.size, line.bold, line.mono, line.serif, line.italic);
+        const baseline = Math.round(line.y) + textAscent(line.size, line.bold, line.mono, line.serif, line.italic);
+        gdi32.SetTextAlign(memDc, TA_BASELINE);
+        gdi32.ExtTextOutW(memDc, Math.round(line.x), baseline, 0, null, utf16, line.text.length, advances);
         gdi32.SelectObject(memDc, oldFont);
         gdi32.DeleteObject(font);
       });
@@ -847,6 +516,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       if (handle) user32.SetCursor(handle);
     },
 
+    setFonts: (fonts) => void useFonts(fonts),
     size: () => ({ width, height }),
     copy(text) {
       writeClipboardText(hwnd, text);

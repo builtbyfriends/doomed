@@ -35,9 +35,9 @@ export const NowPlaying = feature("collections-now-playing", {
   view: (s, a) => {
     const now = find(s.current);
     const songs = (tracks: Track[], label: string, numbered = false) => (
-      <Scroll label={label} maxHeight={276} gap="none" roving="vertical">
+      <Scroll label={label} maxHeight={312} gap="none" roving="vertical">
         {tracks.map(({ id, title, artist, secs, hue }, i) => (
-          <Press key={id} id={`song-${id}`} label={title} variant="ghost" compact width="fill" selected={id === s.current} color={id === s.current ? "accent" : undefined} onPress={() => a.pick({ id })}>
+          <Press key={id} id={`song-${id}`} label={title} variant="ghost" padding={{ x: "sm", y: "sm" }} width="fill" selected={id === s.current} color={id === s.current ? "accent" : undefined} onPress={() => a.pick({ id })}>
             <Ends
               start={
                 <Stack direction="row" gap="md" align="center">

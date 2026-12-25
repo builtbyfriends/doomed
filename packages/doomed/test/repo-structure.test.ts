@@ -15,6 +15,21 @@ test("repo structure obeys folder-shape rules and tools/docs-budget.tsv caps", (
   expect(report.stats.docsBudgeted).toBeGreaterThanOrEqual(20);
 });
 
+test("docs/features.md lists only commands that exist", async () => {
+  const usage = await Bun.$`${process.execPath} ${join(REPO_ROOT, "packages/doomed/bin/doomed.ts")}`.quiet().nothrow();
+  const known = `${usage.stdout}${usage.stderr}`;
+  const features = await Bun.file(join(REPO_ROOT, "docs/features.md")).text();
+  const listed = [...features.slice(features.indexOf("## Agent tools")).matchAll(/^\| `([a-z-]+)[^`]*` \|/gm)].map(([, name]) => name!);
+  expect(listed.length).toBeGreaterThan(40);
+  expect(listed.filter((name) => !new RegExp(`\\b${name}\\b`).test(known))).toEqual([]);
+});
+
+test("the README installs this package, not the one with the same name on npm", async () => {
+  const readme = await Bun.file(join(REPO_ROOT, "README.md")).text();
+  const [, path] = readme.match(/^bun add \.\.\/doomed\/(\S+)$/m) ?? [];
+  expect(await Bun.file(join(REPO_ROOT, path ?? "", "package.json")).json()).toMatchObject({ name: "doomed", bin: { doomed: "./bin/doomed.ts" } });
+});
+
 test("checkRepoStructure catches prefix clusters, stutter, catch-all dirs, breadth overflow, doc bloat, and broken links", () => {
   const dir = mkdtempSync(join(tmpdir(), "doomed-structure-"));
   try {

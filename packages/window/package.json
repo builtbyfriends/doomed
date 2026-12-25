@@ -11,10 +11,10 @@
     "bun": ">=1.5.0"
   },
   "dependencies": {
-    "@doomed/protocol": "workspace:*"
+    "@doomed/protocol": "file:../protocol"
   },
   "devDependencies": {
-    "@types/bun": "catalog:",
-    "typescript": "catalog:"
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }

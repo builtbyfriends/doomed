@@ -11,6 +11,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./experimental": "./src/experimental.ts",
     "./server": "./src/server.ts",
     "./server/edge": "./src/server-edge.ts",
     "./test": "./src/test.ts",
@@ -24,14 +25,14 @@
     "bun": ">=1.5.0"
   },
   "dependencies": {
-    "@doomed/cli": "workspace:*",
-    "@doomed/protocol": "workspace:*",
-    "@doomed/sync": "workspace:*",
-    "@doomed/ui": "workspace:*",
-    "@doomed/updater": "workspace:*",
-    "@doomed/web": "workspace:*",
-    "@doomed/window": "workspace:*",
-    "@types/bun": "catalog:",
-    "typescript": "catalog:"
+    "@doomed/cli": "file:../cli",
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/sync": "file:../sync",
+    "@doomed/ui": "file:../ui",
+    "@doomed/updater": "file:../updater",
+    "@doomed/web": "file:../web",
+    "@doomed/window": "file:../window",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }

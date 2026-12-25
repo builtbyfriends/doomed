@@ -33,7 +33,7 @@ export const Seats = feature("language-seats", {
     ];
     return (
       <Stack gap="md">
-        <Ends start={<Text size="xs" mono color="muted">AY 131</Text>} end={<Text size="xs" weight="medium">Helsinki → Singapore</Text>} />
+        <Ends start={<Text size="xs" mono color="muted">AY 131</Text>} end={<Text size="xs" weight="bold">Helsinki → Singapore</Text>} />
         <Pad
           id="cabin"
           label="Seats"

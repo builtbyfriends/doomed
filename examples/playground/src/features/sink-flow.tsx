@@ -205,17 +205,24 @@ function curve(x1: number, y1: number, x2: number, y2: number): number[] {
   }).flat();
 }
 
+const RADIUS = 12;
+
 function drawFlow(s: FlowState & { wires: { from: string; to: string }[]; active: string; held: string; atX: number; atY: number }): Drawing[] {
   const { width, height } = VIEW;
   const z = s.zoom / 100;
   const X = (x: number) => s.panX + x * z;
   const Y = (y: number) => s.panY + y * z;
-  const out: Drawing[] = [{ box: true, x: 0, y: 0, width, height, radius: 12, color: 0x0e345a, border: 0x1d4d7c }];
+  const out: Drawing[] = [{ box: true, x: 0, y: 0, width, height, radius: RADIUS, color: 0x0e345a, border: 0x1d4d7c }];
 
   const cell = 24 * z;
   const from = (pan: number) => ((pan % cell) + cell) % cell;
-  for (let x = from(s.panX); x < width; x += cell) out.push({ points: [x, 1, x, height - 1], stroke: 1, color: 0x184673, alpha: 0.7 });
-  for (let y = from(s.panY); y < height; y += cell) out.push({ points: [1, y, width - 1, y], stroke: 1, color: 0x184673, alpha: 0.7 });
+  /** How far a line at that place starts from the edge, so that it stays in the round corners. */
+  const inset = (at: number, size: number) => {
+    const near = Math.max(0, RADIUS - Math.min(at, size - at));
+    return RADIUS - Math.sqrt(RADIUS ** 2 - near ** 2) + 1;
+  };
+  for (let x = from(s.panX); x < width; x += cell) out.push({ points: [x, inset(x, width), x, height - inset(x, width)], stroke: 1, color: 0x184673, alpha: 0.7 });
+  for (let y = from(s.panY); y < height; y += cell) out.push({ points: [inset(y, height), y, width - inset(y, height), y], stroke: 1, color: 0x184673, alpha: 0.7 });
 
   const place = new Map(s.places.map((p) => [p.id, p]));
   const portY = (p: { y: number }) => Y(p.y + NODE.height / 2);

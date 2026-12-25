@@ -11,6 +11,30 @@ export {
   type MacOsConfig,
   type SyncConfig,
 } from "@doomed/protocol/config";
+export {
+  allFlags,
+  configureFlags,
+  FLAG_INDEX,
+  FLAG_KEYS,
+  FLAG_REGISTRY,
+  flagChannel,
+  flagEnabled,
+  flagSlotEnabled,
+  flagState,
+  onFlagsChange,
+  UI_FLAGS,
+  uiFlags,
+  withFlags,
+} from "@doomed/protocol/flags";
+export type {
+  ConfigureFlagsOptions,
+  ExperimentalConfig,
+  FlagChangeListener,
+  FlagChannel,
+  FlagKey,
+  FlagSource,
+  FlagState,
+} from "@doomed/protocol/flags";
 export { choice, flag, list, map, number, optional, record, richText, secret, text, was } from "@doomed/protocol/fields";
 export type { Infer } from "@doomed/protocol/fields";
 export {
@@ -171,6 +195,7 @@ export type {
   Gap,
   Padding,
   TokenPadding,
+  SidePadding,
   Placement,
   Point,
   PressEvent,

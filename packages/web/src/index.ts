@@ -13,13 +13,14 @@ import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "@doo
 import { CursorOverlay } from "@doomed/ui/motion/cursors";
 import { Engine, normalizeShortcut, type Entry, type Outcome, type Snapshot } from "@doomed/ui/engine";
 import { Backdrop } from "@doomed/ui/backdrop";
-import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point } from "@doomed/ui/feature";
+import { INKS, isPackedBatch, type App, type CanvasColor, type DragEvent, type Drawing, type Element, type Gap, type Gradient, type Ink, type Padding, type Point, type SidePadding } from "@doomed/ui/feature";
+import { sameValue } from "@doomed/ui/reuse";
 import { SidebarFold } from "@doomed/ui/fold";
 import { ICON_DATA, type IconName } from "@doomed/ui/kit/icons";
 import { toMarkdown } from "@doomed/ui/inspect";
 import { canvasScale, computeAnchoredPosition } from "@doomed/ui/kit/positioning";
 import type { RouterFeature } from "@doomed/ui/router";
-import { optionsOf, runsOf, type TextRun, textOf } from "@doomed/ui/screen";
+import { findControl, optionsOf, runsOf, type TextRun, textOf } from "@doomed/ui/screen";
 import { choosesOnArrow, moveInGroup, overlayFocus, overlayKey } from "@doomed/ui/focus";
 import { isPart, partAt, placeOf } from "@doomed/ui/parts";
 import type { ChosenFile, FileChoice } from "@doomed/window";
@@ -144,6 +145,10 @@ interface DomElement extends DomNode {
   __dmRoom?: { width: number; height: number };
   /** The `active` of a `roving` group. */
   __dmActive?: string | null;
+  /** What had the focus when a group chose its Tab stop. */
+  __dmStop?: DomElement | null;
+  /** Set for a `stickToBottom` list once someone scrolled it. */
+  __dmUp?: boolean;
   /** Paints a canvas again, with what it shows now. */
   __dmPaint?: () => void;
   /** The CSS variables that a surface with its own theme, or with glass, has on itself. */
@@ -154,7 +159,7 @@ interface DomElement extends DomNode {
   __dmDragEnd?: (event: DragEvent & { cancelled: boolean }) => void;
   __dmSuppressClick?: boolean;
   /** What the page last showed here. */
-  __dmShown?: { element: Element; look: Look; dpr: number; endClass: string; pageWidth: number | undefined };
+  __dmShown?: { element: Element; look: Look; dpr: number; endClass: "" | "dm-end-first" | "dm-end-col"; pageWidth: number | undefined };
   __dmBento?: { observer?: DomResizeObserver; place(): void };
   __dmBackdrop?: DomBackdrop;
 }
@@ -165,6 +170,8 @@ interface DomBackdrop {
   /** The size it was drawn for. */
   width?: number;
   height?: number;
+  /** What it shows. */
+  drawn?: { drawings: readonly Drawing[]; look: Look; scale: number };
   /** Draws it with what the last render gave. */
   paint?(onlyResized?: boolean): void;
 }
@@ -396,13 +403,14 @@ export function withoutFonts(design?: Design): Design | undefined {
 
 function fontFaces({ fonts = {} }: Design = {}): string {
   return Object.entries(fonts)
-    .flatMap(([family, { regular, bold, italic, boldItalic }]) => {
+    .flatMap(([family, { regular, medium, bold, italic, boldItalic }]) => {
       const face = (src: string | undefined, weight: string, style: string) =>
         src ? [`@font-face { font-family: "doomed-${family}"; font-weight: ${weight}; font-style: ${style}; src: url("${src}"); }`] : [];
       // Without a bold file, bold text keeps the regular one, as in the window.
       return [
-        ...face(regular, bold ? "1 500" : "1 1000", "normal"),
-        ...face(bold, "501 1000", "normal"),
+        ...face(regular, medium || bold ? "1 500" : "1 1000", "normal"),
+        ...face(medium, "501 600", "normal"),
+        ...face(bold, medium ? "601 1000" : "501 1000", "normal"),
         ...face(italic, boldItalic ? "1 500" : "1 1000", "italic"),
         ...face(boldItalic, "501 1000", "italic"),
       ];
@@ -541,6 +549,7 @@ html, body {
 .dm-stack.dm-row.dm-least.dm-align-end { align-content: flex-end; }
 .dm-w-fill { width: 100%; min-width: 0; align-self: stretch; }
 .dm-stack.dm-row > .dm-w-fill { flex: 1 1 0%; }
+.dm-row > .dm-w-fill[style*="--most"] { width: var(--most); }
 .dm-h-fill { flex: 1 1 0%; min-height: 0; height: 100%; }
 .dm-stack.dm-row > .dm-h-fill { align-self: stretch; height: auto; }
 .dm-surface.dm-h-fill > .dm-stack:only-child, .dm-surface.dm-h-fill > .dm-stack:first-child:has(+ .dm-backdrop) { flex: 1 1 0%; min-height: 0; }
@@ -578,6 +587,7 @@ html, body {
 .dm-divided > * + * { position: relative; }
 .dm-divided > * + *::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1px - var(--divide)); height: 1px; background: var(--border); }
 .dm-stack.dm-row.dm-row-divided > * + * { border-left: 1px solid var(--border); }
+.dm-row.dm-divided > * + *::before { left: calc(-1px - var(--divide)); right: auto; top: 0; bottom: 0; width: 1px; height: auto; }
 .dm-indent-sm { padding-left: 16px; }
 .dm-indent-md { padding-left: 28px; }
 .dm-guide { position: relative; border-left: 1px solid var(--border-strong); margin-left: 16px; padding-left: 12px; }
@@ -586,14 +596,14 @@ html, body {
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-md);
-  border-radius: var(--radius-md);
+  border-radius: min(var(--radius-md), var(--dm-inner-r, 999px));
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
 }
 .dm-surface.dm-pad-none { padding: 0; }
 .dm-surface.dm-pad-xs { padding: calc(var(--space-xs) / 2) var(--space-sm); }
-.dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
+.dm-surface.dm-pad-xs.dm-rad-full:not(:has(> .dm-stack > .dm-w-fill)) { align-self: flex-start; width: fit-content; white-space: nowrap; flex-direction: row; align-items: center; flex-shrink: 0; }
 .dm-surface.dm-pad-xs.dm-rad-full .dm-text { font-weight: 500; }
 .dm-stack:not(.dm-row).dm-align-center > .dm-surface.dm-pad-xs.dm-rad-full { align-self: center; }
 .dm-stack:not(.dm-row).dm-align-end > .dm-surface.dm-pad-xs.dm-rad-full { align-self: flex-end; }
@@ -625,11 +635,12 @@ html, body {
 ${ownColorNames(design).map((name) => `.dm-own-${name} { --own: var(--own-${name}); --own-on: var(--own-${name}-on); --own-tint: var(--own-${name}-tint); --own-tint-border: var(--own-${name}-tint-border); --own-ink: var(--own-${name}-ink); }`).join("\n")}
 ${glass}
 .dm-docked { position: relative; }
-.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: auto var(--dock-x) var(--dock-y); }
+.dm-docked > :nth-last-child(1 of :not(.dm-backdrop)) { position: absolute; z-index: 1; inset: var(--dock-at); }
 .dm-divided.dm-docked > :nth-last-child(1 of :not(.dm-backdrop))::before { display: none; }
 .dm-docked > .dm-scroll { padding-bottom: var(--dock, 0px); scroll-padding-bottom: var(--dock, 0px); }
 .dm-divider { width: 100%; height: 1px; border: 0; margin: 0; background: var(--border); }
 .dm-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dm-prose { max-width: 65ch; }
 .dm-size-xs { font-size: var(--text-xs); line-height: ${lhXs}px; }
 .dm-size-sm { font-size: var(--text-sm); line-height: ${lhSm}px; }
 .dm-size-md { font-size: var(--text-md); line-height: ${lhMd}px; }
@@ -668,6 +679,7 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-scroll.dm-strip.dm-h-fill { align-items: flex-start; }
 .dm-strip > .dm-h-fill { flex: 0 0 auto; align-self: stretch; height: auto; }
 .dm-scroll.dm-virtual { position: relative; gap: 0; }
+.dm-scroll.dm-virtual::before { content: ""; flex: none; height: var(--content-offset); }
 .dm-scroll.dm-virtual::after { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: var(--content-height); pointer-events: none; }
 .dm-grid { display: grid; width: 100%; min-width: 0; }
 .dm-image { display: block; flex-shrink: 0; }
@@ -768,12 +780,14 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-btn.dm-solid.dm-selected.dm-color-accent { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .dm-btn.dm-outline.dm-selected:not([class*="dm-color-"]) { background: var(--surface); border-color: var(--border); color: var(--text); }
 .dm-btn:disabled, .dm-input:disabled, .dm-option:disabled { opacity: 0.45; cursor: not-allowed; }
+.dm-scroll :focus-visible { outline-offset: -2px; }
+.dm-scroll .dm-btn:is(.dm-solid, .dm-color-accent):focus-visible { box-shadow: inset 0 0 0 3px var(--surface); }
 .dm-input {
   width: var(--input-width, 220px);
   max-width: 100%;
   padding: var(--input-pad-y, 7px) var(--input-pad-x, 13px);
   border-radius: var(--input-radius, var(--radius-sm));
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -797,17 +811,17 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
   gap: var(--choice-inset, 2px);
 }
 .dm-option {
-  padding: var(--choice-pad-y, 4px) var(--choice-pad-x, 8px);
+  padding: max(0px, calc(var(--choice-pad-y, 7px) - var(--choice-inset, 2px) - 1px)) calc(var(--choice-pad-x, 13px) - var(--choice-inset, 2px) / 2);
   border-radius: max(0px, calc(var(--choice-radius, var(--radius-sm)) - var(--choice-inset, 2px)));
   border: 0;
   background: transparent;
-  color: var(--text);
-  font-size: var(--text-xs);
-  font-family: inherit;
+  color: var(--muted);
+  font: inherit;
   cursor: pointer;
 }
-.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
+.dm-option[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border); }
 .dm-canvas { display: block; max-width: 100%; height: auto; border-radius: var(--radius-sm); touch-action: none; }
+.dm-box { background: var(--surface); outline: 1px solid var(--border); outline-offset: -1px; }
 .dm-canvas.dm-canvas-plain { border-radius: 0; pointer-events: none; }
 .dm-has-backdrop { position: relative; isolation: isolate; }
 /* A popover or toast can't come out above what follows, unless all of this does. */
@@ -819,17 +833,29 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-peer-pill { margin-top: 10px; padding: 2px 7px; border-radius: 999px; font-size: var(--text-xs); font-weight: 700; color: var(--on-accent); white-space: nowrap; }
 .dm-end-first { margin-left: auto; flex-shrink: 0; }
 .dm-end-col { margin-top: auto; }
-`;
+${focusGlow(light)}`;
+}
+
+/** The ring is 2 pixels away from the control and 2 pixels wide, so the glow starts after 4. */
+function focusGlow({ controls: { focusRing } }: Look): string {
+  if (focusRing.glow === 0) return "";
+  const color = `color-mix(in srgb, var(--focus-ring) ${Math.round(focusRing.opacity * 100)}%, transparent)`;
+  return `:is(.dm-btn, .dm-input:not(.dm-plain), .dm-option, .dm-link):focus-visible { box-shadow: 0 0 ${focusRing.glow}px 4px ${color}; }\n`;
 }
 
 const spaceVar = (space: Gap): string => (typeof space === "number" ? `${space}px` : space === "none" ? "0px" : `var(--space-${space})`);
 
-/** `left` is what is at the left besides the padding. */
-function paddingCss(padding: Padding | undefined, left = 0): string {
+function paddingSides(padding: Gap | SidePadding = "none"): Record<"top" | "right" | "bottom" | "left", string> {
+  const { x = "none", y = "none", top = y, right = x, bottom = y, left = x } = typeof padding === "object" ? padding : { x: padding, y: padding };
+  return { top: spaceVar(top), right: spaceVar(right), bottom: spaceVar(bottom), left: spaceVar(left) };
+}
+
+/** `indent` is what is at the left besides the padding. */
+function paddingCss(padding: Gap | SidePadding | undefined, indent = 0): string {
   if (padding === undefined) return "";
-  const { x, y } = typeof padding === "object" ? padding : { x: padding, y: padding };
-  const all = `${spaceVar(y)} ${spaceVar(x)}`;
-  return left > 0 ? `${all} ${spaceVar(y)} calc(${left}px + ${spaceVar(x)})` : all;
+  const { top, right, bottom, left } = paddingSides(padding);
+  if (indent > 0) return `${top} ${right} ${bottom} calc(${indent}px + ${left})`;
+  return top === bottom && left === right ? `${top} ${right}` : `${top} ${right} ${bottom} ${left}`;
 }
 
 /** A gap in pixels isn't in the stylesheet, so the element brings it. */
@@ -930,7 +956,7 @@ function watchDock(node: DomElement): void {
     for (const { target } of entries) {
       const around = target.parentNode as DomElement | null;
       around?.style?.setProperty?.("--dock", `${target.getBoundingClientRect().height}px`);
-      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
+      for (const scroll of Array.from(around?.children ?? [])) if (scroll.__dmElement?.props.stickToBottom && !scroll.__dmUp && scroll.scrollHeight !== undefined) scroll.scrollTop = scroll.scrollHeight;
     }
   });
   docks.observe(dock);
@@ -1039,7 +1065,7 @@ function paintDrawings(ctx: DomCtx2D, drawings: readonly Drawing[], look: Look):
       const size = look.textSize[drawing.size ?? "md"];
       const family = FAMILIES[drawing.mono ? "mono" : drawing.serif ? "serif" : "sans"];
       ctx.fillStyle = inkHex(look, drawing.color);
-      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? "700 " : ""}${size}px ${family}`;
+      ctx.font = `${drawing.italic ? "italic " : ""}${drawing.bold ? (drawing.bold === "medium" ? "600 " : "700 ") : ""}${size}px ${family}`;
       // As in a window, `y` is the top of the line, and not of its letters.
       const ascent = Math.round(ctx.measureText?.("H").fontBoundingBoxAscent ?? size);
       ctx.textAlign = drawing.align === "center" ? "center" : drawing.align === "end" ? "right" : "left";
@@ -1132,6 +1158,9 @@ function paintBackdrops(root: DomElement, look: Look, dpr: number, isStill: () =
   for (const paint of paints) paint();
 }
 
+/** A batch can be filled again in place, so that is always drawn. */
+const isSamePicture = (before: readonly Drawing[], now: readonly Drawing[]): boolean => !now.some(isPackedBatch) && sameValue(before, now);
+
 function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: number, isStill: boolean, onlyResized = false): (() => void) | undefined {
   if (!known.isVisible) return;
   const { props, type } = node.__dmElement!;
@@ -1153,15 +1182,19 @@ function measureBackdrop(node: DomElement, known: DomBackdrop, look: Look, dpr: 
   if (innerWidth <= 0 || innerHeight <= 0) return;
   if (onlyResized && known.width === width && known.height === height) return;
   return () => {
-    known.width = width;
-    known.height = height;
-    const scale = Math.min(dpr, MAX_CANVAS / innerWidth, MAX_CANVAS / innerHeight);
     canvas.style.height = isHigher ? `${innerHeight}px` : "";
     const corner = type === "Surface" ? (props.radius ?? (props.width === "sidebar" ? "none" : "md")) : "none";
     canvas.style.borderRadius = corner === "none" ? "" : `max(0px, var(--radius-${corner}) - ${border}px)`;
+    const scale = Math.min(dpr, MAX_CANVAS / innerWidth, MAX_CANVAS / innerHeight);
+    const drawings = (props.backdrop as Backdrop).drawings({ width, height }, isStill, (error) => console.error("Error in a backdrop:", error));
+    const { drawn } = known;
+    // Each canvas that is drawn again makes the browser put the page together again, even with the same picture.
+    if (drawn && known.width === width && known.height === height && drawn.look === look && drawn.scale === scale && isSamePicture(drawn.drawings, drawings)) return;
+    known.width = width;
+    known.height = height;
+    known.drawn = { drawings, look, scale };
     const ctx = clearedContext(canvas, Math.max(1, Math.round(innerWidth * scale)), Math.max(1, Math.round(innerHeight * scale)));
     if (!ctx) return;
-    const drawings = (props.backdrop as Backdrop).drawings({ width, height }, isStill, (error) => console.error("Error in a backdrop:", error));
     ctx.save();
     ctx.scale(scale, scale);
     ctx.translate(-border, -border);
@@ -1182,6 +1215,7 @@ const ARIA_PAIRS: readonly [string, string][] = [
   ["expanded", "aria-expanded"],
   ["checked", "aria-checked"],
   ["selected", "aria-selected"],
+  ["pressed", "aria-pressed"],
   ["level", "aria-level"],
   ["valueMin", "aria-valuemin"],
   ["valueMax", "aria-valuemax"],
@@ -1242,14 +1276,38 @@ function buildDomDragEvent(node: DomElement, state: DragState, doc: DomDocument)
   };
 }
 
+const SELECTED_ROLES = new Set(["option", "tab", "row", "gridcell", "treeitem"]);
+const CHECKED_ROLES = new Set(["checkbox", "radio", "switch", "option", "treeitem", "menuitem"]);
+
+/** What is on or chosen, in the attribute that the role allows: a button is pressed, a tab is selected, a checkbox is checked. */
+function ariaOf(type: string | undefined, { a11y, selected }: any): Record<string, any> {
+  const aria = { ...a11y };
+  const isButton = type === "Press" && (aria.role === undefined || aria.role === "button");
+  if (type === "Press" && selected !== undefined) {
+    if (isButton) aria.pressed = Boolean(selected);
+    else if (SELECTED_ROLES.has(aria.role)) aria.selected ??= Boolean(selected);
+  }
+  if (aria.checked !== undefined && !CHECKED_ROLES.has(aria.role)) {
+    if (isButton) aria.pressed = aria.checked;
+    else if (SELECTED_ROLES.has(aria.role)) aria.selected = aria.checked;
+    if (isButton || SELECTED_ROLES.has(aria.role)) delete aria.checked;
+  }
+  // A menu item that can be checked has a role of its own.
+  if (aria.role === "menuitem" && aria.checked !== undefined) aria.role = "menuitemcheckbox";
+  return aria;
+}
+
 function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): void {
   if (props.id !== undefined) node.setAttribute("id", String(props.id));
   else node.removeAttribute("id");
 
-  const a11y = props.a11y;
-  if (a11y?.role !== undefined) node.setAttribute("role", String(a11y.role));
+  const a11y = ariaOf(node.__dmElement?.type, props);
+  if (a11y.role !== undefined) node.setAttribute("role", String(a11y.role));
+  if (a11y.label) node.setAttribute("aria-label", a11y.label);
+  if (a11y.hidden) node.setAttribute("aria-hidden", "true");
+  else if (node.getAttribute("aria-hidden") === "true" && node.__dmElement?.type === "Press") node.removeAttribute("aria-hidden");
   for (const [key, attr] of ARIA_PAIRS) {
-    const val = a11y?.[key];
+    const val = a11y[key];
     if (val !== undefined) node.setAttribute(attr, String(key === "expanded" ? Boolean(val) : val));
     else node.removeAttribute(attr);
   }
@@ -1315,6 +1373,10 @@ function syncInteractiveAttrs(node: DomElement, props: any, doc: DomDocument): v
 
   if (props.onFocus) setHandler(node, "focus", () => props.onFocus(isPartPress || node.matches?.(":focus-visible") === false ? "pointer" : "key"));
   else if (node.__dmHandlers?.focus) node.__dmHandlers.focus = undefined;
+
+  // Later, because removing the element from the page also takes its focus.
+  if (props.onBlur) setHandler(node, "blur", () => queueMicrotask(() => void (node.isConnected === false || doc.activeElement === node || node.__dmElement?.props.onBlur?.())));
+  else if (node.__dmHandlers?.blur) node.__dmHandlers.blur = undefined;
 
   if (props.onContextMenu) {
     setHandler(node, "contextmenu", (e) => {
@@ -1548,9 +1610,9 @@ function tagFor(element: Element): string {
     case "Overlay":
       return "div";
     case "Surface":
-      return element.props.label ? "section" : "div";
     default:
-      return element.props.label ? "section" : "div";
+      // A region can't also be a list or a group of radio buttons.
+      return element.props.label && !element.props.a11y?.role ? "section" : "div";
   }
 }
 
@@ -1578,6 +1640,34 @@ function canSkip(element: Element): boolean {
   return answer;
 }
 
+/** Text that the app didn't take goes away again. */
+function syncValue(node: DomElement, { value }: any): void {
+  const text = String(value ?? "");
+  if (node.value !== text) node.value = text;
+}
+
+/** For an element that is the same as before: only brings back what the page changed in it. False if it must be made again. */
+function revisit(doc: DomDocument, node: DomElement, element: Element): boolean {
+  if (canSkip(element)) return true;
+  const { type, props } = element;
+  if (type === "Overlay") return false;
+  if (type === "Input" || type === "TextArea") {
+    syncValue(node, props);
+    return true;
+  }
+  for (const [i, inner] of (props.children as Element[]).entries()) {
+    if (canSkip(inner)) continue;
+    const child = node.children[i]!;
+    const shown = child?.__dmShown;
+    if (shown?.element !== inner) return false;
+    syncElement(doc, child, inner, shown.look, shown.dpr, shown.endClass);
+  }
+  if (props.roving && node.__dmStop !== focusedIn(node, doc)) syncRovingTabIndex(node, doc, props.active);
+  return true;
+}
+
+const focusedIn = (node: DomElement, doc: DomDocument): DomElement | null => (isInside(doc.activeElement, node) ? doc.activeElement : null);
+
 /** The glass that the element which is now made is in. */
 let glassBelow: { tone: string; opacity: number } | undefined;
 
@@ -1592,7 +1682,7 @@ function syncElement(
   const { type, props } = element;
   node.__dmElement = element;
   const shown = node.__dmShown;
-  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && canSkip(element)) return;
+  if (shown && shown.element === element && shown.look === look && shown.dpr === dpr && shown.endClass === endClass && shown.pageWidth === pageWidth && revisit(doc, node, element)) return;
   node.__dmShown = { element, look, dpr, endClass, pageWidth };
   switch (type) {
     case "text":
@@ -1687,12 +1777,15 @@ function syncElement(
       if (props.line) classes.push(`dm-line-${props.line}`);
       if (props.align) classes.push(`dm-text-align-${props.align}`);
       if (props.truncate) classes.push("dm-truncate");
+      if (props.prose) classes.push("dm-prose");
       if (props.maxLines) {
         classes.push("dm-clamp");
         node.style.webkitLineClamp = String(props.maxLines);
       } else if (node.style.webkitLineClamp) {
         node.style.webkitLineClamp = "";
       }
+      const lineHeight = props.lineHeight ? `${props.lineHeight}px` : "";
+      if (node.style.lineHeight !== lineHeight) node.style.lineHeight = lineHeight;
       if (isColorToken(props.color)) {
         classes.push("dm-own", `dm-own-${props.color.name}`);
         syncOwnColorVars(node, look, props.color);
@@ -1736,12 +1829,14 @@ function syncElement(
       if (at) classes.push("dm-part");
       if (props.radius && props.radius !== "sm") classes.push(`dm-rad-${props.radius}`);
       if (props.selected) classes.push("dm-selected");
-      if (isColorToken(props.color)) {
-        classes.push("dm-own", `dm-own-${props.color.name}`);
-        syncOwnColorVars(node, look, props.color);
+      // A disabled button is gray, unless its color says more than what to press.
+      const color = props.disabled && !props.selected && props.variant !== "ghost" && props.variant !== "outline" ? undefined : props.color;
+      if (isColorToken(color)) {
+        classes.push("dm-own", `dm-own-${color.name}`);
+        syncOwnColorVars(node, look, color);
       } else {
         clearOwnColorVars(node);
-        if (props.color) classes.push(`dm-color-${props.color}`);
+        if (color) classes.push(`dm-color-${color}`);
       }
       if (props.shadow) classes.push(`dm-shadow-${props.shadow}`);
       if (endClass) classes.push(endClass);
@@ -1749,8 +1844,6 @@ function syncElement(
       if (!at) node.style.padding = paddingCss(props.padding);
       node.setAttribute("type", "button");
       node.setAttribute("aria-label", props.label);
-      if (props.selected !== undefined) node.setAttribute("aria-pressed", String(Boolean(props.selected)));
-      else node.removeAttribute("aria-pressed");
       node.disabled = Boolean(props.disabled);
       setHandler(node, "click", (e) => {
         if (node.__dmSuppressClick) {
@@ -1811,8 +1904,7 @@ function syncElement(
       node.setAttribute("placeholder", String(props.placeholder ?? props.label ?? ""));
       node.setAttribute("aria-label", props.label);
       node.disabled = Boolean(props.disabled);
-      const nextVal = String(props.value ?? "");
-      if (node.value !== nextVal) node.value = nextVal;
+      syncValue(node, props);
       setHandler(node, "input", (e) => props.onChange(String(e.target?.value ?? "")));
       setHandler(node, "keydown", (e) => {
         if (props.onKey && e.key) {
@@ -1851,21 +1943,28 @@ function syncElement(
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxHeight = props.maxHeight !== undefined ? `${props.maxHeight}px` : "";
-      node.style.paddingTop = props.contentOffset ? `${props.contentOffset}px` : "";
       if (props.contentHeight !== undefined) {
         classes.push("dm-virtual");
         node.className = classes.join(" ");
         node.style.setProperty?.("--content-height", `${props.contentHeight}px`);
+        node.style.setProperty?.("--content-offset", `${props.contentOffset ?? 0}px`);
       }
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
-      if (props.onScroll) {
+      // With nothing in it that takes the focus, the keyboard couldn't scroll it.
+      const isStop = props.maxHeight !== undefined && !findControl(props.children, (control) => !control.props.disabled && !control.props.skipTab && control.type !== "Canvas");
+      if (isStop) node.setAttribute("tabindex", "0");
+      else node.removeAttribute("tabindex");
+      if (isStop && !props.a11y?.role) node.setAttribute("role", "group");
+      if (props.onScroll || props.stickToBottom) {
         setHandler(node, "scroll", () => {
           const top = (isStrip ? node.scrollLeft : node.scrollTop) ?? 0;
           if (node.__dmScroll) node.__dmScroll.told = [...node.__dmScroll.told.slice(-30), top];
           const [all, shown] = isStrip ? [node.scrollWidth, node.clientWidth] : [node.scrollHeight, node.clientHeight];
-          props.onScroll(top, top >= (all ?? 0) - (shown ?? 0) - 4);
+          const isAtEnd = top >= (all ?? 0) - (shown ?? 0) - 4;
+          node.__dmUp = !isAtEnd;
+          props.onScroll?.(top, isAtEnd);
         });
       } else if (node.__dmHandlers) {
         node.__dmHandlers.scroll = undefined;
@@ -1884,8 +1983,11 @@ function syncElement(
           if (node.isConnected === false) queueMicrotask(scroll);
         }
       }
-      if (props.stickToBottom && node.scrollHeight !== undefined) {
-        node.scrollTop = node.scrollHeight;
+      if (props.stickToBottom && !node.__dmUp) {
+        measures.push(() => {
+          const end = node.scrollHeight;
+          return () => void (node.scrollTop = end);
+        });
       }
       return;
     }
@@ -1987,6 +2089,7 @@ function syncElement(
       const decorative = Boolean(props.plain && !props.onStart && !props.onMove);
       const classes = ["dm-canvas"];
       if (decorative) classes.push("dm-canvas-plain");
+      if (!props.plain) classes.push("dm-box");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       if (decorative) {
@@ -2064,6 +2167,8 @@ function syncElement(
       if (glass) classes.push("dm-glass", `dm-glass-${colorName}`, ...(isClear ? ["dm-glass-clear"] : []));
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      // A row that is as wide as what is in it has room for all of that width, not only for the text.
+      node.style.setProperty?.("--most", node.style.maxWidth);
       node.style.setProperty?.("--sidebar-width", isSidebar && props.maxWidth ? `${props.maxWidth}px` : "");
       node.style.padding = typeof props.padding === "string" ? "" : paddingCss(props.padding);
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
@@ -2074,6 +2179,26 @@ function syncElement(
       const isStandalonePalette = isPaletteToken(props.palette) && !(palName! in (look.design.palettes ?? {}));
       const own = props.theme === undefined && !(palName !== undefined && (hasOwnTheme || ownPalettes.has(palName) || isStandalonePalette)) ? undefined : scoped;
       const vars = new Map(own && cssColors(own));
+      // Propagate concentric corner-radius cap to nested surfaces when padding enters the outer arc.
+      const padPx =
+        typeof props.padding === "number"
+          ? props.padding
+          : typeof props.padding === "object"
+            ? Math.min(
+                typeof props.padding.x === "number" ? props.padding.x : props.padding.x === "none" ? 0 : scoped.space[props.padding.x as keyof Look["space"]],
+                typeof props.padding.y === "number" ? props.padding.y : props.padding.y === "none" ? 0 : scoped.space[props.padding.y as keyof Look["space"]],
+              )
+            : props.padding === "none"
+              ? 0
+              : props.padding === "xs"
+                ? 2
+                : props.padding === "sm"
+                  ? 8
+                  : scoped.space[(props.padding ?? "md") as keyof Look["space"]];
+      const outerR = radius === "none" ? 0 : scoped.radius[radius as keyof Look["radius"]];
+      if (outerR > 0 && outerR < 999 && padPx < outerR) {
+        vars.set("--dm-inner-r", `${Math.max(2, outerR - padPx - (border === "none" ? 0 : 1))}px`);
+      }
       if (isColorToken(color) && !(color.name in scoped.color)) {
         const c = ownColorOf(scoped, color);
         vars.set("--own", hex(c.fill));
@@ -2111,7 +2236,7 @@ function syncElement(
         classes.push("dm-row");
         if (props.children.some((c: Element) => c.props?.width === "fill" || c.props?.width === "sidebar")) classes.push("dm-flex-row");
         if (props.endCount > 0 || (props.spread && props.children.length > 1)) classes.push("dm-has-end");
-        if (divided) classes.push("dm-row-divided");
+        if (divided && gap === "none") classes.push("dm-row-divided");
       }
       if (props.width === "fill") classes.push("dm-w-fill");
       else if (props.width === "sidebar") classes.push("dm-w-sidebar");
@@ -2124,15 +2249,16 @@ function syncElement(
       node.style.minHeight = props.minHeight !== undefined ? `${props.minHeight}px` : "";
       node.style.padding = paddingCss(props.padding, props.indent ? (props.guide ? 12 : props.indent === "sm" ? 16 : 28) : 0);
       if (props.isDocked) {
-        const { x, y } = typeof props.padding === "object" ? props.padding : { x: props.padding ?? "none", y: props.padding ?? "none" };
-        node.style.setProperty?.("--dock-x", spaceVar(x));
-        node.style.setProperty?.("--dock-y", spaceVar(y));
+        const { right, bottom, left } = paddingSides(props.padding);
+        node.style.setProperty?.("--dock-at", `auto ${right} ${bottom} ${left}`);
       }
       if (isRow && props.minHeight !== undefined) classes.push("dm-least");
-      if (!isRow && props.divided) classes.push("dm-divided");
+      if (props.divided && (!isRow || gap !== "none")) classes.push("dm-divided");
       if (endClass) classes.push(endClass);
       node.className = classes.join(" ");
       node.style.maxWidth = props.maxWidth ? `${props.maxWidth}px` : "";
+      // A row that is as wide as what is in it has room for all of that width, not only for the text.
+      node.style.setProperty?.("--most", node.style.maxWidth);
       if (props.label) node.setAttribute("aria-label", props.label);
       else node.removeAttribute("aria-label");
       syncInteractiveAttrs(node, props, doc);
@@ -2159,14 +2285,19 @@ function syncBento(node: DomElement, props: any, look: Look): void {
   const most = props.columns === "auto" ? Infinity : (props.columns ?? BENTO_COLUMNS);
   const tiles = (props.children as Element[]).map(({ type, props: { tile } }) => (type === "Overlay" ? null : tile));
   const previous = node.__dmBento;
-  const bento: NonNullable<DomElement["__dmBento"]> = { observer: previous?.observer, place };
+  const bento: NonNullable<DomElement["__dmBento"]> = { observer: previous?.observer, place: () => measure()() };
   node.__dmBento = bento;
 
-  function place(): void {
+  function measure(): () => void {
     // A new page isn't in the document yet. The observer then runs before the browser shows it.
-    const columns = node.clientWidth
-      ? columnsThatFit(node.clientWidth, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most)
+    const width = node.clientWidth;
+    const columns = width
+      ? columnsThatFit(width, gap, props.minColumnWidth ?? BENTO_MIN_COLUMN, most)
       : Math.max(1, Number.isFinite(most) ? Math.floor(most) : BENTO_COLUMNS);
+    return () => place(columns);
+  }
+
+  function place(columns: number): void {
     const { cells, evenRows } = packBento(
       tiles.filter((tile) => tile !== null),
       columns,
@@ -2187,7 +2318,7 @@ function syncBento(node: DomElement, props: any, look: Look): void {
     bento.observer = new ResizeObserver(() => node.__dmBento?.place());
     bento.observer.observe(node);
   }
-  place();
+  measures.push(measure);
 }
 
 function clearBento(node: DomElement): void {
@@ -2241,6 +2372,7 @@ function syncRovingTabIndex(container: DomElement, doc: DomDocument, activeId?: 
   const current = focusables.find((c) => !c.disabled && c === doc.activeElement);
   if (wanted && current && wanted !== current && container.__dmActive !== undefined && container.__dmActive !== activeId) nextFocus = wanted;
   container.__dmActive = activeId;
+  container.__dmStop = focusedIn(container, doc);
   const active =
     (nextFocus === wanted ? wanted : undefined) ??
     current ??
@@ -2417,11 +2549,20 @@ function patchChildren(
   }
 }
 
+const overlaysIn = new WeakMap<Element, Element[]>();
+
 /** The open modals and popovers. The last one is on top. */
-function blockingOverlays(elements: Element[], found: Element[] = []): Element[] {
+function blockingOverlays(elements: Element[]): Element[] {
+  const found: Element[] = [];
   for (const element of elements) {
-    if (element.type === "Overlay" && element.props.open !== false && (element.props.kind ?? "modal") !== "toast") found.push(element);
-    if (Array.isArray(element.props?.children)) blockingOverlays(element.props.children, found);
+    let inside = overlaysIn.get(element);
+    if (!inside) {
+      const { children, open, kind } = element.props;
+      inside = blockingOverlays(children ?? []);
+      if (element.type === "Overlay" && open !== false && kind !== "toast") inside.unshift(element);
+      overlaysIn.set(element, inside);
+    }
+    found.push(...inside);
   }
   return found;
 }
@@ -2477,7 +2618,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const uiControls = {
     copy: (text: string) => {
       try {
-        (win as any).navigator?.clipboard?.writeText?.(text);
+        // The browser can refuse, for example while the page doesn't have the focus.
+        (win as any).navigator?.clipboard?.writeText?.(text)?.catch?.(() => {});
       } catch {}
     },
     openUrl: (url: string) => {
@@ -2550,7 +2692,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   });
 
   /** The open modals and popovers, and what had the focus before each. */
-  let openOverlays: { key: string; before: DomElement | null }[] = [];
+  let openOverlays: { key: string; before: DomElement | null; anchor?: string }[] = [];
   const isTyping = () => doc.activeElement?.tagName === "INPUT" || doc.activeElement?.tagName === "TEXTAREA";
   const hasNoFocus = () => !doc.activeElement || doc.activeElement === doc.body || doc.activeElement.isConnected === false;
 
@@ -2560,11 +2702,18 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     const keys = open.map(overlayKey);
     const closed = openOverlays.find(({ key }) => !keys.includes(key));
     openOverlays = openOverlays.filter(({ key }) => keys.includes(key));
-    if (closed && (hasNoFocus() || !isInside(doc.activeElement, options.root))) closed.before?.focus?.();
+    if (closed && (hasNoFocus() || !isInside(doc.activeElement, options.root))) {
+      // What had the focus can be gone, such as the menu before this one. Then what opened it gets the focus.
+      const { before, anchor } = closed;
+      const isGone = !before || before === doc.body || before.isConnected === false;
+      (isGone && anchor ? doc.getElementById(anchor) : before)?.focus?.();
+    }
     for (const overlay of open) {
       const key = overlayKey(overlay);
       if (openOverlays.some((known) => known.key === key)) continue;
-      openOverlays.push({ key, before: focusedBefore });
+      const { anchor } = overlay.props;
+      // The next menu of a menu bar takes the place of the last one, so the focus goes back to its own button.
+      openOverlays.push({ key, before: closed && anchor ? null : focusedBefore, anchor });
       const node = domOf(options.root, overlay);
       if (!node || isInside(doc.activeElement, node)) continue;
       const target = overlayFocus(overlay, isTyping());
@@ -2952,6 +3101,10 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const onFonts = () => {
     const repaint = (node: DomElement) => {
       node.__dmPaint?.();
+      if (node.__dmBackdrop) {
+        node.__dmBackdrop.drawn = undefined;
+        node.__dmBackdrop.paint?.();
+      }
       for (let i = 0; i < node.children.length; i++) repaint(node.children[i]!);
     };
     repaint(options.root);
@@ -3172,6 +3325,8 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   };
   exposeDebug();
 
+  // The page of the app, unless the page around it says something else.
+  if (options.root.tagName === "DIV" && !options.root.getAttribute?.("role")) options.root.setAttribute?.("role", "main");
   engine.showLook();
   renderNow();
   updateTimers();

@@ -1,5 +1,6 @@
 // Cables to plug from a source into a channel.
 import { type Drawing, feature, list, number, Pad, record, text } from "doomed";
+import { colors } from "../../colors";
 
 const SOURCES = ["mic", "gtr", "bass"];
 const CHANNELS = ["ch1", "ch2", "ch3"];
@@ -57,8 +58,8 @@ export const PatchDemo = feature("drag-patch", {
         return [
           { box: true, x: source ? 16 : 200, y: y - 11, width: 64, height: 22, radius: 6, color: 0x17181d },
           { circle: true, x: source ? 28 : VIEW.width - 28, y, radius: 4, color: source ? PORTS[port]!.color : lit ? PORTS[lit.from]!.color : 0x5b534a },
-          { x: source ? 40 : VIEW.width - 40, y: y - 8, text: PORTS[port]!.label, size: "xs", mono: true, align: source ? "start" : "end", color: 0xf4eadc },
-          { circle: true, x, y, radius: 12, color: port === over ? 0xf4eadc : 0xb9bdc7, border: 0x101115, borderWidth: 1 }, { circle: true, x, y, radius: 8, color: 0x3a3c44 }, { circle: true, x, y, radius: 5.5, color: 0x08090b },
+          { x: source ? 40 : VIEW.width - 40, y: y - 8, text: PORTS[port]!.label, size: "xs", mono: true, align: source ? "start" : "end", color: colors.cream },
+          { circle: true, x, y, radius: 12, color: port === over ? colors.cream : 0xb9bdc7, border: 0x101115, borderWidth: 1 }, { circle: true, x, y, radius: 8, color: 0x3a3c44 }, { circle: true, x, y, radius: 5.5, color: 0x08090b },
         ];
       }),
       ...s.cables.flatMap(({ from, to }): Drawing[] => [{ points: hang(jack(from), jack(to)), stroke: 5, color: PORTS[from]!.color }, ...plugAt(jack(from), PORTS[from]!.color), ...plugAt(jack(to), PORTS[from]!.color)]),

@@ -25,7 +25,9 @@ import {
   Text,
   text,
 } from "../src";
+import { createSyncServer, memorySyncBackend, reject } from "@doomed/sync/server";
 import { AppTest } from "@doomed/ui/test";
+import { PROTOCOL_VERSION } from "@doomed/protocol/sync";
 import { Engine, redactEntry } from "@doomed/ui/engine";
 import { outline, stateText, toMarkdown } from "@doomed/ui/inspect";
 
@@ -731,5 +733,105 @@ describe("Pillar 2: Mutation-Bound Optimistic Local UI Rollback (`sync.revertOnR
     const abort = hotSwapped.apply({ type: "action", name: "composer.submitThenThrow", input: {}, by: "person", at: 1000, seed: 2 });
     expect(abort.error).toContain("local abort");
     expect(hotSwapped.snapshot().pendingReverts).toBeUndefined();
+  });
+
+  test("restores the draft when the push response also has a pull, as the server sends by default", () => {
+    const sync = defineSync({
+      collections: { issues: collection("issues", { title: text() }) },
+      mutators: {
+        createIssue: { input: { id: text(), title: text() }, run: (tx, input) => tx.issues.put(input) },
+      },
+    });
+    const Composer = feature("composer", {
+      sync,
+      state: { draft: text() },
+      actions: {
+        submit: {
+          input: { title: text() },
+          run: (s, { title }, { uid, mutate, sync: ctrl }) => {
+            const mid = mutate.createIssue({ id: uid(), title });
+            s.draft = "";
+            ctrl.revertOnReject(mid, { draft: title });
+          },
+        },
+      },
+      view: (s) => <Text>{s.draft}</Text>,
+    });
+    const engine = new Engine(app({ title: "Inline", sync, features: [Composer], view: () => <Composer /> }));
+    const server = createSyncServer(sync, {
+      backend: memorySyncBackend(),
+      enableBackgroundTimers: false,
+      mutators: {
+        createIssue: (tx, input) => {
+          if (input.title === "Not allowed") throw reject("forbidden", "No write access");
+          tx.issues.put(input);
+        },
+      },
+    });
+
+    // One push with both, so that the response has a rejection, a confirmation and a pull.
+    engine.apply({ type: "action", name: "composer.submit", input: { title: "Not allowed" }, by: "person", at: 1, seed: 1 });
+    engine.apply({ type: "action", name: "composer.submit", input: { title: "Allowed" }, by: "person", at: 2, seed: 2 });
+    const store = engine.syncStore!;
+    const response = server.push({
+      protocolVersion: PROTOCOL_VERSION,
+      schemaHash: sync.schemaHash,
+      clientGroupId: store.clientGroupId,
+      clientId: store.clientId,
+      cookie: store.cookie,
+      scopes: null,
+      mutations: store.pendingMutations().map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
+    });
+    expect(response.pull).toBeDefined();
+    engine.apply({ type: "sync:pushed", response, at: 3, seed: 3 });
+
+    expect(engine.state.composer.draft).toBe("Not allowed");
+    expect(store.collectionsView().issues!.all().map((issue) => issue.title)).toEqual(["Allowed"]);
+    expect(engine.snapshot().pendingReverts).toBeUndefined();
+  });
+});
+
+describe("An action that fails after signOut()", () => {
+  test("keeps the synced data, the unsent changes and the session", () => {
+    const sync = defineSync({
+      collections: { issues: collection("issues", { title: text() }, { indexes: { byTitle: ["title"] } }) },
+      mutators: {
+        createIssue: { input: { id: text(), title: text() }, run: (tx, input) => tx.issues.put(input) },
+      },
+    });
+    const Account = feature("account", {
+      sync,
+      state: {},
+      actions: {
+        create: { input: { id: text(), title: text() }, run: (_s, input, { mutate }) => void mutate.createIssue(input) },
+        leave: { run: (_s, _input, { sync: ctrl }) => ctrl.signOut() },
+        leaveThenFail: {
+          run: (_s, _input, { mutate, sync: ctrl }) => {
+            mutate.createIssue({ id: "3", title: "During" });
+            ctrl.signOut();
+            throw new Error("Couldn't leave");
+          },
+        },
+      },
+      view: () => <Text>Account</Text>,
+    });
+    const t = new AppTest(app({ title: "Leave", sync, features: [Account], view: () => <Account /> }), undefined, { paused: true });
+    const run = (name: string) => t.engine.apply({ type: "action", name, input: {}, by: "person", at: 10, seed: 1 });
+
+    t.do("account.create", { id: "1", title: "Sent" });
+    t.flushSync();
+    t.do("account.create", { id: "2", title: "Unsent" });
+    const before = t.engine.syncStore!.snapshot();
+
+    const failed = run("account.leaveThenFail");
+    expect(failed.error).toContain("Couldn't leave");
+    // `null` makes the app wipe what it stored.
+    expect(failed.syncEffect.authChanged).toBeUndefined();
+    expect(t.engine.syncStore!.snapshot()).toEqual(before);
+    expect(t.db.issues.all().map((issue: { title: string }) => issue.title)).toEqual(["Sent", "Unsent"]);
+    expect(t.db.issues.by("byTitle", "Sent").length).toBe(1);
+
+    expect(run("account.leave").syncEffect.authChanged).toBeNull();
+    expect(t.db.issues.count()).toBe(0);
   });
 });
