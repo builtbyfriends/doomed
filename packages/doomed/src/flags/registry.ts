@@ -17,6 +17,8 @@ export const FLAG_REGISTRY = {
     "Log a one-time warning in local and dev builds when an app invokes an API from doomed/experimental.",
   local_flag_inspector:
     "Allow local and dev runtimes to expose live flag bitset and usage telemetry for debugging.",
+  viewport_bounded_overlays:
+    "Auto-bound and scroll overflowing overlays in Layout, enable opt-out AppTest autoAudit, and audit exploreBfs screens.",
 } as const satisfies Record<string, string>;
 
 export type FlagKey = keyof typeof FLAG_REGISTRY;

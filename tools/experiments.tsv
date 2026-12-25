@@ -5,3 +5,4 @@
 dev_usage_counters	dev-on	yes	@framework	2026-12-24	2027-03-01	4	0	Track per-flag evaluation hit counts in local and dev builds using the zero-allocation bitset counter table.
 experimental_api_warnings	opt-in	no	@framework	2026-12-24	2027-03-01	3	0	Log a one-time warning in local and dev builds when an app invokes an API from doomed/experimental.
 local_flag_inspector	local-only	no	@framework	2026-12-24	2027-03-01	3	0	Allow local and dev runtimes to expose live flag bitset and usage telemetry for debugging.
+viewport_bounded_overlays	dev-on	no	@framework	2026-12-24	2027-03-01	3	0	Auto-bound and scroll overflowing overlays in Layout, enable opt-out AppTest autoAudit, and audit exploreBfs screens.

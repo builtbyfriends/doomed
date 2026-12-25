@@ -39,7 +39,7 @@ export interface UiGraphAuditInput {
 }
 
 export interface UniversalOracleFinding {
-  kind: "dead-end-screen" | "silent-drop-control" | "scope-leak" | "impure-mutator";
+  kind: "dead-end-screen" | "silent-drop-control" | "scope-leak" | "impure-mutator" | "frame-audit";
   severity: "error" | "warning";
   message: string;
   steps: ExploreStep[];

@@ -1,13 +1,13 @@
 // CLI command `doomed flags [--channel <ch>] [--json]` for inspecting resolved feature flags and dev usage counts.
 import {
   allFlags,
-  configureFlags,
   FLAG_KEYS,
   FLAG_REGISTRY,
   flagUsage,
   LOCAL_ONLY,
   OPT_IN_ONLY,
   UI_FLAGS,
+  withFlags,
   type FlagChannel,
   type FlagKey,
   type FlagSource,
@@ -40,14 +40,17 @@ export function buildFlagsReport(
 ): FlagsReport {
   const channel = options?.channel ?? project.config.updates?.channel ?? "local";
   const overrides = options && "overrides" in options ? options.overrides : process.env.DOOMED_FLAGS;
-  configureFlags({
-    channel,
-    config: project.config.experimental,
-    overrides,
-  });
-
-  const resolved = allFlags();
-  const usageByKey = new Map(flagUsage().map((u) => [u.key, u]));
+  const { resolved, usageByKey } = withFlags(
+    {
+      channel,
+      config: project.config.experimental,
+      overrides,
+    },
+    () => ({
+      resolved: allFlags(),
+      usageByKey: new Map(flagUsage().map((u) => [u.key, u])),
+    }),
+  );
   const uiSet = new Set<FlagKey>(UI_FLAGS);
 
   const flags: FlagsReportEntry[] = FLAG_KEYS.map((key) => {
