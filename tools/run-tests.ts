@@ -12,6 +12,7 @@ const TEST_DIR = join(PKG_DIR, "test");
 export const WINDOW_AND_NATIVE_SUITES = new Set([
   // Real native OS window suites
   "window.test.ts",
+  "system-window.test.ts",
   "whole-app.test.ts",
   "updates.test.ts",
   "install.test.ts",

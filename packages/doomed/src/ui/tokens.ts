@@ -27,8 +27,8 @@ const COLORS = {
   borderStrong: { light: 0xcbcac2, dark: 0x464640 },
   /** Primary foreground ink (M3 `onSurface`). */
   text: { light: 0x181816, dark: 0xf2f2ee },
-  /** Secondary/supporting ink (M3 `onSurfaceVariant`). */
-  muted: { light: 0x64635c, dark: 0x9f9e96 },
+  /** Secondary/supporting ink (M3 `onSurfaceVariant`, APCA-calibrated for dark legibility). */
+  muted: { light: 0x64635c, dark: 0xb4b3ab },
   /** Primary brand / action / AI role (M3 `primary`). */
   accent: { light: 0x2558d4, dark: 0x7ca5ff },
   /** Informational / links / in-progress role (M3 `secondary`). */
@@ -47,7 +47,7 @@ const COLORS = {
   keyword: { light: 0xa8265e, dark: 0xff8fa8 },
   string: { light: 0x19753c, dark: 0x8fd6a1 },
   number: { light: 0x9c6200, dark: 0xf0b44c },
-  comment: { light: 0x64635c, dark: 0x9f9e96 },
+  comment: { light: 0x64635c, dark: 0xb4b3ab },
   function: { light: 0x6a3fc4, dark: 0xbfa6ff },
   type: { light: 0x0f6a78, dark: 0x6fd0dd },
 } satisfies Record<string, Color>;
@@ -256,7 +256,9 @@ function hasDualThemeColors(entry: Colors): boolean {
 /** The files of one font, as .ttf or .otf, from the folder of `doomed.config.ts`. Text without a file for its look uses the nearest one, slanted if it's italic. */
 export interface FontFiles {
   regular: string;
-  /** For `bold`, `medium` and headings. */
+  /** For `medium`, which uses the bold file without it. */
+  medium?: string;
+  /** For `bold` and headings. */
   bold?: string;
   italic?: string;
   boldItalic?: string;
@@ -321,6 +323,13 @@ export interface ControlMetrics {
     /** Default corner radius for `Choice` (default `"sm"`). */
     radius?: ControlRadius;
   };
+  /** What is around the ring of the control with the focus. It has the color `focusRing`. */
+  focusRing?: {
+    /** How far the ring glows, in pixels up to 32 (default `0`, without a glow). */
+    glow?: number;
+    /** How strong the glow is, from 0 to 1 (default `0.6`). */
+    opacity?: number;
+  };
   lineHeight?: {
     /** Line-height multiplier for body text `< 20px` (default `1.45`). */
     text?: number;
@@ -346,6 +355,7 @@ export interface ResolvedControls {
     inset: number;
     radius: number;
   };
+  focusRing: { glow: number; opacity: number };
   lineHeight: {
     text: number;
     heading: number;
@@ -356,6 +366,7 @@ const DEFAULT_CONTROL_PADDING = { x: 13, y: 7 };
 const DEFAULT_COMPACT_PADDING = { x: 8, y: 4 };
 const DEFAULT_INPUT_WIDTH = 220;
 const DEFAULT_CHOICE_INSET = 2;
+const DEFAULT_FOCUS_RING = { glow: 0, opacity: 0.6 };
 const DEFAULT_LINE_HEIGHT = { text: 1.45, heading: 1.25 };
 
 function resolveSpaceDim(value: "none" | SpaceName | number, space: Record<SpaceName, number>): number {
@@ -387,6 +398,7 @@ function resolveControls(
       button: { padding: DEFAULT_CONTROL_PADDING, compactPadding: DEFAULT_COMPACT_PADDING, radius: radius.sm },
       input: { padding: DEFAULT_CONTROL_PADDING, width: DEFAULT_INPUT_WIDTH, radius: radius.sm },
       choice: { padding: DEFAULT_CONTROL_PADDING, inset: DEFAULT_CHOICE_INSET, radius: radius.sm },
+      focusRing: DEFAULT_FOCUS_RING,
       lineHeight: DEFAULT_LINE_HEIGHT,
     };
   }
@@ -405,6 +417,10 @@ function resolveControls(
       padding: resolveControlPadding(controls.choice?.padding, DEFAULT_CONTROL_PADDING, space),
       inset: Math.max(0, controls.choice?.inset ?? DEFAULT_CHOICE_INSET),
       radius: resolveControlRadius(controls.choice?.radius, radius.sm, radius),
+    },
+    focusRing: {
+      glow: Math.max(0, Math.min(32, controls.focusRing?.glow ?? DEFAULT_FOCUS_RING.glow)),
+      opacity: Math.max(0, Math.min(1, controls.focusRing?.opacity ?? DEFAULT_FOCUS_RING.opacity)),
     },
     lineHeight: {
       text: controls.lineHeight?.text ?? DEFAULT_LINE_HEIGHT.text,
@@ -567,7 +583,9 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
   const makeTintValue = (raw: number): SignalContainer => {
     const fill = mix(color.surface, raw, fillMix);
     const borderTint = mix(color.surface, raw, TINT.border);
-    const ink = readableInk(raw, [fill, color.surface, color.background], isDark, color.text, design.minContrast);
+    // Dark-mode tinted containers need slightly higher luminance lift (~6.0:1 WCAG -> |Lc| >= 60 APCA) to stay crisp.
+    const targetContrast = isDark ? Math.max(design.minContrast ?? READABLE, 6.0) : design.minContrast;
+    const ink = readableInk(raw, [fill, color.surface, color.background], isDark, color.text, targetContrast);
     return { fill, border: borderTint, ink };
   };
   const makeTint = (name: Signal): SignalContainer => makeTintValue(color[name]);

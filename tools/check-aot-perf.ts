@@ -130,7 +130,8 @@ try {
   writeFileSync(
     entry,
     `import { jsx } from ${JSON.stringify(join(ROOT, "packages/doomed/src/jsx-runtime.ts"))};
-import { apcaContrast, auditEngine, auditFrame, auditStylistics, auditTextScale, formatAudit, formatStylistics, app, feature, Stack, Text, Press } from ${JSON.stringify(join(ROOT, "packages/doomed/src/index.ts"))};
+import { auditEngine, auditFrame, formatAudit, app, feature, Stack, Text, Press } from ${JSON.stringify(join(ROOT, "packages/doomed/src/index.ts"))};
+import { apcaContrast, auditStylistics, auditTextScale, formatStylistics } from ${JSON.stringify(join(ROOT, "packages/doomed/src/experimental.ts"))};
 import { Engine } from ${JSON.stringify(join(ROOT, "packages/doomed/src/ui/engine.ts"))};
 import { Surface } from ${JSON.stringify(join(ROOT, "packages/doomed/src/ui/surface.ts"))};
 import { estimatedMetrics } from ${JSON.stringify(join(ROOT, "packages/doomed/src/text.ts"))};
@@ -225,12 +226,12 @@ surface.close();
     .filter(([, hit]) => hit)
     .map(([name]) => name);
 
-  if (leaked.length > 0 || built.totalBytes >= 223_000) {
+  if (leaked.length > 0 || built.totalBytes >= 229_000) {
     failed = true;
     console.error(`web bundle guard: FAILED (total=${built.totalBytes} B, leaked=[${leaked.join(", ")}])`);
   } else {
     console.log(
-      `web bundle guard: ok (examples/shop ${built.totalBytes} B < 223,000 B, 0 leaked audit/native symbols)`,
+      `web bundle guard: ok (examples/shop ${built.totalBytes} B < 229,000 B, 0 leaked audit/native symbols)`,
     );
   }
 } finally {

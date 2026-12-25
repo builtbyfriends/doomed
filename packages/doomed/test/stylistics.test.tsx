@@ -1,7 +1,8 @@
 /** @jsxImportSource doomed */
 // Band-2 ("average human" perceptual craft) stylistic auditor test suite.
 import { describe, expect, test } from "bun:test";
-import { auditFrame, auditStylistics, formatStylistics } from "../src";
+import { auditFrame } from "../src";
+import { auditStylistics, formatStylistics } from "../src/experimental";
 import { STYLISTIC_BAD_SUBJECTS } from "./fixtures/stylistic-subjects";
 import { CLEAN_CONTROLS, renderSubject } from "./fixtures/typography-subjects";
 

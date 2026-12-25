@@ -48,13 +48,13 @@ export const AgentFill = feature("language-agent", {
           <Stack gap="xs"><Text size="sm" weight="medium" color={target === "email" ? "accent" : "text"}>Teammate email</Text><Input label="Teammate email" placeholder="name@company.com" width="fill" value={s.email} onChange={(email) => a.setEmail({ email })} /></Stack>
           <Stack gap="xs"><Text size="sm" weight="medium" color={target === "team" ? "accent" : "text"}>Team</Text><Select id="agent-team" label="Team" placeholder="Choose a team" options={TEAMS} value={s.team} onChange={(team) => a.setTeam({ team })} /></Stack>
           <Stack gap="xs"><Text size="sm" weight="medium" color={target === "role" ? "accent" : "text"}>Role</Text><RadioGroup id="agent-role" label="Role" orientation="horizontal" options={ROLES} value={s.role} onChange={(role) => a.setRole({ role })} /></Stack>
-          <Ends start={<Text size="sm" weight="medium" color={target === "welcome" ? "accent" : "text"}>Send welcome email</Text>} end={<Switch bare id="agent-welcome" label="Send welcome email" checked={s.welcome} onChange={(on) => a.setWelcome({ on })} />} />
+          <Ends start={<Text size="sm" color={target === "welcome" ? "accent" : "text"}>Send welcome email</Text>} end={<Switch bare id="agent-welcome" label="Send welcome email" checked={s.welcome} onChange={(on) => a.setWelcome({ on })} />} />
           <Stack direction="row" gap="sm" align="center"><Press label="Send invite" color="accent" onPress={() => a.send()} /><Text size="xs" color="muted" role="status">{s.sent}</Text></Stack>
         </Stack>
         <Stack width="fill" height="fill">
           <Surface height="fill" palette="ink" color="surface" radius="md" padding="sm" label="Agent">
             <Stack gap="sm">
-              <Ends start={<Labeled icon="robot-fill">Scripted agent</Labeled>} end={<Action compact variant="default" pill icon={s.log.length ? "arrow-counter-clockwise" : "play-fill"} label={running ? "Running" : s.log.length ? "Run again" : "Run"} disabled={running} onPress={() => a.run()} />} />
+              <Ends start={<Labeled icon="robot-fill" weight="bold">Scripted agent</Labeled>} end={<Action compact variant="default" pill icon={s.log.length ? "arrow-counter-clockwise" : "play-fill"} label={running ? "Running" : s.log.length ? "Run again" : "Run"} disabled={running} onPress={() => a.run()} />} />
               <Scroll id="agent-log" label="What the agent does" maxHeight={400} gap="xs" stickToBottom>
                 {s.log.map(({ kind, text }, i) => <Text key={i} size="xs" mono={kind === "call" || kind === "seen"} color={kind === "call" ? "accent" : kind === "seen" ? "muted" : kind === "done" ? "success" : "text"}>{kind === "call" ? `› ${text}` : text}</Text>)}
                 {!s.log.length && <Text size="xs" color="muted">Run reads the form with its outline, then fills it by calling its actions.</Text>}

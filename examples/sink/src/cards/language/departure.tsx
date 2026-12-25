@@ -15,7 +15,7 @@ export const Departure = feature("language-departure", {
   },
   view: (s, a) => (
     <Column maxWidth={256}>
-      <Text size="xs" weight="medium">Train from Zürich</Text>
+      <Text size="xs" weight="bold">Train from Zürich</Text>
       <Stack id="departure">
         <Framed end={<IconButton icon="calendar-blank-fill" label="Open calendar" onPress={() => a.open({ open: !s.open })} />}>
           <Input label="Train from Zürich" variant="plain" width="fill" value={s.typed} onChange={(typed) => a.type({ typed })} onSubmit={() => a.finish()} />

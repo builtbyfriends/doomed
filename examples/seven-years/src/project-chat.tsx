@@ -18,6 +18,11 @@ export const LaunchPad = feature("launchPad", {
     showWorking: flag(true),
     showQueued: flag(true),
     showDone: flag(false),
+    showBoard: flag(true),
+    searching: flag(false),
+    query: text(""),
+    onlyBots: flag(false),
+    invited: flag(false),
     draft: text(""),
     sentMessages: list(text()),
   },
@@ -72,6 +77,36 @@ export const LaunchPad = feature("launchPad", {
         else state.showDone = !state.showDone;
       },
     },
+    toggleBoard: {
+      run(state) {
+        state.showBoard = !state.showBoard;
+      },
+    },
+    toggleSearch: {
+      run(state) {
+        state.searching = !state.searching;
+        state.query = "";
+        state.rightTab = "cards";
+      },
+    },
+    search: {
+      input: { value: text() },
+      run(state, { value }) {
+        state.query = value;
+      },
+    },
+    toggleOnlyBots: {
+      run(state) {
+        state.onlyBots = !state.onlyBots;
+        state.rightTab = "cards";
+      },
+    },
+    invite: {
+      run(state, _input, { ui }) {
+        state.invited = true;
+        ui.copy("https://sevenyears.example/join/launch-pad");
+      },
+    },
     setDraft: {
       input: { value: text() },
       run(state, { value }) {
@@ -112,9 +147,12 @@ export const LaunchPad = feature("launchPad", {
           onDraftChange={(value) => actions.setDraft({ value })}
           onSend={() => actions.send()}
           onNewTab={() => actions.navigate({ place: "launch-pad" })}
-          onInvite={() => {}}
+          invited={state.invited}
+          showBoard={state.showBoard}
+          onInvite={() => actions.invite()}
+          onToggleBoard={() => actions.toggleBoard()}
         />
-        <CardsPane
+        {state.showBoard && <CardsPane
           rightTab={state.rightTab}
           viewMode={state.viewMode}
           mergedLp14={state.mergedLp14}
@@ -127,8 +165,14 @@ export const LaunchPad = feature("launchPad", {
           onSetViewMode={(mode) => actions.setViewMode({ mode })}
           onSelectCard={(id) => actions.selectCard({ id })}
           onToggleGroup={(group) => actions.toggleGroup({ group })}
-          onTogglePane={() => actions.selectRightTab({ tab: "cards" })}
-        />
+          searching={state.searching}
+          query={state.query}
+          onlyBots={state.onlyBots}
+          onToggleSearch={() => actions.toggleSearch()}
+          onSearch={(value) => actions.search({ value })}
+          onToggleOnlyBots={() => actions.toggleOnlyBots()}
+          onTogglePane={() => actions.toggleBoard()}
+        />}
       </Stack>
     );
   },

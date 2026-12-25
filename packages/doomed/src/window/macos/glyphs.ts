@@ -2,6 +2,7 @@
 // into a linear MTLBuffer-backed R8Unorm texture so Metal draws all UI text in one instanced pass.
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { srgb } from "./draw";
+import { boldKey, type Bold } from "../../text";
 import { currentFonts, linesOf, textAscent, textLineHeight } from "./text";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import type { TextLine } from "..";
@@ -146,7 +147,7 @@ export class GlyphAtlas {
     const mono = Boolean(shape.mono);
     const serif = Boolean(shape.serif);
     const italic = Boolean(shape.italic);
-    const key = `${shape.size} ${shape.bold ? 1 : 0} ${mono ? 1 : 0} ${serif ? 1 : 0} ${italic ? 1 : 0} ${shape.text}`;
+    const key = `${shape.size} ${boldKey(shape.bold)} ${mono ? 1 : 0} ${serif ? 1 : 0} ${italic ? 1 : 0} ${shape.text}`;
     let found = this.layouts.get(key);
     if (found !== undefined) return found ? found.glyphs : null;
     found = this.olderLayouts.get(key);
@@ -164,7 +165,7 @@ export class GlyphAtlas {
     return built ? built.glyphs : null;
   }
 
-  private shapeText(text: string, size: number, bold: boolean, mono: boolean, serif: boolean, italic: boolean, scale: number): LineLayout | null {
+  private shapeText(text: string, size: number, bold: Bold, mono: boolean, serif: boolean, italic: boolean, scale: number): LineLayout | null {
     return withAutoreleasePool(() => {
       const ctLines = linesOf(text, size, bold, mono, serif, italic);
       const ascent = textAscent(size, bold, mono, serif, italic);

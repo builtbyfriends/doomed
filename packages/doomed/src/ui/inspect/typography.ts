@@ -1,5 +1,6 @@
 // Headless typography & visual hierarchy analyzer over Doomed's pure Element tree and rendered TextLine shapes.
 // Zero browser, zero screenshot, zero VLM dependencies; written for O((N+M) log M) scaling and Bun AOT monomorphism.
+import { flagEnabled } from "../../flags";
 import type { Area, Shape, TextLine } from "../../window";
 import type { Element } from "../feature";
 import type { Look } from "../tokens";
@@ -318,7 +319,7 @@ export function collectTextLayout(
                 rows,
                 text,
                 size: first.size,
-                bold: first.bold,
+                bold: first.bold === true,
                 mono: Boolean(props?.mono || first.mono),
                 serif: Boolean(props?.serif || first.serif),
                 italic: Boolean(props?.italic || first.italic),
@@ -366,6 +367,7 @@ export function fluentProseLines(layout: CollectedTextLayout): Set<TextLine> {
 /** Runs deterministic mechanical typography & visual hierarchy checks on a pre-collected frame text layout. */
 export function auditTypography(layout: CollectedTextLayout, look: Look, inputRects: Area[]): TypographyFinding[] {
   const findings: TypographyFinding[] = [];
+  if (!flagEnabled("typography_hierarchy_audit")) return findings;
   const { textLines, blocks, neighbors, dividers } = layout;
   if (textLines.length === 0) return findings;
 

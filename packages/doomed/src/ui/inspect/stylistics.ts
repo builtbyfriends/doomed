@@ -1,6 +1,7 @@
 // Band-2 ("average human" perceptual craft) stylistic analyzer over Doomed's rendered Surface tree.
 // Advisory metrics & warnings capturing Weber-Fechner size JND, headline punch, alignment rail snapping,
 // color calmness, and optical ink density — written with Bun AOT-friendly monomorphic loops.
+import { flagEnabled } from "../../flags";
 import type { Area, TextLine } from "../../window";
 import type { Element } from "../feature";
 import type { CollectedTextLayout, TextBlock } from "./typography";
@@ -114,6 +115,22 @@ export function analyzeStylistics(
   options: StylisticOptions = {},
 ): StylisticReport {
   const archetype = options.archetype ?? "auto";
+  if (!flagEnabled("typography_hierarchy_audit")) {
+    return {
+      score: 100,
+      metrics: {
+        sizes: [],
+        nearMissSizes: [],
+        headlineRatio: null,
+        focalDominance: null,
+        alignmentNearMisses: [],
+        inkHueCount: 0,
+        inkDensity: 0,
+        verticalEquilibrium: 0.5,
+      },
+      findings: [],
+    };
+  }
   const { textLines, blocks } = layout;
 
   const contentBlocks: TextBlock[] = [];

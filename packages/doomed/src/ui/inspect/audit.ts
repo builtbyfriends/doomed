@@ -1,6 +1,7 @@
 // Headless rendered-frame, accessibility, hover/focus layout-invariance, and motion-stability auditor.
 // Works cross-platform on Doomed's pure Layout/Target/Shape/A11yNode trees with zero OS window dependencies.
 import type { DoomedConfig } from "../..";
+import { flagEnabled } from "../../flags";
 import { estimatedMetrics, type TextMetrics } from "../../text";
 import { isBox, type Area, type Box, type TextLine } from "../../window";
 import { withoutBackdrops } from "../../window/clip";
@@ -12,6 +13,7 @@ import { isPart } from "../parts";
 import { Surface } from "../surface";
 import { apcaContrast, apcaMinLc, contrast, lookOf, READABLE } from "../tokens";
 import { raggedColumns } from "./columns";
+import { emptySpacers } from "./spacers";
 import { analyzeStylistics, formatStylistics, type StylisticOptions, type StylisticReport, type StylisticRule } from "./stylistics";
 import { auditTypography, collectTextLayout, fluentProseLines, type TypographyRule } from "./typography";
 
@@ -60,6 +62,7 @@ export type AuditRule =
   | "text-scale-overflow"
   | "text-scale-overlap"
   | "ragged-columns"
+  | "empty-spacer"
   | "hover-layout-shift"
   | "focus-layout-shift"
   | "motion-pixel-jitter"
@@ -309,8 +312,9 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     if (isBox(s) && (s.alpha ?? 1) >= 0.95) boxes.push(s);
   }
   const checkContrast = options.checkContrast ?? true;
-  const checkTypography = options.checkTypography ?? true;
-  const checkStylistics = options.checkStylistics ?? false;
+  const typographyFlag = flagEnabled("typography_hierarchy_audit");
+  const checkTypography = options.checkTypography ?? typographyFlag;
+  const checkStylistics = (options.checkStylistics ?? false) && typographyFlag;
   const designMinContrast = surface.look.design.minContrast ?? READABLE;
   const areas = surface.elementAreas();
   const textLayout =
@@ -395,13 +399,14 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
         const lc = apcaContrast(t.color, effectiveBg);
         const absLc = Math.abs(lc);
         const isProse = proseLines !== undefined && proseLines.has(t);
-        const minLc = apcaMinLc(t.size, t.bold, isProse);
+        const isBold = t.bold === true;
+        const minLc = apcaMinLc(t.size, isBold, isProse);
         if (absLc < minLc.warning - 0.5) {
           push({
             rule: "type-apca-contrast",
             severity: absLc < minLc.error - 0.5 ? "error" : "warning",
             label: t.text.slice(0, 40),
-            detail: `Text "${t.text.slice(0, 40)}" (${t.size}px${t.bold ? " bold" : ""}${isProse ? " prose" : ""}) has APCA Lc ${lc.toFixed(1)} (|Lc| needs >= ${minLc.warning}${minLc.warning !== minLc.error ? ` prose / >= ${minLc.error} floor` : " floor"})`,
+            detail: `Text "${t.text.slice(0, 40)}" (${t.size}px${isBold ? " bold" : ""}${isProse ? " prose" : ""}) has APCA Lc ${lc.toFixed(1)} (|Lc| needs >= ${minLc.warning}${minLc.warning !== minLc.error ? ` prose / >= ${minLc.error} floor` : " floor"})`,
             rect: { x: t.x, y: t.y, width: tw, height: th },
           });
         }
@@ -434,7 +439,17 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     });
   }
 
-  // 6. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
+  // 6. Empty drawings that hold others apart
+  const spacers = emptySpacers(surface.elements);
+  if (spacers) {
+    push({
+      rule: "empty-spacer",
+      severity: "warning",
+      detail: `${spacers.count} empty drawings only take up space (${spacers.sizes}). Use gap, padding, minHeight or end on what is around them`,
+    });
+  }
+
+  // 7. WAI-ARIA pattern consistency (duplicate IDs, missing controls/activeDescendant, slider bounds, orphaned roles)
   const idCounts = new Map<string, number>();
   const collectIds = (list: Element[]) => {
     for (const el of list) {
@@ -529,7 +544,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   };
   walkAria(surface.elements, new Set());
 
-  // 7. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
+  // 8. Hover & focus layout invariance (no layout jump when hovering/focusing controls)
   if ((options.checkLayoutShift ?? true) && targets.length > 0) {
     const tol = options.shiftTolerancePx ?? 0.5;
     const limit = options.maxShiftProbes ?? 16;

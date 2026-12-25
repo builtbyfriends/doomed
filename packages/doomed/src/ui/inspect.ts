@@ -2,7 +2,7 @@
 import { short, type Engine, type Outcome } from "./engine";
 import { isPackedBatch, type App, type Drawing, type Element, type Feature } from "./feature";
 import { describeShape } from "./fields";
-import { optionsOf, textOf } from "./screen";
+import { isPrivate, optionsOf, textOf } from "./screen";
 
 /** One action can change thousands of values. Then a few are enough to see what it did. */
 const MAX_CHANGES = 12;
@@ -103,6 +103,9 @@ const describe = ({ number, label, changes, ignored, error, failedChecks }: Outc
     ...failedChecks.map((check) => `    CHECK FAILED ${check}`),
   ].join("\n");
 
+/** The part of `toMarkdown` that says what is on the screen. */
+export const screenMarkdown = (elements: Element[]): string => `## Screen\n${markdownElements(elements, 0).join("\n") || "_empty_"}`;
+
 /**
  * Semantic Markdown UI map combining rendered hierarchy, interactive control states,
  * live feature state, synced collections, peer presence, and available actions.
@@ -110,8 +113,7 @@ const describe = ({ number, label, changes, ignored, error, failedChecks }: Outc
 export function toMarkdown(engine: Engine, elements: Element[] = engine.render(() => {})): string {
   const sections: string[] = [`# ${engine.app.title}`];
 
-  const uiLines = markdownElements(elements, 0);
-  sections.push(`## Screen\n${uiLines.length > 0 ? uiLines.join("\n") : "_empty_"}`);
+  sections.push(screenMarkdown(elements));
 
   const featureByName = new Map(engine.app.features.map((f) => [f.feature, f]));
   const stateLines: string[] = [];
@@ -249,7 +251,7 @@ function markdownElements(elements: Element[], depth: number): string[] {
       case "Input":
       case "TextArea": {
         const kindLabel = type === "TextArea" || props.multiline ? "TextArea" : "Input";
-        const val = props.secure
+        const val = isPrivate(props)
           ? props.value
             ? "`[redacted]`"
             : "*empty*"

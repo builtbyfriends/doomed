@@ -76,6 +76,19 @@ describe("minHeight", () => {
     for (const isFilled of [false, true]) expect(row("center", isFilled)("After").y).toBe(48);
   });
 
+  test("centers each part in the whole height, so that it isn't rounded twice", () => {
+    for (const isFilled of [false, true]) {
+      const at = open(() => (
+        <Stack direction="row" minHeight={22} align="center">
+          <Part name="A" height={16} />
+          <Part name="B" height={19} />
+          {isFilled && <Stack width="fill"><Part name="C" /></Stack>}
+        </Stack>
+      ));
+      expect(at("A").y).toBe(3);
+    }
+  });
+
   test("doesn't make higher content smaller", () => {
     const at = open(() => (
       <Stack gap="none">

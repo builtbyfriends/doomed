@@ -16,6 +16,7 @@ import type { Field, Infer, Shape } from "./fields";
 import type { DragAxis } from "./motion/gesture";
 import type { IconName } from "./kit/icons";
 import type { MotionPreset } from "./motion";
+import type { Bold } from "../text";
 import type { CodeColor, Colors, ColorToken, PaletteToken, RadiusName, Signal, SurfaceTone, TextSize } from "./tokens";
 
 export interface Element {
@@ -311,6 +312,8 @@ export type Gap = "none" | Space | number;
 export type Padding = "none" | "xs" | "sm" | "md" | "lg" | number | { x: Gap; y: Gap };
 /** The same as `Padding`, but only with tokens. */
 export type TokenPadding = "none" | Space | { x: "none" | Space; y: "none" | Space };
+/** The room at each side. `x` is for the left and right, and `y` for the top and bottom, unless one of them has its own. */
+export type SidePadding = { x?: Gap; y?: Gap; top?: Gap; right?: Gap; bottom?: Gap; left?: Gap };
 interface WithChildren {
   key?: string | number;
   children?: Node;
@@ -568,7 +571,7 @@ export type Drawing =
       alpha?: number;
       shadow?: ShadowSize;
     }
-  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: boolean; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
+  | (Point & { text: string; size?: TextSize; color?: CanvasColor; bold?: Bold; mono?: boolean; serif?: boolean; italic?: boolean; align?: Align; alpha?: number })
   | Rects
   | Circles
   | Lines;
@@ -606,6 +609,10 @@ export const Text = foundation<
     maxLines?: number;
     /** Convenience shorthand for `maxLines={1}`. */
     truncate?: boolean;
+    /** How high each line is, in pixels, such as more room for text to read. Without it, the size decides. */
+    lineHeight?: number;
+    /** Caps line measure to a comfortable reading width (~65 characters) inside wide containers. */
+    prose?: boolean;
   }
 >("Text");
 export type Align = "start" | "center" | "end";
@@ -671,6 +678,10 @@ export interface DragEvent {
 /** Semantic WAI-ARIA / VoiceOver role and state metadata attached by composable behaviors. */
 export interface A11yProps {
   role?: A11yRole;
+  /** The name of a group that has no `label`, for screen readers. */
+  label?: string;
+  /** Screen readers skip it, because something else says the same. */
+  hidden?: boolean;
   expanded?: boolean;
   checked?: boolean | "mixed";
   level?: number;
@@ -720,6 +731,8 @@ interface InteractiveProps {
   onWheel?: (event: WheelMove) => void;
   /** It got the focus. After a click, don't move what is under the pointer. */
   onFocus?: (from: "key" | "pointer") => void;
+  /** The focus went to something else, such as to write a number in the usual way when someone is done with it. */
+  onBlur?: () => void;
   /** Gets the files that someone dropped on this, or chose after a press with `chooseFiles`. */
   onFiles?: (files: ChosenFile[]) => void;
   /** Someone holds files over this (`true`), or no longer (`false`). */
@@ -765,8 +778,8 @@ export const Stack = foundation<
     InteractiveProps &
     BackdropProps & {
     gap?: Gap;
-    /** Space inside: one token all around, or `{ x, y }` with one for the sides and one for the top and bottom. */
-    padding?: TokenPadding;
+    /** Space inside: one token or number of pixels all around, or for some sides, such as `{ x: "md", bottom: 6 }`. */
+    padding?: Gap | SidePadding;
     /** Cross-axis alignment: horizontal in a column, vertical in a row. */
     align?: Align;
     /** Semantic width inside a horizontal row (`sidebar` = token sidebar width, `fill` = share remaining space). */
@@ -911,6 +924,8 @@ export const Input = foundation<
     variant?: "default" | "plain";
     /** Masks typed characters on screen, in VoiceOver, on web (`type="password"`), and in agent outputs. */
     secure?: boolean;
+    /** Agents get `[redacted]` instead of the value, and the person still sees it. On for labels such as "Card number", "CVC" and "Password". */
+    hideFromAgents?: boolean;
     /** Enables multi-line wrapped input (`Shift+Enter` inserts newline when `onSubmit` is set). */
     multiline?: boolean;
     /** Visible line count when `multiline` is true (default 3). */
@@ -927,6 +942,8 @@ export const TextArea = foundation<
     label: string;
     value: string;
     placeholder?: string;
+    /** Agents get `[redacted]` instead of the value, and the person still sees it. */
+    hideFromAgents?: boolean;
     rows?: number;
     width?: WidthRole;
     variant?: "default" | "plain";

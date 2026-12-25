@@ -3,10 +3,11 @@
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { SHADOW_SPEC } from "./draw";
 import { GlyphAtlas, type ShapedGlyph } from "./glyphs";
+import { ImageTextures } from "./gpu/images";
 import { getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import { isSameRound } from "../clip";
 import type { ShmHost } from "../shm";
-import type { Area, BatchShape, Box, Clip, Line, Shape, Size, TextLine } from "..";
+import type { Area, BatchShape, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "..";
 
 const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
 const getObject = message({ args: ["ptr", "ptr", "ptr"], returns: "ptr" });
@@ -50,7 +51,8 @@ const BUFFER_ALIGN = 256;
 const SMALLEST_BUFFER = 64 * 1024;
 const align = (bytes: number) => (bytes + BUFFER_ALIGN - 1) & ~(BUFFER_ALIGN - 1);
 
-const SHADERS = `
+/** What the shaders for everything and the ones for images both start with. */
+const SHARED_SHADERS = `
 #include <metal_stdlib>
 using namespace metal;
 
@@ -79,6 +81,9 @@ float inRound(float2 at, constant Round &round) {
   return round.radius > 0.0 ? boxAlpha(at, round.rect, round.radius) : 1.0;
 }
 
+`;
+
+const SHADERS = `${SHARED_SHADERS}
 // --- General polylines ---
 
 struct Line {
@@ -436,6 +441,39 @@ fragment half4 blitFragment(BlitOut in [[stage_in]], texture2d<half> src [[textu
 }
 `;
 
+const IMAGE_SHADERS = `${SHARED_SHADERS}
+struct ImageData {
+  float4 rect;
+  float4 clip;
+  float radius;
+  float alpha;
+  float2 unused;
+};
+
+struct ImageOut {
+  float4 position [[position]];
+};
+
+vertex ImageOut imageVertex(uint index [[vertex_id]], constant ImageData &image [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
+  float x0 = floor(max(image.rect.x, image.clip.x));
+  float y0 = floor(max(image.rect.y, image.clip.y));
+  float x1 = ceil(min(image.rect.z, image.clip.z));
+  float y1 = ceil(min(image.rect.w, image.clip.w));
+  if (x1 <= x0 || y1 <= y0) return { float4(2, 2, 0, 1) };
+  float2 at = float2((index & 1) ? x1 : x0, (index & 2) ? y1 : y0);
+  return { float4(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0, 1) };
+}
+
+/** The colors in the texture are already multiplied with their alpha. */
+fragment half4 imageFragment(ImageOut in [[stage_in]], constant ImageData &image [[buffer(0)]], texture2d<half> pixels [[texture(0)]], constant Round &round [[buffer(3)]]) {
+  constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+  float2 at = in.position.xy;
+  half4 color = pixels.sample(s, (at - image.rect.xy) / (image.rect.zw - image.rect.xy));
+  float2 cut = saturate(min(at - image.clip.xy, image.clip.zw - at) + 0.5);
+  return color * half(boxAlpha(at, image.rect, image.radius) * cut.x * cut.y * image.alpha * inRound(at, round));
+}
+`;
+
 interface Shared {
   buffer: ObjectPointer;
   bytes: number;
@@ -465,6 +503,8 @@ interface Prepared {
   cutState: ObjectPointer;
   glyphState: ObjectPointer;
   blitState: ObjectPointer;
+  /** Without it, the CPU draws every frame that has images. */
+  imageState?: ObjectPointer;
 }
 
 function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: string, fragment: string, blend: boolean, cuts = false): ObjectPointer {
@@ -491,6 +531,26 @@ function buildPipeline(device: ObjectPointer, library: ObjectPointer, vertex: st
   return state;
 }
 
+function withLibrary<Made>(device: ObjectPointer, shaders: string, make: (library: ObjectPointer) => Made): Made {
+  const problem = new BigUint64Array(1);
+  const library = compile(device, selector("newLibraryWithSource:options:error:"), nsString(shaders), null, problem);
+  if (!library) throw new Error("Metal could not compile the shaders");
+  try {
+    return make(library);
+  } finally {
+    run(library, selector("release"));
+  }
+}
+
+function prepareImages(device: ObjectPointer): ObjectPointer | undefined {
+  try {
+    return withLibrary(device, IMAGE_SHADERS, (library) => buildPipeline(device, library, "imageVertex", "imageFragment", true));
+  } catch (error) {
+    console.error(error);
+    return undefined;
+  }
+}
+
 /** Returns nothing if this Mac has no GPU for this, such as some virtual machines. */
 export function prepareGpu(): Prepared | undefined {
   const { symbols } = dlopen("/System/Library/Frameworks/Metal.framework/Metal", {
@@ -498,12 +558,8 @@ export function prepareGpu(): Prepared | undefined {
   });
   const device = symbols.MTLCreateSystemDefaultDevice();
   if (!device) return undefined;
-  return withAutoreleasePool(() => {
-    const problem = new BigUint64Array(1);
-    const library = compile(device, selector("newLibraryWithSource:options:error:"), nsString(SHADERS), null, problem);
-    if (!library) throw new Error("Metal could not compile the shaders");
-    try {
-      return {
+  return withAutoreleasePool(() =>
+    withLibrary(device, SHADERS, (library) => ({
         device,
         lineState: buildPipeline(device, library, "corner", "pixel", true),
         rectState: buildPipeline(device, library, "rectVertex", "rectFragment", false),
@@ -515,11 +571,9 @@ export function prepareGpu(): Prepared | undefined {
         cutState: buildPipeline(device, library, "boxVertex", "boxFragment", true, true),
         glyphState: buildPipeline(device, library, "glyphVertex", "glyphFragment", true),
         blitState: buildPipeline(device, library, "blitVertex", "blitFragment", false),
-      };
-    } finally {
-      run(library, selector("release"));
-    }
-  });
+      imageState: prepareImages(device),
+    })),
+  );
 }
 
 /** Takes up to a tenth of a second, so it happens in another thread, where it can't hold up the window. */
@@ -536,10 +590,14 @@ export async function startGpu(shm?: ShmHost): Promise<Gpu | undefined> {
   }
 }
 
+/** For the shader: where the image is, what cuts it off, its radius and its alpha. */
+const IMAGE_WORDS = 12;
+
 type Op = { round: Clip["round"] } & (
   | { kind: "boxes"; byteOffset: number; count: number; how: "blend" | "opaque" | "cut" }
   | { kind: "glyphs"; byteOffset: number; count: number }
   | { kind: "batch"; buffer: ObjectPointer; byteOffset: number; shape: BatchShape; area: Area }
+  | { kind: "image"; texture: ObjectPointer; words: Float32Array }
   | { kind: "lines"; lineByteOffset: number; pointByteOffset: number; count: number }
 );
 
@@ -561,6 +619,8 @@ export class Gpu {
   private readonly cutState: ObjectPointer;
   private readonly glyphState: ObjectPointer;
   private readonly blitState: ObjectPointer;
+  private readonly imageState: ObjectPointer | undefined;
+  private readonly images: ImageTextures;
   private queue: ObjectPointer | undefined;
   private readonly shm: ShmHost | undefined;
   private shmBuffer: ObjectPointer | undefined;
@@ -575,7 +635,7 @@ export class Gpu {
   private readonly batchParamsUints = new Uint32Array(this.batchParamsBuf);
   private readonly batchParamsBytes = new Uint8Array(this.batchParamsBuf);
 
-  constructor({ device, lineState, rectState, roundRectState, circleState, segmentState, boxState, opaqueBoxState, cutState, glyphState, blitState }: Prepared, shm?: ShmHost) {
+  constructor({ device, lineState, rectState, roundRectState, circleState, segmentState, boxState, opaqueBoxState, cutState, glyphState, blitState, imageState }: Prepared, shm?: ShmHost) {
     this.device = device;
     this.lineState = lineState;
     this.rectState = rectState;
@@ -587,6 +647,8 @@ export class Gpu {
     this.cutState = cutState;
     this.glyphState = glyphState;
     this.blitState = blitState;
+    this.imageState = imageState;
+    this.images = new ImageTextures(device);
     this.shm = shm;
   }
 
@@ -692,7 +754,7 @@ export class Gpu {
    * Draws all dirty areas of a frame (plus an optional shifted GPU blit from the previously shown texture) in a
    * single async Metal pass with zero CoreGraphics and zero IOSurfaceLock. Non-overlapping sibling boxes and text
    * lines coalesce into a single box draw call and a single glyph draw call while preserving exact painter's order.
-   * Returns false if any shape requires CoreGraphics fallback (e.g. color emoji, or a large polyline with many points).
+   * Returns false if any shape requires CoreGraphics fallback (e.g. color emoji, a very large image, or a large polyline with many points).
    */
   drawFrame(
     texture: ObjectPointer,
@@ -706,6 +768,8 @@ export class Gpu {
 
     // Resolve all TextLine glyph layouts upfront; bail out cleanly before touching `texture` if any needs CoreGraphics.
     const shapedTexts = new Map<TextLine, ShapedGlyph[]>();
+    const textures = new Map<ImageShape, ObjectPointer>();
+    this.images.startFrame();
     let atlas: GlyphAtlas | undefined;
     let totalBoxes = 0;
     let totalGlyphs = 0;
@@ -741,7 +805,10 @@ export class Gpu {
           if (shape.count > 0 && !(shape.shm && shmBuf) && shape.data) totalBatchBytes = align(totalBatchBytes + shape.data.byteLength);
           flushes++;
         } else if ("image" in shape) {
-          return false;
+          const picture = this.imageState && this.images.textureOf(shape, scale);
+          if (!picture) return false;
+          textures.set(shape, picture);
+          flushes++;
         } else {
           totalBoxes += shape.shadow ? 2 : 1;
           if (shape.cuts) flushes += 2;
@@ -967,7 +1034,19 @@ export class Gpu {
           flushLines();
           pushText(shape);
         } else if ("image" in shape) {
-          return false;
+          flushLines();
+          flushLayer();
+          const { x, y, width, height, radius = 0, alpha = 1, clip } = shape;
+          if (alpha <= 0.001 || width <= 0 || height <= 0) continue;
+          const words = new Float32Array(IMAGE_WORDS);
+          words.set([x * scale, y * scale, (x + width) * scale, (y + height) * scale]);
+          words[4] = clip ? Math.max(clipLeft, clip.x * scale) : clipLeft;
+          words[5] = clip ? Math.max(clipTop, clip.y * scale) : clipTop;
+          words[6] = clip ? Math.min(clipRight, (clip.x + clip.width) * scale) : clipRight;
+          words[7] = clip ? Math.min(clipBottom, (clip.y + clip.height) * scale) : clipBottom;
+          words[8] = radius * scale;
+          words[9] = alpha;
+          ops.push({ kind: "image", round, texture: textures.get(shape)!, words });
         } else {
           flushLines();
           if (shape.cuts) flushLayer();
@@ -1030,6 +1109,16 @@ export class Gpu {
           const wanted = this.batchPipeline(op.shape);
           if (pipeline !== wanted) setObject(encoder, selector("setRenderPipelineState:"), (pipeline = wanted));
           this.encodeBatch(encoder, op.buffer, op.byteOffset, op.shape, size, op.area, scale);
+        } else if (op.kind === "image") {
+          if (pipeline !== this.imageState) {
+            setObject(encoder, selector("setRenderPipelineState:"), (pipeline = this.imageState!));
+            setBytes(encoder, selector("setVertexBytes:length:atIndex:"), this.sizeBytes, 8, 1);
+          }
+          setBytes(encoder, selector("setVertexBytes:length:atIndex:"), op.words, IMAGE_WORDS * 4, 0);
+          setBytes(encoder, selector("setFragmentBytes:length:atIndex:"), op.words, IMAGE_WORDS * 4, 0);
+          setFragmentTexture(encoder, selector("setFragmentTexture:atIndex:"), op.texture, 0);
+          boundAtlas = false;
+          drawInstances(encoder, selector("drawPrimitives:vertexStart:vertexCount:instanceCount:"), TRIANGLE_STRIP, 0, 4, 1);
         } else {
           if (pipeline !== this.lineState) {
             setObject(encoder, selector("setRenderPipelineState:"), (pipeline = this.lineState));
@@ -1058,6 +1147,7 @@ export class Gpu {
         run(this.shmBuffer, selector("release"));
         this.shmBuffer = undefined;
       }
+      this.images.release();
       if (this.atlas) {
         this.atlas.release();
         this.atlas = undefined;

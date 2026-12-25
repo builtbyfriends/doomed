@@ -1,7 +1,7 @@
 import { rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { compile } from "./compile";
-import { outputPath, type Project } from "./project";
+import { fileNameOf, outputPath, type Project } from "./project";
 import { addLatest } from "./releases";
 import { recordState } from "./saved-shape";
 import { assembleSignedAppBundle, provisioningProfilePath, signingIdentity } from "./sign";
@@ -21,7 +21,7 @@ export async function buildDmg(project: Project): Promise<void> {
   }
 
   const staging = outputPath(project, "dmg");
-  const image = outputPath(project, `${config.name}.dmg`);
+  const image = outputPath(project, `${fileNameOf(config)}.dmg`);
 
   const version = Date.now();
   const compiled = await compile(project, version);
@@ -36,7 +36,7 @@ export async function buildDmg(project: Project): Promise<void> {
   await symlink("/Applications", join(staging, "Applications"));
   // hdiutil sometimes makes the image too small when it works out the size itself. Unused space compresses to almost nothing.
   const megabytes = Math.ceil((await stat(executable)).size / 1_000_000) + 50;
-  await Bun.$`hdiutil create -volname ${config.name} -srcfolder ${staging} -size ${megabytes}m -format UDZO -ov ${image}`.quiet();
+  await Bun.$`hdiutil create -volname ${fileNameOf(config)} -srcfolder ${staging} -size ${megabytes}m -format UDZO -ov ${image}`.quiet();
   await rm(staging, { recursive: true });
 
   if (identity) await Bun.$`codesign --timestamp --sign ${identity} ${image}`;

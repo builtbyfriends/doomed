@@ -51,7 +51,7 @@ export const MusicFolder = feature("collections-music-folder", {
     const path = s.selected.split("/");
     const known = FILES.find(({ id }) => id === s.selected) ?? { kind: "Folder", size: `${inside(s.selected)} items`, details: "" };
     return (
-      <Stack direction="row" gap="md" divided>
+      <Stack direction="row" gap="lg" divided>
         <Stack width="fill">
           <Scroll label="Folders" maxHeight={196}>
             <TreeView id="music-files" label="Library folders" nodes={TREE} defaultExpanded={["Music", "Music/Albums", "Music/Albums/Marsh Radio"]} color="accent" selectedId={s.selected} onSelect={(id) => a.select({ id })} />
@@ -59,9 +59,11 @@ export const MusicFolder = feature("collections-music-folder", {
         </Stack>
         <Stack width="fill" gap="xs">
           <IconTile name={iconOf(s.selected)} size={40} />
-          <Text size="lg" serif role="status">{path.at(-1)!}</Text>
-          <Text size="xs" color="muted">{path.slice(0, -1).join(" / ") || "Library"}</Text>
-          {[["Kind", known.kind], ["Size", known.size], ["Details", known.details]].map(([name, value]) => value && <Stack key={name} direction="row" gap="sm"><Text size="xs" color="muted">{name!}</Text><Text size="xs">{value}</Text></Stack>)}
+          <Stack gap="none">
+            <Text size="lg" serif role="status">{path.at(-1)!}</Text>
+            <Text size="xs" color="muted">{path.slice(0, -1).join(" / ") || "Library"}</Text>
+          </Stack>
+          {[["Kind", known.kind], ["Size", known.size], ["Details", known.details]].map(([name, value]) => value && <Stack key={name} direction="row" gap="sm"><Text size="xs" color="muted">{name!}</Text><Text size="xs" mono={name !== "Kind"}>{value}</Text></Stack>)}
         </Stack>
       </Stack>
     );

@@ -133,7 +133,7 @@ export function Pad(props: PadProps) {
     dragSlop: 0,
     dragTrack: `${id}-picture`,
     skipTab: Boolean(parts?.length) && !tabStop,
-    a11y: value ? { role: "slider", valueMin: value.min, valueMax: value.max, valueNow: value.now } : undefined,
+    a11y: value ? { role: "slider", valueMin: value.min, valueMax: value.max, valueNow: value.now } : partsRole && !tabStop ? { hidden: true } : undefined,
     onPress: () => onPress?.(),
     onKey: (e: KeyEvent) => onKey?.(e),
     onHoverMove:
@@ -163,7 +163,7 @@ export function Pad(props: PadProps) {
       gap: "none",
       roving: partKeys === "arrows" ? "both" : undefined,
       active: activePart && `${id}-${activePart}`,
-      a11y: partsRole && { role: partsRole },
+      a11y: partsRole && { role: partsRole, label },
       children: [drawing, ...partElements],
     }),
   });

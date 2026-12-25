@@ -58,7 +58,7 @@ import {
   type PressEvent,
 } from "../feature";
 import { flag, list, number, optional, text } from "../fields";
-import type { RadiusName } from "../tokens";
+import type { PaletteToken, RadiusName } from "../tokens";
 import { projectDistance } from "../motion/gesture";
 import type { Signal, SurfaceTone } from "../tokens";
 import { type IconName, iconDrawing } from "./icons";
@@ -452,6 +452,8 @@ export interface ComboboxProps {
   placement?: Placement;
   /** `plain` has no box, for a field inside another one. */
   variant?: "default" | "plain";
+  /** What it says when nothing fits. */
+  empty?: string;
   onChange?: (value: string) => void;
 }
 
@@ -492,7 +494,8 @@ export const Combobox = /* @__PURE__ */ (() =>
     const activeOpt =
       filtered.find((o) => o.value === s.activeId && !o.disabled) ??
       filtered.find((o) => !o.disabled);
-    const isPopupOpen = s.open && filtered.length > 0;
+    const isEmpty = filtered.length === 0;
+    const isPopupOpen = s.open && (!isEmpty || q !== "");
 
     const commitOpt = (opt: SelectOption) => {
       if (opt.disabled) return;
@@ -556,8 +559,8 @@ export const Combobox = /* @__PURE__ */ (() =>
             radius: "md",
             padding: "xs",
             shadow: "lg",
-            a11y: { role: "listbox" },
-            children: filtered.map((opt) =>
+            a11y: isEmpty ? undefined : { role: "listbox" },
+            children: isEmpty ? jsx(Text, { size: "sm", color: "muted", role: "status", children: props.empty ?? "Nothing matches." }) : filtered.map((opt) =>
               jsx(Press, {
                 key: opt.value,
                 id: `${props.id}-opt-${opt.value}`,
@@ -657,6 +660,7 @@ interface MenuCardOptions {
     key(input: { key: string; text: string; items: { id: string; label: string; disabled?: boolean }[] }): void;
   };
   close: () => void;
+  palette?: MenuProps["palette"];
   /** Gets ArrowLeft and ArrowRight when they don't open or close a submenu. */
   onSide?: (key: string) => boolean;
 }
@@ -678,6 +682,7 @@ export function menuCard(options: MenuCardOptions, level = 0): Node {
   return jsx(Surface, {
     id: menuId,
     label,
+    palette: options.palette,
     color: "surfaceHigh",
     border: "strong",
     radius: "md",
@@ -781,6 +786,8 @@ export interface MenuProps {
   /** How the button looks. With `trigger` or `triggerIcon` it is a compact `ghost`, unless this says something else. */
   triggerLook?: { variant?: "default" | "ghost" | "solid" | "outline" | "line"; radius?: "none" | RadiusName; flush?: boolean; selected?: boolean };
   items: readonly MenuItem[];
+  /** The colors of the menu, from `design.palettes`. Without it, the menu has those of the surface that its button is in. */
+  palette?: string | PaletteToken;
   placement?: Placement;
   onOpenChange?: (open: boolean) => void;
 }
@@ -847,7 +854,7 @@ export const Menu = /* @__PURE__ */ (() =>
           anchor: `${props.id}-trigger`,
           placement: props.placement ?? "bottom-start",
           onDismiss: close,
-          children: menuCard({ id: props.id, menuId: `${props.id}-menu`, label: props.label, items: props.items, state: s, send, close }),
+          children: menuCard({ id: props.id, menuId: `${props.id}-menu`, label: props.label, items: props.items, palette: props.palette, state: s, send, close }),
         }),
       ],
     });
@@ -1534,37 +1541,43 @@ export const SplitPane = /* @__PURE__ */ (() =>
           // Keeps the pane as wide as its size when what is in it is narrower.
           children: isHoriz ? [props.first, jsx(Canvas, { plain: true, label: "", width: current, height: 1, shapes: [] })] : props.first,
         }),
-        jsx(Press, {
-          id: `${props.id}-handle`,
-          label: props.label,
-          flush: true,
-          variant: "ghost",
-          cursor: isHoriz ? "ew-resize" : "ns-resize",
-          dragSlop: 0,
-          a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: current },
-          onPress: () => {},
-          onDragStart: () => send.beginDrag({ origin: current }),
-          onDragMove: (e: DragEvent) => {
-            const base = s.dragging ? s.dragOrigin : current;
-            const next = resizeByDelta(base, isHoriz ? e.dx : e.dy, { min, max });
-            send.set({ size: next });
-            props.onResize?.(next);
-          },
-          onDragEnd: () => send.endDrag({}),
-          onKey: (e: KeyEvent) => {
-            const next = resizeKey(current, e.key, { min, max, step });
-            if (next !== current) {
+        jsx(Stack, {
+          height: isHoriz ? "fill" : undefined,
+          maxWidth: isHoriz ? 24 : undefined,
+          justify: "center",
+          gap: "none",
+          children: jsx(Press, {
+            id: `${props.id}-handle`,
+            label: props.label,
+            flush: true,
+            variant: "ghost",
+            cursor: isHoriz ? "ew-resize" : "ns-resize",
+            dragSlop: 0,
+            a11y: { role: "slider", valueMin: min, valueMax: max, valueNow: current },
+            onPress: () => {},
+            onDragStart: () => send.beginDrag({ origin: current }),
+            onDragMove: (e: DragEvent) => {
+              const base = s.dragging ? s.dragOrigin : current;
+              const next = resizeByDelta(base, isHoriz ? e.dx : e.dy, { min, max });
               send.set({ size: next });
               props.onResize?.(next);
-              return true;
-            }
-          },
-          children: jsx(Canvas, {
-            plain: true,
-            label: "",
-            width: isHoriz ? 24 : 36,
-            height: isHoriz ? 36 : 24,
-            shapes: [{ box: true, x: isHoriz ? 9 : 0, y: isHoriz ? 0 : 9, width: isHoriz ? 6 : 36, height: isHoriz ? 36 : 6, radius: 3, color: s.dragging ? "accent" : "surface", border: s.dragging ? "accent" : "borderStrong" }],
+            },
+            onDragEnd: () => send.endDrag({}),
+            onKey: (e: KeyEvent) => {
+              const next = resizeKey(current, e.key, { min, max, step });
+              if (next !== current) {
+                send.set({ size: next });
+                props.onResize?.(next);
+                return true;
+              }
+            },
+            children: jsx(Canvas, {
+              plain: true,
+              label: "",
+              width: isHoriz ? 24 : 36,
+              height: isHoriz ? 36 : 24,
+              shapes: [{ box: true, x: isHoriz ? 9 : 0, y: isHoriz ? 0 : 9, width: isHoriz ? 6 : 36, height: isHoriz ? 36 : 6, radius: 3, color: s.dragging ? "accent" : "surface", border: s.dragging ? "accent" : "borderStrong" }],
+            }),
           }),
         }),
         jsx(Stack, {
@@ -1599,9 +1612,20 @@ export interface ReorderListProps<T extends ReorderItem = ReorderItem> {
 
 const ReorderWidget = /* @__PURE__ */ (() =>
   defineInteraction("reorder-list", {
-    description: "List that people reorder by dragging, or with Alt and an arrow.",
-    state: draggedOrderFields(),
-    transitions: draggedOrderTransitions,
+    description: "List that people reorder by dragging, with Alt and an arrow, or by picking an item up with Space.",
+    state: { ...draggedOrderFields(), held: optional(text()) },
+    transitions: {
+      ...draggedOrderTransitions,
+      /** Space picks an item up. The app gets the new order when it's put down. */
+      pickUp: (s, input: { id: string }) => {
+        s.held = input.id;
+        s.order = [];
+      },
+      putDown: (s) => {
+        s.held = null;
+        s.order = [];
+      },
+    },
     view: (s, send, props: ReorderListProps) => {
       const items = inDraggedOrder(props.items, s.order);
       const isRow = props.orientation === "horizontal";
@@ -1617,11 +1641,29 @@ const ReorderWidget = /* @__PURE__ */ (() =>
             label: item.label,
             variant: "outline",
             disabled: item.disabled,
+            selected: s.held === item.id || undefined,
+            shadow: s.held === item.id ? "lg" : undefined,
             onPress: () => {},
+            onBlur: () => s.held === item.id && send.putDown({}),
             ...(!item.disabled &&
               reorderDrag({ id: item.id, items: props.items, order: s.order, prefix: `${props.id}-item-`, axis: isRow ? "x" : "y", send, onReorder: props.onReorder })),
             onKey: (e: KeyEvent) => {
-              const moved = reorderKey(items, idx, e.key, e.alt);
+              const isHeld = s.held === item.id;
+              if (e.key === " " || (isHeld && e.key === "Enter")) {
+                if (isHeld && items.some(({ id }, index) => id !== props.items[index]!.id)) props.onReorder([...items]);
+                if (isHeld) send.putDown({});
+                else send.pickUp({ id: item.id });
+                return true;
+              }
+              if (isHeld && e.key === "Escape") {
+                send.putDown({});
+                return true;
+              }
+              const moved = reorderKey(items, idx, e.key, e.alt || isHeld);
+              if (isHeld && (moved || e.key.startsWith("Arrow"))) {
+                if (moved) send.arrange({ order: moved.items.map(({ id }) => id) });
+                return true;
+              }
               if (moved) {
                 props.onReorder(moved.items);
                 return true;

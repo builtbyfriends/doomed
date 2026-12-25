@@ -1,5 +1,5 @@
 // Faithful Seven Years right Project Cards / Pull Requests / Library pane (`01-ProjectChat` Launch Pad).
-import { Icon, IconButton, Press, Stack, Surface, Text } from "doomed";
+import { Icon, IconButton, Input, Press, Stack, Surface, Text } from "doomed";
 import { BotPill, CardRow, DiffPill, GroupHeader, MetaPill } from "./card-row";
 import { DONE_CARDS, INITIAL_CARDS, LIBRARY_DOCS, PULL_REQUESTS, type CardStatus, type ProjectCard } from "./project-data";
 
@@ -12,6 +12,12 @@ export interface CardsPaneProps {
   showWorking: boolean;
   showQueued: boolean;
   showDone: boolean;
+  searching: boolean;
+  query: string;
+  onlyBots: boolean;
+  onToggleSearch: () => void;
+  onSearch: (value: string) => void;
+  onToggleOnlyBots: () => void;
   onSelectTab: (tab: "cards" | "prs" | "library") => void;
   onSetViewMode: (mode: "list" | "columns") => void;
   onSelectCard: (id: string) => void;
@@ -28,18 +34,25 @@ export function CardsPane({
   showWorking,
   showQueued,
   showDone,
+  searching,
+  query,
+  onlyBots,
+  onToggleSearch,
+  onSearch,
+  onToggleOnlyBots,
   onSelectTab,
   onSetViewMode,
   onSelectCard,
   onToggleGroup,
   onTogglePane,
 }: CardsPaneProps) {
-  const needs = INITIAL_CARDS.filter((c) => c.status === "needs" && !(mergedLp14 && c.id === "LP-14"));
-  const working = INITIAL_CARDS.filter((c) => c.status === "working");
-  const queued = INITIAL_CARDS.filter((c) => c.status === "queued");
-  const done: ProjectCard[] = mergedLp14
-    ? [{ ...INITIAL_CARDS[0]!, status: "done" }, ...DONE_CARDS]
-    : [...DONE_CARDS];
+  const wanted = query.trim().toLowerCase();
+  const matches = (card: ProjectCard): boolean =>
+    ((!onlyBots || card.bot !== undefined) && `${card.id} ${card.title}`.toLowerCase().includes(wanted)) || (card.children ?? []).some(matches);
+  const needs = INITIAL_CARDS.filter((c) => c.status === "needs" && !(mergedLp14 && c.id === "LP-14")).filter(matches);
+  const working = INITIAL_CARDS.filter((c) => c.status === "working").filter(matches);
+  const queued = INITIAL_CARDS.filter((c) => c.status === "queued").filter(matches);
+  const done = (mergedLp14 ? [{ ...INITIAL_CARDS[0]!, status: "done" as const }, ...DONE_CARDS] : DONE_CARDS).filter(matches);
   const openPrCount = mergedLp14 ? 1 : 2;
 
   return (
@@ -100,8 +113,8 @@ export function CardsPane({
           }
           end={
             <Stack direction="row" gap="xs" align="center">
-              <IconButton icon="search" label="Search cards" onPress={() => {}} ink="muted" />
-              <IconButton icon="filter" label="Filter cards" onPress={() => {}} ink="muted" />
+              <IconButton icon="search" label="Search cards" selected={searching} onPress={onToggleSearch} ink="muted" />
+              <IconButton icon="filter" label="Only cards with a bot" selected={onlyBots} onPress={onToggleOnlyBots} ink="muted" />
               <Surface color="control" border="none" radius="sm" padding="none">
                 <Stack direction="row" gap="none" align="center">
                   <Press
@@ -126,6 +139,8 @@ export function CardsPane({
           }
         />
 
+        {rightTab === "cards" && searching && <Input width="fill" label="Find a card" value={query} onChange={onSearch} />}
+
         {rightTab === "cards" && (
           <Stack key="tab-cards" motion="effects" gap="sm" label="Card groups">
             <Stack key="group-needs" motion="spatial" gap="xs" label="Needs you">
@@ -134,14 +149,14 @@ export function CardsPane({
             </Stack>
 
             <Stack key="group-working" motion="spatial" gap="xs" label="Working">
-              <GroupHeader status="working" title="Working" count={3} open={showWorking} onToggle={() => onToggleGroup("working")} />
+              <GroupHeader status="working" title="Working" count={working.flatMap((c) => [c, ...(c.children ?? [])]).filter((c) => c.status === "working" && matches(c)).length} open={showWorking} onToggle={() => onToggleGroup("working")} />
               {showWorking &&
                 working.map((card) => (
                   <Stack key={card.id} gap="xs">
                     <CardRow card={card} selected={selectedCard === card.id} onSelect={onSelectCard} />
                     {card.children && (
                       <Stack indent="md" guide gap="xs">
-                        {card.children.map((child) => (
+                        {card.children.filter(matches).map((child) => (
                           <CardRow key={child.id} card={child} selected={selectedCard === child.id} onSelect={onSelectCard} />
                         ))}
                       </Stack>

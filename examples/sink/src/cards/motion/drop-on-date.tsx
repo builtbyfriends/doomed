@@ -32,7 +32,7 @@ export const DropOnDate = feature("motion-dates", {
           }}
           onDragEnd={(e) => { if (!e.cancelled && s.over) a.put({ day: s.over }); else a.hover({ day: "", speed: 0 }); }}
         >
-          <Stack gap="none"><Text size="sm" weight="medium">Studio walkthrough</Text><Text size="xs" mono color="muted">1 h · Room 2</Text></Stack>
+          <Stack gap="none"><Text size="sm" weight="bold">Studio walkthrough</Text><Text size="xs" mono color="muted">1 h · Room 2</Text></Stack>
         </Press>
       </Stack>
       <Stack width="fill">

@@ -40,7 +40,9 @@ export const TabsDemo = feature("drag-tabs", {
                   const moved = e.alt && reorderKey(s.order, at, e.key, true);
                   if (moved) { a.reorder({ order: moved.items }); return true; }
                   const next = s.order[at + ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 9)];
-                  if (next) a.select({ id: next });
+                  if (!next) return;
+                  a.select({ id: next });
+                  return true;
                 }}
               >
                 <Labeled icon={FILES[id]!.icon} size="xs" tint={id === s.selected ? "accent" : "muted"}>{FILES[id]!.name}</Labeled>

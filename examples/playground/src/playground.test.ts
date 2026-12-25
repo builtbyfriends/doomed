@@ -223,3 +223,8 @@ test("Kitchen Sink note: Undo and Redo go through what was typed", (t) => {
   t.press("Redo (1)");
   t.equal(note(), "Buy milk");
 });
+
+test("Download says what it downloaded", (t) => {
+  t.press("Download FLAC, 412 MB");
+  t.sees("FLAC downloaded");
+});

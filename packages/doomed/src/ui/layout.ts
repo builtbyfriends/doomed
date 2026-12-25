@@ -1,11 +1,11 @@
 // Turns the elements of a screen into shapes with positions.
-import type { TextMetrics } from "../text";
-import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Shape, Size, TextLine } from "../window";
+import { boldKey, type Bold, type TextMetrics } from "../text";
+import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "../window";
 import { intersectClip, movedClip } from "../window/clip";
 import { Backdrop } from "./backdrop";
 import type { ActivePreset, AnimatedSegment } from "./motion/animator";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "./bento";
-import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects, type TokenPadding } from "./feature";
+import { INKS, isPackedBatch, type Align, type CanvasColor, type Circles, type Drawing, type Element, type Gap, type Ink, type Lines, type Padding, type Placement, type Rects, type SidePadding, type TokenPadding } from "./feature";
 import { iconShapes } from "./kit/icons";
 import type { MotionPreset } from "./motion";
 import { canvasScale, computeAnchoredPosition } from "./kit/positioning";
@@ -18,6 +18,9 @@ export { computeAnchoredPosition };
 const graphemes = /* @__PURE__ */ new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The positions between characters. An emoji can be several units of a string, but it's one character. */
 export const boundaries = (text: string): number[] => [...[...graphemes.segment(text)].map(({ index }) => index), text.length];
+
+/** What is left of the color of a blurred edge, from the edge (0) to where the blur ends (1). */
+const blurred = (at: number): number => 0.5 * (1 - Math.min(1, at)) ** 2 * (1 + 0.5 * at);
 
 /** The points of a line around an area, `inset` from its edges. */
 function outlineOf(width: number, height: number, corner: number, inset: number): number[] {
@@ -177,6 +180,8 @@ export interface Block {
   look: Look;
   /** Minimum height constraint when `height="fill"` is active. */
   minHeight?: number;
+  /** Concentric corner-radius cap inherited from a tight rounded ancestor `Surface`. */
+  maxRadius?: number;
   /** The room at the end of a `Scroll` for what is docked over it. */
   dockRoom?: number;
   /** Only made when it shows, because it needs the exact width of all text. */
@@ -245,11 +250,13 @@ function keepInside(shapes: Shape[], from: number, box: Box): void {
   for (let i = from; i < shapes.length; i++) {
     const shape = shapes[i]!;
     if ("text" in shape || ("shadow" in shape && shape.shadow)) continue;
-    const [end, low] = [shape.x + shape.width, shape.y + shape.height];
-    if (shape.x < box.x - 0.01 || shape.y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
-    const isBeside = shape.x < inner.x + radius || end > right - line - radius;
-    const isAtCorner = radius > 0 && isBeside && (shape.y < inner.y + radius || low > bottom - line - radius);
-    if (!isAtCorner && shape.x >= inner.x && shape.y >= inner.y && end <= right - line && low <= bottom - line) continue;
+    // Something in a `Scroll` only reaches as far as the scroll.
+    const { x, y, width, height } = shape.clip ? intersectClip(shape.clip, shape) : shape;
+    const [end, low] = [x + width, y + height];
+    if (x < box.x - 0.01 || y < box.y - 0.01 || end > right + 0.01 || low > bottom + 0.01) continue;
+    const isBeside = x < inner.x + radius || end > right - line - radius;
+    const isAtCorner = radius > 0 && isBeside && (y < inner.y + radius || low > bottom - line - radius);
+    if (!isAtCorner && x >= inner.x && y >= inner.y && end <= right - line && low <= bottom - line) continue;
     const clip: Clip = intersectClip(shape.clip, inner);
     shapes[i] = { ...shape, clip: isAtCorner && !clip.round ? { ...clip, round: { ...inner, radius } } : clip };
   }
@@ -259,8 +266,8 @@ function clipShape(shape: Shape, clip: Area): Shape {
   return { ...shape, clip: intersectClip(shape.clip, clip) };
 }
 
-const isTextBold = (props: any): boolean =>
-  props.weight === "bold" || props.weight === "medium" || (props.weight === undefined && props.role === "heading");
+const boldOf = (props: any): Bold =>
+  props.weight === "medium" ? "medium" : props.weight === "bold" || (props.weight === undefined && props.role === "heading");
 
 const isMultilineInput = (element: Element): boolean => element.type === "TextArea" || Boolean(element.props.multiline);
 
@@ -335,6 +342,8 @@ export class Layout {
   /** For each size, the widths of single characters. */
   private readonly characters = new Map<number, number[]>();
   private readonly baselines = new Map<number, number>();
+  /** Concentric corner-radius cap propagated from the nearest tight rounded ancestor `Surface`. */
+  private maxChildRadius = Infinity;
 
   constructor(
     private readonly metrics: TextMetrics,
@@ -499,6 +508,8 @@ export class Layout {
           choiceSeg.boxIndex = idx;
           choiceSeg.area = { x: pill.x, y: pill.y, width: pill.width, height: pill.height };
         }
+        const seg = choiceSeg ?? (el.type === "Press" ? elementSeg : undefined);
+        if (idx >= 0 && seg && i > 0 && "points" in ctrl[i]!) (seg.glow ??= []).push(idx);
       }
     }
     const nextGroup = el?.props?.label ? `${group}/${el.props.label}` : group;
@@ -1037,7 +1048,7 @@ export class Layout {
       }
     }
     if (element?.props?.a11y?.role) {
-      const containerNode: A11yNode = { role: element.props.a11y.role, label: element.props.label || "", x, y, width, height };
+      const containerNode: A11yNode = { role: element.props.a11y.role, label: element.props.label || element.props.a11y.label || "", x, y, width, height };
       if (group) containerNode.group = group;
       nodes.push(applyA11yProps(containerNode, element.props));
     }
@@ -1083,7 +1094,11 @@ export class Layout {
       case "Press": {
         if (isPart(element)) return this.partRing(block, element);
         const { box, ink } = this.button(element, this.ownWidth(block), block.height);
-        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) return box ? [box] : [];
+        if (element.props.variant !== "line" || element.props.selected || box?.border !== undefined) {
+          const isRinged = this.attention.focused === element && this.attention.ring && !element.props.disabled;
+          // The box is first, because its color changes smoothly.
+          return box ? [box, ...(isRinged ? this.glow(box, box.radius ?? 0) : [])] : [];
+        }
         const isHovered = this.attention.hovered === element && !element.props.disabled;
         const corner = this.cornerOf(element, block.height);
         return [{ x: 0, y: 0, width: this.ownWidth(block), height: block.height, points: outlineOf(this.ownWidth(block), block.height, corner, 0.5), stroke: 1, color: ink, alpha: isHovered ? 0.4 : 0.16 }];
@@ -1111,7 +1126,10 @@ export class Layout {
 
   private cornerOf({ props }: Element, height: number): number {
     if (props.radius === "none") return 0;
-    const raw = props.radius !== undefined ? this.look.radius[props.radius as RadiusName] : this.look.controls.button.radius;
+    const raw =
+      props.radius !== undefined
+        ? this.look.radius[props.radius as RadiusName]
+        : Math.min(this.look.controls.button.radius, this.maxChildRadius);
     return Math.min(raw, height / 2);
   }
 
@@ -1119,7 +1137,19 @@ export class Layout {
     if (this.attention.focused !== element || !this.attention.ring || element.props.disabled) return [];
     const [width, height] = [block.width + 4, block.height + 4];
     const points = outlineOf(width, height, Math.min(this.cornerOf(element, height), width / 2), 0);
-    return [{ x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing }];
+    const ring: Line = { x: -2, y: -2, width, height, points, stroke: 2, color: this.look.color.focusRing };
+    return [...this.glow({ x: -3, y: -3, width: width + 2, height: height + 2 }, this.cornerOf(element, height) + 1), ring];
+  }
+
+  /** The glow of the focus ring, outside of an area. It's lines around each other that get fainter, like a shadow with a blur in CSS. */
+  private glow({ x, y, width, height }: Area, radius: number): Shape[] {
+    const { glow, opacity } = this.look.controls.focusRing;
+    return Array.from({ length: Math.ceil(glow) }, (_, i): Line => {
+      const out = i + 1;
+      const [w, h] = [width + 2 * out, height + 2 * out];
+      const corner = Math.min(radius, width / 2, height / 2) + out;
+      return { x: x - out, y: y - out, width: w, height: h, points: outlineOf(w, h, corner, 0.5), stroke: 1, color: this.look.color.focusRing, alpha: opacity * blurred((i + 0.5) / glow) };
+    });
   }
 
   private link(block: Block, element: Element): Shape[] {
@@ -1137,7 +1167,8 @@ export class Layout {
       { x: 0, y: ty + own + 1, width: w, height: 1, color: ink },
     ];
     if (this.attention.focused === element && this.attention.ring && !props.disabled) {
-      shapes.unshift({
+      const radius = Math.min(this.look.radius.sm, (lh + 2) / 2);
+      shapes.unshift(...this.glow({ x: -3, y: -1, width: w + 6, height: lh + 2 }, radius), {
         x: -3,
         y: -1,
         width: w + 6,
@@ -1179,6 +1210,12 @@ export class Layout {
     return { x: this.gapPx(x), y: this.gapPx(y) };
   }
 
+  /** The room at each side of a `Stack`. */
+  private stackPadding(padding: Gap | SidePadding = "none"): Record<"top" | "right" | "bottom" | "left", number> {
+    const { x = "none", y = "none", top = y, right = x, bottom = y, left = x } = typeof padding === "object" ? padding : { x: padding, y: padding };
+    return { top: this.gapPx(top), right: this.gapPx(right), bottom: this.gapPx(bottom), left: this.gapPx(left) };
+  }
+
   private pressPadding({ props }: Element): { x: number; y: number } {
     if (props.padding !== undefined) return this.tokenPadding(props.padding);
     if (props.flush) return { x: 0, y: 0 };
@@ -1210,7 +1247,7 @@ export class Layout {
         return this.wholeWidth(
           textOf(element),
           this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
-          isTextBold(props),
+          boldOf(props),
           Boolean(props.mono),
           Boolean(props.serif),
           Boolean(props.italic),
@@ -1246,13 +1283,20 @@ export class Layout {
       case "Grid":
         return props.columns === "auto" ? (props.minColumnWidth ?? 220) : this.widest(props.children);
       default: {
-        const indent = this.indentPx(props.indent) + 2 * this.tokenPadding(props.padding).x;
+        const { left, right } = this.stackPadding(props.padding);
+        const indent = this.indentPx(props.indent) + left + right;
         const children = (props.children as Element[]).filter(isInFlow);
         if (props.direction !== "row") return this.widest(children) + indent;
         const gap = this.gapPx(props.gap);
-        return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.naturalWidth(child) + gap, -gap)) + indent;
+        return Math.max(0, children.reduce((sum: number, child: Element) => sum + this.widthInMeasuredRow(child) + gap, -gap)) + indent;
       }
     }
+  }
+
+  /** What takes the room of a row gets its `maxWidth`, however little is in it. */
+  private widthInMeasuredRow(child: Element): number {
+    const { width, maxWidth } = child.props ?? {};
+    return width === "fill" && maxWidth !== undefined ? maxWidth : this.naturalWidth(child);
   }
 
   private widest(elements: Element[]): number {
@@ -1268,7 +1312,7 @@ export class Layout {
     return widest;
   }
   /** The room for a text in whole pixels, so that the edges of what comes after it are sharp. */
-  private wholeWidth = (text: string, size: number, bold: boolean, mono = false, serif = false, italic = false) =>
+  private wholeWidth = (text: string, size: number, bold: Bold, mono = false, serif = false, italic = false) =>
     Math.ceil(this.metrics.width(text, size, bold, mono, serif, italic));
   private choiceOptionWidth = (label: string) => this.wholeWidth(label, this.look.textSize.md, false) + 2 * this.look.controls.choice.padding.x;
   private controlHeight = () => this.lineHeight(this.look.textSize.md) + 2 * this.look.controls.input.padding.y;
@@ -1289,17 +1333,35 @@ export class Layout {
     const mh = fillsHeight ? minHeight : 0;
     const dockRoom = element.type === "Scroll" && this.underDock?.children.includes(element) ? this.underDock.room : 0;
     const known = this.blocks.get(element);
-    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && !fullBleedPane) return known;
+    if (known && (known.dockRoom ?? 0) === dockRoom && known.width === width && known.ink === ink && known.look === this.look && (known.minHeight ?? 0) === mh && (known.maxRadius ?? Infinity) === this.maxChildRadius && !fullBleedPane) return known;
     const estimate = this.estimate(element);
     // When it surely fits and has no minHeight fill constraint, its height is known without measuring text.
     const content = mh === 0 && dockRoom === 0 && !fullBleedPane && estimate.width <= width ? undefined : this.contents(element, width, ink, mh, fullBleedPane, dockRoom);
-    const block: Block = { element, width, height: content?.height ?? estimate.height, ink, look: this.look, ...(mh > 0 && { minHeight: mh }), ...(dockRoom > 0 && { dockRoom }), content };
+    const block: Block = {
+      element,
+      width,
+      height: content?.height ?? estimate.height,
+      ink,
+      look: this.look,
+      ...(mh > 0 && { minHeight: mh }),
+      ...(this.maxChildRadius < Infinity && { maxRadius: this.maxChildRadius }),
+      ...(dockRoom > 0 && { dockRoom }),
+      content,
+    };
     if (!fullBleedPane) this.blocks.set(element, block);
     return block;
   }
 
   private contentOf(block: Block): Content {
-    return (block.content ??= this.within(block.look, () => this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom)));
+    return (block.content ??= this.within(block.look, () => {
+      const prev = this.maxChildRadius;
+      this.maxChildRadius = block.maxRadius ?? Infinity;
+      try {
+        return this.contents(block.element!, block.width, block.ink, block.minHeight ?? 0, false, block.dockRoom);
+      } finally {
+        this.maxChildRadius = prev;
+      }
+    }));
   }
 
   /** A width in which nothing needs another line, and the height it then has. The exact width can be a little smaller. */
@@ -1333,8 +1395,8 @@ export class Layout {
       case "text":
         return this.oneLine(props.value, this.look.textSize.md, false);
       case "Text":
-        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || runsOf(element)) return { width: Infinity, height: 0 };
-        return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], isTextBold(props));
+        if (props.maxLines || props.truncate || props.align || props.mono || props.serif || props.italic || props.line || props.lineHeight || runsOf(element)) return { width: Infinity, height: 0 };
+        return this.oneLine(textOf(element), this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]], boldOf(props));
       case "Press": {
         const padding = this.pressPadding(element);
         const label = buttonText(element);
@@ -1372,20 +1434,23 @@ export class Layout {
         if (props.height === "fill" || props.indent || props.guide || props.maxWidth !== undefined) return { width: Infinity, height: 0 };
         const flow = (props.children as Element[]).filter(isInFlow);
         const gap = this.gapPx(props.gap);
-        const pad = this.tokenPadding(props.padding);
-        if (props.direction !== "row") return below(flow, gapOf(gap, props.divided), pad);
+        const { top, right, bottom, left } = this.stackPadding(props.padding);
+        if (props.direction !== "row") {
+          const { width, height } = below(flow, gapOf(gap, props.divided));
+          return { width: width + left + right, height: height + top + bottom };
+        }
         if (flow.some((child: Element) => child.props?.width === "fill" || child.props?.width === "sidebar")) {
           return { width: Infinity, height: 0 };
         }
         const sizes: Size[] = flow.map((child: Element) => this.estimate(child));
-        return { width: sizes.reduce((sum, { width }) => sum + width + gap, 2 * pad.x), height: this.sideBySide(flow, sizes).height + 2 * pad.y };
+        return { width: sizes.reduce((sum, { width }) => sum + width + gap, left + right), height: this.sideBySide(flow, sizes).height + top + bottom };
       }
     }
   }
 
   /** Adds up the characters, because measuring each text that doesn't show takes most of the time of a long list. */
-  private oneLine(text: string, size: number, bold: boolean): Size {
-    const font = bold ? -size : size;
+  private oneLine(text: string, size: number, bold: Bold): Size {
+    const font = size + boldKey(bold) * 10_000;
     let widths = this.characters.get(font);
     if (!widths) this.characters.set(font, (widths = []));
     let width = 0;
@@ -1520,15 +1585,17 @@ export class Layout {
       case "text":
         return this.text(props.value, width, this.look.textSize.md, false, ink);
       case "Text": {
+        const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
+        const textWidth = props.prose ? Math.min(width, Math.round(size * 38)) : width;
         const runs = runsOf(element);
-        if (runs) return this.styled(runs, props, width, ink);
+        if (runs) return this.styled(runs, props, textWidth, ink);
         const own = this.textInk(props.color, ink);
         const maxLines = props.maxLines ?? (props.truncate ? 1 : undefined);
         return this.text(
           textOf(element),
-          width,
-          this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]],
-          isTextBold(props),
+          textWidth,
+          size,
+          boldOf(props),
           own,
           Boolean(props.mono),
           props.align ?? "start",
@@ -1536,6 +1603,7 @@ export class Layout {
           Boolean(props.serif),
           Boolean(props.italic),
           props.line,
+          props.lineHeight,
         );
       }
       case "Press": {
@@ -1602,11 +1670,22 @@ export class Layout {
         const borderProp = props.border ?? (isEdgePane ? "none" : undefined);
         const border =
           borderProp === "none" ? undefined : borderProp === "strong" ? this.look.color.borderStrong : defaultBorder;
-        const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
-        const { inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH);
-        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radiusProp = props.radius ?? (isEdgePane ? "none" : "md");
-        const corner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
+        const rawCorner = radiusProp === "none" ? 0 : this.look.radius[radiusProp as RadiusName];
+        const corner = props.radius === undefined && rawCorner < 999 ? Math.min(rawCorner, this.maxChildRadius) : rawCorner;
+        const innerMinH = minHeight > 0 ? Math.max(0, minHeight - 2 * pad.y) : 0;
+        const minPad = Math.min(pad.x, pad.y);
+        const borderW = border !== undefined ? 1 : 0;
+        const prevMaxRadius = this.maxChildRadius;
+        this.maxChildRadius = corner > 0 && corner < 999 && minPad < corner ? Math.max(2, corner - minPad - borderW) : Infinity;
+        let inside: Placed[];
+        let inner: number;
+        try {
+          ({ inside, height: inner } = below(props.children, width - 2 * pad.x, this.look.space.sm, pad.x, pad.y, surfaceInk, false, undefined, 0, innerMinH));
+        } finally {
+          this.maxChildRadius = prevMaxRadius;
+        }
+        const height = Math.max(inner + 2 * pad.y, minHeight, props.minHeight ?? 0);
         const radius = corner > 0 ? Math.min(corner, Math.floor(height / 2)) : 0;
         return {
           height,
@@ -1669,9 +1748,9 @@ export class Layout {
   /** A `Stack` with room around what it has. */
   private padded({ type, props }: Element, width: number, ink: number, minHeight: number, fullBleedPane: boolean): Content {
     const { padding, ...others } = props;
-    const { x, y } = this.tokenPadding(padding);
-    const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - 2 * y) };
-    const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - 2 * x), ink, Math.max(0, minHeight - 2 * y), fullBleedPane);
+    const { top: y, right, bottom, left: x } = this.stackPadding(padding);
+    const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - y - bottom) };
+    const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - x - right), ink, Math.max(0, minHeight - y - bottom), fullBleedPane);
     let inside: Placed[] | undefined;
     if (content.inside) {
       const src = content.inside;
@@ -1691,7 +1770,7 @@ export class Layout {
     }
     return {
       ...content,
-      height: content.height + 2 * y,
+      height: y + content.height + bottom,
       inside,
       ...(shapes && { shapes }),
     };
@@ -1818,8 +1897,7 @@ export class Layout {
         fixed += w;
         return w;
       });
-      const dividerGap = isDivided ? LINE : 0;
-      const totalGap = (gap + dividerGap) * Math.max(0, children.length - 1);
+      const totalGap = gapOf(gap, isDivided) * Math.max(0, children.length - 1);
       let remaining = Math.max(0, width - fixed - totalGap);
       // What would get more than its `maxWidth` leaves the rest to the others.
       for (let i = 0; i < children.length; i++) {
@@ -1840,7 +1918,7 @@ export class Layout {
       for (let i = 0; i < children.length; i++) {
         if (isDivided && i > 0) {
           dividerXs.push(cursor);
-          cursor += LINE;
+          cursor += LINE + gap;
         }
         const child = children[i]!;
         let w = widths[i]!;
@@ -1857,6 +1935,7 @@ export class Layout {
         line.map(({ block }) => block.element!),
         line.map(({ block }) => block),
         align ?? "start",
+        leastHeight > minHeight ? leastHeight : 0,
       );
       const height = Math.max(naturalH, minHeight, leastHeight);
       const moved = down(height - Math.max(naturalH, minHeight), align ?? "start");
@@ -1915,7 +1994,7 @@ export class Layout {
     }
     let y = 0;
     const inside = lines.flatMap((line) => {
-      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block), align);
+      const { height, tops } = this.sideBySide(line.map(({ block }) => block.element!), line.map(({ block }) => block), align, lines.length === 1 ? leastHeight : 0);
       const top = y;
       y += height + gap;
       return line.map((placed, index) => ({ ...placed, y: top + tops[index]! }));
@@ -1926,9 +2005,10 @@ export class Layout {
   }
 
   /** Where things on one line go. Single lines of text stand on the same line, whatever their size, unless `align` overrides it. */
-  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[], align?: "start" | "center" | "end"): { height: number; tops: number[] } {
+  private sideBySide(elements: Element[], sizes: Pick<Size, "height">[], align?: "start" | "center" | "end", least = 0): { height: number; tops: number[] } {
     if (align) {
-      let height = 0;
+      // Each one is centered in the whole height, because centering the row after them would round twice.
+      let height = least;
       for (const s of sizes) if (s.height > height) height = s.height;
       return {
         height,
@@ -1953,9 +2033,9 @@ export class Layout {
   private baselineOf({ type, props }: Element, height: number): number | undefined {
     if (type === "text" || type === "Text") {
       const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
-      const line = this.lineHeight(size);
+      const line = props.lineHeight ?? this.lineHeight(size);
       return height === line
-        ? this.baselineIn(line, size, type === "Text" && isTextBold(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
+        ? this.baselineIn(line, size, type === "Text" && boldOf(props), type === "Text" && Boolean(props.mono), type === "Text" && Boolean(props.serif), Boolean(props.italic))
         : undefined;
     }
     if (type === "Link") {
@@ -1972,8 +2052,8 @@ export class Layout {
     return undefined;
   }
 
-  private baselineIn(height: number, size: number, bold: boolean, mono = false, serif = false, italic = false): number {
-    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * (bold ? -1 : 1);
+  private baselineIn(height: number, size: number, bold: Bold, mono = false, serif = false, italic = false): number {
+    const key = ((((height * 100 + size) * 2 + (mono ? 1 : 0)) * 2 + (serif ? 1 : 0)) * 2 + (italic ? 1 : 0)) * 3 + boldKey(bold);
     let baseline = this.baselines.get(key);
     if (baseline === undefined) {
       this.baselines.set(
@@ -1988,7 +2068,7 @@ export class Layout {
     text: string,
     width: number,
     size: number,
-    bold: boolean,
+    bold: Bold,
     fill: number,
     mono = false,
     align: Align = "start",
@@ -1996,8 +2076,8 @@ export class Layout {
     serif = false,
     italic = false,
     drawn?: "under" | "through",
+    height = this.lineHeight(size),
   ): { shapes: Shape[]; height: number } {
-    const height = this.lineHeight(size);
     const own = this.metrics.height(size, bold, mono, serif, italic);
     let lines = this.wrap(text, width, size, bold, mono, serif, italic);
     if (maxLines !== undefined && maxLines > 0 && lines.length > maxLines) {
@@ -2047,8 +2127,8 @@ export class Layout {
   /** Text with parts that look different. A line can break in a part, and all parts of a line stand on the same line. */
   private styled(runs: TextRun[], props: any, width: number, ink: number): { shapes: Shape[]; height: number; width: number } {
     const size = this.look.textSize[(props.size ?? "md") as keyof Look["textSize"]];
-    const height = this.lineHeight(size);
-    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: isTextBold({ weight }), mono, serif, italic, mark, bar, start: 0 }));
+    const height = props.lineHeight ?? this.lineHeight(size);
+    const parts = runs.map(({ text, color, weight, mono = false, serif = false, italic = false, mark, bar }) => ({ text, color, bold: boldOf({ weight }), mono, serif, italic, mark, bar, start: 0 }));
     let text = "";
     for (const part of parts) {
       part.start = text.length;
@@ -2111,7 +2191,7 @@ export class Layout {
     const isCut = maxLines !== undefined && maxLines > 0 && lines.length > maxLines;
     if (isCut) lines = lines.slice(0, maxLines);
     const { align = "start" } = props;
-    const base = this.baselineIn(height, size, isTextBold(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
+    const base = this.baselineIn(height, size, boldOf(props), Boolean(props.mono), Boolean(props.serif), Boolean(props.italic));
     let widest = 0;
     // What is behind the text comes first, so that it never covers a letter next to it.
     const behind: Box[] = [];
@@ -2136,8 +2216,16 @@ export class Layout {
         x += widths[at]!;
         const { bold, mono, serif, italic, mark, bar } = part;
         if (mark) {
-          const fill = isColorToken(mark) ? ownColorOf(this.look, mark).tint.fill : this.look.tint[mark].fill;
-          behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: fill });
+          const resolved =
+            typeof mark === "boolean"
+              ? (part.color && typeof part.color === "string" && part.color in this.look.tint ? part.color : "warning")
+              : mark;
+          const tintEntry = isColorToken(resolved)
+            ? ownColorOf(this.look, resolved).tint
+            : this.look.tint[resolved as keyof typeof this.look.tint];
+          if (tintEntry) {
+            behind.push({ x: left, y: index * height + 1, width: widths[at]!, height: height - 2, radius: MARK_RADIUS, color: tintEntry.fill });
+          }
         }
         // A part that breaks into lines has its bar only where it starts.
         if (bar && part.start >= start) {
@@ -2163,7 +2251,7 @@ export class Layout {
     return { shapes: [...behind, ...shapes], height: lines.length * height, width: widest };
   }
 
-  private wrap(text: string, width: number, size: number, bold: boolean, mono = false, serif = false, italic = false): string[] {
+  private wrap(text: string, width: number, size: number, bold: Bold, mono = false, serif = false, italic = false): string[] {
     const fits = (line: string) => this.metrics.width(line, size, bold, mono, serif, italic) <= width + 0.5;
     const breakWord = (word: string): string[] => {
       if (fits(word) || width <= 0) return [word];
@@ -2337,7 +2425,7 @@ export class Layout {
           radius: Math.max(0, trackRadius - inset),
           ...(!props.disabled && { shadow: "sm" as const }),
         };
-        return [isRinged ? { ...box, border: color.focusRing, borderWidth: 2 } : box, text];
+        return [...(isRinged ? this.glow(box, box.radius!) : []), isRinged ? { ...box, border: color.focusRing, borderWidth: 2 } : box, text];
       }),
     ];
   }
@@ -2427,7 +2515,7 @@ export class Layout {
       ? focused
         ? [{ x: 0, y: height - 2, width, height: 2, color: color.focusRing }]
         : []
-      : [{ x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.border, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
+      : [...(focused ? this.glow({ x: 0, y: 0, width, height }, controls.input.radius) : []), { x: 0, y: 0, width, height, color: fill, border: focused ? color.focusRing : color.borderStrong, borderWidth: focused ? 2 : 1, radius: controls.input.radius }];
     const typing = this.attention.typing === element;
     const caret = this.caretIn(element);
     const comp = focused && !typing && this.attention.composition ? this.attention.composition : "";

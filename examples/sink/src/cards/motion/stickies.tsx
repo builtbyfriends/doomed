@@ -41,7 +41,7 @@ export const Stickies = feature("motion-stickies", {
         { x: VIEW.width - 10, y: VIEW.height - 20, text: "Tab + arrows to nudge", size: "xs", mono: true, align: "end", color: "muted" },
         ...s.notes.flatMap(({ id, x, y }) => [
           { box: true as const, x, y: id === s.held ? y - 2 : y, ...NOTE, radius: 3, color: NOTES[id]!.color, shadow: id === s.held ? ("lg" as const) : ("sm" as const) },
-          ...NOTES[id]!.lines.map((line, i) => ({ x: x + 10, y: (id === s.held ? y - 2 : y) + 8 + i * 18, text: line, size: "sm" as const, bold: true, color: 0x362512 })),
+          ...NOTES[id]!.lines.map((line, i) => ({ x: x + 10, y: (id === s.held ? y - 2 : y) + 8 + i * 18, text: line, size: "sm" as const, bold: "medium" as const, color: 0x362512 })),
         ]),
       ]}
       parts={Object.entries(NOTES).map(([id, { lines }]) => {

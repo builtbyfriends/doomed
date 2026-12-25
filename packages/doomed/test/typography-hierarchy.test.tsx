@@ -1,7 +1,8 @@
 /** @jsxImportSource doomed */
 // Mechanical typography, APCA perceptual contrast, and visual hierarchy audit test suite.
 import { describe, expect, test } from "bun:test";
-import { apcaContrast, apcaMinLc, auditFrame, auditTextScale, contrast } from "../src";
+import { auditFrame, contrast } from "../src";
+import { apcaContrast, apcaMinLc, auditTextScale } from "../src/experimental";
 import { BAD_SUBJECTS, CLEAN_CONTROLS, renderSubject } from "./fixtures/typography-subjects";
 
 describe("APCA-W3 perceptual contrast metrology", () => {

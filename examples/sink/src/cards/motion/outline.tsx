@@ -1,9 +1,11 @@
 // A tree to put in order. Dragging to the side changes the level.
-import { Canvas, feature, Icon, list, moveTreeRow, number, Press, record, Stack, Surface, Text, text, treeRowBlock } from "doomed";
+import { Canvas, feature, Icon, list, moveTreeRow, type Node, number, Press, record, Stack, Surface, Text, text, treeRowBlock } from "doomed";
 import { Column } from "../../components/parts";
 
 const NAMES: Record<string, string> = { navbar: "Navbar", logo: "Logo", search: "Search field", footer: "Footer", legal: "Legal links" };
-const INDENT = 18;
+/** How wide `indent="sm"` is. */
+const INDENT = 16;
+const inset = (depth: number, row: Node): Node => (depth === 0 ? row : <Stack indent="sm">{inset(depth - 1, row)}</Stack>);
 const MOST_DEPTH = 2;
 
 export const Outline = feature("motion-outline", {
@@ -56,12 +58,14 @@ export const Outline = feature("motion-outline", {
                   return true;
                 }}
               >
-                <Stack direction="row" gap="xs" align="center">
-                  <Canvas plain label="" width={depth * INDENT + 1} height={1} shapes={[]} />
-                  <Icon name="dots-six-vertical" size={12} color="muted" />
-                  <Icon name={parent ? "folder-fill" : "rectangle"} color={parent ? "accent" : "muted"} />
-                  <Text size="sm" weight="medium">{NAMES[id]!}</Text>
-                </Stack>
+                {inset(
+                  depth,
+                  <Stack direction="row" gap="xs" align="center">
+                    <Icon name="dots-six-vertical" size={12} color="muted" />
+                    <Icon name={parent ? "folder-fill" : "rectangle"} color={parent ? "accent" : "muted"} />
+                    <Text size="sm" weight="medium">{NAMES[id]!}</Text>
+                  </Stack>,
+                )}
               </Press>
             );
           })}

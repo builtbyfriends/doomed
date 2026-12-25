@@ -40,7 +40,7 @@ export const dialog: DrawStage = {
       ...(box > 0.02 && !isClosed
         ? [
             { box: true as const, x: 60, y: 98, width: 340, height: 212, color: "background" as const, alpha: 0.6 * Math.min(1, box) },
-            ...card(230, 195, 270, 126, { scale: box, color: 0x161616 }),
+            ...card(230, 195, 270, 126, { scale: box, color: "surfaceHigh" }),
             ...(box > 0.9 ? [words(230, 148, "An update is ready", { align: "center", bold: true, size: "md" }), words(230, 178, "The app will close and open again.", { align: "center", color: "muted", size: "xs" }), ...button(170, "Restart", restart), ...button(290, "Later", later)] : []),
           ]
         : []),

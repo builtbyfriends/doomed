@@ -1,5 +1,5 @@
 // A payment form that says what is missing.
-import { Checkbox, choice, Divider, feature, flag, Input, Select, Stack, Text, text } from "doomed";
+import { Checkbox, choice, Divider, feature, flag, Input, secret, Select, Stack, Text, text } from "doomed";
 import { Action, Ends, FieldTop, Framed, Panel } from "../../components/parts";
 
 const COUNTRIES = [
@@ -26,11 +26,12 @@ const errorsOf = (s: Form) => ({
 });
 
 export const Checkout = feature("forms-checkout", {
-  state: { name: text(""), card: text(""), expiry: text(""), cvc: text(""), country: text(""), keep: flag(true), tried: flag(false), phase: choice(["idle", "busy", "paid"]) },
+  state: { name: text(""), card: secret(), expiry: text(""), cvc: secret(), country: text(""), keep: flag(true), tried: flag(false), phase: choice(["idle", "busy", "paid"]) },
   actions: {
-    fill: { input: { field: choice(["name", "expiry", "cvc", "country"]), to: text() }, run: (s, { field, to }) => { s[field] = field === "expiry" ? to.slice(0, 7) : field === "cvc" ? to.slice(0, 4) : to; } },
+    fill: { input: { field: choice(["name", "expiry", "country"]), to: text() }, run: (s, { field, to }) => { s[field] = field === "expiry" ? to.slice(0, 7) : to; } },
+    fillCvc: { input: { to: secret() }, run: (s, { to }) => { s.cvc = to.slice(0, 4); } },
     /** Groups the digits in fours, and takes at most 16. */
-    fillCard: { input: { to: text() }, run: (s, { to }) => { s.card = to.replace(/\D/g, "").slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 "); } },
+    fillCard: { input: { to: secret() }, run: (s, { to }) => { s.card = to.replace(/\D/g, "").slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 "); } },
     setKeep: { input: { on: flag() }, run: (s, { on }) => { s.keep = on; } },
     pay: {
       run: (s, _, { ui }) => {
@@ -72,7 +73,7 @@ export const Checkout = feature("forms-checkout", {
             </Stack>
             <Stack gap="xs" width="fill">
               <FieldTop label="CVC" error={errors?.cvc} />
-              <Input label={LABELS.cvc} placeholder="123" value={s.cvc} onChange={(to) => a.fill({ field: "cvc", to })} />
+              <Input label={LABELS.cvc} placeholder="123" value={s.cvc} onChange={(to) => a.fillCvc({ to })} />
             </Stack>
             <Stack gap="xs" width="fill">
               <FieldTop label="Billing country" error={errors?.country} />

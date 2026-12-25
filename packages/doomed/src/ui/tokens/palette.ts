@@ -2,6 +2,7 @@
 // Tree-shakable: imported only by apps that call `fromPalette()`.
 import type { Color, ColorName, Design } from "../tokens";
 import { clamp01, contrast, inkOn, mix, oklchGamutMap, READABLE, rgbToOklch } from "./color-math";
+import { isDarkHalation } from "./apca";
 
 /** Minimal 3-color input to derive a complete, WCAG-verified light & dark Doomed `Design`. */
 export interface PaletteSeed {
@@ -111,7 +112,12 @@ function deriveMode(rawBg: number, rawText: number, rawAccent: number, isDark: b
     : oklchGamutMap(clamp01(Math.min(bg.l, surf.l) - 0.038), Math.min(tintC, 0.013), bg.h);
 
   const surfaces = [rawBg, surface, surfaceLow, surfaceHigh, control];
-  const text = solveLightness(fg.l, Math.min(fg.c, 0.025), fg.h, surfaces, isDark, needed);
+  let text = solveLightness(fg.l, Math.min(fg.c, 0.025), fg.h, surfaces, isDark, needed);
+  // Avoid dark-mode halation (pure #fff on #000 -> |Lc| >= 104) while keeping high readability.
+  if (isDark && isDarkHalation(text, rawBg)) {
+    const soft = oklchGamutMap(0.945, Math.min(fg.c, 0.012), fg.h);
+    if (Math.min(...surfaces.map((s) => contrast(soft, s))) >= needed) text = soft;
+  }
 
   // Muted ink sits comfortably above `needed` while visibly receding from `text`.
   const mutedTarget = Math.min(Math.max(needed + 0.6, 5.2), 7.5);

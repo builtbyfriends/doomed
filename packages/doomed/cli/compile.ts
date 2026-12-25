@@ -96,7 +96,16 @@ export async function compile(project: Project, version: number, { stripChecks =
     showUpdateSteps: config.updates?.showSteps,
     ...(config.macos?.keychain !== undefined && { keychain: config.macos.keychain }),
   };
-  const appOptions: AppOptions = { id: config.id, version, server: config.server, sync: config.sync, design: config.design };
+  const channel = config.updates?.channel ?? (stripChecks ? "stable" : "dev");
+  const appOptions: AppOptions = {
+    id: config.id,
+    version,
+    server: config.server,
+    sync: config.sync,
+    design: config.design,
+    channel,
+    experimental: config.experimental,
+  };
   const entry = outputPath(project, "main.ts");
   // The type check skips this file, because its paths end in .ts, which TypeScript can refuse. It still checks the app that the file imports.
   await Bun.write(
@@ -125,6 +134,7 @@ export {};
     throw: false,
     define: {
       __DOOMED_STRIP_CHECKS__: JSON.stringify(stripChecks),
+      __DOOMED_CHANNEL__: JSON.stringify(channel),
     },
     plugins: stripChecks ? [stripChecksPlugin(directory)] : [],
     compile: {

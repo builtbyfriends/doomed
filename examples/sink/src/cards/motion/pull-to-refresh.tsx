@@ -5,7 +5,7 @@ import { glyph } from "../../icons";
 
 const FAR: Record<string, string> = { "Café Lumen": "120 m", "Tram 28 stop": "240 m", "Jardim da Estrela": "450 m", "Feira da Ladra": "80 m", "LX Factory": "300 m", "Mercado de Campo de Ourique": "520 m" };
 const FRESH = Object.keys(FAR).slice(3);
-const VIEW = { width: 290, height: 150 };
+const VIEW = { width: 290, height: 138 };
 const PULL = 44;
 
 export const PullToRefresh = feature("motion-pull", {

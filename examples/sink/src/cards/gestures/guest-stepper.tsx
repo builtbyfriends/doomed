@@ -12,7 +12,7 @@ export const GuestStepper = feature("motion-guests", {
     <Column maxWidth={252} gap="md">
       <Surface padding="md" border="none" shadow="md">
         <Stack gap="md">
-          <Ends start={<Text size="sm" weight="medium">Rooftop launch</Text>} end={<Text size="xs" color="muted">Fri · 7 PM</Text>} />
+          <Ends start={<Text size="sm" weight="bold">Rooftop launch</Text>} end={<Text size="xs" color="muted">Fri · 7 PM</Text>} />
           <Stack direction="row" align="center">
             <RepeatPress id="guest-less" label="Remove guest" icon="minus" variant="default" radius="full" disabled={s.guests === 0} onStep={() => a.step({ by: -1 })} />
             <Stack width="fill" gap="none" align="center"><Text size="xl" weight="bold" role="status">{String(s.guests)}</Text><Labeled icon="users" size="xs" color="muted">guests</Labeled></Stack>

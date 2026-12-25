@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { app, Choice, feature, flag, lerpColor, Press, Stack, stepSpring, Surface, Text, text } from "../src";
 import { Engine } from "../src/ui/engine";
 import { Surface as UiSurface } from "../src/ui/surface";
-import type { Box, Shape, TextLine } from "../src/window";
+import type { Box, Line, Shape, TextLine } from "../src/window";
 
 const metrics = {
   width: (s: string, size: number) => s.length * size * 0.55,
@@ -187,6 +187,91 @@ describe("Post-layout inertialized spring compositor in Surface", () => {
       surface.stepAnimations(clock);
     }
     expect(findChoicePill()!.x).toBeGreaterThan(pillMid);
+  });
+
+  test("the glow of a focused control follows its box while the box slides and changes color", () => {
+    let clock = 0;
+    let shapes: Shape[] = [];
+    const Demo = feature("glow", {
+      state: { tab: text("a") },
+      actions: { setTab: { input: { tab: text() }, run: (s, { tab }) => void (s.tab = tab) } },
+      view: (state, actions) => (
+        <Stack align="start">
+          <Choice
+            label="Tabs"
+            value={state.tab}
+            options={[
+              { value: "a", label: "A" },
+              { value: "b", label: "Pull requests" },
+            ]}
+            onChange={(tab) => actions.setTab({ tab })}
+          />
+          <Press label="Save" onPress={() => {}} />
+        </Stack>
+      ),
+    });
+    const engine = new Engine(app({ title: "Glow", features: [Demo], view: () => <Demo /> }));
+    const act = (name: string, input: any) => void engine.apply({ type: "action", name, input, by: "person", at: clock, seed: 1 });
+    const surface = new UiSurface({
+      metrics,
+      width: 600,
+      height: 500,
+      animate: true,
+      design: { controls: { focusRing: { glow: 6 } } },
+      now: () => clock,
+      onAnimating() {},
+      render: () => engine.render(act),
+      draw: (drawn) => void (shapes = drawn),
+      copy() {},
+    });
+    const press = (key: "Tab" | "ArrowRight") => {
+      surface.handle({ type: "key", key, text: "", shift: false, option: false, command: false });
+      surface.draw();
+    };
+    const isPlainBox = (shape: Shape): shape is Box => "color" in shape && !("text" in shape) && !("points" in shape) && !("batch" in shape) && !("image" in shape);
+    const glowOf = () => shapes.filter((shape): shape is Line => "points" in shape);
+    const pill = () => shapes.filter(isPlainBox).find((shape) => shape.color === surface.look.color.raised)!;
+
+    surface.draw();
+    press("Tab");
+    const isAround = () => {
+      const [box, line] = [pill(), glowOf()[0]!];
+      expect(line.x - box.x).toBeCloseTo(offset, 3);
+      expect(line.width - box.width).toBeCloseTo(-2 * offset, 3);
+      const across = line.points.filter((_, i) => i % 2 === 0);
+      expect(Math.max(...across) + Math.min(...across)).toBeCloseTo(line.width, 3);
+    };
+    const offset = glowOf()[0]!.x - pill().x;
+    isAround();
+    const start = pill();
+    press("ArrowRight");
+    clock += 40;
+    surface.stepAnimations(clock);
+    expect(pill().x).toBeGreaterThan(start.x);
+    expect(pill().width).toBeGreaterThan(start.width);
+    isAround();
+    for (let i = 0; i < 60 && surface.animating; i++) {
+      clock += 16;
+      surface.stepAnimations(clock);
+      isAround();
+    }
+    expect(surface.animating).toBe(false);
+
+    // The box of a focused button still changes its color smoothly.
+    press("Tab");
+    for (let i = 0; i < 60 && surface.animating; i++) surface.stepAnimations((clock += 16));
+    const at = surface.placeOf(surface.named("Save")!);
+    const button = () => shapes.filter(isPlainBox).find((shape) => Math.abs(shape.x - at.x) < 0.01 && Math.abs(shape.y - at.y) < 0.01)!;
+    const before = button().color;
+    surface.handle({ type: "pointer", x: at.x + 5, y: at.y + 5 });
+    surface.draw();
+    surface.stepAnimations((clock += 30));
+    const middle = button().color;
+    for (let i = 0; i < 60 && surface.animating; i++) surface.stepAnimations((clock += 16));
+    const after = button().color;
+    expect(after).not.toBe(before);
+    expect(middle).not.toBe(before);
+    expect(middle).not.toBe(after);
   });
 
   test("reducedMotion substitutes spatial layout glides with stationary opacity cross-fades", () => {

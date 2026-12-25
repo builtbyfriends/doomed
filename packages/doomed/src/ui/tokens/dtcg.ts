@@ -123,6 +123,7 @@ export interface DtcgMapping {
     button?: { paddingX?: string; paddingY?: string; compactPaddingX?: string; compactPaddingY?: string; radius?: string };
     input?: { paddingX?: string; paddingY?: string; width?: string; radius?: string };
     choice?: { paddingX?: string; paddingY?: string; inset?: string; radius?: string };
+    focusRing?: { glow?: string; opacity?: string };
     lineHeight?: { text?: string; heading?: string };
   };
 }
@@ -743,6 +744,11 @@ function applyComponentControl(controls: ControlMetrics, rest: string[], value: 
       controls.choice.radius = value;
       return true;
     }
+  } else if (comp === "focusRing") {
+    if (prop === "glow" || prop === "opacity") {
+      controls.focusRing = { ...controls.focusRing, [prop]: value };
+      return true;
+    }
   } else if (comp === "lineHeight") {
     controls.lineHeight ??= {};
     if (prop === "text") {
@@ -882,6 +888,7 @@ export function fromDTCG<const CustomNames extends readonly string[] = readonly 
     applyMapped("button", map.controls.button);
     applyMapped("input", map.controls.input);
     applyMapped("choice", map.controls.choice);
+    applyMapped("focusRing", map.controls.focusRing);
     applyMapped("lineHeight", map.controls.lineHeight);
   }
 

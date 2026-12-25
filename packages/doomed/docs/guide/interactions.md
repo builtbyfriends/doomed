@@ -83,9 +83,11 @@ Set `drag="x" | "y" | "both"` on a `Press`, `Surface` or `Stack`: the element fo
 Compose features into routeable screens under `src/screens/` (never declare `defineSync()` in `src/screens/`):
 - `screen(name, { path, title, guard, layout, view })` supports `:param`, `?query`, `*` fallback, and pure reactive route guards returning redirect paths.
 - `createRouter({ screens, initial, fallback })` returns a standard Doomed `Feature` (`router.push`, `router.replace`, `router.back`, `router.forward`), replayable in `Engine.snapshot()` and synced with browser history automatically by `mountWebApp(app, { root })` (pass `syncUrl: false` to opt out).
-- Navigate headlessly with `doomed navigate "/issues/42"` or MCP `doomed_act(op="navigate")`.
+- Go to a page with `doomed navigate "/issues/42"`.
 
 ## 5. Runtime Agent Bridge & WebMCP (`createAgent` / `registerWebMcpTools`)
-- `createAgent(engine, { allow })` exposes `snapshot()`, `query({ text, role, id })`, and policy-gated `act(steps)` (`press`, `type`, `choose`, `interact`, `action`, `navigate`, `key`).
-- `mountWebApp(def, { root, agentAllow })` (and `doomed web` / `doomed dev --web`) registers `doomed_snapshot`, `doomed_query`, and `doomed_act` on `document.modelContext` / `navigator.modelContext` by default (with `readOnlyHint` annotations and `AbortSignal` cleanup); set `webMcp: false` in `doomed.config.ts` or `mountWebApp` to opt out.
-- Verify ARIA pattern invariants (`aria-duplicate-id`, `aria-missing-controls`, `aria-invalid-range`, `aria-orphaned-role`) with `doomed audit --json` and search controls with `doomed query --json`.
+- `createAgent(engine, { allow })` has `snapshot({ within })`, `query({ text, role, id })` and `act(steps)` (`press`, `type`, `choose`, `interact`, `action`, `navigate`, `key`).
+- `act` stops at the first step that fails. For repeated labels, add `within`, `nth` or `id`. An open dialog blocks what is behind it.
+- Agents get `[redacted]` for `secure`, labels such as "Card number" and "CVC", and `hideFromAgents`. Keep the value in a `secret()` field.
+- `mountWebApp(def, { root, agentAllow })` adds `doomed_snapshot`, `doomed_query` and `doomed_act` to the page; `webMcp: false` turns them off.
+- Verify ARIA pattern invariants (`aria-duplicate-id`, `aria-missing-controls`, `aria-invalid-range`, `aria-orphaned-role`) with `doomed audit --json`.

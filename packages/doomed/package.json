@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./experimental": "./src/experimental.ts",
     "./server": "./src/sync/server.ts",
     "./server/edge": "./src/sync/server/edge.ts",
     "./test": "./src/test.ts",

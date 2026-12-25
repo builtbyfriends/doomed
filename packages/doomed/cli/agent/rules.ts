@@ -2,6 +2,8 @@
 // and oversized files without false positives in comments or string literals.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Design } from "../../src/ui/tokens";
+import { colorAdvice, findCopiedSpace, findSpacers, rawColors, sizeAdvice, usesOf } from "./rules/look";
 
 export type RuleId =
   | "no-clock"
@@ -21,7 +23,10 @@ export type RuleId =
   | "layer-pure-component"
   | "layer-screen-composition"
   | "tautological-check"
-  | "max-lines";
+  | "max-lines"
+  | "no-spacer"
+  | "use-space-token"
+  | "repeated-color";
 
 export interface RuleViolation {
   rule: RuleId;
@@ -31,6 +36,10 @@ export interface RuleViolation {
   correction: string;
   fixExample: string;
   guideTopic: string;
+  /** For `no-spacer`: the component that is only this spacer. */
+  component?: string;
+  /** Each `file:line` that has the spacer component or the repeated color. */
+  uses?: string[];
 }
 
 const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string }> = {
@@ -106,16 +115,31 @@ const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string 
     guideTopic: "ui",
     fixExample: "Split independent state into a sibling feature (wired via `uses: { Other }`) or extract pure JSX into `src/components/`.",
   },
+  "no-spacer": {
+    guideTopic: "ui",
+    fixExample: '<Stack direction="row" gap="sm" minHeight={32} end={<Save />}><Title /><Status /></Stack>',
+  },
+  "use-space-token": {
+    guideTopic: "ui",
+    fixExample: '<Surface padding={{ x: "md", y: "xs" }}><Stack gap="sm">...</Stack></Surface>',
+  },
+  "repeated-color": {
+    guideTopic: "ui",
+    fixExample: 'export const sky = defineColor("sky", { light: 0x1d68c4, dark: 0x6eb0ff }); // design: { customColors: [sky] }, then color={sky}',
+  },
 };
 
-interface Token {
-  kind: "ident" | "string" | "punct";
+export interface Token {
+  kind: "ident" | "string" | "number" | "punct";
   value: string;
   line: number;
 }
 
 /** An agent has to read a file to change it. */
 const MAX_LINES = 300;
+const MAX_REPEATED_COLOR = 2;
+/** How many places a message names. `uses` has all of them. */
+const MAX_PLACES = 8;
 const REACT_HOOKS = new Set(["useState", "useEffect", "useReducer", "useMemo", "useRef", "useCallback", "useContext"]);
 const CONSOLE_DEBUG = new Set(["log", "debug", "trace"]);
 const AOT_BANNED_FUNCS = new Set(["eval"]);
@@ -205,7 +229,8 @@ export function tokenizeTs(source: string): Token[] {
       }
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    // Without an end on its line, it's an apostrophe in a text.
+    if ((ch === "'" || ch === '"') && hasEnd(source, i)) {
       const startLine = line;
       const quote = advance();
       let str = "";
@@ -249,14 +274,28 @@ export function tokenizeTs(source: string): Token[] {
       tokens.push({ kind: "ident", value: ident, line: startLine });
       continue;
     }
+    if (/\d/.test(ch)) {
+      const [value] = /^(0[xob][\da-f_]+|\d[\d_]*(\.\d+)?(e[+-]?\d+)?)n?/i.exec(source.slice(i, i + 80))!;
+      tokens.push({ kind: "number", value, line });
+      i += value.length;
+      continue;
+    }
     tokens.push({ kind: "punct", value: ch, line });
     advance();
   }
   return tokens;
 }
 
+function hasEnd(source: string, start: number): boolean {
+  for (let i = start + 1; i < source.length && source[i] !== "\n"; i++) {
+    if (source[i] === "\\") i++;
+    else if (source[i] === source[start]) return true;
+  }
+  return false;
+}
+
 /** Analyzes a single source string and returns structured rule violations. */
-export function checkSourceRules(file: string, source: string): RuleViolation[] {
+export function checkSourceRules(file: string, source: string, { design }: { design?: Design } = {}): RuleViolation[] {
   const lines = source.trimEnd().split("\n");
   const isTest = /\.test\.tsx?$/.test(file);
   const normFile = file.replaceAll("\\", "/");
@@ -266,7 +305,7 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
   const violations: RuleViolation[] = [];
   const seen = new Set<string>();
 
-  const report = (rule: RuleId, line: number, correction: string) => {
+  const report = (rule: RuleId, line: number, correction: string, component?: string) => {
     const key = `${rule}:${line}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -279,6 +318,7 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
       correction,
       fixExample: meta.fixExample,
       guideTopic: meta.guideTopic,
+      ...(component && { component }),
     });
   };
 
@@ -562,6 +602,10 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
   // 11. Anti-reward-hacking lint: reject vacuous/tautological `checks: { ... }` invariants
   if (!isTest) {
     inspectTautologicalChecks(tokens, report);
+
+    // 11. Empty elements as spacers, and pixels that a token has
+    for (const { line, correction, component, sizes } of findSpacers(tokens)) report("no-spacer", line, correction + sizeAdvice(sizes, design), component);
+    for (const { line, correction } of findCopiedSpace(tokens, design)) report("use-space-token", line, correction);
   }
 
   if (lines.length > MAX_LINES && !isTest) {
@@ -956,12 +1000,48 @@ function detectReflexiveComparison(bodyTokens: Token[]): string | undefined {
 }
 
 /** Returns structured rule violations across all app `.ts`/`.tsx` files in `directory`. */
-export function inspectRules(directory: string): RuleViolation[] {
+export function inspectRules(directory: string, design?: Design): RuleViolation[] {
   const files = readdirSync(directory, { recursive: true })
     .map(String)
     .filter((file) => /\.tsx?$/.test(file) && file !== "api.ts" && !file.includes("node_modules"))
-    .sort();
-  return files.flatMap((file) => checkSourceRules(file, readFileSync(join(directory, file), "utf8")));
+    .sort()
+    .map((file) => ({ file, source: readFileSync(join(directory, file), "utf8") }));
+  const app = files.filter(({ file }) => !/\.test\.tsx?$/.test(file)).map(({ file, source }) => ({ file, source, tokens: tokenizeTs(source) }));
+
+  const violations = files.flatMap(({ file, source }) => checkSourceRules(file, source, { design }));
+  for (const violation of violations) {
+    const { component } = violation;
+    if (!component) continue;
+    const used = app.flatMap(({ file, tokens }) => usesOf(component, tokens).map((use) => ({ ...use, file })));
+    violation.uses = used.map(({ file, line }) => `${file}:${line}`);
+    const { length } = violation.uses;
+    if (length > 0) violation.correction = `\`${component}\` is only empty space, and ${length} ${length === 1 ? "place uses" : "places use"} it: ${placesOf(violation.uses)}. Remove it there too. ${violation.correction}${sizeAdvice(used.flatMap(({ sizes }) => sizes), design)}`;
+  }
+
+  const colors = new Map<number, { file: string; line: number; source: string }[]>();
+  for (const { file, source, tokens } of app) {
+    for (const { rgb, line } of rawColors(tokens)) colors.set(rgb, [...(colors.get(rgb) ?? []), { file, line, source }]);
+  }
+  for (const [rgb, places] of colors) {
+    if (places.length <= MAX_REPEATED_COLOR) continue;
+    const [{ file, line, source }] = places as [(typeof places)[number]];
+    const uses = places.map((place) => `${place.file}:${place.line}`);
+    violations.push({
+      rule: "repeated-color",
+      file,
+      line,
+      snippet: source.split("\n")[line - 1]!.trim(),
+      correction: `0x${rgb.toString(16).padStart(6, "0")} is written ${places.length} times: ${placesOf(uses)}. ${colorAdvice(rgb, design)}`,
+      ...RULE_REMEDIATION["repeated-color"],
+      uses,
+    });
+  }
+  return violations;
+}
+
+function placesOf(uses: string[]): string {
+  const shown = uses.slice(0, MAX_PLACES).join(", ");
+  return uses.length > MAX_PLACES ? `${shown} and ${uses.length - MAX_PLACES} more` : shown;
 }
 
 /** Formats structured violations into human/agent-readable strings with copy-paste fix hints. */
@@ -974,6 +1054,6 @@ export function formatRuleViolations(violations: RuleViolation[]): string[] {
 }
 
 /** Returns each broken rule, with the file, the line and the correction. */
-export function brokenRules(directory: string): string[] {
-  return formatRuleViolations(inspectRules(directory));
+export function brokenRules(directory: string, design?: Design): string[] {
+  return formatRuleViolations(inspectRules(directory, design));
 }

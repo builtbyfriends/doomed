@@ -79,12 +79,12 @@ export const choosesOnArrow = ({ type, props }: Element, key: string): boolean =
 
 export const overlayKey = ({ props }: Element): string => String(props.id ?? props.key ?? props.label);
 
-/** What gets the focus when a modal or popover opens. A popover for an input leaves it in the input. */
+/** What gets the focus when a modal or popover opens. In a popover without a group, only a field does. A popover for an input leaves it in the input. */
 export function overlayFocus(overlay: Element, isTyping: boolean): Element | undefined {
   const isModal = (overlay.props.kind ?? "modal") === "modal";
   if (!isModal && isTyping) return undefined;
   const first = enabled([overlay])[0];
   const group = first && groupOf([overlay], first);
   if (group) return tabStopOf(group);
-  return isModal ? first : undefined;
+  return isModal ? first : enabled([overlay]).find(({ type }) => type === "Input" || type === "TextArea");
 }

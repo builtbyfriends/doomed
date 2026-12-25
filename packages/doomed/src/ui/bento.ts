@@ -35,16 +35,20 @@ const SPANS: Record<TileSize, [columns: number, rows: number]> = {
 /**
  * Puts each card in the first place where it fits, then makes cards larger until there are no gaps.
  * If a card that is already high would have to grow, some of the last small cards are placed after the others, so that they fill the end.
+ * Of the ways to do that, the first one without a very wide card is used.
  */
 export function packBento(sizes: readonly (TileSize | undefined)[], columns: number): Packed {
   const packed = pack(sizes, columns);
   if (!packed.stretchedHigh) return packed;
   const small = sizes.flatMap((size, index) => ((size ?? "small") === "small" ? [index] : []));
+  let first: Packed | undefined;
   for (let count = 1; count <= Math.min(small.length, 2 * columns); count++) {
     const next = pack(sizes, columns, new Set(small.slice(-count)));
-    if (!next.stretchedHigh) return next;
+    if (next.stretchedHigh) continue;
+    if (small.every((index) => next.cells[index]!.columns <= 2)) return next;
+    first ??= next;
   }
-  return packed;
+  return first ?? packed;
 }
 
 function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: ReadonlySet<number> = new Set()): Packed & { stretchedHigh: boolean } {
@@ -89,6 +93,7 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
   }
 
   const height = cells.reduce((most, { row, rows }) => Math.max(most, row + rows), 0);
+  shareLastRow();
   const area = ({ columns: width, rows }: Cell) => width * rows;
   const areas = cells.map((cell) => (cell.rows > 1 ? area(cell) : Infinity));
   for (let row = 0; row < height; row++) {
@@ -119,6 +124,22 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
         occupy(cell, cell);
         changed = true;
       }
+    }
+  }
+
+  /** Moves cards from the row above to the last one, so that no card there is much wider than the others. */
+  function shareLastRow(): void {
+    if (height < 2) return;
+    const [above, end] = [grid[height - 2]!, grid[height - 1]!].map((row) => [...new Set(row)].filter((cell) => cell !== undefined)) as [Cell[], Cell[]];
+    if (![...above, ...end].every((cell) => cell.columns === 1 && cell.rows === 1) || above.length < columns) return;
+    while (above.length > end.length + 1) end.unshift(above.pop()!);
+    for (const [row, inside] of [[height - 2, above], [height - 1, end]] as const) {
+      grid[row]!.fill(undefined);
+      inside.forEach((cell, column) => {
+        cell.row = row;
+        cell.column = column;
+        occupy(cell, cell);
+      });
     }
   }
 

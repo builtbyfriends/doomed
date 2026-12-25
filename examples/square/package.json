@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "doomed dev",
     "start": "doomed start",
+    "check": "doomed check",
+    "web": "doomed web --serve",
     "dmg": "doomed dmg",
     "server": "doomed server",
     "publish-update": "doomed publish"

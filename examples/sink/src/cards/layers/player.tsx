@@ -23,7 +23,7 @@ export const Player = feature("overlays-player", {
             start={
               <Stack direction="row" gap="sm" align="center">
                 <Canvas plain label="" width={40} height={40} shapes={[{ box: true, x: 0, y: 0, width: 40, height: 40, radius: 9, color: 0xe5484d, gradient: { to: 0x5b2a86, angle: 160 } }, { circle: true, x: 28, y: 13, radius: 7, color: 0xffc53d }, { points: [6, 30, 14, 22, 20, 28, 27, 20, 34, 30], stroke: 2, color: 0xffffff, alpha: 0.7 }]} />
-                <TwoLines title="Shipping on Fridays" detail="Changelog Radio · Ep. 112" />
+                <TwoLines title="Shipping on Fridays" detail="Changelog Radio · Ep. 112" weight="bold" />
               </Stack>
             }
           />

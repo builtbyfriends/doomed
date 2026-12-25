@@ -57,6 +57,9 @@
 | `feature` | State, actions and view together |
 | `state` | Plain data with typed fields |
 | `actions` | Only way to change state |
+| `derived` | Memoized values from state and synced data, computed again only when what they read changes |
+| `scoped` | Many instances of one feature, each with its own state (`scoped: true`) |
+| `events` | Typed messages between features (`defineEvents`, `emit`, `on`) |
 | `sync` | Normalized collections, optimistic mutators, and live presence (`defineSync`) |
 | `collections` | Typed synced entity tables with O(1) secondary indexes |
 | `mutators` | Pure synchronous client/server mutations with rebase-on-sync |
@@ -79,9 +82,10 @@
 - Zero-relayout 120 FPS spring-interpolated multiplayer cursors with semantic anchor & Canvas projection
 - Consecutive unsent mutation coalescing (`coalesceKey`) and origin-scoped selective `sync.undo()` / `sync.redo()` via semantic `inverse` mutators
 - Opt-in `richText()` collaborative field backed by Eg-walker + FugueMax (non-interleaving concurrent text merges, zero stored tombstones, tree-shaken when unused)
-- Permanent server rejection rollback + `onRejected` hooks (non-blocking)
+- Permanent server rejection rollback + `onRejected` hooks (non-blocking), and `sync.revertOnReject` to put local state such as a draft back
+- Range-Based Set Reconciliation (RBSR): with CVR on, a restarted server sends only the differences
 - Bearer auth persistence (kept out of recordings; explicit prompt-free macOS Data Protection Keychain with `0600` file fallback for dev/ad-hoc/un-provisioned builds) + single-flight 401 token refresh + `signOut()` wipe
-- Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`)
+- Reference server SDK (`doomed/server`: `createSyncServer`, `memorySyncBackend`, `sqliteSyncBackend`, `reject`), and `doomed/server/edge` for Cloudflare Durable Objects (`createDurableObjectSyncAdapter`) with hibernating WebSockets
 - Renamed/converted state, synced collection, and mutator schemas validated by `doomed publish` (`was` & `dropped`)
 
 ### Field types
@@ -141,9 +145,14 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Light and dark themes
 - Follows the computer's theme
 - Apps change token values
-- Apps name their own colors
+- Apps add their own typed colors
+- Typed palettes with `definePalette`
+- Button, input and choice sizes (`controls`)
+- Whole theme from three colors (`fromPalette`)
+- Imports DTCG token files (`fromDTCG`)
 - Icons from SVG paths
 - Contrast checks in app tests
+- Focus rings can glow
 - Padding per side pair
 - Named palettes for one surface
 - Apps bring their own fonts
@@ -152,6 +161,9 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Each app chooses its contrast
 - Own theme for one surface
 - Unreadable colors fail the check
+- Spacer elements fail the check
+- Copied tokens fail the check
+- Repeated colors fail the check
 - Lists with lines between rows
 - Bento grid without gaps
 - Sidebar folds in narrow windows
@@ -179,6 +191,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Wheel and pinch zoom drawings
 - Command palettes with pages
 - Menus open submenus
+- Menus can have their own palette
 - Strips that scroll sideways
 - Lists know when they end
 - Round crops that turn
@@ -249,7 +262,7 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `map` | Semantic Markdown map of screen, state, and actions |
 | `screen` | Shows the screen as text |
 | `state` | Shows state and fetched data |
-| `audit` | Audits rendered layout, table columns, a11y, contrast, hover/focus shift, and `--motion` stability |
+| `audit` | Audits rendered layout, table columns, spacers, a11y, contrast, hover/focus shift, and `--motion` stability |
 | `log` | Shows steps and their changes |
 | `do` | Runs an action by name |
 | `press` | Presses a button by label |
@@ -265,10 +278,6 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 | `reset` | Starts the app again |
 | `set` | Puts values into state |
 | `data` | Shows or changes server data |
-| `hold` | Keeps server replies waiting |
-| `release` | Lets a held reply arrive |
-| `fail` | Makes server replies fail |
-| `succeed` | Ends holds and failures |
 | `open` | Replays the app's last run |
 | `shot` | Saves a PNG or JPEG snapshot at any tick |
 | `clip` | Saves an animated GIF across recorded ticks (macOS) |
@@ -286,6 +295,8 @@ Deterministic motion helpers: `clamp`, `lerp`, `ease`, `tween`, `spring`, plus `
 - Text appears character by character
 - Lines grow while being drawn
 - Agents stream steps without waiting
+- Agents stop at failed steps
+- Card numbers hidden from agents
 - Continues after an app update
 - Only apps from `doomed start`
 

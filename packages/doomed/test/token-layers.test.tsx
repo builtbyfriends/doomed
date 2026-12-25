@@ -13,8 +13,10 @@ import {
   fromDTCG,
   fromPalette,
   Input,
+  Link,
   type Node,
   Press,
+  Scroll,
   Stack,
   Surface as Card,
   Text,
@@ -25,7 +27,7 @@ import { Engine } from "../src/ui/engine";
 import { Surface } from "../src/ui/surface";
 import { lookOf } from "../src/ui/tokens";
 import { designCss } from "../src/web";
-import { isBox, type Shape } from "../src/window";
+import { isBox, type Line, type Shape } from "../src/window";
 
 function renderScreen(view: () => Node, design: Design = { page: 0 }, isDark = false) {
   const Page = feature("page", { state: {}, actions: {}, view });
@@ -42,10 +44,70 @@ function renderScreen(view: () => Node, design: Design = { page: 0 }, isDark = f
   });
   surface.draw();
   const at = (label: string) => surface.placeOf(surface.named(label)!);
-  return { surface, shapes, at };
+  return { surface, shapes, at, shapesNow: () => shapes };
 }
 
 describe("design.controls (compact component metrics)", () => {
+  test("a link glows too, also when it is drawn again", () => {
+    const { surface, shapesNow } = renderScreen(() => <Link label="Read more" href="https://example.com" />, { controls: { focusRing: { glow: 6 } } });
+    surface.handle({ type: "key", key: "Tab", text: "", shift: false, option: false, command: false });
+    for (let i = 0; i < 2; i++) {
+      surface.draw();
+      expect(shapesNow().filter((shape) => "points" in shape).length).toBe(6);
+    }
+  });
+
+  test("the glow in the corner of a scrolled card stays inside the round corner", () => {
+    const { surface, shapesNow } = renderScreen(
+      () => (
+        <Card padding="none">
+          <Scroll>
+            <Press label="Save" onPress={() => {}} />
+          </Scroll>
+        </Card>
+      ),
+      { controls: { focusRing: { glow: 6 } } },
+    );
+    surface.handle({ type: "key", key: "Tab", text: "", shift: false, option: false, command: false });
+    surface.draw();
+    const glows = shapesNow().filter((shape) => "points" in shape);
+    expect(glows.length).toBe(6);
+    for (const line of glows) expect(line.clip?.round?.radius).toBeGreaterThan(0);
+  });
+
+  test("the focus ring glows around each control, but only with the focus", () => {
+    const noop = () => {};
+    const view = () => (
+      <Stack align="start">
+        <Press label="Save" onPress={noop} />
+        <Input label="Email" value="" onChange={noop} />
+        <Choice label="Plan" value="a" options={[{ value: "a", label: "Free" }, { value: "b", label: "Pro" }]} onChange={noop} />
+      </Stack>
+    );
+    const color = { focusRing: { light: 0x00aa55, dark: 0x00aa55 } };
+    const glowsOf = (design: Design, label?: string) => {
+      const screen = renderScreen(view, design);
+      if (label) for (let i = 0; i < 5 && screen.surface.focusedLabel !== label; i++) screen.surface.handle({ type: "key", key: "Tab", text: "", shift: false, option: false, command: false });
+      screen.surface.draw();
+      return screen.shapesNow().filter((shape): shape is Line => "points" in shape && shape.color === 0x00aa55);
+    };
+    const design: Design = { color, controls: { focusRing: { glow: 6, opacity: 0.8 } } };
+    expect(glowsOf(design)).toEqual([]);
+    for (const label of ["Save", "Email", "Plan"]) {
+      expect(glowsOf({ color }, label)).toEqual([]);
+      const glows = glowsOf(design, label);
+      expect(glows.length).toBe(6);
+      // Each line is outside of the one before it, and fainter. All have few enough points for the GPU.
+      for (const [i, line] of glows.entries()) {
+        expect(line.points.length / 2).toBeLessThanOrEqual(32);
+        expect(line.alpha!).toBeLessThan(i === 0 ? 0.41 : glows[i - 1]!.alpha!);
+        if (i > 0) expect(line.width).toBeCloseTo(glows[i - 1]!.width + 2, 5);
+      }
+    }
+    expect(designCss(design)).toContain(":focus-visible { box-shadow: 0 0 6px 4px color-mix(in srgb, var(--focus-ring) 80%, transparent); }");
+    expect(designCss({ color })).not.toContain("color-mix(in srgb, var(--focus-ring)");
+  });
+
   test("overrides button, compact button, input, choice, and line-height metrics in native layout", () => {
     const noop = () => {};
     const view = () => (

@@ -80,7 +80,7 @@ function rowsOf({ tree }: Known, open: readonly string[], query: string) {
  * <FileTree id="files" label="Files" search files={s.files} selected={s.path} onSelect={(path) => a.show({ path })} />
  * ```
  */
-export const FileTree = defineInteraction("file-tree", {
+export const FileTree = /* @__PURE__ */ defineInteraction("file-tree", {
   description: "Files in their folders. ArrowRight and ArrowLeft open and close folders.",
   state: { opened: list(text()), changed: flag(false), query: text(), active: optional(text()) },
   transitions: {

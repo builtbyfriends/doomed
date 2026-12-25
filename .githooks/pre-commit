@@ -1,0 +1,6 @@
+#!/bin/sh
+# Blocks commits that skip Doomed's experiments flow (new ungated exports/CLI commands,
+# ad-hoc env/config bypasses, unearned stable-surface edits, or ungated new feature modules).
+# Enable with: `bun run hooks:install` (sets `git config core.hooksPath .githooks`).
+set -e
+bun tools/check-experiments.ts --staged
