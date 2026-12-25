@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createSyncServer, type SyncServer } from "@doomed/sync/server";
 import type { App } from "@doomed/ui/feature";
+import type { Design } from "@doomed/protocol/tokens";
 import type { Project } from "../project";
 
 export interface LoadedApp {
@@ -12,6 +13,8 @@ export interface LoadedApp {
   directory: string;
   /** The file that other threads can load it from. */
   entry?: string;
+  /** Optional app design tokens from `doomed.config.ts`. */
+  design?: Design;
 }
 
 let freshCounter = 0;
@@ -45,8 +48,10 @@ function importFreshUrl(filePath: string): string {
   return url.href;
 }
 
-export const loadApp = ({ directory, config }: Project, options?: { fresh?: boolean }): Promise<LoadedApp> =>
-  loadEntry(resolve(directory, config.entry), config.entry, options?.fresh);
+export const loadApp = async ({ directory, config }: Project, options?: { fresh?: boolean }): Promise<LoadedApp> => {
+  const loaded = await loadEntry(resolve(directory, config.entry), config.entry, options?.fresh);
+  return { ...loaded, design: config.design };
+};
 
 /** Loads an app and its optional sync server (`api.ts`, or an automatic in-memory `SyncServer` if `app.sync` is set). */
 export async function loadEntry(entry: string, name = entry, fresh = false): Promise<LoadedApp> {

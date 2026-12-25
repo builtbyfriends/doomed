@@ -328,7 +328,7 @@ export const HoldPress = /* @__PURE__ */ (() =>
         shapes: [
           { box: true, x: 0, y: 0, width, height: 42, radius: 10, color: "surface", border: color },
           { box: true, x: 0, y: 0, width: part * width, height: 42, color },
-          { x: width / 2, y: 11, text: label, size: "sm", bold: true, align: "center", color: part > 0.6 ? "onAccent" : color },
+          { x: width / 2, y: 11, text: label, size: "sm", bold: true, align: "center", color: part >= 0.5 ? "onAccent" : color },
         ],
         onStart: () => send.hold({ byKey: false, time }),
         onEnd: (_at: PadPoint, cancelled: boolean) => {

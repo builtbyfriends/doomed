@@ -1,9 +1,13 @@
 // Bounded visited-state FIFO BFS (Layer 2) + Frontier-Launched Swarm DST (Layer 3) over Doomed's real Engine & Simulation.
 import type { SyncServer, SyncServerCheckpoint } from "@doomed/sync/server";
 import { FRAME_MS, type Entry, type Snapshot } from "@doomed/ui/engine";
+import { flagEnabled } from "@doomed/protocol/flags";
+import { estimatedMetrics } from "@doomed/window/text";
 import type { Element, UiControls } from "@doomed/ui/feature";
+import { auditFrame } from "@doomed/ui/inspect/audit";
 import { Simulation } from "@doomed/ui/inspect/simulation";
-import { controls, optionsOf } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
+import { controls, optionsOf, toText } from "@doomed/ui/screen";
 import type { ExploreStep, Run } from "../explore";
 import type { LoadedApp } from "../load";
 import { canonicalStateHash, coarseStateBucket, screenSignature } from "./canonical";
@@ -365,6 +369,50 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
   const queue: QueueItem[] = [];
   let transitionsExplored = 0;
   let maxDepthReached = 0;
+  const auditedSigs = new Set<string>();
+  const seenFrameErrors = new Set<string>();
+
+  const countElements = (els: readonly Element[]): number => {
+    let n = els.length;
+    for (const el of els) {
+      const kids = el.props?.children;
+      if (Array.isArray(kids)) n += countElements(kids);
+    }
+    return n;
+  };
+  const auditReachedScreen = (sim: Simulation, screen: Element[], sig: string, steps: ExploreStep[], findings: UniversalOracleFinding[]) => {
+    const keySig = `${sig}\0${countElements(screen)}\0${toText(screen)}`;
+    if (!runOracles || !flagEnabled("viewport_bounded_overlays") || auditedSigs.has(keySig)) return;
+    auditedSigs.add(keySig);
+    for (const [width, height] of [[1024, 768], [640, 400]] as const) {
+      const surface = new Surface({
+        metrics: estimatedMetrics,
+        design: loaded.design,
+        isDark: loaded.design?.theme === "dark",
+        width,
+        height,
+        render: () => sim.screen(),
+        draw() {},
+        copy() {},
+      });
+      try {
+        for (const f of auditFrame(surface, { checkLayoutShift: false })) {
+          if (f.severity !== "error") continue;
+          const key = `${f.rule}\0${f.label ?? ""}\0${width}x${height}`;
+          if (seenFrameErrors.has(key)) continue;
+          seenFrameErrors.add(key);
+          findings.push({
+            kind: "frame-audit",
+            severity: "error",
+            message: `[${width}×${height}] [${f.rule}] ${f.detail}`,
+            steps,
+          });
+        }
+      } finally {
+        surface.close();
+      }
+    }
+  };
 
   try {
     // 1. Cross-tenant scopeFilter oracle (runs upfront once when server has scopeFilter)
@@ -413,6 +461,7 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
       const rootSig = screenSignature(rootScreen);
       const rootBucket = coarseStateBucket(rootSim, rootScreen);
       bucketCounts.set(rootBucket, 1);
+      auditReachedScreen(rootSim, rootScreen, rootSig, [], oracleFindings);
 
       nodes.set(rootHash, {
         hash: rootHash,
@@ -537,6 +586,7 @@ export function exploreBfs(loaded: LoadedApp, options: BfsOptions = {}): BfsOutc
         }
 
         if (!nodes.has(childHash)) {
+          auditReachedScreen(childSim!, childScreen!, childSig, nextSteps, oracleFindings);
           const nextDepth = item.depth + 1;
           if (nextDepth > maxDepthReached) maxDepthReached = nextDepth;
           const childNode: UiGraphNode = {

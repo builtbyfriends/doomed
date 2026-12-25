@@ -1,6 +1,7 @@
 // Deterministic app tests (including offline, optimistic rollback, live cursors, and multi-client convergence).
 // `doomed test` runs them in milliseconds with zero sockets or real clocks.
 import type { CursorPoint } from "@doomed/protocol/sync";
+import { flagEnabled } from "@doomed/protocol/flags";
 import type { SyncServer } from "@doomed/sync/server";
 import { estimatedMetrics } from "@doomed/window/text";
 import { auditFrame, auditMotion, formatAudit, type AuditFinding, type AuditOptions, type MotionAuditOptions } from "./inspect/audit";
@@ -50,16 +51,23 @@ export class AppTest {
   private surface: Surface | undefined;
   /** The design of the app, for the screens that tests lay out. */
   private readonly design: Design | undefined;
+  private readonly autoAudit: boolean;
 
   constructor(
     private readonly app: App<any>,
     createServerOrShared?: (() => SyncServer | undefined) | SyncServer,
-    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any>; design?: Design } = {},
+    options: { online?: boolean; paused?: boolean; initialPresence?: Record<string, any>; design?: Design; autoAudit?: boolean } = {},
   ) {
     this.design = options.design;
+    this.autoAudit = options.autoAudit ?? flagEnabled("viewport_bounded_overlays");
     this.sharedServer = typeof createServerOrShared === "function" ? createServerOrShared() : createServerOrShared;
     this.simulation = this.start(undefined, options);
     this.simulation.settle();
+  }
+
+  private checkAutoAudit(): void {
+    if (!this.autoAudit) return;
+    this.audit({ checkLayoutShift: false });
   }
 
   private start(
@@ -224,20 +232,25 @@ export class AppTest {
 
   press(label: string, where?: { in?: string; nth?: number }): void {
     this.simulation.use(label, "Press", (props) => props.onPress(), where && { within: where.in, nth: where.nth });
+    this.checkAutoAudit();
   }
   type(label: string, text: string, where?: { in?: string; nth?: number }): void {
     this.simulation.use(label, "Input", (props) => props.onChange(text), where && { within: where.in, nth: where.nth });
+    this.checkAutoAudit();
   }
   /** Draws one line in a `Canvas`. Each x is followed by its y. */
   draw(label: string, points: number[], where?: { in?: string; nth?: number }): void {
     this.simulation.draw(label, [points], where && { within: where.in, nth: where.nth });
+    this.checkAutoAudit();
   }
   /** Presses Enter in an input. */
   submit(label: string, where?: { in?: string; nth?: number }): void {
     this.simulation.use(label, "Input", (props) => props.onSubmit?.(), where && { within: where.in, nth: where.nth });
+    this.checkAutoAudit();
   }
   choose(label: string, value: string, where?: { in?: string; nth?: number }): void {
     this.simulation.choose(label, value, where && { within: where.in, nth: where.nth });
+    this.checkAutoAudit();
   }
   /** Fires a feature-registered keyboard shortcut (e.g. `"mod+n"`, `"mod+k"`). */
   shortcut(combo: string): boolean {
@@ -319,6 +332,7 @@ export class AppTest {
     this.window().handle({ type: "down", ...at, clicks: 1, shift: false });
     this.window().handle({ type: "up", ...at });
     this.window();
+    this.checkAutoAudit();
   }
   /**
    * Drags an element with the mouse, by a distance or to the middle of another one.
@@ -341,6 +355,7 @@ export class AppTest {
     by.hold?.();
     this.window().handle({ type: "up", ...end });
     this.window();
+    this.checkAutoAudit();
   }
   /** Moves the mouse over an element without a button down: to its middle, or `at` ratios of its size. */
   hover(name: string, at: { x: number; y: number } = { x: 0.5, y: 0.5 }): void {
@@ -383,6 +398,7 @@ export class AppTest {
       command: has("mod"),
     });
     this.window();
+    this.checkAutoAudit();
   }
   /** The label of the control that has the focus after `click` and `key`. */
   get focused(): string | undefined {

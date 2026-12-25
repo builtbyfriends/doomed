@@ -57,11 +57,11 @@ test("a menu has the colors around its button, or those of its own palette", () 
         </Card>
       ),
     });
-    const t = new AppTest(app({ title: "Colors", features: [Page], view: () => <Page /> }));
+    const palettes = { near: { surfaceHigh: { light: near, dark: near } }, far: { surfaceHigh: { light: far, dark: far } } };
+    const t = new AppTest(app({ title: "Colors", features: [Page], view: () => <Page /> }), undefined, { design: { palettes }, autoAudit: false });
     t.press("More");
     t.press("Inside");
     let shapes: Shape[] = [];
-    const palettes = { near: { surfaceHigh: { light: near, dark: near } }, far: { surfaceHigh: { light: far, dark: far } } };
     new Surface({ metrics: estimatedMetrics, width: 500, height: 300, design: { palettes }, render: () => t.engine.render(() => {}), draw: (drawn) => void (shapes = drawn), copy() {} }).draw();
     return shapes.filter(isBox).map(({ color }) => color).filter((color) => color === near || color === far);
   };

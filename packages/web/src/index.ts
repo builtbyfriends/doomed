@@ -704,9 +704,9 @@ ${codeColorNames.map((name) => `.dm-color-${name} { color: var(--code-${name}); 
 .dm-overlay.dm-modal.dm-side-left { justify-content: flex-start; align-items: stretch; padding: 0; }
 .dm-overlay.dm-modal.dm-side-bottom { align-items: flex-end; justify-content: stretch; padding: 0; }
 .dm-modal-card { width: min(480px, 100%); max-height: 90vh; overflow-y: auto; }
-.dm-side-right > .dm-modal-card, .dm-side-left > .dm-modal-card { width: min(380px, 90vw); height: 100vh; max-height: 100vh; display: flex; flex-direction: column; }
-.dm-side-bottom > .dm-modal-card { width: 100%; max-height: 85vh; }
-.dm-overlay.dm-popover { position: fixed; z-index: 1010; max-width: 320px; }
+.dm-side-right > .dm-modal-card, .dm-side-left > .dm-modal-card { width: min(380px, 90vw); height: 100dvh; max-height: 100dvh; display: flex; flex-direction: column; overflow-y: auto; }
+.dm-side-bottom > .dm-modal-card { width: 100%; max-height: 85dvh; overflow-y: auto; }
+.dm-overlay.dm-popover { position: fixed; z-index: 1010; max-width: 320px; max-height: calc(100dvh - 16px); overflow-y: auto; }
 .dm-overlay.dm-toast { position: fixed; right: max(16px, var(--page)); bottom: max(16px, var(--page)); z-index: 1020; max-width: 360px; }
 .dm-btn {
   display: inline-flex;
