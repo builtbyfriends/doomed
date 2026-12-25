@@ -1,23 +1,26 @@
 {
   "name": "@doomed/code",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "files": ["src"],
   "exports": {
     ".": "./src/index.ts"
   },
   "engines": {
     "bun": ">=1.5.0"
   },
+  "peerDependencies": {
+    "doomed": "*"
+  },
   "dependencies": {
     "@pierre/diffs": "1.7.3",
     "@pierre/trees": "1.5.0",
     "@shikijs/core": "4.8.2",
-    "@shikijs/engine-javascript": "4.8.2",
-    "doomed": "workspace:*"
+    "@shikijs/engine-javascript": "4.8.2"
   },
   "devDependencies": {
     "@shikijs/langs-precompiled": "4.8.2",
-    "@types/bun": "^1.5.0"
+    "@types/bun": "catalog:",
+    "doomed": "workspace:*"
   }
 }

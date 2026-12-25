@@ -2,13 +2,13 @@
 // Tests for what is drawn behind the content of a `Surface` or a `Stack`.
 import { describe, expect, test } from "bun:test";
 import { app, circles, feature, Input, number, Press, rects, Scroll, Stack, Surface as Card, text, Text, type Drawing, type Node } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { auditFrame } from "../src/ui/inspect/audit";
-import { toMarkdown } from "../src/ui/inspect";
-import { Engine } from "../src/ui/engine";
-import { toText } from "../src/ui/screen";
-import { Surface, type SurfaceOptions } from "../src/ui/surface";
-import type { Box, Shape, Size } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { auditFrame } from "@doomed/ui/inspect/audit";
+import { toMarkdown } from "@doomed/ui/inspect";
+import { Engine } from "@doomed/ui/engine";
+import { toText } from "@doomed/ui/screen";
+import { Surface, type SurfaceOptions } from "@doomed/ui/surface";
+import type { Box, Shape, Size } from "@doomed/window";
 
 const DOT = 0x123456;
 const dotAt = (x: number): Drawing => ({ box: true, x, y: 5, width: 10, height: 10, color: DOT });

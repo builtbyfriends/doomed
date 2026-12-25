@@ -7,16 +7,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { app, collection, defineSync, feature, Press, text } from "../src";
-import { dataDirectory } from "../src/data-directory";
-import { applyDelta } from "../src/updater/delta";
-import { createRelease, TARGET } from "../src/updater/release";
-import { startUpdateServer } from "../src/updater/server";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { SyncTransport } from "../src/sync/transport";
-import { recordingPath, startRecording } from "../src/ui/inspect/recording";
-import { startApp } from "../src/ui/start";
-import { listenForReleases } from "../src/updater/stream";
-import { ShmHost, ShmWriter } from "../src/window/shm";
+import { dataDirectory } from "@doomed/protocol/data-directory";
+import { applyDelta } from "@doomed/updater/delta";
+import { createRelease, TARGET } from "@doomed/updater/release";
+import { startUpdateServer } from "@doomed/updater/server";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { SyncTransport } from "@doomed/sync/transport";
+import { recordingPath, startRecording } from "@doomed/ui/inspect/recording";
+import { startApp } from "@doomed/ui/start";
+import { listenForReleases } from "@doomed/updater/stream";
+import { ShmHost, ShmWriter } from "@doomed/window/shm";
 
 function makeMalformedDelta(matchesBytes: number[], addedBytes: number[]): Uint8Array {
   const parts = [Uint8Array.from(matchesBytes), new Uint8Array(0), new Uint8Array(0), Uint8Array.from(addedBytes)];

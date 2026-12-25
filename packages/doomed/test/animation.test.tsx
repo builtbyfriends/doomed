@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { app, Choice, feature, flag, lerpColor, Press, Stack, stepSpring, Surface, Text, text } from "../src";
-import { Engine } from "../src/ui/engine";
-import { Surface as UiSurface } from "../src/ui/surface";
-import type { Box, Shape, TextLine } from "../src/window";
+import { Engine } from "@doomed/ui/engine";
+import { Surface as UiSurface } from "@doomed/ui/surface";
+import type { Box, Shape, TextLine } from "@doomed/window";
 
 const metrics = {
   width: (s: string, size: number) => s.length * size * 0.55,

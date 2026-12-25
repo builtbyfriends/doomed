@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { exploreDetailed, replayExplore } from "../cli/agent/explore";
-import { loadApp, type LoadedApp } from "../cli/agent/load";
-import { loadProject } from "../cli/project";
+import { exploreDetailed, replayExplore } from "@doomed/cli/agent/explore";
+import { loadApp, type LoadedApp } from "@doomed/cli/agent/load";
+import { loadProject } from "@doomed/cli/project";
 import { app, collection, defineSync, feature, flag, list, number, Press, Stack, text, Text } from "../src/index";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
 
 function loadedOf(built: ReturnType<typeof app>, createServer?: () => ReturnType<typeof createSyncServer>): LoadedApp {
   return {

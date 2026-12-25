@@ -4,9 +4,9 @@
 // - Fine photographic 35mm Kodak Tri-X film grain and gentle natural optical vignette (no RGB shift, no VHS gimmicks, no strobe)
 // - Clean, razor-legible full-bleed dark Doomed app UI + understated typography + iconic winged DOOMED sigil
 import { resolve } from "node:path";
-import { clamp } from "../../packages/doomed/src/ui/motion";
-import type { Area, Box, ImageShape, Line, Shape, TextLine } from "../../packages/doomed/src/window";
-import { textWidth } from "../../packages/doomed/src/window/macos/text";
+import { clamp } from "@doomed/ui/motion";
+import type { Area, Box, ImageShape, Line, Shape, TextLine } from "@doomed/window";
+import { textWidth } from "@doomed/window/macos/text";
 
 export const W = 1280;
 export const H = 720;

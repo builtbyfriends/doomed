@@ -20,12 +20,12 @@ import {
   Text,
   unreadable,
 } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { lookOf } from "../src/ui/tokens";
-import { designCss } from "../src/web";
-import { isBox, type Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { lookOf } from "@doomed/protocol/tokens";
+import { designCss } from "@doomed/web";
+import { isBox, type Shape } from "@doomed/window";
 
 function renderScreen(view: () => Node, design: Design = { page: 0 }, isDark = false) {
   const Page = feature("page", { state: {}, actions: {}, view });

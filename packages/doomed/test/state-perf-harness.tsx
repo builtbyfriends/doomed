@@ -19,13 +19,13 @@ import {
   Text,
   text,
 } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { PROTOCOL_VERSION } from "../src/sync/protocol";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { SyncStore } from "../src/sync/store";
-import { Engine } from "../src/ui/engine";
-import { Surface as UiSurface } from "../src/ui/surface";
-import { Viewport } from "../src/window/viewport";
+import { estimatedMetrics } from "@doomed/window/text";
+import { PROTOCOL_VERSION } from "@doomed/protocol/sync";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { SyncStore } from "@doomed/sync/store";
+import { Engine } from "@doomed/ui/engine";
+import { Surface as UiSurface } from "@doomed/ui/surface";
+import { Viewport } from "@doomed/window/viewport";
 
 export interface HeadlessPerfMetrics {
   /** 1. Toggling 1 widget in a 10-feature app (catches global widgetVersion invalidation storms). */

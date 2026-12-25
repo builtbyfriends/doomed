@@ -5,7 +5,9 @@
     "": {
       "name": "doomed-workspace",
       "devDependencies": {
+        "@types/bun": "catalog:",
         "doomed": "workspace:*",
+        "typescript": "catalog:",
       },
     },
     "examples/board": {
@@ -84,6 +86,23 @@
         "doomed": "workspace:*",
       },
     },
+    "packages/cli": {
+      "name": "@doomed/cli",
+      "version": "0.1.0",
+      "bin": {
+        "doomed": "./src/index.ts",
+      },
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+        "@doomed/sync": "workspace:*",
+        "@doomed/ui": "workspace:*",
+        "@doomed/updater": "workspace:*",
+        "@doomed/web": "workspace:*",
+        "@doomed/window": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/code": {
       "name": "@doomed/code",
       "version": "0.1.0",
@@ -92,27 +111,127 @@
         "@pierre/trees": "1.5.0",
         "@shikijs/core": "4.8.2",
         "@shikijs/engine-javascript": "4.8.2",
-        "doomed": "workspace:*",
       },
       "devDependencies": {
         "@shikijs/langs-precompiled": "4.8.2",
-        "@types/bun": "^1.5.0",
+        "@types/bun": "catalog:",
+        "doomed": "workspace:*",
+      },
+      "peerDependencies": {
+        "doomed": "*",
       },
     },
     "packages/doomed": {
       "name": "doomed",
       "version": "0.1.0",
       "bin": {
-        "doomed": "./cli/index.ts",
+        "doomed": "./bin/doomed.ts",
       },
       "dependencies": {
-        "@types/bun": "^1.5.0",
-        "typescript": "^7.1.2",
+        "@doomed/cli": "workspace:*",
+        "@doomed/protocol": "workspace:*",
+        "@doomed/sync": "workspace:*",
+        "@doomed/ui": "workspace:*",
+        "@doomed/updater": "workspace:*",
+        "@doomed/web": "workspace:*",
+        "@doomed/window": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/protocol": {
+      "name": "@doomed/protocol",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/sync": {
+      "name": "@doomed/sync",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+        "@doomed/window": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/ui": {
+      "name": "@doomed/ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+        "@doomed/sync": "workspace:*",
+        "@doomed/window": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/updater": {
+      "name": "@doomed/updater",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+        "@doomed/sync": "workspace:*",
+        "@doomed/ui": "workspace:*",
+        "@doomed/window": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/web": {
+      "name": "@doomed/web",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+        "@doomed/sync": "workspace:*",
+        "@doomed/ui": "workspace:*",
+        "@doomed/window": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/window": {
+      "name": "@doomed/window",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
       },
     },
   },
+  "catalog": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2",
+  },
   "packages": {
+    "@doomed/cli": ["@doomed/cli@workspace:packages/cli"],
+
     "@doomed/code": ["@doomed/code@workspace:packages/code"],
+
+    "@doomed/protocol": ["@doomed/protocol@workspace:packages/protocol"],
+
+    "@doomed/sync": ["@doomed/sync@workspace:packages/sync"],
+
+    "@doomed/ui": ["@doomed/ui@workspace:packages/ui"],
+
+    "@doomed/updater": ["@doomed/updater@workspace:packages/updater"],
+
+    "@doomed/web": ["@doomed/web@workspace:packages/web"],
+
+    "@doomed/window": ["@doomed/window@workspace:packages/window"],
 
     "@pierre/diffs": ["@pierre/diffs@1.7.3", "", { "dependencies": { "@pierre/highlights": "0.7.0", "@pierre/patches": "0.0.1", "@pierre/theme": "2.1.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-hWrOIKrfivPdzGsimfV5aCNXvaIH6OkI9LKUbSKEf9jNCb89zL5OI2NOOEEaHnZH2CzwtlEXgjPs1QGn4Oy3fQ=="],
 

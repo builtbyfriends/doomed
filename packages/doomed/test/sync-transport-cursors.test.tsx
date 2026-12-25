@@ -1,13 +1,13 @@
 /** @jsxImportSource doomed */
 import { describe, expect, test } from "bun:test";
-import type { SyncEvent } from "../src/messages";
+import type { SyncEvent } from "@doomed/window/messages";
 import { app, choice, collection, defineSync, feature, number, text } from "../src";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { SyncTransport } from "../src/sync/transport";
-import { loadTextMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Canvas, Press, Stack } from "../src/ui/feature";
-import { Surface } from "../src/ui/surface";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { SyncTransport } from "@doomed/sync/transport";
+import { loadTextMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Canvas, Press, Stack } from "@doomed/ui/feature";
+import { Surface } from "@doomed/ui/surface";
 
 const Note = collection("notes", { body: text(), updatedAt: number() });
 const sync = defineSync({

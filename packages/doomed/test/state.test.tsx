@@ -3,13 +3,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { explore } from "../cli/agent/explore";
-import { loadEntry } from "../cli/agent/load";
+import { explore } from "@doomed/cli/agent/explore";
+import { loadEntry } from "@doomed/cli/agent/load";
 import { app, choice, collection, defineSync, feature, flag, Input, list, number, optional, Press, record, text, type App } from "../src";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { Engine, type Entry } from "../src/ui/engine";
-import { readRecording, startRecording } from "../src/ui/inspect/recording";
-import { Simulation } from "../src/ui/inspect/simulation";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { Engine, type Entry } from "@doomed/ui/engine";
+import { readRecording, startRecording } from "@doomed/ui/inspect/recording";
+import { Simulation } from "@doomed/ui/inspect/simulation";
 
 const only = (...features: App<any>["features"]): App<any> => app({ title: "Test", features, view: () => null });
 

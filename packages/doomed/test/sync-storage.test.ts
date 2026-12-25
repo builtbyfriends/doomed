@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lostState, savedShape } from "../cli/saved-shape";
+import { lostState, savedShape } from "@doomed/cli/saved-shape";
 import { app, collection, defineSync, feature, number, text, was } from "../src";
-import { IdbSyncStorage } from "../src/sync/storage/idb";
-import { FileAuthStorage, SqliteSyncStorage } from "../src/sync/storage/sqlite";
+import { IdbSyncStorage } from "@doomed/sync/storage/idb";
+import { FileAuthStorage, SqliteSyncStorage } from "@doomed/sync/storage/sqlite";
 
 describe("Durable Sync Storage (SQLite WAL, IndexedDB, Auth, Schema Evolution)", () => {
   test("SqliteSyncStorage persists records, outbox, rejections, cookies, and versioned feature state across restarts", () => {

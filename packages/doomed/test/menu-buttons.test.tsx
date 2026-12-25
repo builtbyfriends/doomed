@@ -1,8 +1,8 @@
 // A menu with its own button, and with checks that keep it open.
 import { expect, test } from "bun:test";
 import { app, choice, feature, list, Menu, Text } from "../src";
-import { AppTest } from "../src/test";
-import { controls, toText } from "../src/ui/screen";
+import { AppTest } from "@doomed/ui/test";
+import { controls, toText } from "@doomed/ui/screen";
 
 const STATES = ["open", "done"] as const;
 

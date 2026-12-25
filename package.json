@@ -1,18 +1,32 @@
 {
   "name": "doomed-workspace",
   "private": true,
-  "workspaces": ["packages/*", "examples/*"],
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "workspaces": {
+    "packages": ["packages/*", "examples/*"],
+    "catalog": {
+      "@types/bun": "^1.5.0",
+      "typescript": "^7.1.2"
+    }
+  },
   "scripts": {
     "test": "bun test",
     "test:headless": "bun tools/run-tests.ts headless",
     "test:window": "bun tools/run-tests.ts window",
-    "doc:lint": "bun packages/doomed/cli/index.ts doc-lint packages/doomed --max-lines 130 --max-bytes 9500 --skills-dir skills --docs-dir docs/guide",
+    "doc:lint": "bun packages/cli/src/index.ts doc-lint packages/doomed --max-lines 130 --max-bytes 9500 --skills-dir skills --docs-dir docs/guide",
     "check:structure": "bun tools/check-structure.ts",
+    "typecheck": "bun tools/typecheck.ts",
+    "pack": "bun run script/pack.ts",
     "bench": "bun bench/index.ts",
     "bench:fps": "bun bench/fps.ts",
     "bench:fast": "bun bench/fast.ts",
     "bench:headless": "bun bench/headless.ts"
   },
-  "devDependencies": { "doomed": "workspace:*" },
+  "devDependencies": {
+    "doomed": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  },
   "engines": { "bun": ">=1.5.0" }
 }

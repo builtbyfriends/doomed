@@ -11,9 +11,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseLine } from "../cli/agent/drive";
-import { handleMcpRequest } from "../cli/mcp";
-import { loadProject } from "../cli/project";
+import { parseLine } from "@doomed/cli/agent/drive";
+import { handleMcpRequest } from "@doomed/cli/mcp";
+import { loadProject } from "@doomed/cli/project";
 import {
   app,
   auditMotion,
@@ -32,11 +32,11 @@ import {
   Text,
   text,
 } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/inspect/drive";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import type { Area, Shape, TextLine } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Drive } from "@doomed/ui/inspect/drive";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import type { Area, Shape, TextLine } from "@doomed/window";
 
 /** Parses PNG width & height directly from the 24-byte IHDR header. */
 function pngDimensions(bytes: Uint8Array): { width: number; height: number } {

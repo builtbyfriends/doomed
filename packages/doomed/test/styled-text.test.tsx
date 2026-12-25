@@ -1,12 +1,12 @@
 // A `Text` with parts that look different: how it's laid out in the window, and what agents see. The web page is in web.test.tsx.
 import { expect, test } from "bun:test";
 import { app, feature, flag, Stack, Text, type Node } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { toText } from "../src/ui/screen";
-import { Surface } from "../src/ui/surface";
-import { codeColorNames, contrast, lookOf } from "../src/ui/tokens";
-import { isBox, type Shape, type TextLine } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { toText } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
+import { codeColorNames, contrast, lookOf } from "@doomed/protocol/tokens";
+import { isBox, type Shape, type TextLine } from "@doomed/window";
 
 /** Bold letters stand higher here, like in some real fonts. */
 const metrics = { ...estimatedMetrics, ascent: (size: number, bold: boolean) => Math.round(size * (bold ? 1.1 : 0.97)) };

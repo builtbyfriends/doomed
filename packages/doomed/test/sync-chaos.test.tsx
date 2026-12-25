@@ -24,7 +24,7 @@ import {
   reject,
   runChaos,
   simulateHttpTraffic,
-} from "../src/sync/server";
+} from "../src/server";
 
 const chaosSchema = defineSync({
   collections: {

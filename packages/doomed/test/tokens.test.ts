@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as doomed from "../src/index";
-import { contrast, lookOf, oklch, oklchOver, signalNames, unreadable } from "../src/ui/tokens";
+import { contrast, lookOf, oklch, oklchOver, signalNames, unreadable } from "@doomed/protocol/tokens";
 import { sevenYearsDesign } from "../../../examples/seven-years/src/tokens";
 
 describe("Material 3-aligned token schema", () => {

@@ -3,12 +3,12 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lostState, savedShape } from "../cli/saved-shape";
+import { lostState, savedShape } from "@doomed/cli/saved-shape";
 import { app, choice, collection, defineSync, feature, flag, list, map, number, optional, Press, record, richText, richTextFrom, richTextInsert, Stack, Text, text, was, type App } from "../src";
-import { createSyncServer, memorySyncBackend, sqliteSyncBackend } from "../src/sync/server";
-import { SyncStore } from "../src/sync/store";
-import { AppTest } from "../src/test";
-import { Engine } from "../src/ui/engine";
+import { createSyncServer, memorySyncBackend, sqliteSyncBackend } from "@doomed/sync/server";
+import { SyncStore } from "@doomed/sync/store";
+import { AppTest } from "@doomed/ui/test";
+import { Engine } from "@doomed/ui/engine";
 
 const only = (features: App["features"], dropped?: string[]): App => app({ title: "Test", features, dropped, view: () => null });
 const notes = (state: any, more: any = {}) => feature("notes", { state, actions: {}, view: () => null, ...more });

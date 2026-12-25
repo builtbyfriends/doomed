@@ -30,14 +30,14 @@ import {
   TextArea,
   Toast,
 } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { toMarkdown } from "../src/ui/inspect";
-import { Surface } from "../src/ui/surface";
-import { designCss, mountWebApp } from "../src/web";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { toMarkdown } from "@doomed/ui/inspect";
+import { Surface } from "@doomed/ui/surface";
+import { designCss, mountWebApp } from "@doomed/web";
 import type { Colors } from "../src";
-import type { Box, CursorKind, ImageShape, Shape, TextLine } from "../src/window";
+import type { Box, CursorKind, ImageShape, Shape, TextLine } from "@doomed/window";
 
 function createSurfaceHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number; animate?: boolean; design?: any } = {}) {
   const engine = new Engine(definition);

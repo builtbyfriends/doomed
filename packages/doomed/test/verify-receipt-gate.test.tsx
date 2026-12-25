@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runMutationGate } from "../cli/agent/explore";
-import { loadApp } from "../cli/agent/load";
-import { checkSourceRules, inspectRules } from "../cli/agent/rules";
-import { readPublicKey } from "../cli/keys";
-import { loadProject } from "../cli/project";
-import { cases } from "../src/test";
-import { verifyCheckReceipt } from "../src/updater/receipt";
+import { runMutationGate } from "@doomed/cli/agent/explore";
+import { loadApp } from "@doomed/cli/agent/load";
+import { checkSourceRules, inspectRules } from "@doomed/cli/agent/rules";
+import { readPublicKey } from "@doomed/cli/keys";
+import { loadProject } from "@doomed/cli/project";
+import { cases } from "@doomed/ui/test";
+import { verifyCheckReceipt } from "@doomed/updater/receipt";
 
 const PKG_DIR = resolve(import.meta.dir, "..");
-const CLI_PATH = resolve(PKG_DIR, "cli/index.ts");
+const CLI_PATH = resolve(PKG_DIR, "bin/doomed.ts");
 const REPO_ROOT = resolve(PKG_DIR, "../..");
 
 function makeReceiptApp(counterCode: string, testCode: string): { dir: string; cleanup: () => void } {

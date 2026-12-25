@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { Drawings } from "../src/drawings";
-import type { Page, Shape } from "../src/window";
+import { Drawings } from "@doomed/window/drawings";
+import type { Page, Shape } from "@doomed/window";
 
 const shapes = (y: number): Shape[] => [{ x: 0, y, width: 1, height: 1, color: 0xffffff }];
 const page = (jump: boolean): Page => ({ height: 100, from: 0, to: 100, position: 0, jump, background: 0 });

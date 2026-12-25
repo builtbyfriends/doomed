@@ -3,12 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serveWeb } from "../cli/web";
+import { serveWeb } from "@doomed/cli/web";
 import { app, Canvas, feature, number, Sound, Stack, Text } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { type AudioNode, followSound } from "../src/web/sound";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { type AudioNode, followSound } from "@doomed/web/sound";
 
 function audio() {
   const calls: string[] = [];

@@ -1,11 +1,11 @@
 /** @jsxImportSource doomed */
 import { expect, test } from "bun:test";
 import { app, DataTable, feature, type DataTableProps } from "../src";
-import { designCss } from "../src/web";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import type { Shape, TextLine } from "../src/window";
+import { designCss } from "@doomed/web";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import type { Shape, TextLine } from "@doomed/window";
 
 const columns = [
   { key: "title", label: "Title", sortable: true },

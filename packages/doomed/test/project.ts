@@ -3,12 +3,27 @@ import { generateKeyPairSync } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildExecutable } from "../cli/build";
-import { loadProject } from "../cli/project";
+import { buildExecutable } from "@doomed/cli/build";
+import { loadProject } from "@doomed/cli/project";
 import { endProcessesIn, endProcessesWithTests } from "./leftovers";
 import { UpdateProxy } from "./proxy";
 
 const FRAMEWORK = join(import.meta.dir, "..");
+const PACKAGES_DIR = join(import.meta.dir, "..", "..");
+const REPO_NODE_MODULES = join(import.meta.dir, "..", "..", "..", "node_modules");
+const WORKSPACE_PACKAGES = ["protocol", "window", "sync", "ui", "updater", "web", "cli", "doomed"] as const;
+
+function mapFrameworkFile(root: string, file: string): string {
+  if (file === "runtime.ts") return join(root, "updater", "src", "runtime.ts");
+  if (file === "messages.ts") return join(root, "window", "src", "messages.ts");
+  if (file.startsWith("window/")) return join(root, "window", "src", file.slice("window/".length));
+  if (file.startsWith("sync/")) return join(root, "sync", "src", file.slice("sync/".length));
+  if (file.startsWith("ui/")) return join(root, "ui", "src", file.slice("ui/".length));
+  if (file.startsWith("updater/")) return join(root, "updater", "src", file.slice("updater/".length));
+  if (file.startsWith("web/")) return join(root, "web", "src", file.slice("web/".length));
+  if (file.startsWith("protocol/")) return join(root, "protocol", "src", file.slice("protocol/".length));
+  return join(root, file);
+}
 
 export const APP_NAME = "Sample";
 
@@ -48,8 +63,27 @@ export class TestProject {
     const project = new TestProject(directory, new UpdateProxy(await freePort()), entry, framework);
     if (ownFramework) {
       project.copies.push(framework);
-      for (const name of ["cli", "src", "package.json", "tsconfig.json"]) await cp(join(FRAMEWORK, name), join(framework, name), { recursive: true });
-      await symlink(join(FRAMEWORK, "node_modules"), join(framework, "node_modules"), "junction");
+      for (const name of WORKSPACE_PACKAGES) {
+        const dest = join(framework, name);
+        await mkdir(dest, { recursive: true });
+        for (const item of ["src", "bin", "docs", "skills", "AGENTS.md", "package.json", "tsconfig.json"]) {
+          const from = join(PACKAGES_DIR, name, item);
+          if (await Bun.file(from).exists().catch(() => false) || (await import("node:fs")).existsSync(from)) {
+            await cp(from, join(dest, item), { recursive: true });
+          }
+        }
+      }
+      await mkdir(join(framework, "node_modules", "@doomed"), { recursive: true });
+      for (const name of WORKSPACE_PACKAGES) {
+        if (name === "doomed") await symlink(join(framework, "doomed"), join(framework, "node_modules", "doomed"), "junction");
+        else await symlink(join(framework, name), join(framework, "node_modules", "@doomed", name), "junction");
+      }
+      for (const ext of ["typescript", "@types"]) {
+        const from = join(REPO_NODE_MODULES, ext);
+        if ((await import("node:fs")).existsSync(from)) {
+          await symlink(from, join(framework, "node_modules", ext), "junction");
+        }
+      }
     }
     await Bun.write(
       join(directory, "doomed.config.ts"),
@@ -68,7 +102,7 @@ export class TestProject {
     await Bun.write(join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "doomed" } }));
     // What "bun install" does for an app that depends on the framework.
     await mkdir(join(directory, "node_modules"));
-    await symlink(framework, join(directory, "node_modules", "doomed"), "junction");
+    await symlink(ownFramework ? join(framework, "doomed") : framework, join(directory, "node_modules", "doomed"), "junction");
     await project.write(code);
     await project.run(command);
     await project.startServer();
@@ -79,8 +113,12 @@ export class TestProject {
     return Bun.write(join(this.directory, this.entry), code);
   }
 
+  private get cliEntry(): string {
+    return this.framework === FRAMEWORK ? join(this.framework, "bin", "doomed.ts") : join(this.framework, "doomed", "bin", "doomed.ts");
+  }
+
   private async run(...command: string[]): Promise<void> {
-    const child = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), ...command], {
+    const child = Bun.spawn([process.execPath, this.cliEntry, ...command], {
       cwd: this.directory,
       env: process.env,
       stdout: "pipe",
@@ -97,7 +135,7 @@ export class TestProject {
 
   /** What a command of the CLI prints, also if it fails. */
   async command(args: string[], { env = {}, input = "" }: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
-    const child = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), ...args], {
+    const child = Bun.spawn([process.execPath, this.cliEntry, ...args], {
       cwd: this.directory,
       env: { ...process.env, ...env },
       stdin: new Blob([input]),
@@ -110,7 +148,7 @@ export class TestProject {
 
   async startServer(): Promise<void> {
     await this.stopServer();
-    this.server = Bun.spawn([process.execPath, join(this.framework, "cli", "index.ts"), "server", "--port", `${this.network.serverPort}`], {
+    this.server = Bun.spawn([process.execPath, this.cliEntry, "server", "--port", `${this.network.serverPort}`], {
       cwd: this.directory,
       stdout: "ignore",
       stderr: "inherit",
@@ -132,7 +170,7 @@ export class TestProject {
   /** Changes a file of the framework, for the versions after this. */
   async changeFramework(file: string, change: (code: string) => string): Promise<void> {
     if (this.framework === FRAMEWORK) throw new Error("This project needs `ownFramework`");
-    const path = join(this.framework, "src", file);
+    const path = mapFrameworkFile(this.framework, file);
     const code = await Bun.file(path).text();
     const changed = change(code);
     if (changed === code) throw new Error(`Nothing changed in ${file}`);

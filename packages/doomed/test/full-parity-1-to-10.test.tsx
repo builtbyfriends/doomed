@@ -35,19 +35,19 @@ import {
   Toaster,
   VirtualList,
 } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { mountWebApp } from "../src/web";
-import type { A11yRole, CursorKind, Shape, TextLine } from "../src/window";
-import { ATK_ROLE_NAME, UIA_CONTROL_TYPE, WIN32_CURSOR_ID, X11_CURSOR_SHAPE } from "../src/window/platform-maps";
-import { lintAgentDocs } from "../cli/agent/doc-lint";
-import { getGuideTopic } from "../cli/agent/guide";
-import { checkSourceRules } from "../cli/agent/rules";
-import { handleMcpRequest } from "../cli/mcp";
-import type { SyncStorage } from "../src/sync/storage";
-import { loadProject } from "../cli/project";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { mountWebApp } from "@doomed/web";
+import type { A11yRole, CursorKind, Shape, TextLine } from "@doomed/window";
+import { ATK_ROLE_NAME, UIA_CONTROL_TYPE, WIN32_CURSOR_ID, X11_CURSOR_SHAPE } from "@doomed/window/platform-maps";
+import { lintAgentDocs } from "@doomed/cli/agent/doc-lint";
+import { getGuideTopic } from "@doomed/cli/agent/guide";
+import { checkSourceRules } from "@doomed/cli/agent/rules";
+import { handleMcpRequest } from "@doomed/cli/mcp";
+import type { SyncStorage } from "@doomed/sync/storage";
+import { loadProject } from "@doomed/cli/project";
 
 const PKG_ROOT = resolve(import.meta.dir, "..");
 const REPO_ROOT = resolve(PKG_ROOT, "../..");

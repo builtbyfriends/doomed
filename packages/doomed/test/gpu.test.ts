@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { circles, INKS, lines, rects } from "../src/ui/feature";
+import { circles, INKS, lines, rects } from "@doomed/ui/feature";
 import { registerIcon } from "../src/index";
-import { iconShapes } from "../src/ui/kit/icons";
-import { lookOf } from "../src/ui/tokens";
-import type { Line, Shape } from "../src/window";
+import { iconShapes } from "@doomed/ui/kit/icons";
+import { lookOf } from "@doomed/protocol/tokens";
+import type { Line, Shape } from "@doomed/window";
 
 const SIZE = { width: 200, height: 120 };
 const SCALE = 2;
@@ -83,8 +83,8 @@ function batchShapes(step: number): Shape[] {
 
 async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines, isClear = false): Promise<number[]> {
   const { dlopen, toArrayBuffer } = await import("bun:ffi");
-  const { getClass, message, selector } = await import("../src/window/objc");
-  const { Pictures } = await import("../src/window/macos/picture");
+  const { getClass, message, selector } = await import("@doomed/window/objc");
+  const { Pictures } = await import("@doomed/window/macos/picture");
   const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
   const { symbols } = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", {
     IOSurfaceGetBaseAddress: { args: ["ptr"], returns: "ptr" },
@@ -113,7 +113,7 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
 });
 
 test.if(process.platform === "darwin")("the GPU can draw a filled icon with holes", async () => {
-  const { Gpu } = await import("../src/window/macos/gpu");
+  const { Gpu } = await import("@doomed/window/macos/gpu");
   const icons = iconsOf(48) as Line[];
   expect(icons.some(({ points }) => points.length > 64)).toBe(true);
   expect(icons.every(Gpu.canDraw)).toBe(true);

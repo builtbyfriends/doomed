@@ -49,12 +49,12 @@ import {
   ToggleGroup,
   Toolbar,
 } from "../src";
-import { AppTest, checkPattern } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { mountWebApp } from "../src/web";
-import type { Shape, TextLine } from "../src/window";
+import { AppTest, checkPattern } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { mountWebApp } from "@doomed/web";
+import type { Shape, TextLine } from "@doomed/window";
 
 function createHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number } = {}) {
   const engine = new Engine(definition);
@@ -862,7 +862,7 @@ describe("Multi-Value Upgrades: Select (multiple), RangeSlider (dual-thumb), Cal
 
   test("Surface.picture materializes packed Canvas batches and renderPictureBytes decodes JSON-roundtripped batch data", async () => {
     const { Canvas, rects } = await import("../src");
-    const { renderPictureBytes } = await import("../cli/agent/drive");
+    const { renderPictureBytes } = await import("@doomed/cli/agent/drive");
     const batch = rects(2);
     batch.add(4, 4, 60, 40, "accent");
     batch.add(70, 4, 60, 40, "danger");

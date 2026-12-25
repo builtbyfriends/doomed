@@ -2,9 +2,9 @@
 // Tests for gaps, padding and heights in pixels.
 import { describe, expect, test } from "bun:test";
 import { app, feature, type Node, Stack, Surface as Card } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
 
 function open(view: () => Node) {
   const Page = feature("page", { state: {}, actions: {}, view });

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { auditMacKeychain } from "../cli/keychain";
-import type { Project } from "../cli/project";
+import { auditMacKeychain } from "@doomed/cli/keychain";
+import type { Project } from "@doomed/cli/project";
 import {
   buildEntitlementsPlist,
   formatCodesignError,
@@ -11,7 +11,7 @@ import {
   parseProvisioningProfilePlist,
   resolveKeychainEntitlements,
   signExecutable,
-} from "../cli/sign";
+} from "@doomed/cli/sign";
 import {
   createNativeMacKeychainDriver,
   describeSecurityStatus,
@@ -28,9 +28,9 @@ import {
   type MacCodeSignatureInfo,
   type MacKeychainDriver,
   type MacKeychainQuery,
-} from "../src/sync/keychain-macos";
-import { createDesktopAuthStorage, FileAuthStorage } from "../src/sync/storage/sqlite";
-import { UpdateStore } from "../src/updater/store";
+} from "@doomed/sync/keychain-macos";
+import { createDesktopAuthStorage, FileAuthStorage } from "@doomed/sync/storage/sqlite";
+import { UpdateStore } from "@doomed/updater/store";
 
 const APP_ID = "com.example.shop";
 

@@ -2,11 +2,11 @@
 // Tests for a sidebar in a narrow window: it goes behind a button, opens as a drawer, and closes for the next page.
 import { describe, expect, test } from "bun:test";
 import { app, feature, Press, Stack, Surface as Pane, Text, text, type Element } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { SidebarFold } from "../src/ui/fold";
-import { Surface } from "../src/ui/surface";
-import type { Shape, TextLine } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { SidebarFold } from "@doomed/ui/fold";
+import { Surface } from "@doomed/ui/surface";
+import type { Shape, TextLine } from "@doomed/window";
 
 const Shell = feature("shell", {
   state: { page: text("Home"), filter: text("All") },

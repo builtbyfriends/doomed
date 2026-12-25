@@ -1,18 +1,18 @@
 # `packages/doomed/src`
 
-Core framework implementation. Top-level files hold the package exports and the two-process runtime bridge; each major subsystem lives in a domain folder (with a facade file beside it where applicable).
+Thin public re-export surface for app authors importing `doomed`, composing the underlying workspace packages:
 
-## Subsystems
+- [`@doomed/protocol`](../../protocol/README.md) — tokens, fields, config, rich text, wire sync protocol
+- [`@doomed/window`](../../window/README.md) — OS window hosts, shm batches, text metrics, two-process IPC
+- [`@doomed/sync`](../../sync/README.md) — normalized sync store, server/edge SDK, SQLite/IDB storage, macOS Keychain
+- [`@doomed/ui`](../../ui/README.md) — five-layer UI engine, kit, motion, inspect, `jsx-runtime`, `program`, `test`
+- [`@doomed/updater`](../../updater/README.md) — signed binary-delta live updates and window-host runtime
+- [`@doomed/web`](../../web/README.md) — standalone browser renderer and WebMCP mount
+- [`@doomed/cli`](../../cli/README.md) — CLI commands, HMR dev server, AOT compiler, MCP server, and agent tools
 
-| Path | Role |
-| :--- | :--- |
-| [`ui/`](ui/README.md) | Five-layer UI engine, layout, tokens, UI kit (`kit/`), motion (`motion/`), and inspection/testing (`inspect/`) |
-| [`window/`](window/README.md) | Cross-platform window contract, shared-memory batching, and native macOS (`macos/`), Windows, and Linux hosts |
-| [`sync/`](sync/README.md) | Normalized sync store, optimistic mutators, presence, CRDT `richText`, server SDK, and durable `storage/` |
-| [`updater.ts`](updater.ts) + [`updater/`](updater/README.md) | Signed binary-delta live updates, release store, stream client, worker rebuild, launch handoff, receipts, incidents, and update server |
-| `web/` | Standalone browser renderer (`index.ts`, `glide.ts`), CSS token emitter, and WebMCP mount (`doomed web`) |
+## Entrypoints
 
-## Root entrypoints & process bridge
-
-- **Package exports:** `index.ts` (`doomed`), `jsx-runtime.ts` (`doomed/jsx-runtime`), `test.ts` (`doomed/test`), `text.ts` (text metrics contract).
-- **Two-process runtime:** `runtime.ts` (window-host process), `program.ts` (hot-swappable app process), `app-process.ts` (child lifecycle), `messages.ts` (IPC contract), `drawings.ts` (frame pacing), `drive-socket.ts` (live agent IPC), `data-directory.ts`, `replace-process.ts`, `watchdog.ts`.
+- `index.ts` (`doomed`)
+- `server.ts` (`doomed/server`) & `server-edge.ts` (`doomed/server/edge`)
+- `test.ts` (`doomed/test`)
+- `jsx-runtime.ts` (`doomed/jsx-runtime` & `doomed/jsx-dev-runtime`)

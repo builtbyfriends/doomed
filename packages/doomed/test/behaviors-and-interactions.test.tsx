@@ -54,12 +54,12 @@ import {
   type PressEvent,
   type TreeNode,
 } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { mountWebApp } from "../src/web";
-import type { CursorKind, Shape, TextLine } from "../src/window";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { mountWebApp } from "@doomed/web";
+import type { CursorKind, Shape, TextLine } from "@doomed/window";
 
 function createHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number } = {}) {
   const engine = new Engine(definition);

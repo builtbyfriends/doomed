@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stripChecksPlugin, stripFeatureChecks } from "../cli/strip-checks";
+import { stripChecksPlugin, stripFeatureChecks } from "@doomed/cli/strip-checks";
 
 test("stripFeatureChecks removes checks objects including nested braces, strings, and comments", () => {
   const source = `

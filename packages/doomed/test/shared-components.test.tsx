@@ -1,7 +1,7 @@
 // Two pages can use the same component in the same place. What one page gave it must never run for the other.
 import { expect, test } from "bun:test";
 import { app, choice, feature, Press, Stack } from "../src";
-import { AppTest } from "../src/test";
+import { AppTest } from "@doomed/ui/test";
 
 const Tabs = ({ options, onPick }: { options: readonly string[]; onPick(option: string): void }) => (
   <Stack direction="row">{options.map((option) => <Press key={option} label={option} onPress={() => onPick(option)} />)}</Stack>
