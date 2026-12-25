@@ -9,7 +9,7 @@
 - `doomed keys [--ssh]` | `doomed server [--port 4000 --directory dist/server --require-receipt]`
 - `doomed publish [--channel canary|lkgr|stable --receipt file --require-receipt --json]`
 - `doomed promote [--from canary --to lkgr --version N --force --json]`
-- `doomed incidents [--open --id ID --save file.jsonl --resolve ID --json]`
+- `doomed incidents [--open --id ID --save file.jsonl --confirm ID --resolve ID --json]`
 
 ## Headless Inspection, Interaction & Verification
 - **Inspect**: `outline [--deps --dead --json]`, `map [--at N]`, `screen [--at N]`, `state [path] [--at N]`, `audit [--at N --theme dark --motion --strict --json]`, `log [--last N]`, `sync`

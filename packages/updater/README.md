@@ -11,4 +11,4 @@ Live-update pipeline and window-host runtime (`src/index.ts` + `src/runtime.ts`)
 | `src/rebuild.ts`, `src/rebuild-worker.ts` | Off-thread executable patching and signature verification |
 | `src/launch.ts` | Next-launch handoff to the latest verified executable with crash rollback |
 | `src/receipt.ts`, `src/incidents.ts` | Ed25519/SSHSIG check receipt verification and rollback crash incident capture |
-| `src/server.ts` | Update, release-channel (`canary`/`lkgr`), and incident ingestion HTTP server |
+| `src/server.ts` | Update, release-channel (`canary`/`lkgr`), and crash report HTTP server. A report moves no channel until it's confirmed |

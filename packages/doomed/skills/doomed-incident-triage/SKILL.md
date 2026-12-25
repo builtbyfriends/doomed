@@ -24,6 +24,10 @@ doomed incidents --id <incident-id> --save dist/incident.jsonl
 doomed open dist/incident.jsonl
 doomed log --last 20
 ```
+Once the crash is real, stop serving the version. This moves each channel that has it back to the version before:
+```sh
+doomed incidents --confirm <incident-id> --json
+```
 If the failure came from an explore token instead, run:
 ```sh
 doomed explore --replay <dm1_token>

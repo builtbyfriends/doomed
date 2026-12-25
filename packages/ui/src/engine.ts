@@ -16,7 +16,7 @@ import type { InteractionDefinition, InteractionInfo } from "./kit/behaviors";
 import { Backdrop } from "./backdrop";
 import { Components } from "./components";
 import type { App, Element, EventSchema, Feature, Node, UiControls } from "./feature";
-import { carryShape, deepEquals, firstValues, problem, shapeProblem, type Shape } from "@doomed/protocol/fields";
+import { carryShape, deepEquals, firstValues, problem, shapeProblem, type Field, type Shape } from "@doomed/protocol/fields";
 import { readOnly, Recorder, unwrap } from "@doomed/protocol/recorder";
 import { reuse } from "./reuse";
 
@@ -215,19 +215,25 @@ function resolveSyncSchema(app: App<any>): SyncSchema<any, any, any> | undefined
   return schema;
 }
 
-/** Redacts fields declared with `secret()` from a plain object before logging or writing to disk. */
-export function redactShapeValues(shape: Shape | undefined, value: any): any {
-  if (!shape || typeof value !== "object" || value === null) return value;
-  let changed = false;
-  const out: Record<string, any> = { ...value };
-  for (const [key, field] of Object.entries(shape)) {
-    if (field?.secure && out[key]) {
-      out[key] = "[redacted]";
-      changed = true;
-    }
-  }
-  return changed ? out : value;
+export const REDACTED = "[redacted]";
+
+/** Whether it is a `secret()` or has one in it. */
+const isSecret = ({ kind, of, secure }: Field<any>): boolean =>
+  secure || (of ? (kind === "record" ? hasSecret(of) : isSecret(of)) : false);
+export const hasSecret = (shape: Shape = {}): boolean => Object.values(shape).some(isSecret);
+
+function redactField(field: Field<any>, value: any): any {
+  if (!value || !isSecret(field)) return value;
+  // Also when it isn't what the field says, because the secret can be anywhere in it.
+  if (field.secure || typeof value !== "object") return REDACTED;
+  if (field.kind === "optional") return redactField(field.of, value);
+  const redacted = Object.entries(value).map(([key, item]) => [key, redactField(field.kind === "record" ? (field.of[key] ?? {}) : field.of, item)]);
+  return Array.isArray(value) ? redacted.map(([, item]) => item) : Object.fromEntries(redacted);
 }
+
+/** Redacts fields declared with `secret()`, at any depth, before logging or writing to disk. */
+export const redactShapeValues = (shape: Shape | undefined, value: any): any =>
+  shape && typeof value === "object" ? redactField({ kind: "record", of: shape, first: {} }, value) : value;
 
 /** Returns a privacy-safe copy of `entry` with any `secret()` action inputs or state values redacted. */
 export function redactEntry(app: App<any>, entry: Entry): Entry {
@@ -406,6 +412,11 @@ export class Engine {
   widgetState(id: string): Record<string, any> | undefined {
     const raw = this.widgets[id];
     return raw ? structuredClone(raw) : undefined;
+  }
+
+  /** The declared state of a `defineInteraction` widget that was on the screen. */
+  interactionShape(id: string): Shape | undefined {
+    return this.widgetDefs.get(id)?.state;
   }
 
   /** Semantic ⟨S, T, M⟩ descriptors for every active `defineInteraction` widget on the screen. */
@@ -1002,7 +1013,10 @@ export class Engine {
         if (deltas.length > 0) {
           syncEffect.enqueued.push(...deltas);
           if (this.describes) {
-            for (const d of deltas) outcome.changes.push(`${d.kind} ${d.mutation.name}#${d.mutation.id} ${short(d.mutation.input, 80)}`);
+            for (const d of deltas) {
+              const input = redactShapeValues(this.syncSchema?.mutators[d.mutation.name]?.input, d.mutation.input);
+              outcome.changes.push(`${d.kind} ${d.mutation.name}#${d.mutation.id} ${short(input, 80)}`);
+            }
           }
         }
       } catch (error) {
@@ -1242,22 +1256,8 @@ export class Engine {
     for (const name of changes.changedSince(0)) this.stateChanges.set(name, (this.stateChanges.get(name) ?? 0) + 1);
     this.showLook();
     if (this.describes) {
-      const secretFields = new Set<string>();
-      for (const [fname, feature] of this.features) {
-        for (const [key, field] of Object.entries<any>(feature.definition.state ?? {})) {
-          if (field?.secure) secretFields.add(`${fname}.${key}`);
-        }
-      }
-      const rawChanges = changes.describe(short);
       outcome.changes.push(
-        ...(secretFields.size === 0
-          ? rawChanges
-          : rawChanges.map((line) => {
-              const colon = line.indexOf(": ");
-              const p = colon > 0 ? line.slice(0, colon) : "";
-              const [target, field] = splitMemberName(p);
-              return secretFields.has(`${baseFeatureName(target)}.${field}`) ? `${p}: [redacted]` : line;
-            })),
+        ...changes.describe(short, (target, field) => isSecret(this.features.get(baseFeatureName(target))!.definition.state![field]!)),
       );
     }
     outcome.failedChecks = syncEffect.cursorOnly ? [] : this.failedChecks();

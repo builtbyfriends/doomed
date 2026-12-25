@@ -12,13 +12,28 @@ export interface Recording {
 
 export const recordingPath = (app: string) => join(dataDirectory(app), "recording.jsonl");
 
-export function readRecording(path: string): Recording {
-  const [first, ...entries] = readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
-  return { from: first.from, entries };
+/** With `minEntries`, only the end of it, from the last checkpoint that this many entries follow. */
+export function readRecording(path: string, minEntries = Infinity): Recording {
+  const [first, ...lines] = readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+  const entries: Entry[] = [];
+  const checkpoints: { from: Snapshot; at: number }[] = [];
+  for (const line of lines) {
+    if ("checkpoint" in line) checkpoints.push({ from: line.checkpoint, at: entries.length });
+    else entries.push(line);
+  }
+  const start = checkpoints.findLast(({ at }) => entries.length - at >= minEntries);
+  return start ? { from: start.from, entries: entries.slice(start.at) } : { from: first.from, entries };
 }
 
 /** Many hours of a fast timer. */
 const MAX_BYTES = 10_000_000;
+
+/**
+ * A checkpoint is what the engine knew before the next entry, so that the end of a recording also replays. The larger
+ * it is, the more entries come before the next one, so that checkpoints stay a small part of the file and of the work.
+ */
+const CHECKPOINT_ENTRIES = 200;
+const CHECKPOINT_SPACING = 4;
 
 export interface RecordingWriter {
   (entry: Entry): void;
@@ -45,6 +60,9 @@ export function startRecording(
   mkdirSync(dirname(path), { recursive: true });
   let file = start(path, from);
   let bytes = 0;
+  let sinceCheckpoint = 0;
+  let bytesSinceCheckpoint = 0;
+  let checkpointBytes = 0;
   let pending: string[] = [];
   let pendingBytes = 0;
   let timer: Timer | undefined;
@@ -90,8 +108,19 @@ export function startRecording(
       closeSync(file);
       file = start(path, snapshot());
       bytes = 0;
+      sinceCheckpoint = 0;
+      bytesSinceCheckpoint = 0;
+    }
+    if (sinceCheckpoint >= CHECKPOINT_ENTRIES && bytesSinceCheckpoint >= checkpointBytes * CHECKPOINT_SPACING) {
+      flush();
+      checkpointBytes = writeSync(file, `${JSON.stringify({ checkpoint: snapshot() })}\n`);
+      bytes += checkpointBytes;
+      sinceCheckpoint = 0;
+      bytesSinceCheckpoint = 0;
     }
     const line = `${JSON.stringify(entry)}\n`;
+    sinceCheckpoint++;
+    bytesSinceCheckpoint += line.length;
     if (flushMs > 0 && entry.type === "timer") {
       pending.push(line);
       pendingBytes += Buffer.byteLength(line);

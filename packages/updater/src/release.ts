@@ -18,6 +18,8 @@ export interface Release {
   sha256: string;
   /** What the version needs its window to be. See `RuntimeOptions.contract`. */
   contract: string;
+  /** The code that it was made from, if that has a check receipt. The server compares it with the receipt. */
+  treeSha?: string;
   /** What macOS shows as the app, once this version opens the window. */
   bundle?: Bundle;
 }

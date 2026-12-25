@@ -31,5 +31,5 @@ test("A rejected rename rolls back optimistically and restores the draft", (t) =
 - `doomed explore --replay dm1_...`: Replays the exact failing token deterministically into the headless session.
 - `doomed check --against src/prev.tsx --recording dist/rec.jsonl --json`: Verifies live `hotSwap(vN -> vN+1)` across dirty states & pending offline outboxes plus historical recording replay.
 - `doomed chaos --clients 4 --steps 150 --seed 1 --json`: Multi-client deterministic sync fuzzer with `ddmin` trace shrinking (`--http --profile flaky-wifi`, `--herd`, or `--proxy --port 4100`).
-- `doomed open [recording.jsonl]` -> `doomed log --last 20` -> `doomed rewind N`: Rewind to the step right before a bug, edit code, and verify the fix.
+- `doomed open [recording.jsonl]` -> `doomed log --last 20` -> `doomed rewind N`: Rewind to the step right before a bug, edit code, and verify the fix. An installed app's recording shows synced text as `[redacted 1a2b3c4d]`, the same for equal text.
 - `doomed assert "text" --in "Group"` + `doomed save-test file.test.ts "name"`: Export interactive headless steps straight into a `.test.ts` file.

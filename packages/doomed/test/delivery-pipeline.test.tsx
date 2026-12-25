@@ -357,7 +357,7 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
       await readOrCreatePrivateKey(project);
       // Sign directly with the test key so we control valid vs rogue keys cleanly.
       const { signEd25519, signSshSig, publicKeySha256 } = await import("@doomed/cli/keys");
-      const { receiptSigningPayload } = await import("@doomed/updater/receipt");
+      const { receiptSignedText, receiptSigningPayload } = await import("@doomed/updater/receipt");
       const veinReceipt = {
         id: "rcp_doomed_test",
         bundle_id: "bnd_1",
@@ -376,7 +376,7 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
       };
       const payload = receiptSigningPayload(veinReceipt);
       veinReceipt.signature = signSshSig(payload, "vein-receipt", privateKey);
-      return {
+      const receipt = {
         schemaVersion: 1 as const,
         app: appId,
         treeSha: "tree_abc",
@@ -402,6 +402,7 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
         veinReceipt,
         ...overrides,
       };
+      return { ...receipt, receiptSignature: signEd25519(receiptSignedText(receipt), privateKey) };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -420,7 +421,7 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
 
     const mkWhole = (version: number, byte: number) => {
       const bin = new Uint8Array(16).fill(byte);
-      return createRelease({ app: appId, target: TARGET, version, contract: "c1" }, bin, zstdCompressSync(bin), keys.privateKey);
+      return createRelease({ app: appId, target: TARGET, version, contract: "c1", treeSha: "tree_abc" }, bin, zstdCompressSync(bin), keys.privateKey);
     };
 
     try {
@@ -516,19 +517,20 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
           }),
         });
         expect(incRes.status).toBe(201);
-        const incBody = (await incRes.json()) as { incident: CrashIncident; quarantined: boolean; rolledBackTo: number };
-        expect(incBody.quarantined).toBe(true);
-        expect(incBody.rolledBackTo).toBe(1000);
+        const { id } = (await incRes.json()) as { id: string };
 
-        // 6. Promotion of quarantined v2000 MUST be blocked (409 Conflict)
+        // 6. The report alone already blocks promotion (409 Conflict). Confirming it also moves canary back.
         const blocked = await fetch(`${server.url}channels/promote`, {
           method: "POST",
           body: JSON.stringify({ from: "canary", to: "lkgr", version: 2000 }),
         });
         expect(blocked.status).toBe(409);
 
+        const confirmed = await fetch(`${server.url}incidents/${id}/confirm`, { method: "POST" });
+        expect(await confirmed.json()).toMatchObject({ quarantined: true, rolledBack: { canary: 1000 } });
+
         // 7. Fetching incident returns deterministic recording playable by `readRecording` / `doomed open`
-        const fetched = (await (await fetch(`${server.url}incidents/${incBody.incident.id}`)).json()) as CrashIncident;
+        const fetched = (await (await fetch(`${server.url}incidents/${id}`)).json()) as CrashIncident;
         expect(fetched.recording?.entries).toHaveLength(1);
         const recPath = join(dir, "repro.jsonl");
         writeFileSync(recPath, formatRecordingJsonl(fetched.recording!));
@@ -694,7 +696,7 @@ describe("Live Updater rollback automatically reports crash incident with determ
       expect(incidents[0]!.recording?.entries).toHaveLength(1);
       expect(incidents[0]!.recording?.from).toEqual({ state: { cart: { added: 1 } } });
 
-      // Server must have quarantined v2 and refused lkgr promotion
+      // The report must block promotion to lkgr
       const blocked = await fetch(`${server.url}channels/promote`, {
         method: "POST",
         body: JSON.stringify({ from: "canary", to: "lkgr", version: 2 }),

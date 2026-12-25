@@ -1,15 +1,22 @@
 // Keeps every update, manages canary/lkgr/stable release channels, verifies signed check receipts,
-// and ingests deterministic crash rollback incidents for automatic quarantine.
-import { timingSafeEqual, type KeyObject } from "node:crypto";
+// and keeps the crash reports of apps. A report comes from anyone, so it changes no channel until someone confirms it.
+import { randomBytes, timingSafeEqual, type KeyObject } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
+import type { Server } from "bun";
 import type { CrashIncident, CrashIncidentInput } from "./incidents";
 import { verifyCheckReceipt, type DoomedCheckReceipt } from "./receipt";
 import { applyRelease, verifyRelease, type Release, type SignedRelease } from "./release";
 
 const HEARTBEAT_MS = 15_000;
 const DEFAULT_CHANNEL = "stable";
+/** Anyone can send reports, so they can't fill the disk. */
+const MAX_REPORT_BYTES = 8_000_000;
+const MAX_UNCONFIRMED_REPORTS = 10;
+const MAX_REASON_LENGTH = 10_000;
+/** What a proxy adds when it passes on the request of another computer. */
+const PROXY_HEADERS = ["forwarded", "via", "x-forwarded-for", "x-real-ip"];
 
 export interface UpdateServerOptions {
   app: string;
@@ -19,7 +26,10 @@ export interface UpdateServerOptions {
   directory: string;
   port: number;
   hostname?: string;
-  /** Optional bearer token required on mutating control endpoints (`POST /releases`, `POST /channels/promote`, `POST /incidents/:id/resolve`). */
+  /**
+   * The bearer token for publishing, promoting, and reading, confirming and resolving incidents. Without it, only this
+   * computer can do those, except publishing, which always needs releases that are signed with the app's key.
+   */
   publishToken?: string;
   /** When true, `POST /releases` requires a valid Ed25519-signed `DoomedCheckReceipt`. */
   requireReceipt?: boolean;
@@ -43,7 +53,9 @@ interface Connection {
 interface PersistedChannels {
   /** channel -> target -> active version ceiling */
   channels: Record<string, Record<string, number>>;
-  /** target -> version (as string) -> blocking incident ids */
+  /** channel -> target -> every version that was published or promoted to it. A channel only goes back to one of these. */
+  released: Record<string, Record<string, number[]>>;
+  /** target -> version (as string) -> confirmed incident ids */
   quarantined: Record<string, Record<string, string[]>>;
 }
 
@@ -66,6 +78,29 @@ function tokenMatches(provided: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Not through a proxy, and not from a page in this computer's browser. */
+function isFromThisComputer(request: Request, server: Server<unknown>): boolean {
+  const address = server.requestIP(request)?.address ?? "";
+  return (
+    /^(::ffff:)?127\.|^::1$/.test(address) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(new URL(request.url).hostname) &&
+    !request.headers.has("origin") &&
+    !PROXY_HEADERS.some((name) => request.headers.has(name))
+  );
+}
+
+/** Returns undefined as soon as the body is longer than that. */
+async function readUpTo(request: Request, maxBytes: number): Promise<string | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.length;
+    if (size > maxBytes) return undefined;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function sanitizeChannel(raw: string | null | undefined): string {
   const name = (raw ?? DEFAULT_CHANNEL).trim().toLowerCase();
   if (!name || !/^[a-z0-9_-]{1,32}$/.test(name)) return DEFAULT_CHANNEL;
@@ -86,7 +121,7 @@ export async function startUpdateServer({
   const wholes = new Map<string, Stored>();
   const knownVersions = new Map<string, Set<number>>();
   const incidents = new Map<string, CrashIncident>();
-  const channelState: PersistedChannels = { channels: {}, quarantined: {} };
+  const channelState: PersistedChannels = { channels: {}, released: {}, quarantined: {} };
 
   const channelsFile = join(directory, "channels.json");
   const incidentsDir = join(directory, "incidents");
@@ -114,11 +149,20 @@ export async function startUpdateServer({
     channelState.channels[channel]![target] = version;
   }
 
-  function highestHealthyVersionBelow(target: string, beforeVersion: number): number {
-    const versions = [...(knownVersions.get(target) ?? [])].filter((v) => v < beforeVersion && !isQuarantined(target, v));
-    versions.sort((a, b) => b - a);
-    return versions[0] ?? 0;
+  const releasedOn = (channel: string, target: string): number[] => channelState.released[channel]?.[target] ?? [];
+
+  function addReleased(channel: string, target: string, version: number): void {
+    const versions = releasedOn(channel, target);
+    if (!versions.includes(version)) (channelState.released[channel] ??= {})[target] = [...versions, version];
   }
+
+  /** 0 if the channel had none, so that nobody on it gets a version that was only meant for another channel. */
+  function highestHealthyVersionBelow(channel: string, target: string, beforeVersion: number): number {
+    return Math.max(0, ...releasedOn(channel, target).filter((v) => v < beforeVersion && !isQuarantined(target, v)));
+  }
+
+  const openIncidents = (target: string, version: number): CrashIncident[] =>
+    [...incidents.values()].filter((one) => one.status === "open" && one.target === target && one.version === version);
 
   async function saveChannelState(): Promise<void> {
     const tmp = `${channelsFile}.${Date.now()}.${Math.random().toString(36).slice(2)}.partial`;
@@ -156,12 +200,23 @@ export async function startUpdateServer({
       const saved = (await Bun.file(channelsFile).json()) as Partial<PersistedChannels>;
       if (saved.channels) channelState.channels = saved.channels;
       if (saved.quarantined) channelState.quarantined = saved.quarantined;
+      if (saved.released) channelState.released = saved.released;
+      else {
+        // Written before channels kept what was released on them. With one channel, everything was on it.
+        const names = Object.keys(channelState.channels);
+        for (const name of names) {
+          for (const [target, version] of Object.entries(channelState.channels[name]!)) {
+            for (const v of names.length === 1 ? (knownVersions.get(target) ?? []) : [version]) addReleased(name, target, v);
+          }
+        }
+      }
     } catch (error) {
       console.error("Ignored malformed channels.json:", error);
     }
   } else {
     for (const [target, maxVer] of loadedMaxByTarget) {
       setChannelVersion(DEFAULT_CHANNEL, target, maxVer);
+      for (const version of knownVersions.get(target)!) addReleased(DEFAULT_CHANNEL, target, version);
     }
   }
 
@@ -184,10 +239,11 @@ export async function startUpdateServer({
     return [next, ...stepsFrom(target, next.version, maxVersion)];
   }
 
-  function bestWholeUpTo(target: string, maxVersion: number): Stored | undefined {
+  function bestWholeUpTo(channel: string, target: string, maxVersion: number): Stored | undefined {
     let best: Stored | undefined;
+    const released = releasedOn(channel, target);
     for (const stored of wholes.values()) {
-      if (stored.target !== target) continue;
+      if (stored.target !== target || !released.includes(stored.version)) continue;
       if (stored.version > maxVersion || isQuarantined(target, stored.version)) continue;
       if (!best || stored.version > best.version) best = stored;
     }
@@ -212,10 +268,16 @@ export async function startUpdateServer({
       safeEnqueue(connection, event("newest", connection.version));
       return;
     }
-    const whole = bestWholeUpTo(target, maxVersion);
-    let steps = stepsFrom(target, version, maxVersion);
+    const whole = bestWholeUpTo(channel, target, maxVersion);
+    const released = releasedOn(channel, target);
+    /** Can lead through versions of other channels, but not end at one. */
+    const stepsOnChannel = (from: number): Stored[] => {
+      const all = stepsFrom(target, from, maxVersion);
+      return all.slice(0, all.findLastIndex((step) => released.includes(step.version)) + 1);
+    };
+    let steps = stepsOnChannel(version);
     if (whole && whole.version > version) {
-      const viaWhole = [whole, ...stepsFrom(target, whole.version, maxVersion)];
+      const viaWhole = [whole, ...stepsOnChannel(whole.version)];
       const isBehind = (steps.at(-1)?.version ?? version) < viaWhole.at(-1)!.version;
       if (isBehind || sizeOf(viaWhole) < sizeOf(steps)) steps = viaWhole;
     }
@@ -226,8 +288,11 @@ export async function startUpdateServer({
     safeEnqueue(connection, event("newest", connection.version));
   }
 
-  function checkAuth(request: Request): Response | undefined {
-    if (!publishToken) return undefined;
+  function checkAuth(request: Request, server: Server<unknown>): Response | undefined {
+    if (!publishToken) {
+      if (isFromThisComputer(request, server)) return undefined;
+      return new Response("Start the update server with DOOMED_PUBLISH_TOKEN to use this from another computer", { status: 403 });
+    }
     const auth = request.headers.get("authorization");
     const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
     if (!tokenMatches(token, publishToken)) return new Response("Unauthorized", { status: 401 });
@@ -279,6 +344,9 @@ export async function startUpdateServer({
         if (release.from !== undefined && release.version <= release.from) {
           throw new Error(`Invalid release version ${release.version} <= from ${release.from}`);
         }
+        if (receipt && release.treeSha !== receipt.treeSha) {
+          throw new Error(`The receipt is for ${receipt.treeSha}, not for the code of this release (${release.treeSha ?? "unknown"})`);
+        }
         if (release.from === undefined) {
           // Verify whole-binary content integrity before storing so tampered content cannot poison the key.
           applyRelease(release, one.content, undefined);
@@ -291,7 +359,7 @@ export async function startUpdateServer({
       });
     } catch (error) {
       const msg = `${error}`;
-      const isSig = msg.includes("signature") || msg.includes("not ");
+      const isSig = msg.includes("signature") || msg.includes("receipt") || msg.includes("not ");
       return new Response(msg, { status: isSig ? 403 : 400 });
     }
 
@@ -312,6 +380,7 @@ export async function startUpdateServer({
         recordKnownVersion(stored.target, stored.version);
         touchedTargets.set(stored.target, Math.max(touchedTargets.get(stored.target) ?? 0, stored.version));
       }
+      for (const { stored } of added) addReleased(channel, stored.target, stored.version);
       for (const [target, version] of touchedTargets) {
         if (version > getChannelVersion(channel, target)) {
           setChannelVersion(channel, target, version);
@@ -355,18 +424,19 @@ export async function startUpdateServer({
         if (version <= 0 || !knownVersions.get(target)?.has(version)) {
           return new Response(`Version ${version} is not available for target "${target}"`, { status: 404 });
         }
-        if (isQuarantined(target, version) && !force) {
-          const blocking = channelState.quarantined[target]![String(version)]!;
+        const blocking = openIncidents(target, version).map(({ id }) => id);
+        if (blocking.length > 0 && !force) {
           return Response.json(
             {
-              error: `Version ${version} (${target}) is quarantined by open crash incident(s): ${blocking.join(", ")}`,
-              quarantined: true,
+              error: `Version ${version} (${target}) has open crash incident(s): ${blocking.join(", ")}`,
+              quarantined: isQuarantined(target, version),
               incidents: blocking,
             },
             { status: 409 },
           );
         }
         setChannelVersion(toChannel, target, version);
+        addReleased(toChannel, target, version);
         promoted[target] = version;
       }
       await saveChannelState();
@@ -385,48 +455,59 @@ export async function startUpdateServer({
     if (!body || typeof body !== "object") return new Response("Invalid JSON body", { status: 400 });
     const input = body as Partial<CrashIncidentInput>;
     if (input.app !== app) return new Response(`Incident is for ${input.app}, not ${app}`, { status: 403 });
-    if (typeof input.target !== "string" || typeof input.version !== "number" || typeof input.reason !== "string") {
+    const { target, version, reason, fallbackVersion, stage, timestamp, recording, exploreToken } = input;
+    if (typeof target !== "string" || typeof version !== "number" || typeof reason !== "string") {
       return new Response("Incident requires app, target, version, and reason", { status: 400 });
     }
-    const channel = sanitizeChannel(input.channel);
+    if (!knownVersions.get(target)?.has(version)) {
+      return new Response(`Version ${version} (${target}) was never published here`, { status: 404 });
+    }
     const incident: CrashIncident = {
-      id: `inc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      id: `inc_${Date.now()}_${randomBytes(4).toString("hex")}`,
       app,
-      target: input.target,
-      version: input.version,
-      fallbackVersion: input.fallbackVersion,
-      channel,
-      reason: input.reason,
-      stage: input.stage ?? "trial",
-      timestamp: input.timestamp ?? Date.now(),
+      target,
+      version,
+      fallbackVersion: Number.isFinite(fallbackVersion) ? fallbackVersion : undefined,
+      channel: sanitizeChannel(typeof input.channel === "string" ? input.channel : undefined),
+      reason: reason.slice(0, MAX_REASON_LENGTH),
+      stage: stage === "opening" || stage === "load" ? stage : "trial",
+      timestamp: typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : Date.now(),
       status: "open",
-      recording: input.recording,
-      exploreToken: input.exploreToken ?? null,
+      recording: Array.isArray(recording?.entries) ? recording : undefined,
+      exploreToken: typeof exploreToken === "string" ? exploreToken : null,
     };
 
     return serialized(async () => {
+      if (openIncidents(target, version).filter(({ confirmedAt }) => !confirmedAt).length >= MAX_UNCONFIRMED_REPORTS) {
+        return new Response("This version already has enough reports that nobody looked at", { status: 429 });
+      }
       incidents.set(incident.id, incident);
       await saveIncident(incident);
+      return Response.json({ id: incident.id }, { status: 201 });
+    });
+  }
 
-      // Quarantine the crashing version so it cannot be served or promoted to lkgr/stable.
-      channelState.quarantined[incident.target] ??= {};
-      const key = String(incident.version);
-      const list = channelState.quarantined[incident.target]![key] ?? [];
-      if (!list.includes(incident.id)) list.push(incident.id);
-      channelState.quarantined[incident.target]![key] = list;
+  /** Stops serving the version, and moves every channel that has it back to what that channel had before. */
+  async function confirmIncident(id: string): Promise<Response> {
+    return serialized(async () => {
+      const incident = incidents.get(id);
+      if (!incident) return new Response(`Incident not found: ${id}`, { status: 404 });
+      if (incident.status === "resolved") return new Response(`Incident ${id} is already resolved`, { status: 409 });
+      const { target, version } = incident;
+      incident.confirmedAt ??= Date.now();
+      await saveIncident(incident);
 
-      // Roll back the channel pointer if it is currently serving the broken version.
-      let rolledBackTo: number | undefined;
-      if (getChannelVersion(channel, incident.target) === incident.version) {
-        const fallback =
-          incident.fallbackVersion && !isQuarantined(incident.target, incident.fallbackVersion)
-            ? incident.fallbackVersion
-            : highestHealthyVersionBelow(incident.target, incident.version);
-        setChannelVersion(channel, incident.target, fallback);
-        rolledBackTo = fallback;
+      const ids = ((channelState.quarantined[target] ??= {})[String(version)] ??= []);
+      if (!ids.includes(id)) ids.push(id);
+      const rolledBack: Record<string, number> = {};
+      for (const channel of Object.keys(channelState.channels)) {
+        if (getChannelVersion(channel, target) !== version) continue;
+        rolledBack[channel] = highestHealthyVersionBelow(channel, target, version);
+        setChannelVersion(channel, target, rolledBack[channel]);
       }
       await saveChannelState();
-      return Response.json({ incident, quarantined: true, rolledBackTo }, { status: 201 });
+      for (const conn of [...connections]) if (conn.channel in rolledBack) catchUp(conn);
+      return Response.json({ incident, quarantined: true, rolledBack });
     });
   }
 
@@ -486,8 +567,8 @@ export async function startUpdateServer({
         },
       },
       "/releases": {
-        POST: async (request) => {
-          const denied = checkAuth(request);
+        POST: async (request, server) => {
+          const denied = checkAuth(request, server);
           if (denied) return denied;
           const url = new URL(request.url);
           const channel = sanitizeChannel(url.searchParams.get("channel") ?? request.headers.get("x-doomed-channel"));
@@ -518,8 +599,8 @@ export async function startUpdateServer({
           }),
       },
       "/channels/promote": {
-        POST: async (request) => {
-          const denied = checkAuth(request);
+        POST: async (request, server) => {
+          const denied = checkAuth(request, server);
           if (denied) return denied;
           let body: unknown;
           try {
@@ -531,7 +612,9 @@ export async function startUpdateServer({
         },
       },
       "/incidents": {
-        GET: (request) => {
+        GET: (request, server) => {
+          const denied = checkAuth(request, server);
+          if (denied) return denied;
           const query = new URL(request.url).searchParams;
           const status = query.get("status");
           const version = query.get("version");
@@ -541,9 +624,11 @@ export async function startUpdateServer({
           return Response.json({ incidents: list });
         },
         POST: async (request) => {
+          const text = await readUpTo(request, MAX_REPORT_BYTES);
+          if (text === undefined) return new Response("The report is too large", { status: 413 });
           let body: unknown;
           try {
-            body = await request.json();
+            body = JSON.parse(text);
           } catch {
             return new Response("Invalid JSON", { status: 400 });
           }
@@ -551,15 +636,20 @@ export async function startUpdateServer({
         },
       },
       "/incidents/:id": {
-        GET: (request) => {
+        GET: (request, server) => {
+          const denied = checkAuth(request, server);
+          if (denied) return denied;
           const incident = incidents.get(request.params.id);
           if (!incident) return new Response("Incident not found", { status: 404 });
           return Response.json(incident);
         },
       },
+      "/incidents/:id/confirm": {
+        POST: async (request, server) => checkAuth(request, server) ?? confirmIncident(request.params.id),
+      },
       "/incidents/:id/resolve": {
-        POST: async (request) => {
-          const denied = checkAuth(request);
+        POST: async (request, server) => {
+          const denied = checkAuth(request, server);
           if (denied) return denied;
           const body = await request.json().catch(() => ({}));
           return resolveIncident(request.params.id, body);

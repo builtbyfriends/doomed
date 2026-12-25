@@ -1,5 +1,5 @@
 // What an agent reads about an app: its parts, its state, synced collections, semantic markdown map, and what happened.
-import { short, type Engine, type Outcome } from "./engine";
+import { redactShapeValues, short, type Engine, type Outcome } from "./engine";
 import { isPackedBatch, type App, type Drawing, type Element, type Feature } from "./feature";
 import { describeShape } from "@doomed/protocol/fields";
 import { isPrivate, optionsOf, textOf } from "./screen";
@@ -61,7 +61,7 @@ export function stateText(engine: Engine, path?: string): string {
   if (engine.syncStore && engine.presenceStore) {
     const db = engine.db();
     const collections = Object.fromEntries(
-      Object.keys(engine.syncSchema!.collections).map((key) => [key, db[key].all()]),
+      Object.entries<any>(engine.syncSchema!.collections).map(([key, { fields }]) => [key, db[key].all().map((row: any) => redactShapeValues(fields, row))]),
     );
     all.db = {
       ...collections,
@@ -294,14 +294,7 @@ function markdownElements(elements: Element[], depth: number): string[] {
   return out;
 }
 
-function redactFeatureState(feature: Feature, state: Record<string, any>): Record<string, any> {
-  const shape = feature.definition.state ?? {};
-  const out: Record<string, any> = {};
-  for (const [key, value] of Object.entries(state)) {
-    out[key] = shape[key]?.secure && value ? "[redacted]" : value;
-  }
-  return out;
-}
+const redactFeatureState = ({ definition }: Feature, state: Record<string, any>): Record<string, any> => redactShapeValues(definition.state, state);
 
 /** One line for many ticks of the same timer, unless something came of them. */
 export function describeAll(outcomes: Outcome[]): string {

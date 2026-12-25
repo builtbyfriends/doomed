@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import {
+  receiptSignedText,
   receiptSigningPayload,
   type DoomedCheckReceipt,
   type FeatureHashSummary,
@@ -305,8 +306,8 @@ export async function buildSignedCheckReceipt(input: BuildReceiptInput): Promise
     cached: cachedFeatures.has(f.name),
   }));
 
-  return {
-    schemaVersion: 1,
+  const receipt = {
+    schemaVersion: 1 as const,
     app: project.config.id,
     treeSha,
     testSuiteSha,
@@ -324,4 +325,5 @@ export async function buildSignedCheckReceipt(input: BuildReceiptInput): Promise
     signature: doomedSig,
     veinReceipt,
   };
+  return { ...receipt, receiptSignature: signEd25519(receiptSignedText(receipt), privateKey) };
 }

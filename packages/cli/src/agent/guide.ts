@@ -145,7 +145,7 @@ export const CLI_COMMAND_SCHEMA: CommandSchemaEntry[] = [
   { name: "server", category: "delivery", summary: "Run update and incident server", flags: ["--port", "--host", "--directory", "--require-receipt"] },
   { name: "publish", category: "delivery", summary: "Compile delta update and push to update server channel", flags: ["--channel", "--receipt", "--require-receipt", "--json"] },
   { name: "promote", category: "delivery", summary: "Promote verified release across channels (e.g. canary -> lkgr)", flags: ["--from", "--to", "--version", "--force", "--json"] },
-  { name: "incidents", category: "delivery", summary: "List, export replay recordings from, or resolve crash incidents", flags: ["--open", "--id", "--save", "--resolve", "--json"] },
+  { name: "incidents", category: "delivery", summary: "List, export replay recordings from, confirm, or resolve crash incidents", flags: ["--open", "--id", "--save", "--confirm", "--resolve", "--json"] },
   { name: "mcp", category: "agent", summary: "Run MCP server over stdio (compact 5-tool mode by default)", flags: ["--full-tools"] },
   { name: "check", category: "agent", summary: "Run types, AST rules, audit, saved-shape, live-upgrade, feature-cached tests, explore, and optional mutation-gated signed receipt", flags: ["--strict", "--no-cache", "--runs", "--exhaustive", "--max-states", "--max-depth", "--against", "--recording", "--sign-receipt", "--mutation-gate", "--min-mutation-score", "--receipt", "--bundle-id", "--check-name", "--tree-sha", "--test-suite-sha", "--runner-id", "--json"] },
   { name: "test", category: "agent", summary: "Run deterministic .test.ts suite", flags: ["--json"] },

@@ -21,20 +21,20 @@ export interface CrashIncidentInput {
 export interface CrashIncident extends CrashIncidentInput {
   id: string;
   status: IncidentStatus;
+  /** When someone with the publish token said that the version is broken. Until then, the report changes no channel. */
+  confirmedAt?: number;
   resolvedAt?: number;
   resolutionNote?: string;
 }
 
-/** Reads the tail of the app's redacted deterministic recording so a Quarantine agent can replay it via `doomed open`. */
-export function readCrashRecordingTail(appId: string, maxEntries = 200): Recording | undefined {
+/** Reads the end of the app's redacted recording, from a state that at least this many steps continue from, for `doomed open`. */
+export function readCrashRecordingTail(appId: string, minEntries = 200): Recording | undefined {
   const primary = recordingPath(appId);
   const previous = primary.replace(/\.jsonl$/, ".previous.jsonl");
   const candidate = existsSync(primary) ? primary : existsSync(previous) ? previous : undefined;
   if (!candidate) return undefined;
   try {
-    const rec = readRecording(candidate);
-    if (rec.entries.length <= maxEntries) return rec;
-    return { from: rec.from, entries: rec.entries.slice(-maxEntries) };
+    return readRecording(candidate, minEntries);
   } catch {
     return undefined;
   }

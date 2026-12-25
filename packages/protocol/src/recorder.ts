@@ -242,8 +242,11 @@ export class Recorder {
     }
   }
 
-  /** One line for each value that is different now, such as "shop.query: "" → "pen"". */
-  describe(show: (value: any) => string): string[] {
+  /**
+   * One line for each value that is different now, such as "shop.query: "" → "pen"". A field that `hides` says yes to
+   * only gets its path.
+   */
+  describe(show: (value: any) => string, hides: (root: string, field: string) => boolean = () => false): string[] {
     const firsts = new Map<string, Change>();
     for (const change of this.changes) if (!firsts.has(change.path)) firsts.set(change.path, change);
 
@@ -267,7 +270,7 @@ export class Recorder {
       [...lists].map(([list, [path, old]]) => [list, describeList(path, old, list as any[], show)]),
     );
 
-    return [...firsts].flatMap(([path, change]) => {
+    const linesOf = ([path, change]: [string, Change]): string[] => {
       const inList = shown.get(change.object);
       if (inList) return inList.splice(0);
       if (change.kind === "array") {
@@ -280,6 +283,10 @@ export class Recorder {
       if (asList) return asList;
       if (key === "length" || JSON.stringify(old) === JSON.stringify(object[key])) return [];
       return [`${path}: ${show(old)} → ${show(object[key])}`];
+    };
+    return [...firsts].flatMap(([path, change]) => {
+      const lines = linesOf([path, change]);
+      return lines[0] && hides(change.root, change.field) ? [`${lists.get(change.object)?.[0] ?? path}: [redacted]`] : lines;
     });
   }
 }

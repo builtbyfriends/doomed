@@ -10,9 +10,10 @@ import { macosReduceMotion } from "@doomed/window/appearance";
 import { loadTextMetrics } from "@doomed/window/text";
 import { systemIsDark } from "@doomed/window";
 import { Drive } from "./inspect/drive";
-import { Engine, redactEntry, redactShapeValues, type Entry, type Outcome, type Snapshot } from "./engine";
+import { Engine, type Entry, type Outcome, type Snapshot } from "./engine";
 import type { App } from "./feature";
 import { recordingPath, startRecording } from "./inspect/recording";
+import { redactorFor } from "./inspect/redact";
 import { isSafeUrl, Surface, type SurfaceState } from "./surface";
 import { Tidy } from "./tidy";
 import type { Design } from "@doomed/protocol/tokens";
@@ -106,6 +107,7 @@ function run(
     if (isOpen) reportError(error);
   };
   engine.onViewError = (error, feature) => onDrawError(`View error in feature "${feature}"`, error);
+  const redactor = redactorFor(engine);
   const syncUrl = resolveSyncUrl(options);
   const hasCursors = Boolean(engine.syncSchema?.presence.cursors);
 
@@ -222,7 +224,7 @@ function run(
     const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) } as Entry;
     const isCursorRemote =
       entry.type === "presence:update" && entry.state === undefined && entry.cursor !== undefined;
-    if (!isCursorRemote) record?.(redactEntry(app, complete));
+    if (!isCursorRemote) record?.(redactor.entry(complete));
     const outcome = engine.apply(complete);
     if (driving && !outcome.syncEffect.cursorOnly) drive.saw(outcome);
     report(outcome);
@@ -386,24 +388,9 @@ function run(
   isOpen = true;
   if (engine.presenceStore) surface.syncPeers(engine.presenceStore.rawPeers());
 
-  const featureByName = new Map(app.features.map((f) => [f.feature, f]));
-  const redactSnap = (snap: Snapshot): Snapshot => ({
-    ...snap,
-    state: Object.fromEntries(
-      app.features
-        .filter((f) => !f.definition.scoped)
-        .map((f) => [f.feature, redactShapeValues(f.definition.state, snap.state[f.feature])]),
-    ),
-    ...(snap.scoped && {
-      scoped: Object.fromEntries(
-        Object.entries(snap.scoped).map(([k, v]) => {
-          const base = k.includes(":") ? k.slice(0, k.indexOf(":")) : k;
-          return [k, redactShapeValues(featureByName.get(base)?.definition.state, v)];
-        }),
-      ),
-    }),
-  });
-  record = startRecording(recordingPath(id), from ? redactSnap(from) : undefined, () => redactSnap(engine.snapshot()), undefined, 100);
+  // As this version understood it, because it knows which of its own fields are secret, not those of the version before.
+  const first = from && (from.sync ? engine.snapshot() : { state: engine.savedState() });
+  record = startRecording(recordingPath(id), first && redactor.snapshot(first), () => redactor.snapshot(engine.snapshot()), undefined, 100);
   window.setTitle(app.title);
   window.trackPointer?.(true);
   window.onEvent((event) => surface.handle(event));

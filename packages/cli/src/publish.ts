@@ -90,6 +90,14 @@ export async function publish(project: Project, options: PublishOptions = {}): P
   const latest = await latestVersions(project);
   const version = Date.now();
   const compiled = await compile(project, version);
+  if (receipt && (await computeProjectTreeSha(project.directory)).treeSha !== receipt.treeSha) {
+    throw new CliActionError(
+      "stale_receipt",
+      "The code changed while it was compiled, so the check receipt isn't for this build.",
+      "Re-run check --sign-receipt, and publish without changing files.",
+      [{ command: "doomed check --sign-receipt --json", description: "Re-verify and re-sign receipt for current tree" }],
+    );
+  }
 
   let executable: Uint8Array;
   let bundle: Bundle | undefined;
@@ -118,6 +126,7 @@ export async function publish(project: Project, options: PublishOptions = {}): P
     target: TARGET,
     version,
     contract: await windowContract(),
+    treeSha: receipt?.treeSha,
     bundle,
   };
 
@@ -249,13 +258,28 @@ export interface IncidentsOptions {
   openOnly?: boolean;
   id?: string;
   save?: string;
+  /** Says that the version is broken, so that channels go back to the version before. */
+  confirmId?: string;
   resolveId?: string;
   json?: boolean;
 }
 
-/** Lists, exports deterministic recordings from, or resolves crash incidents reported by live apps. */
+/** Lists, exports deterministic recordings from, confirms, or resolves crash incidents reported by live apps. */
 export async function incidentsCommand(project: Project, options: IncidentsOptions = {}): Promise<void> {
   const serverUrl = updateServerOf(project).replace(/\/+$/, "");
+  if (options.confirmId) {
+    const res = await fetch(`${serverUrl}/incidents/${encodeURIComponent(options.confirmId)}/confirm`, { method: "POST", headers: authHeaders() });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`Could not confirm incident (${res.status}): ${text}`);
+    if (options.json) {
+      console.log(text);
+      return;
+    }
+    const { incident, rolledBack } = JSON.parse(text) as { incident: CrashIncident; rolledBack: Record<string, number> };
+    const moved = Object.entries(rolledBack).map(([channel, version]) => `${channel} is ${version ? `back on v${version}` : "without a version"}`);
+    console.log(`Stopped serving v${incident.version}. ${moved.join(", ") || "No channel had it"}`);
+    return;
+  }
   if (options.resolveId) {
     const res = await fetch(`${serverUrl}/incidents/${encodeURIComponent(options.resolveId)}/resolve`, {
       method: "POST",
@@ -269,8 +293,8 @@ export async function incidentsCommand(project: Project, options: IncidentsOptio
   }
 
   if (options.id) {
-    const res = await fetch(`${serverUrl}/incidents/${encodeURIComponent(options.id)}`);
-    if (!res.ok) throw new Error(`Incident not found (${res.status}): ${await res.text()}`);
+    const res = await fetch(`${serverUrl}/incidents/${encodeURIComponent(options.id)}`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`Could not get incident (${res.status}): ${await res.text()}`);
     const incident = (await res.json()) as CrashIncident;
     if (options.save) {
       if (!incident.recording) throw new Error(`Incident ${incident.id} has no deterministic recording attached`);
@@ -287,7 +311,7 @@ export async function incidentsCommand(project: Project, options: IncidentsOptio
   }
 
   const query = options.openOnly ? "?status=open" : "";
-  const res = await fetch(`${serverUrl}/incidents${query}`);
+  const res = await fetch(`${serverUrl}/incidents${query}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Could not list incidents (${res.status}): ${await res.text()}`);
   const payload = (await res.json()) as { incidents: CrashIncident[] };
   if (options.json) {
@@ -316,6 +340,12 @@ export async function incidentsCommand(project: Project, options: IncidentsOptio
         description: "No open incidents; safe to promote verified canary release",
       });
     }
+    if (firstOpen?.status === "open" && !firstOpen.confirmedAt) {
+      next_actions.push({
+        command: `doomed incidents --confirm ${firstOpen.id} --json`,
+        description: "Once the crash is real: stop serving this version and move its channels back",
+      });
+    }
     console.log(JSON.stringify({ ok: true, command: "incidents", ...payload, next_actions }, null, 2));
     return;
   }
@@ -325,6 +355,6 @@ export async function incidentsCommand(project: Project, options: IncidentsOptio
   }
   for (const inc of payload.incidents) {
     const rec = inc.recording ? ` (${inc.recording.entries.length} replay steps)` : "";
-    console.log(`${inc.id}  [${inc.status}]  ${inc.channel}  v${inc.version} -> v${inc.fallbackVersion ?? 0}  ${inc.stage}${rec}  ${inc.reason}`);
+    console.log(`${inc.id}  [${inc.status}${inc.status === "open" && inc.confirmedAt ? ", confirmed" : ""}]  ${inc.channel}  v${inc.version} -> v${inc.fallbackVersion ?? 0}  ${inc.stage}${rec}  ${inc.reason}`);
   }
 }

@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { lintAgentDocs } from "@doomed/cli/agent/doc-lint";
 import { getGuideTopic, GUIDE_TOPICS, listGuideTopics } from "@doomed/cli/agent/guide";
 import { checkSourceRules } from "@doomed/cli/agent/rules";
 import { handleMcpRequest } from "@doomed/cli/mcp";
 import { loadProject } from "@doomed/cli/project";
 import { startUpdateServer } from "@doomed/updater/server";
-import { TARGET } from "@doomed/updater/release";
+import { createRelease, TARGET } from "@doomed/updater/release";
 import { readOrCreatePrivateKey, readPublicKey } from "@doomed/cli/keys";
 
 const PKG_DIR = resolve(import.meta.dir, "..");
@@ -358,6 +359,9 @@ export default defineConfig({
 });
 `,
     );
+    const executable = new Uint8Array(16);
+    const release = createRelease({ app: "com.test.agent.instr", target: TARGET, version: 1001, contract: "c" }, executable, zstdCompressSync(executable), await readOrCreatePrivateKey(project));
+    expect((await fetch(`${server.url}releases?channel=canary`, { method: "POST", body: JSON.stringify([release]) })).status).toBe(200);
     // Report a crash incident with a deterministic recording
     const post = await fetch(`${server.url}/incidents`, {
       method: "POST",

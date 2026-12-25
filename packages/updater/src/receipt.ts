@@ -52,9 +52,12 @@ export interface DoomedCheckReceipt {
   durationMs: number;
   publicKeySha256: string;
   publicKeySsh: string;
+  /** What Vein checks. It covers the tree and the exit code, but not the results. */
   payload: string;
   signature: string;
   veinReceipt: VeinCheckReceipt;
+  /** Covers everything else in this receipt. See `receiptSignedText`. */
+  receiptSignature: string;
 }
 
 /** Canonical signing payload matching `vein_core.receipt_signing_payload` byte-for-byte. */
@@ -64,9 +67,28 @@ export function receiptSigningPayload(
   return `${r.bundle_id}|${r.check_name}|${r.tree_sha}|${r.test_suite_sha}|${r.env_fingerprint}|${r.exit_code}|${r.log_digest}`;
 }
 
+/** What `receiptSignature` signs. The order of the keys doesn't matter, and the first line keeps it apart from a signed release. */
+export function receiptSignedText({ receiptSignature: _, ...receipt }: Partial<DoomedCheckReceipt>): string {
+  const sorted = (_key: string, value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value;
+  return `doomed-check-receipt\n${JSON.stringify(receipt, sorted)}`;
+}
+
 export type ReceiptVerification =
   | { ok: true }
   | { ok: false; code: "invalid_format" | "wrong_app" | "bad_signature" | "check_failed" | "saved_shape_incompatible"; reason: string };
+
+function isSigned(text: string, signature: string, publicKey: KeyObject): boolean {
+  const prefix = "doomed-ed25519:";
+  if (!signature.startsWith(prefix)) return false;
+  try {
+    return verify(null, Buffer.from(text, "utf8"), publicKey, Buffer.from(signature.slice(prefix.length), "base64"));
+  } catch {
+    return false;
+  }
+}
 
 /** Cryptographically verifies a signed `DoomedCheckReceipt` against the app's Ed25519 public key. */
 export function verifyCheckReceipt(receipt: unknown, expectedApp: string, publicKey: KeyObject): ReceiptVerification {
@@ -84,18 +106,10 @@ export function verifyCheckReceipt(receipt: unknown, expectedApp: string, public
   if (r.payload !== expectedPayload) {
     return { ok: false, code: "bad_signature", reason: "Receipt payload does not match its canonical fields" };
   }
-  const prefix = "doomed-ed25519:";
-  if (!r.signature.startsWith(prefix)) {
-    return { ok: false, code: "bad_signature", reason: "Receipt signature must use doomed-ed25519 format" };
+  if (typeof r.receiptSignature !== "string") {
+    return { ok: false, code: "bad_signature", reason: "Receipt results aren't signed. Make it again with `doomed check --sign-receipt`" };
   }
-  let validSig = false;
-  try {
-    const raw = Buffer.from(r.signature.slice(prefix.length), "base64");
-    validSig = verify(null, Buffer.from(r.payload, "utf8"), publicKey, raw);
-  } catch {
-    validSig = false;
-  }
-  if (!validSig) {
+  if (!isSigned(r.payload, r.signature, publicKey) || !isSigned(receiptSignedText(r), r.receiptSignature, publicKey)) {
     return { ok: false, code: "bad_signature", reason: "Receipt Ed25519 signature verification failed" };
   }
   if (!r.ok || r.veinReceipt.exit_code !== 0) {

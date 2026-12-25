@@ -29,7 +29,7 @@ const USAGE = `Usage: doomed <command>, in a folder with a doomed.config.ts
   keychain  Inspect macOS signing, provisioning profile, and prompt-free Keychain backend (--json)
   publish   Push what changed in the app's code (--channel canary|lkgr|stable  --receipt file  --require-receipt  --json)
   promote   Promote a verified release between channels (--from canary  --to lkgr  --version N  --force  --json)
-  incidents List, save replay recordings from, or resolve crash incidents (--open  --id ID  --save file.jsonl  --resolve ID  --json)
+  incidents List, save replay recordings from, confirm, or resolve crash incidents (--open  --id ID  --save file.jsonl  --confirm ID  --resolve ID  --json)
   keys      Print the app's Ed25519 public key (--ssh for Vein allowed_signers format)
   server    Run the update server
               --port 4000  --host localhost  --directory dist/server  --require-receipt
@@ -108,6 +108,7 @@ const { positionals, values } = parseArgs({
     role: { type: "string" },
     replace: { type: "boolean" },
     save: { type: "string" },
+    confirm: { type: "string" },
     resolve: { type: "string" },
     ssh: { type: "boolean" },
     schema: { type: "boolean" },
@@ -174,6 +175,7 @@ const commands: Record<string, (project: Project) => Promise<unknown>> = {
       openOnly: values.open,
       id: values.id,
       save: values.save,
+      confirmId: values.confirm,
       resolveId: values.resolve,
       json: values.json,
     }),
