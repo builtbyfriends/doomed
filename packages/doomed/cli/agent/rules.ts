@@ -12,6 +12,11 @@ export type RuleId =
   | "no-react"
   | "no-hooks"
   | "no-aot-dynamic"
+  | "no-aot-shape-mutation"
+  | "no-aot-trim-bloat"
+  | "no-aot-disk-read"
+  | "no-hot-loop-deopt"
+  | "no-perf-anti-pattern"
   | "no-console-log"
   | "layer-pure-component"
   | "layer-screen-composition"
@@ -59,7 +64,27 @@ const RULE_REMEDIATION: Record<RuleId, { guideTopic: string; fixExample: string 
   },
   "no-aot-dynamic": {
     guideTopic: "cli",
-    fixExample: "Replace eval()/new Function()/Function.prototype.toString with static switch/map dispatch.",
+    fixExample: "Replace eval()/new Function()/dynamic import()/Proxy/instanceof Function with static imports, typeof checks, and switch/map dispatch.",
+  },
+  "no-aot-shape-mutation": {
+    guideTopic: "cli",
+    fixExample: "Declare every property up front, assign `undefined` instead of `delete obj.prop`, or use a `Map` for dynamic keys.",
+  },
+  "no-aot-trim-bloat": {
+    guideTopic: "cli",
+    fixExample: "Remove unused server/WASM/VM/SQL subsystem imports from app code so `bun compile --trim` strips them cleanly.",
+  },
+  "no-aot-disk-read": {
+    guideTopic: "cli",
+    fixExample: "Embed static files via ES import / `--asset` or persist state through `defineSync` instead of `node:fs` or `Bun.file()` in app code.",
+  },
+  "no-hot-loop-deopt": {
+    guideTopic: "cli",
+    fixExample: "Use indexed `arr[arr.length - 1]`, fixed-shape object literals, hoisted regexes, `placeOfPath(path)`, and outer `try/catch` around loops.",
+  },
+  "no-perf-anti-pattern": {
+    guideTopic: "ui",
+    fixExample: "Replace `JSON.parse(JSON.stringify(x))` with `structuredClone(x)` or an explicit monomorphic copy.",
   },
   "no-console-log": {
     guideTopic: "testing",
@@ -94,6 +119,29 @@ const MAX_LINES = 300;
 const REACT_HOOKS = new Set(["useState", "useEffect", "useReducer", "useMemo", "useRef", "useCallback", "useContext"]);
 const CONSOLE_DEBUG = new Set(["log", "debug", "trace"]);
 const AOT_BANNED_FUNCS = new Set(["eval"]);
+const AOT_READONLY_BUILTINS = new Set([
+  "Array",
+  "Object",
+  "String",
+  "Number",
+  "Boolean",
+  "Function",
+  "Promise",
+  "Map",
+  "Set",
+  "Date",
+  "RegExp",
+  "Error",
+  "JSON",
+  "Math",
+  "Reflect",
+  "Symbol",
+  "console",
+]);
+const SHAPE_MUTATION_METHODS = new Set(["defineProperty", "defineProperties", "setPrototypeOf"]);
+const TRIM_BLOCKER_GLOBALS = new Set(["WebAssembly", "HTMLRewriter", "HeapSnapshot", "CryptoKey", "Temporal"]);
+const TRIM_BLOCKER_MODULE_RE = /^((node:)?(vm|inspector|dgram)|bun:(sql|sqlite|s3|redis))$/;
+const DISK_FS_MODULE_RE = /^(node:)?fs(\/promises)?$/;
 
 const isIdentStart = (ch: string | undefined) => ch !== undefined && /[A-Za-z_$]/.test(ch);
 const isIdentPart = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
@@ -285,11 +333,13 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
       report("no-hooks", tok.line, "Doomed has no hooks. Put UI state in feature state and shared data in `defineSync`");
     }
 
-    // 7. Strict AOT build hazards
+    // 7. Strict AOT build hazards (eval, Function, dynamic import/require, Proxy, Reflect.construct, instanceof Function, with)
     if (!isMemberProp && AOT_BANNED_FUNCS.has(tok.value) && next?.value === "(") {
       report("no-aot-dynamic", tok.line, "Strict AOT builds strip the JS interpreter; avoid `eval()`");
     } else if (tok.value === "new" && next?.kind === "ident" && next.value === "Function" && next2?.value === "(") {
       report("no-aot-dynamic", tok.line, "Strict AOT builds strip the JS interpreter; avoid `new Function()`");
+    } else if (!isMemberProp && tok.value === "Function" && next?.value === "(") {
+      report("no-aot-dynamic", tok.line, "Strict AOT builds strip the JS interpreter; avoid `Function()`");
     } else if (
       tok.value === "Function" &&
       !isMemberProp &&
@@ -299,6 +349,186 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
       tokens[i + 4]?.value === "toString"
     ) {
       report("no-aot-dynamic", tok.line, "Strict AOT builds strip function source strings; avoid `Function.prototype.toString`");
+    } else if (!isMemberProp && tok.value === "import" && next?.value === "(" && next2?.kind !== "string") {
+      report("no-aot-dynamic", tok.line, "Dynamic `import(expr)` fails in strict AOT executables without disk loading; use static string imports");
+    } else if (!isMemberProp && tok.value === "require" && next?.value === "(" && next2?.kind !== "string") {
+      report("no-aot-dynamic", tok.line, "Dynamic `require(expr)` breaks `$bunfs` AOT bundling; use static ES imports");
+    } else if (tok.value === "new" && next?.kind === "ident" && next.value === "Proxy" && next2?.value === "(") {
+      report("no-aot-dynamic", tok.line, "`new Proxy()` defeats Bun AOT static object-shape compilation; use explicit typed wrappers");
+    } else if (
+      !isMemberProp &&
+      tok.value === "Reflect" &&
+      next?.value === "." &&
+      next2?.value === "construct" &&
+      next3?.value === "("
+    ) {
+      report("no-aot-dynamic", tok.line, "`Reflect.construct()` defeats Bun AOT static analysis; instantiate classes directly");
+    } else if (tok.value === "instanceof" && next?.kind === "ident" && next.value === "Function") {
+      report("no-aot-dynamic", tok.line, "`instanceof Function` triggers conservative Bun `--trim` blocks; use `typeof x === \"function\"`");
+    } else if (!isMemberProp && tok.value === "with" && next?.value === "(") {
+      report("no-aot-dynamic", tok.line, "`with (...)` is invalid in strict AOT mode; reference object properties explicitly");
+    } else if (!isMemberProp && tok.value === "debugger" && next?.value !== ":") {
+      report("no-aot-dynamic", tok.line, "Breakpoints (`debugger`) are not supported in Bun 1.5 AOT compiled executables; remove `debugger`");
+    } else if (
+      !isMemberProp &&
+      tok.value === "Bun" &&
+      next?.value === "." &&
+      next2?.value === "plugin" &&
+      next3?.value === "("
+    ) {
+      report("no-aot-dynamic", tok.line, "Module loader hooks (`Bun.plugin()`) are not supported in Bun 1.5 AOT executables");
+    } else if (
+      (!isMemberProp && tok.value === "module" && next?.value === "." && next2?.value === "register" && next3?.value === "(") ||
+      (!isMemberProp && tok.value === "require" && next?.value === "." && next2?.value === "extensions") ||
+      (!isMemberProp && tok.value === "Module" && next?.value === "." && next2?.value === "_load")
+    ) {
+      report("no-aot-dynamic", tok.line, "Hooking the module loader (`module.register` / `require.extensions` / `Module._load`) is unsupported in Bun 1.5 AOT executables");
+    } else if (
+      !isMemberProp &&
+      (tok.value === "with" || tok.value === "assert") &&
+      next?.value === "{" &&
+      next2?.value === "type" &&
+      next3?.value === ":" &&
+      tokens[i + 4]?.kind === "string" &&
+      tokens[i + 4]?.value === "macro"
+    ) {
+      report("no-aot-dynamic", tok.line, "Import macros (`{ type: \"macro\" }`) are not supported in Bun 1.5 AOT executables");
+    } else if (!isMemberProp && AOT_READONLY_BUILTINS.has(tok.value) && next?.value === ".") {
+      // Built-in objects and prototypes are read-only in Bun 1.5 AOT (`Array.prototype.x = ...` or `JSON.parse = ...`)
+      if (
+        next2?.value === "prototype" &&
+        next3?.value === "." &&
+        tokens[i + 4]?.kind === "ident" &&
+        tokens[i + 5]?.value === "=" &&
+        tokens[i + 6]?.value !== "="
+      ) {
+        report(
+          "no-aot-dynamic",
+          tok.line,
+          `Mutating built-in \`${tok.value}.prototype.${tokens[i + 4]!.value}\` fails in Bun 1.5 AOT (built-in objects are read-only)`,
+        );
+      } else if (next2?.kind === "ident" && next3?.value === "=" && tokens[i + 4]?.value !== "=") {
+        report(
+          "no-aot-dynamic",
+          tok.line,
+          `Replacing built-in method \`${tok.value}.${next2.value}\` fails in Bun 1.5 AOT (built-in objects are read-only)`,
+        );
+      }
+    }
+
+    // 7b. Bun 1.5 AOT `#changed-shape` object mutations (dictionary-mode deopts)
+    // Flags `delete obj.prop` (mutating fixed struct shapes), while permitting bracket `delete record[key]` used by Doomed `record()` state fields.
+    if (
+      !isMemberProp &&
+      tok.value === "delete" &&
+      next?.kind === "ident" &&
+      next2?.value !== ":" &&
+      prev?.value !== "." &&
+      prev?.value !== "?"
+    ) {
+      let end = i + 1;
+      let endsWithBracket = false;
+      while (end + 1 < tokens.length) {
+        const cur = tokens[end + 1]!;
+        if (cur.value === "." && tokens[end + 2]?.kind === "ident") {
+          endsWithBracket = false;
+          end += 2;
+        } else if (cur.value === "[") {
+          let depth = 0;
+          let k = end + 1;
+          while (k < tokens.length) {
+            if (tokens[k]!.value === "[") depth++;
+            else if (tokens[k]!.value === "]") {
+              depth--;
+              if (depth === 0) break;
+            }
+            k++;
+          }
+          endsWithBracket = true;
+          end = k;
+        } else {
+          break;
+        }
+      }
+      if (!endsWithBracket) {
+        report("no-aot-shape-mutation", tok.line, "`delete obj.prop` mutates object shape into slow dictionary mode in Bun AOT; assign `undefined` or use a `Map`");
+      }
+    } else if (
+      !isMemberProp &&
+      tok.value === "Object" &&
+      next?.value === "." &&
+      next2?.kind === "ident" &&
+      SHAPE_MUTATION_METHODS.has(next2.value) &&
+      next3?.value === "("
+    ) {
+      report(
+        "no-aot-shape-mutation",
+        tok.line,
+        `\`Object.${next2.value}()\` mutates object shape/prototype and defeats Bun AOT struct offsets; declare fixed fields up front`,
+      );
+    } else if (isMemberProp && tok.value === "__proto__") {
+      report("no-aot-shape-mutation", tok.line, "Mutating or reading `.__proto__` invalidates AOT object shapes; use classes or fixed literals");
+    }
+
+    // 7c. Bun `--trim` binary bloat triggers in app code (compile.ts UNUSED subsystems)
+    if (!isTest) {
+      if (!isMemberProp && TRIM_BLOCKER_GLOBALS.has(tok.value) && next?.value !== ":" && next?.value !== "?") {
+        report(
+          "no-aot-trim-bloat",
+          tok.line,
+          `Referencing \`${tok.value}\` prevents \`bun compile --trim\` from stripping that subsystem, inflating the binary`,
+        );
+      } else if (
+        (tok.value === "from" && next?.kind === "string" && TRIM_BLOCKER_MODULE_RE.test(next.value)) ||
+        (!isMemberProp && tok.value === "require" && next?.value === "(" && next2?.kind === "string" && TRIM_BLOCKER_MODULE_RE.test(next2.value))
+      ) {
+        const modName = tok.value === "from" ? next!.value : next2!.value;
+        report(
+          "no-aot-trim-bloat",
+          tok.line,
+          `Importing \`${modName}\` in app code blocks Bun \`--trim\` and bloats compiled desktop binaries`,
+        );
+      }
+
+      // 7c-2. Unembedded disk file reads (`node:fs` / `Bun.file()`) in client app code
+      if (
+        !isMemberProp &&
+        tok.value === "Bun" &&
+        next?.value === "." &&
+        next2?.value === "file" &&
+        next3?.value === "("
+      ) {
+        report(
+          "no-aot-disk-read",
+          tok.line,
+          "Files read with `Bun.file()` are not bundled into `bun compile` executables unless embedded with `--asset`; import assets statically or use `defineSync`",
+        );
+      } else if (
+        (tok.value === "from" && next?.kind === "string" && DISK_FS_MODULE_RE.test(next.value)) ||
+        (!isMemberProp && tok.value === "require" && next?.value === "(" && next2?.kind === "string" && DISK_FS_MODULE_RE.test(next2.value))
+      ) {
+        report(
+          "no-aot-disk-read",
+          tok.line,
+          "Files read via `node:fs` are not included in `bun compile` executables and fail in browsers; embed static assets or use `defineSync`",
+        );
+      }
+    }
+
+    // 7d. General hot-path performance anti-patterns
+    if (
+      !isTest &&
+      !isMemberProp &&
+      tok.value === "JSON" &&
+      next?.value === "." &&
+      next2?.value === "parse" &&
+      next3?.value === "(" &&
+      tokens[i + 4]?.value === "JSON" &&
+      tokens[i + 5]?.value === "." &&
+      tokens[i + 6]?.value === "stringify" &&
+      tokens[i + 7]?.value === "("
+    ) {
+      report("no-perf-anti-pattern", tok.line, "Avoid `JSON.parse(JSON.stringify(...))` deep clones; use `structuredClone()` or a typed copy");
     }
 
     // 8. Stray debug logs in non-test app code
@@ -324,7 +554,12 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
     }
   }
 
-  // 10. Anti-reward-hacking lint: reject vacuous/tautological `checks: { ... }` invariants
+  // 10. In-loop Bun AOT slow paths & per-iteration performance deopts
+  if (!isTest) {
+    inspectHotLoopDeopts(tokens, report);
+  }
+
+  // 11. Anti-reward-hacking lint: reject vacuous/tautological `checks: { ... }` invariants
   if (!isTest) {
     inspectTautologicalChecks(tokens, report);
   }
@@ -343,6 +578,147 @@ export function checkSourceRules(file: string, source: string): RuleViolation[] 
   }
 
   return violations;
+}
+
+/**
+ * Detects Bun 1.5 AOT slow paths (`--explain`) and per-iteration performance deopts inside `for`/`while`/`do` loops:
+ * - `.at()` inside loops (`#call-result` untyped return deopt)
+ * - Object literal spread `{ ...x }` inside loops (`#changed-shape` slow write)
+ * - `try { ... } catch` inside loops (blocks escape analysis / exception-frame overhead)
+ * - `new RegExp(...)` inside loops (recompiles regex every iteration)
+ * - `.placeOf(...)` inside loops (O(N^2) tree DFS per node; use `placeOfPath(path)`)
+ */
+function inspectHotLoopDeopts(
+  tokens: Token[],
+  report: (rule: RuleId, line: number, correction: string) => void,
+): void {
+  const n = tokens.length;
+  const inLoop = new Uint8Array(n);
+
+  const matchDelim = (openIdx: number, openCh: string, closeCh: string): number => {
+    let depth = 0;
+    for (let k = openIdx; k < n; k++) {
+      const v = tokens[k]!.value;
+      if (v === openCh) depth++;
+      else if (v === closeCh) {
+        depth--;
+        if (depth === 0) return k;
+      }
+    }
+    return -1;
+  };
+
+  const markRange = (start: number, end: number) => {
+    const hi = Math.min(end, n - 1);
+    for (let k = Math.max(0, start); k <= hi; k++) inLoop[k] = 1;
+  };
+
+  for (let i = 0; i < n; i++) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "ident") continue;
+    const prev = tokens[i - 1];
+    if (prev?.kind === "punct" && prev.value === ".") continue;
+
+    if ((tok.value === "for" || tok.value === "while") && tokens[i + 1]?.value === "(") {
+      const headerEnd = matchDelim(i + 1, "(", ")");
+      if (headerEnd === -1) continue;
+      const bodyStart = headerEnd + 1;
+      if (bodyStart >= n) continue;
+      // Skip `do { ... } while (...);` trailing while
+      if (tok.value === "while" && tokens[bodyStart]?.value === ";") continue;
+      if (tokens[bodyStart]?.value === "{") {
+        const bodyEnd = matchDelim(bodyStart, "{", "}");
+        if (bodyEnd !== -1) markRange(bodyStart + 1, bodyEnd - 1);
+      } else {
+        // Single-statement loop body up to `;` at delimiter depth 0
+        let d = 0;
+        let end = bodyStart;
+        while (end < n) {
+          const v = tokens[end]!.value;
+          if (v === "(" || v === "[" || v === "{") d++;
+          else if (v === ")" || v === "]" || v === "}") d = Math.max(0, d - 1);
+          else if (v === ";" && d === 0) break;
+          end++;
+        }
+        markRange(bodyStart, end);
+      }
+    } else if (tok.value === "do" && tokens[i + 1]?.value === "{") {
+      const bodyEnd = matchDelim(i + 1, "{", "}");
+      if (bodyEnd !== -1) markRange(i + 2, bodyEnd - 1);
+    }
+  }
+
+  // Track open delimiters so we can distinguish object-literal `{ ...x }` spreads from `[...x]`, `fn(...x)`,
+  // JSX `<Comp {...props} />`, and destructuring `const { ...rest } = obj`.
+  const EXPR_PREFIX_PUNCT = new Set(["=", "(", "[", ",", ":", "?", "{", ";", "&", "|", "!"]);
+  const EXPR_PREFIX_KW = new Set(["return", "throw", "yield", "case", "of", "in"]);
+  const delimStack: { ch: string; isObjectLiteral: boolean }[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const tok = tokens[i]!;
+    const prev = tokens[i - 1];
+    const next = tokens[i + 1];
+    const next2 = tokens[i + 2];
+
+    if (tok.kind === "punct") {
+      if (tok.value === "{") {
+        let isObj = false;
+        const isArrow = prev?.value === ">" && tokens[i - 2]?.value === "=";
+        const isDestructureDecl = prev?.kind === "ident" && (prev.value === "const" || prev.value === "let" || prev.value === "var");
+        if (!isDestructureDecl && (isArrow || (prev?.kind === "punct" && EXPR_PREFIX_PUNCT.has(prev.value)) || (prev?.kind === "ident" && EXPR_PREFIX_KW.has(prev.value)))) {
+          // Exclude destructuring assignment `({ ...rest } = obj)` by checking token after matching `}`.
+          const closeIdx = matchDelim(i, "{", "}");
+          const afterClose = closeIdx !== -1 ? tokens[closeIdx + 1] : undefined;
+          const isAssignDestructure = afterClose?.value === "=" && tokens[closeIdx + 2]?.value !== "=" && tokens[closeIdx + 2]?.value !== ">";
+          if (!isAssignDestructure) isObj = true;
+        }
+        delimStack.push({ ch: "{", isObjectLiteral: isObj });
+      } else if (tok.value === "[" || tok.value === "(") {
+        delimStack.push({ ch: tok.value, isObjectLiteral: false });
+      } else if (tok.value === "}" || tok.value === "]" || tok.value === ")") {
+        if (delimStack.length > 0) delimStack.pop();
+      } else if (inLoop[i] === 1 && tok.value === "." && next?.value === "." && next2?.value === ".") {
+        const top = delimStack.length > 0 ? delimStack[delimStack.length - 1] : undefined;
+        if (top !== undefined && top.ch === "{" && top.isObjectLiteral) {
+          report(
+            "no-hot-loop-deopt",
+            tok.line,
+            "Object spread `{ ...obj }` inside a loop triggers Bun AOT `#changed-shape` slow writes; construct a fixed-shape object literal instead",
+          );
+        }
+      }
+      continue;
+    }
+
+    if (inLoop[i] !== 1 || tok.kind !== "ident") continue;
+    const isMemberProp = prev?.kind === "punct" && prev.value === ".";
+
+    if (isMemberProp && tok.value === "at" && next?.value === "(") {
+      report(
+        "no-hot-loop-deopt",
+        tok.line,
+        "`.at()` inside a loop defeats Bun AOT type narrowing (`#call-result`); use indexed access `arr[arr.length - 1]` or `arr[i]`",
+      );
+    } else if (!isMemberProp && tok.value === "try" && next?.value === "{") {
+      report(
+        "no-hot-loop-deopt",
+        tok.line,
+        "`try/catch` inside a loop blocks Bun AOT escape analysis and adds per-iteration overhead; move `try/catch` outside the loop or validate inputs",
+      );
+    } else if (tok.value === "new" && next?.kind === "ident" && next.value === "RegExp" && next2?.value === "(") {
+      report(
+        "no-hot-loop-deopt",
+        tok.line,
+        "`new RegExp()` inside a loop recompiles the regex every iteration; hoist it to module scope or use a regex literal",
+      );
+    } else if (isMemberProp && tok.value === "placeOf" && next?.value === "(") {
+      report(
+        "no-hot-loop-deopt",
+        tok.line,
+        "`placeOf()` rescans the element tree from root (`O(N^2)` inside loops); walk with a `path` stack and call `placeOfPath(path)`",
+      );
+    }
+  }
 }
 
 /**

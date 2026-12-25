@@ -162,9 +162,11 @@ export function drawCode(stage: CodeStage, cue: Cue, t: number, type: Type): Dra
   const drawings: Drawing[] = [];
 
   const marks = (key: "hand" | "glow") => track.steps.filter(({ at, step }) => step[key] !== undefined && t >= at);
-  for (const { at, step, frame } of marks("glow").slice(-2)) {
-    const isLast = step === marks("glow").at(-1)!.step;
-    const end = isLast ? 1 : 1 - fade(t, marks("glow").at(-1)!.at, 400);
+  const glows = marks("glow");
+  const lastGlow = glows[glows.length - 1];
+  for (const { at, step, frame } of glows.slice(-2)) {
+    const isLast = step === lastGlow!.step;
+    const end = isLast ? 1 : 1 - fade(t, lastGlow!.at, 400);
     const found = step.glow && find(frame, step.glow.text);
     if (!found || end <= 0) continue;
     const [x, y] = place(found.row, found.column);

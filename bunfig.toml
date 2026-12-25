@@ -1,0 +1,36 @@
+# Bun 1.5 native linter & formatter configuration tuned for strict AOT compilation and zero-overhead hot paths.
+
+[lint]
+typeAware = true
+
+[lint.rules]
+# Hard Bun 1.5 AOT / strict-compile blockers (eval, Function, built-in mutation, breakpoints)
+"no-eval" = "error"
+"no-implied-eval" = "error"
+"no-new-func" = "error"
+"no-extend-native" = "error"
+"no-proto" = "error"
+"no-with" = "error"
+"no-debugger" = "error"
+
+# Native Oxc & Bun performance / AOT-hygiene rules
+"oxc/no-accumulating-spread" = "warn"
+"oxc/no-map-spread" = "warn"
+"bun/no-array-just-to-count" = "warn"
+"bun/no-useless-spread-fallback" = "warn"
+"bun/no-eager-dynamic-import" = "warn"
+"bun/no-eager-native-addon" = "warn"
+"bun/no-cwd-dependent-path" = "warn"
+"bun/no-env-at-module-scope" = "warn"
+
+# Keep `.at(-1)` OFF in favor of indexed `arr[arr.length - 1]` (Bun 1.5 AOT `#call-result` deopt in loops)
+"unicorn/prefer-at" = "off"
+
+# Advisory type-aware rules (existing framework code has legacy hits; keep visible as warnings)
+"@typescript-eslint/unbound-method" = "warn"
+"@typescript-eslint/restrict-template-expressions" = "warn"
+"@typescript-eslint/no-floating-promises" = "warn"
+"@typescript-eslint/no-array-delete" = "warn"
+
+[fmt]
+printWidth = 120

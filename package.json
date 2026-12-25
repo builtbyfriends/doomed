@@ -8,6 +8,7 @@
     "test:window": "bun tools/run-tests.ts window",
     "doc:lint": "bun packages/doomed/cli/index.ts doc-lint packages/doomed --max-lines 130 --max-bytes 9500 --skills-dir skills --docs-dir docs/guide",
     "check:structure": "bun tools/check-structure.ts",
+    "check:aot": "bun tools/check-aot-perf.ts",
     "bench": "bun bench/index.ts",
     "bench:fps": "bun bench/fps.ts",
     "bench:fast": "bun bench/fast.ts",

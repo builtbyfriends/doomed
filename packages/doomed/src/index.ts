@@ -43,7 +43,7 @@ export {
   TextArea,
 } from "./ui/feature";
 export { iconDrawing, registerIcon } from "./ui/kit/icons";
-export { auditEngine, auditFrame, auditMotion, formatAudit } from "./ui/inspect/audit";
+export { auditEngine, auditFrame, auditMotion, auditStylistics, auditTextScale, formatAudit, formatStylistics } from "./ui/inspect/audit";
 export type { TileSize } from "./ui/bento";
 export { checkPattern } from "./ui/inspect/conformance";
 export type { PatternName } from "./ui/inspect/conformance";
@@ -319,6 +319,8 @@ export type { SpringPoint } from "./ui/motion/spring-point";
 export { evalCubicBezier, fittsDurationMs, minimumJerk, planPointerPath, retargetPointerPath } from "./ui/motion/pointer";
 export type { PlannedPointerPath } from "./ui/motion/pointer";
 export {
+  apcaContrast,
+  apcaMinLc,
   contrast,
   defineColor,
   defineColors,

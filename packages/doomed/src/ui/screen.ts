@@ -198,34 +198,66 @@ export interface TextRun {
   bar?: Signal | ColorToken;
 }
 
-/** What a part has from the text around it, unless it has its own. */
-const LOOKS = ["color", "weight", "mono", "serif", "italic", "mark"] as const;
-
 /** The parts of a `Text`, or nothing if all of it looks the same. */
 export function runsOf(element: Element): TextRun[] | undefined {
   const { mark, bar, children } = element.props;
-  if (!mark && !bar && !children.some(({ type }: Element) => type === "Text")) return undefined;
+  let hasNestedText = false;
+  for (let i = 0; i < children.length; i++) {
+    if (children[i]!.type === "Text") {
+      hasNestedText = true;
+      break;
+    }
+  }
+  if (!mark && !bar && !hasNestedText) return undefined;
   const runs: TextRun[] = [];
   let nextBar: Signal | ColorToken | undefined;
-  const add = ({ type, props }: Element, from: Omit<TextRun, "text">): void => {
-    if (type !== "Text") {
-      const text = textOf({ type, props });
-      const last = runs.at(-1);
+  const add = (
+    el: Element,
+    color: string | ColorToken | undefined,
+    weight: string | undefined,
+    mono: boolean | undefined,
+    serif: boolean | undefined,
+    italic: boolean | undefined,
+    fromMark: Signal | ColorToken | undefined,
+  ): void => {
+    const props = el.props;
+    if (el.type !== "Text") {
+      const text = textOf(el);
       if (!text) return;
-      if (last && !nextBar && LOOKS.every((name) => last[name] === from[name])) last.text += text;
-      else runs.push({ ...from, bar: nextBar, text });
+      const last = runs.length > 0 ? runs[runs.length - 1] : undefined;
+      if (
+        last !== undefined &&
+        nextBar === undefined &&
+        last.color === color &&
+        last.weight === weight &&
+        last.mono === mono &&
+        last.serif === serif &&
+        last.italic === italic &&
+        last.mark === fromMark
+      ) {
+        last.text += text;
+      } else {
+        runs.push({ text, color, weight, mono, serif, italic, mark: fromMark, bar: nextBar });
+      }
       nextBar = undefined;
       return;
     }
     const outerBar = nextBar;
     nextBar = props.bar ?? nextBar;
-    const own: Omit<TextRun, "text"> = {};
-    for (const name of LOOKS) own[name] = props[name] ?? from[name];
-    for (const child of props.children) add(child, own);
+    const ownColor: string | ColorToken | undefined = props.color ?? color;
+    const ownWeight: string | undefined = props.weight ?? weight;
+    const ownMono: boolean | undefined = props.mono ?? mono;
+    const ownSerif: boolean | undefined = props.serif ?? serif;
+    const ownItalic: boolean | undefined = props.italic ?? italic;
+    const ownMark: Signal | ColorToken | undefined = props.mark ?? fromMark;
+    const kids: Element[] = props.children;
+    for (let i = 0; i < kids.length; i++) {
+      add(kids[i]!, ownColor, ownWeight, ownMono, ownSerif, ownItalic, ownMark);
+    }
     // Without text there was nothing to put it before, and it isn't for the words after.
     if (nextBar) nextBar = outerBar;
   };
-  add(element, { weight: element.props.role === "heading" ? "bold" : undefined });
+  add(element, undefined, element.props.role === "heading" ? "bold" : undefined, undefined, undefined, undefined, undefined);
   return runs;
 }
 

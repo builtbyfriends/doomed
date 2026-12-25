@@ -2,7 +2,7 @@
 // Works cross-platform on Doomed's pure Layout/Target/Shape/A11yNode trees with zero OS window dependencies.
 import type { DoomedConfig } from "../..";
 import { estimatedMetrics, type TextMetrics } from "../../text";
-import { isBox, type Area, type Box, type Shape, type TextLine } from "../../window";
+import { isBox, type Area, type Box, type TextLine } from "../../window";
 import { withoutBackdrops } from "../../window/clip";
 import { FRAME_MS, type Engine } from "../engine";
 import type { Element } from "../feature";
@@ -10,24 +10,39 @@ import type { Target } from "../layout";
 import { captureMotionTrace } from "../motion/inspect";
 import { isPart } from "../parts";
 import { Surface } from "../surface";
-import { contrast, READABLE } from "../tokens";
+import { apcaContrast, apcaMinLc, contrast, lookOf, READABLE } from "../tokens";
 import { raggedColumns } from "./columns";
+import { analyzeStylistics, formatStylistics, type StylisticOptions, type StylisticReport, type StylisticRule } from "./stylistics";
+import { auditTypography, collectTextLayout, fluentProseLines, type TypographyRule } from "./typography";
 
 /** The color of a box at a place, for one with a gradient from edge to edge. */
 function colorAt(box: Box, x: number, y: number): number {
   const { color, gradient } = box;
   if (!gradient || gradient.toAlpha !== undefined) return color;
-  const [dx, dy] = [x - box.x - box.width / 2, y - box.y - box.height / 2];
+  const dx = x - box.x - box.width / 2;
+  const dy = y - box.y - box.height / 2;
   const turn = ((gradient.angle ?? 180) * Math.PI) / 180;
-  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  const sin = Math.sin(turn);
+  const cos = Math.cos(turn);
   const along = gradient.radial
     ? Math.hypot(dx, dy) / (Math.max(box.width, box.height) / 2)
     : 0.5 + (dx * sin - dy * cos) / (box.width * Math.abs(sin) + box.height * Math.abs(cos));
   const part = Math.min(1, Math.max(0, along));
-  return [16, 8, 0].reduce((rgb, shift) => {
-    const [from, to] = [(color >> shift) & 255, (gradient.to >> shift) & 255];
-    return rgb | (Math.round(from + (to - from) * part) << shift);
-  }, 0);
+  const r0 = (color >> 16) & 255;
+  const g0 = (color >> 8) & 255;
+  const b0 = color & 255;
+  const r1 = (gradient.to >> 16) & 255;
+  const g1 = (gradient.to >> 8) & 255;
+  const b1 = gradient.to & 255;
+  return (Math.round(r0 + (r1 - r0) * part) << 16) | (Math.round(g0 + (g1 - g0) * part) << 8) | Math.round(b0 + (b1 - b0) * part);
+}
+
+function anyContainsPoint(rects: readonly Area[], x: number, y: number): boolean {
+  for (let i = 0; i < rects.length; i++) {
+    const a = rects[i]!;
+    if (x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height) return true;
+  }
+  return false;
 }
 
 export type AuditRule =
@@ -39,6 +54,11 @@ export type AuditRule =
   | "missing-label"
   | "ambiguous-label"
   | "low-contrast"
+  | "type-apca-contrast"
+  | TypographyRule
+  | StylisticRule
+  | "text-scale-overflow"
+  | "text-scale-overlap"
   | "ragged-columns"
   | "hover-layout-shift"
   | "focus-layout-shift"
@@ -76,6 +96,12 @@ export interface AuditOptions {
   overlapTolerancePx2?: number;
   /** Check rendered text contrast against the enclosing opaque Box / background (default: true). */
   checkContrast?: boolean;
+  /** Check mechanical typography & visual hierarchy invariants (default: true). */
+  checkTypography?: boolean;
+  /** Also include Band-2 advisory perceptual craft checks (size JND, headline punch, alignment rails, ink clutter, density; default: false). */
+  checkStylistics?: boolean;
+  /** Optional surface archetype when `checkStylistics` is enabled (default: `"auto"`). */
+  archetype?: StylisticOptions["archetype"];
   /** Check hover and focus layout invariance across interactive controls (default: true). */
   checkLayoutShift?: boolean;
   /** Maximum enabled controls probed for hover/focus layout shift (default: 16). */
@@ -270,19 +296,38 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   }
 
   // 4. Text overflow & rendered contrast against enclosing opaque boxes
-  const inputRects: Area[] = targets.filter((t) => t.element.type === "Input");
-  const disabledRects: Area[] = targets.filter((t) => Boolean(t.element.props?.disabled));
-  const boxes: Box[] = shapes.filter((s): s is Box => isBox(s) && (s.alpha ?? 1) >= 0.95);
+  const inputRects: Area[] = [];
+  const disabledRects: Area[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    if (t.element.type === "Input") inputRects.push(t);
+    if (t.element.props?.disabled) disabledRects.push(t);
+  }
+  const boxes: Box[] = [];
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i]!;
+    if (isBox(s) && (s.alpha ?? 1) >= 0.95) boxes.push(s);
+  }
   const checkContrast = options.checkContrast ?? true;
+  const checkTypography = options.checkTypography ?? true;
+  const checkStylistics = options.checkStylistics ?? false;
+  const designMinContrast = surface.look.design.minContrast ?? READABLE;
+  const areas = surface.elementAreas();
+  const textLayout =
+    checkTypography || checkStylistics
+      ? collectTextLayout(surface.elements, shapes, areas, surface.look, checkTypography)
+      : undefined;
+  const proseLines = checkContrast && textLayout !== undefined ? fluentProseLines(textLayout) : undefined;
 
-  for (const s of shapes) {
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i]!;
     if (!("text" in s) || !s.text.trim()) continue;
     const t = s as TextLine;
     const tw = t.width ?? 0;
     const th = t.height ?? t.size;
     const cx = t.x + tw / 2;
     const cy = t.y + th / 2;
-    const inInput = inputRects.some((r) => pointInArea(cx, cy, r));
+    const inInput = inputRects.length > 0 && anyContainsPoint(inputRects, cx, cy);
 
     if (!inInput && Number.isFinite(viewW) && (t.x < -1 || t.x + tw > viewW + 2)) {
       push({
@@ -302,18 +347,42 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
       });
     }
 
-    if (checkContrast && !disabledRects.some((r) => pointInArea(cx, cy, r))) {
+    if (checkContrast && (disabledRects.length === 0 || !anyContainsPoint(disabledRects, cx, cy))) {
       let effectiveBg = bg;
-      for (const box of boxes) {
-        if (!pointInArea(cx, cy, box)) continue;
-        // Of a gradient, the color behind the text that the text shows least on.
-        const behind = [t.x, t.x + tw].flatMap((x) => [t.y, t.y + th].map((y) => colorAt(box, x, y)));
-        effectiveBg = behind.reduce((worst, end) => (contrast(t.color, end) < contrast(t.color, worst) ? end : worst));
+      for (let b = 0; b < boxes.length; b++) {
+        const box = boxes[b]!;
+        if (cx < box.x || cx > box.x + box.width || cy < box.y || cy > box.y + box.height) continue;
+        if (!box.gradient || box.gradient.toAlpha !== undefined) {
+          effectiveBg = box.color;
+        } else {
+          // Of a gradient, the color behind the text that the text shows least on.
+          const c0 = colorAt(box, t.x, t.y);
+          const c1 = colorAt(box, t.x, t.y + th);
+          const c2 = colorAt(box, t.x + tw, t.y);
+          const c3 = colorAt(box, t.x + tw, t.y + th);
+          let worst = c0;
+          let worstRatio = contrast(t.color, c0);
+          const r1 = contrast(t.color, c1);
+          if (r1 < worstRatio) {
+            worst = c1;
+            worstRatio = r1;
+          }
+          const r2 = contrast(t.color, c2);
+          if (r2 < worstRatio) {
+            worst = c2;
+            worstRatio = r2;
+          }
+          const r3 = contrast(t.color, c3);
+          if (r3 < worstRatio) worst = c3;
+          effectiveBg = worst;
+        }
       }
       const ratio = contrast(t.color, effectiveBg);
       const isLarge = t.size >= 20 || (t.bold && t.size >= 18);
-      const needed = Math.min(isLarge ? 3 : READABLE, surface.look.design.minContrast ?? READABLE);
+      const needed = Math.min(isLarge ? 3 : READABLE, designMinContrast);
+      let wcagFailed = false;
       if (ratio < needed - 0.05) {
+        wcagFailed = true;
         push({
           rule: "low-contrast",
           severity: "error",
@@ -322,11 +391,40 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
           rect: { x: t.x, y: t.y, width: tw, height: th },
         });
       }
+      if (checkTypography && !wcagFailed) {
+        const lc = apcaContrast(t.color, effectiveBg);
+        const absLc = Math.abs(lc);
+        const isProse = proseLines !== undefined && proseLines.has(t);
+        const minLc = apcaMinLc(t.size, t.bold, isProse);
+        if (absLc < minLc.warning - 0.5) {
+          push({
+            rule: "type-apca-contrast",
+            severity: absLc < minLc.error - 0.5 ? "error" : "warning",
+            label: t.text.slice(0, 40),
+            detail: `Text "${t.text.slice(0, 40)}" (${t.size}px${t.bold ? " bold" : ""}${isProse ? " prose" : ""}) has APCA Lc ${lc.toFixed(1)} (|Lc| needs >= ${minLc.warning}${minLc.warning !== minLc.error ? ` prose / >= ${minLc.error} floor` : " floor"})`,
+            rect: { x: t.x, y: t.y, width: tw, height: th },
+          });
+        }
+      }
     }
   }
 
+  // 4b. Mechanical typography & visual hierarchy checks (measure, leading, widows, sprawl, prominence, proximity)
+  if (checkTypography && textLayout !== undefined) {
+    const typoFindings = auditTypography(textLayout, surface.look, inputRects);
+    for (let i = 0; i < typoFindings.length; i++) push(typoFindings[i]!);
+  }
+
+  // 4c. Optional Band-2 advisory perceptual craft checks (opt-in via `checkStylistics: true` or `auditStylistics()`)
+  if (checkStylistics && textLayout !== undefined) {
+    const report = analyzeStylistics(textLayout, surface.size, inputRects, { archetype: options.archetype });
+    for (let i = 0; i < report.findings.length; i++) push(report.findings[i]!);
+  }
+
   // 5. Rows of texts that don't line up
-  for (const { text, column, spread, rows, isGrid, area } of raggedColumns(surface.elements, (element) => surface.placeOf(element))) {
+  const ragged = raggedColumns(surface.elements, areas);
+  for (let i = 0; i < ragged.length; i++) {
+    const { text, column, spread, rows, isGrid, area } = ragged[i]!;
     push({
       rule: "ragged-columns",
       severity: isGrid ? "error" : "warning",
@@ -652,6 +750,87 @@ export function auditEngine(
     surface.close();
   }
 }
+
+export interface TextScaleAuditOptions {
+  /** Multiplier applied to every `design.text` token (default: `2.0`, matching WCAG 2.2 SC 1.4.4 200% text resize). */
+  scale?: number;
+  isDark?: boolean;
+  metrics?: TextMetrics;
+}
+
+/**
+ * Metamorphic text-scaling auditor (WCAG 2.2 SC 1.4.4): compares layout at 1.0× vs scaled text sizes
+ * and reports any newly introduced clipping/overflow or interactive target overlaps.
+ */
+export function auditTextScale(
+  engine: Engine,
+  config: Pick<DoomedConfig, "window" | "design">,
+  options: TextScaleAuditOptions = {},
+): AuditFinding[] {
+  const scale = options.scale ?? 2.0;
+  const baseOpts: AuditOptions & { isDark?: boolean; metrics?: TextMetrics } = {
+    checkContrast: false,
+    checkLayoutShift: false,
+    checkTypography: false,
+    isDark: options.isDark,
+    metrics: options.metrics,
+  };
+  const keyOf = (f: AuditFinding) => `${f.rule}\0${f.label ?? ""}`;
+  const baseline = new Set(
+    auditEngine(engine, config, baseOpts)
+      .filter((f) => f.rule === "clip-overflow" || f.rule === "target-overlap")
+      .map(keyOf),
+  );
+  const baseText = lookOf(config.design, options.isDark ?? false).textSize;
+  const scaledText = {
+    xs: Math.round(baseText.xs * scale),
+    sm: Math.round(baseText.sm * scale),
+    md: Math.round(baseText.md * scale),
+    lg: Math.round(baseText.lg * scale),
+    xl: Math.round(baseText.xl * scale),
+  };
+  const scaledConfig: Pick<DoomedConfig, "window" | "design"> = {
+    ...config,
+    design: { ...config.design, text: scaledText },
+  };
+  const scaledFindings = auditEngine(engine, scaledConfig, baseOpts);
+  const regressions: AuditFinding[] = [];
+  for (let i = 0; i < scaledFindings.length; i++) {
+    const f = scaledFindings[i]!;
+    if (f.rule !== "clip-overflow" && f.rule !== "target-overlap") continue;
+    if (baseline.has(keyOf(f))) continue;
+    regressions.push({
+      rule: f.rule === "clip-overflow" ? "text-scale-overflow" : "text-scale-overlap",
+      severity: "error",
+      label: f.label,
+      detail: `At ${Math.round(scale * 100)}% text scale: ${f.detail}`,
+      rect: f.rect,
+      otherRect: f.otherRect,
+    });
+  }
+  return regressions;
+}
+
+/**
+ * Band-2 ("average human" perceptual craft) stylistic auditor: returns a 0–100 scorecard,
+ * raw perceptual craft metrics, and advisory warnings (size JND, headline punch, alignment drift, ink clutter, density).
+ */
+export function auditStylistics(surface: Surface, options: StylisticOptions = {}): StylisticReport {
+  surface.draw();
+  const shapes = withoutBackdrops(surface.shapes());
+  const targets = surface.targets();
+  const inputRects: Area[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    if (t.element.type === "Input") inputRects.push(t);
+  }
+  const areas = surface.elementAreas();
+  const layout = collectTextLayout(surface.elements, shapes, areas, surface.look, false);
+  return analyzeStylistics(layout, surface.size, inputRects, options);
+}
+
+export { formatStylistics };
+export type { StylisticOptions, StylisticReport, StylisticRule };
 
 export function formatAudit(findings: AuditFinding[]): string {
   if (findings.length === 0) return "audit: ok (0 issues)";

@@ -259,22 +259,30 @@ export function iconShapes(name: IconName | string, size: number, colorName: Ink
         shapes.push({ x, y, width, height, color: col, radius });
       }
     } else if (part.points && part.points.length >= 4) {
-      const pts = part.points.map((v) => v * scale);
-      let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < pts.length; i += 2) {
-        if (pts[i]! < minX) minX = pts[i]!;
-        if (pts[i]! > maxX) maxX = pts[i]!;
-        if (pts[i + 1]! < minY) minY = pts[i + 1]!;
-        if (pts[i + 1]! > maxY) maxY = pts[i + 1]!;
+      const raw = part.points;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < raw.length; i += 2) {
+        const px = raw[i]! * scale;
+        const py = raw[i + 1]! * scale;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
       }
       const stroke = Math.max(part.fill ? 0.2 : 1, (part.stroke ?? 1.5) * scale);
       const pad = Math.ceil(stroke);
       const bx = Math.floor(minX) - pad;
       const by = Math.floor(minY) - pad;
-      const rel = new Array<number>(pts.length);
-      for (let i = 0; i < pts.length; i += 2) {
-        rel[i] = pts[i]! - bx;
-        rel[i + 1] = pts[i + 1]! - by;
+      const rel: number[] = [];
+      for (let i = 0; i + 1 < raw.length; i += 2) {
+        const px = raw[i];
+        const py = raw[i + 1];
+        if (px === undefined || py === undefined) continue;
+        rel.push(px * scale - bx);
+        rel.push(py * scale - by);
       }
       shapes.push({
         x: bx,

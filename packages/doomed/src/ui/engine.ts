@@ -750,13 +750,15 @@ export class Engine {
 
   /** Shows the theme and the palettes that `look` of the app makes of the state. A host also calls it before it draws first. */
   showLook(): void {
+    const ui = this.uiControls;
     const { theme, palettes } = this.app.look?.(this.featureStates()) ?? {};
-    if (theme && theme !== this.uiControls.theme) this.uiControls.setTheme(theme);
-    for (const [name, colors] of Object.entries(palettes ?? {})) {
+    if (theme && theme !== ui.theme) ui.setTheme(theme);
+    if (!palettes) return;
+    for (const [name, colors] of Object.entries(palettes)) {
       const now = JSON.stringify(colors);
       if (this.shownPalettes.get(name) === now) continue;
       this.shownPalettes.set(name, now);
-      this.uiControls.setPalette(name, colors);
+      ui.setPalette(name, colors);
     }
   }
 

@@ -20,8 +20,11 @@ function tape(width: number, t: number): Drawing[] {
     x += size + SPACE;
   }
   for (let i = 0; i < 12; i++) {
-    const side = { box: true as const, y: 0, width: 5, height: 46, color: "background" as const, alpha: 1 - i / 12 };
-    drawings.push({ ...side, x: i * 5 }, { ...side, x: width - (i + 1) * 5 });
+    const alpha = 1 - i / 12;
+    drawings.push(
+      { box: true, x: i * 5, y: 0, width: 5, height: 46, color: "background", alpha },
+      { box: true, x: width - (i + 1) * 5, y: 0, width: 5, height: 46, color: "background", alpha },
+    );
   }
   return drawings;
 }

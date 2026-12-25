@@ -290,7 +290,7 @@ function before(list: any[], changes: Array<Extract<Change, { kind: "prop" }>>):
   for (const { key, existed, old: value } of changes) {
     if (key === "length") continue;
     if (existed) old[Number(key)] = value;
-    else delete old[Number(key)];
+    else old[Number(key)] = undefined;
   }
   const added = changes.filter(({ key, existed }) => key !== "length" && !existed).map(({ key }) => Number(key));
   old.length = Math.min(changes.find(({ key }) => key === "length")?.old ?? old.length, ...added);

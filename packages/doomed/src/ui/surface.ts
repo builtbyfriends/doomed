@@ -294,40 +294,40 @@ export class Surface {
   /** The height of the whole screen, also the part that doesn't fit in the window. */
   contentHeight = 0;
   /** What the app shows. */
-  private rendered: Element[] | undefined;
+  private rendered: Element[] | undefined = undefined;
   /** The same with the styles that an agent gave. */
   elements: Element[] = [];
-  private block: Block | undefined;
+  private block: Block | undefined = undefined;
   /** The elements that `block` is made of. */
-  private laidOut: Element[] | undefined;
+  private laidOut: Element[] | undefined = undefined;
   private laidOutHeight = -1;
-  private shown: { shapes: Shape[]; page: Page } | undefined;
+  private shown: { shapes: Shape[]; page: Page } | undefined = undefined;
   private baseShapes: Shape[] = [];
   private overlayShapes: Shape[] = [];
   private scrollRegions: ScrollRegion[] = [];
   /** Where the scroll regions of each overlay start in `scrollRegions`. */
   private overlayRegions: number[] = [];
   /** The nested `<Scroll>` that the last wheel event moved. */
-  private lastWheel: { id: string; at: number } | undefined;
+  private lastWheel: { id: string; at: number } | undefined = undefined;
   /** What an input has if the app takes what was typed as it is. */
-  private typed: { before: string; value: string } | undefined;
+  private typed: { before: string; value: string } | undefined = undefined;
   /** Where the caret wants to be when it moves up and down through shorter rows. */
-  private goal: { caret: number; x: number } | undefined;
+  private goal: { caret: number; x: number } | undefined = undefined;
   private overlayLayers: OverlayLayer[] = [];
-  private basePage: Page | undefined;
-  private lastA11y: A11yNode[] | undefined;
+  private basePage: Page | undefined = undefined;
+  private lastA11y: A11yNode[] | undefined = undefined;
   private names: { focused?: Name; pressed?: Name; hovered?: Name; typing?: Name; drawnIn?: Name; choosing?: Name; filesOver?: Name };
-  private askedFocus?: string;
+  private askedFocus: string | undefined = undefined;
   /** The open modals and popovers, and what had the focus before each. */
   private openOverlays: { key: string; before?: Name }[] = [];
   /** The Tab stop that the group with the focus had. */
-  private lastActive: { group: string; active: string | null } | undefined;
-  private hoverCallbackEl: Element | undefined;
-  private hoverMoveEl: Element | undefined;
+  private lastActive: { group: string; active: string | null } | undefined = undefined;
+  private hoverCallbackEl: Element | undefined = undefined;
+  private hoverMoveEl: Element | undefined = undefined;
   /** What last heard that it has the focus. */
-  private toldFocus: unknown;
+  private toldFocus: unknown = undefined;
   private downMods: PressEvent = { shift: false, mod: false, alt: false };
-  private dragSession: DragSession | undefined;
+  private dragSession: DragSession | undefined = undefined;
   private readonly editHistory = new Map<string, { undo: EditSnapshot[]; redo: EditSnapshot[] }>();
   private themeOverride: "system" | "light" | "dark";
   /** The palettes that the app changed since it opened. */
@@ -337,7 +337,7 @@ export class Surface {
   private stale = true;
   private drawing = false;
   /** The mouse is selecting text in the input that has the focus. After a double click it goes on by whole words, from this one. */
-  private selecting: { by: "character" } | { by: "all" } | { by: "word"; first: Range } | undefined;
+  private selecting: { by: "character" } | { by: "all" } | { by: "word"; first: Range } | undefined = undefined;
   private readonly marks: Marks;
   private readonly cursors = new CursorOverlay();
   private agentCursorState: AgentCursorState | null = null;
@@ -353,11 +353,11 @@ export class Surface {
   private lastPointerX = NaN;
   private lastPointerY = NaN;
   private lastPointerPressed = false;
-  private pointerFlushTimer: Timer | undefined;
-  private pendingPointer: CursorPoint | null | undefined;
+  private pointerFlushTimer: Timer | undefined = undefined;
+  private pendingPointer: CursorPoint | null | undefined = undefined;
   private lastUsed = -Infinity;
   /** What got the focus since the last layout. It must be visible. */
-  private toReveal: Element | undefined;
+  private toReveal: Element | undefined = undefined;
 
   constructor(private readonly options: SurfaceOptions) {
     const { focused, ...attention } = options.state?.attention ?? { anchor: 0, caret: 0 };
@@ -580,7 +580,7 @@ export class Surface {
     if (this.layout.sized.size > 0) this.tellSizes();
     const held = dragged && segments!.find(({ element }) => element === dragged.element);
     const distance = held && this.distanceOf(dragged, held.area);
-    if (this.animationsEnabled && held) this.animator.pin({ id: held.id, ...distance! });
+    if (this.animationsEnabled && held && distance) this.animator.pin({ id: held.id, dx: distance.dx, dy: distance.dy });
     const shapes = this.animationsEnabled
       ? this.animator.commit(rawShapes, segments!, this.look, this.now())
       : held
@@ -595,10 +595,13 @@ export class Surface {
     const overlayA11y: A11yNode[] = [];
     const vpH = Number.isFinite(this.height) ? this.height : (this.options.minHeight ?? 600);
     const overlayRegions: number[] = [];
+    const rootBlock = this.block;
+    const layout = this.layout;
+    const surfaceWidth = this.width;
     for (const ov of openOverlays) {
       overlayRegions.push(scrollRegions.length);
       const inside: AnimatedSegment[] | undefined = dragged && !held ? [] : undefined;
-      const layer = this.layout.layoutOverlay(ov, this.width, vpH, position, scrollRegions, this.block, page, inside, scopeAround(elements, ov), overlayLayers);
+      const layer = layout.layoutOverlay(ov, surfaceWidth, vpH, position, scrollRegions, rootBlock, page, inside, scopeAround(elements, ov), overlayLayers);
       const lifted = inside?.find(({ element }) => element === dragged!.element);
       overlayLayers.push(layer);
       overlayShapes.push(...(lifted ? pinShapes(layer.shapes, lifted, this.distanceOf(dragged!, lifted.area)) : layer.shapes));
@@ -1262,12 +1265,25 @@ export class Surface {
 
   private areaOf(path: Element[]): Area {
     const page = this.pagePadding();
-    const at = path.findLastIndex(({ type }) => type === "Overlay");
-    const layer = at >= 0 ? this.overlayLayers.find(({ overlay }) => overlayKey(overlay) === overlayKey(path[at]!)) : undefined;
-    if (layer) {
-      // An overlay with one child is laid out as that child.
-      const inside = path.slice(layer.block.element === path[at + 1] ? at + 2 : at + 1);
-      return this.layout.areaOf(inside, layer.block, layer.x, layer.y, labelPath([layer.overlay]));
+    if (this.overlayLayers.length > 0) {
+      let at = -1;
+      for (let i = path.length - 1; i >= 0; i--) {
+        if (path[i]!.type === "Overlay") {
+          at = i;
+          break;
+        }
+      }
+      if (at >= 0) {
+        const want = overlayKey(path[at]!);
+        for (let i = 0; i < this.overlayLayers.length; i++) {
+          const layer = this.overlayLayers[i]!;
+          if (overlayKey(layer.overlay) === want) {
+            // An overlay with one child is laid out as that child.
+            const inside = path.slice(layer.block.element === path[at + 1] ? at + 2 : at + 1);
+            return this.layout.areaOf(inside, layer.block, layer.x, layer.y, labelPath([layer.overlay]));
+          }
+        }
+      }
     }
     return this.layout.areaOf(path, this.block!, page, page);
   }
@@ -1275,6 +1291,30 @@ export class Surface {
   /** Where an element is on the page, also one that can't be used. */
   placeOf(element: Element): Area {
     return this.areaOf(pathTo(this.elements, element)!);
+  }
+
+  /** Where an element at an already-walked root-to-element `path` sits on the page (avoids O(N) `pathTo` rescans). */
+  placeOfPath(path: Element[]): Area | undefined {
+    if (path.length === 0 || !this.block) return undefined;
+    try {
+      return this.areaOf(path);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Collects page-coordinate bounding areas for every laid-out element (including open overlays) in one O(N) pass. */
+  elementAreas(): Map<Element, Area> {
+    const out = new Map<Element, Area>();
+    if (!this.block) return out;
+    const page = this.pagePadding();
+    this.layout.collectAreas(this.block, page, page, out);
+    for (let i = 0; i < this.overlayLayers.length; i++) {
+      const layer = this.overlayLayers[i]!;
+      out.set(layer.overlay, layer.cardArea);
+      this.layout.collectAreas(layer.block, layer.x, layer.y, out, labelPath([layer.overlay]));
+    }
+    return out;
   }
 
   /** The element with this `id`, or else this label, also if it's scrolled out of view. */

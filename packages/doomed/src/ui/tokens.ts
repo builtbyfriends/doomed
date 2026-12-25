@@ -1,8 +1,8 @@
 // Pragmatic Material Design 3-aligned design tokens.
 // Closed semantic core + statically typed custom token handles (`defineColor`/`defineColors`/`definePalette`) + compact `design.controls` metrics.
-import { contrast, inkOn, mix, oklch, oklchOver, READABLE, unmix } from "./tokens/color-math";
+import { apcaContrast, apcaMinLc, contrast, inkOn, mix, oklch, oklchOver, READABLE, unmix } from "./tokens/color-math";
 
-export { contrast, inkOn, mix, oklch, oklchOver, READABLE, unmix };
+export { apcaContrast, apcaMinLc, contrast, inkOn, mix, oklch, oklchOver, READABLE, unmix };
 
 /** 0xRRGGBB, for each theme. */
 export interface Color {
@@ -241,19 +241,16 @@ function customTokenList(custom: CustomColors | undefined): readonly ColorToken[
   return Array.isArray(custom) ? custom : Object.values(custom);
 }
 
-/** Extracts pure built-in `Color` overrides and custom `ColorToken` map from a `Colors` object. */
-function splitColors(colors: Colors | undefined): { builtin: Partial<Record<ColorName, Color>>; custom: Record<string, Color> } {
-  const builtin: Partial<Record<ColorName, Color>> = {};
-  const custom: Record<string, Color> = {};
-  if (!colors) return { builtin, custom };
-  for (const [key, value] of Object.entries(colors)) {
-    if (key === "custom" || value === undefined) continue;
-    if (key in COLORS) builtin[key as ColorName] = value as Color;
+/** True when any built-in or custom color in a palette entry differs between light and dark themes. */
+function hasDualThemeColors(entry: Colors): boolean {
+  for (const key of Object.keys(COLORS) as ColorName[]) {
+    const c = entry[key];
+    if (c !== undefined && c.light !== c.dark) return true;
   }
-  for (const token of customTokenList(colors.custom)) {
-    custom[token.name] = { light: token.light, dark: token.dark };
+  for (const token of customTokenList(entry.custom)) {
+    if (token.light !== token.dark) return true;
   }
-  return { builtin, custom };
+  return false;
 }
 
 /** The files of one font, as .ttf or .otf, from the folder of `doomed.config.ts`. Text without a file for its look uses the nearest one, slanted if it's italic. */
@@ -501,28 +498,77 @@ const glassLook = (glass: Glass, isDark: boolean): GlassLook => {
 };
 
 /** `systemIsDark` is what the computer has, also when `isDark` comes from a theme that the app chose. */
-export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = isDarkNow) {
+export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = isDarkNow, override?: Colors) {
   const { theme = "system" } = design;
   const isDark = theme === "system" ? isDarkNow : theme === "dark";
-  const custom = design.color ?? {};
-  const values: Record<string, Color> = { ...COLORS, ...custom };
-  for (const token of customTokenList(design.customColors)) {
-    values[token.name] = { light: token.light, dark: token.dark };
+  const custom = design.color;
+  const given = (k: ColorName): Color | undefined => override?.[k] ?? custom?.[k];
+  const pick = (k: ColorName): number => {
+    const e = given(k) ?? COLORS[k];
+    return isDark ? e.dark : e.light;
+  };
+  const background = pick("background");
+  const surface = pick("surface");
+  const border = pick("border");
+  const text = pick("text");
+  const accent = pick("accent");
+  const contrastColor = pick("contrast");
+  const control = pick("control");
+  const color: Record<ColorName, number> & {
+    onAccent: number;
+    onContrast: number;
+    raised: number;
+    selection: number;
+    agent: number;
+  } = {
+    background,
+    surfaceLow: given("surfaceLow") ? pick("surfaceLow") : mix(background, surface, 0.35),
+    surface,
+    surfaceHigh: given("surfaceHigh") ? pick("surfaceHigh") : isDark ? mix(surface, text, 0.036) : mix(surface, background, 0.45),
+    control,
+    border,
+    borderStrong: given("borderStrong") ? pick("borderStrong") : mix(border, text, 0.18),
+    text,
+    muted: pick("muted"),
+    accent,
+    info: pick("info"),
+    warning: pick("warning"),
+    danger: pick("danger"),
+    success: pick("success"),
+    contrast: contrastColor,
+    focusRing: given("focusRing") ? pick("focusRing") : given("accent") ? accent : pick("focusRing"),
+    keyword: pick("keyword"),
+    string: pick("string"),
+    number: pick("number"),
+    comment: pick("comment"),
+    function: pick("function"),
+    type: pick("type"),
+    /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
+    onAccent: inkOn(accent, design.minContrast),
+    /** High-contrast foreground on solid `contrast` fills (M3 `inverseOnSurface`). */
+    onContrast: inkOn(contrastColor, design.minContrast),
+    /** Selected option pill inside a `Choice` control track. */
+    raised: isDark ? mix(control, text, 0.16) : surface,
+    /** Selected text highlight inside an `Input`. */
+    selection: mix(surface, accent, 0.28),
+    /** Agent cursor/focus ring color. */
+    agent: isDark ? 0xa877ff : 0x8b3dff,
+  };
+  const customTokens = customTokenList(design.customColors);
+  if (customTokens.length > 0) {
+    const colorMap = color as Record<string, number>;
+    for (let i = 0; i < customTokens.length; i++) {
+      const token = customTokens[i]!;
+      colorMap[token.name] = isDark ? token.dark : token.light;
+    }
   }
-  const color = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, isDark ? value.dark : value.light])) as Record<ColorName, number>;
-
-  // Derive secondary tonal roles cleanly when an app only customizes the core colors.
-  if (!custom.surfaceLow) color.surfaceLow = mix(color.background, color.surface, 0.35);
-  if (!custom.surfaceHigh) color.surfaceHigh = isDark ? mix(color.surface, color.text, 0.036) : mix(color.surface, color.background, 0.45);
-  if (!custom.borderStrong) color.borderStrong = mix(color.border, color.text, 0.18);
-  if (!custom.focusRing && custom.accent) color.focusRing = color.accent;
 
   const fillMix = isDark ? TINT.fillDark : TINT.fillLight;
   const makeTintValue = (raw: number): SignalContainer => {
     const fill = mix(color.surface, raw, fillMix);
-    const border = mix(color.surface, raw, TINT.border);
+    const borderTint = mix(color.surface, raw, TINT.border);
     const ink = readableInk(raw, [fill, color.surface, color.background], isDark, color.text, design.minContrast);
-    return { fill, border, ink };
+    return { fill, border: borderTint, ink };
   };
   const makeTint = (name: Signal): SignalContainer => makeTintValue(color[name]);
   const [added, removed] = [makeTint("success"), makeTint("danger")];
@@ -532,25 +578,14 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
   const controls = resolveControls(design.controls, space, radius);
   const motionPreset: MotionPersonality = design.motion?.preset ?? "balanced";
   const personality = MOTION_PERSONALITIES[motionPreset] ?? MOTION_PERSONALITIES.balanced;
+  const codeColor = (name: CodeColor): number => readableInk(color[name], codeBackgrounds, isDark, color.text, design.minContrast);
   return {
     design,
     isDark,
     systemIsDark,
     /** The name of the palette, inside a surface that has one. */
     palette: undefined as string | undefined,
-    color: {
-      ...color,
-      /** High-contrast foreground on solid `accent` fills (M3 `onPrimary`). */
-      onAccent: inkOn(color.accent, design.minContrast),
-      /** High-contrast foreground on solid `contrast` fills (M3 `inverseOnSurface`). */
-      onContrast: inkOn(color.contrast, design.minContrast),
-      /** Selected option pill inside a `Choice` control track. */
-      raised: isDark ? mix(color.control, color.text, 0.16) : color.surface,
-      /** Selected text highlight inside an `Input`. */
-      selection: mix(color.surface, color.accent, 0.28),
-      /** Agent cursor/focus ring color. */
-      agent: isDark ? 0xa877ff : 0x8b3dff,
-    },
+    color,
     tint: {
       accent: makeTint("accent"),
       info: makeTint("info"),
@@ -559,7 +594,14 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
       success: added,
     },
     /** The colors of highlighted code, as text shows them. */
-    code: Object.fromEntries(codeColorNames.map((name) => [name, readableInk(color[name], codeBackgrounds, isDark, color.text, design.minContrast)])) as Record<CodeColor, number>,
+    code: {
+      keyword: codeColor("keyword"),
+      string: codeColor("string"),
+      number: codeColor("number"),
+      comment: codeColor("comment"),
+      function: codeColor("function"),
+      type: codeColor("type"),
+    },
     space,
     textSize: { ...TEXT, ...design.text },
     radius,
@@ -654,7 +696,6 @@ export function scopedLook(look: Look, { palette: rawPalette = look.palette, the
     if (name !== undefined && !entry) {
       throw new Error(`There is no palette "${name}". Add it to design.palettes in doomed.config.ts. Known: ${Object.keys(palettes ?? {}).join(", ") || "none"}`);
     }
-    const { builtin } = splitColors(entry);
     const customColors = mergedCustomTokens(design.customColors, entry?.custom);
     // A palette in a palette also comes from the design, so it looks the same everywhere.
     scoped = {
@@ -662,11 +703,11 @@ export function scopedLook(look: Look, { palette: rawPalette = look.palette, the
         {
           ...design,
           theme: isDark ? "dark" : "light",
-          color: { ...design.color, ...builtin },
           ...(customColors && { customColors }),
         },
         isDark,
         look.systemIsDark,
+        entry,
       ),
       design: look.design,
       palette: name,
@@ -688,26 +729,26 @@ export function unreadable(design: Design = {}): string[] {
     ...Object.entries(palettes).flatMap(([name, raw]) => {
       const entry = paletteEntryColors(raw);
       if (!entry) return [];
-      const { builtin, custom } = splitColors(entry);
-      const allEntries = [...Object.values(builtin), ...Object.values(custom)];
-      const hasDualTheme = allEntries.some((c) => c !== undefined && c.light !== c.dark);
+      const hasDualTheme = hasDualThemeColors(entry);
       const customColors = mergedCustomTokens(base.customColors, entry.custom);
-      return unreadableColors({
-        ...base,
-        theme: hasDualTheme ? "system" : base.theme,
-        color: { ...base.color, ...builtin },
-        ...(customColors && { customColors }),
-      }).map((problem) => `palettes.${name}: ${problem}`);
+      return unreadableColors(
+        {
+          ...base,
+          theme: hasDualTheme ? "system" : base.theme,
+          ...(customColors && { customColors }),
+        },
+        entry,
+      ).map((problem) => `palettes.${name}: ${problem}`);
     }),
   ];
 }
 
-function unreadableColors(design: Design): string[] {
+function unreadableColors(design: Design, override?: Colors): string[] {
   const needed = design.minContrast ?? READABLE;
   const themes = design.theme === "light" || design.theme === "dark" ? [design.theme] : (["light", "dark"] as const);
   const customNames = customTokenList(design.customColors).map((t) => t.name);
   return themes.flatMap((theme) => {
-    const look = lookOf(design, theme === "dark");
+    const look = lookOf(design, theme === "dark", theme === "dark", override);
     const { color, tint } = look;
     const pairs: [string, string, number, number][] = [
       ["text", "background", color.text, color.background],

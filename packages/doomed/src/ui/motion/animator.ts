@@ -198,11 +198,11 @@ export class Animator {
   private ghosts: ExitGhost[] = [];
   private baseShapes: Shape[] = [];
   private segments: AnimatedSegment[] = [];
-  private look: Look | undefined;
+  private look: Look | undefined = undefined;
   private initialized = false;
   private lastTimeMs = 0;
   private active = false;
-  private pinned: Pinned | undefined;
+  private pinned: Pinned | undefined = undefined;
 
   constructor(private reducedMotion = false) {}
 
@@ -653,11 +653,22 @@ export class Animator {
     }
 
     // What is dragged moves as a whole, also with elements inside that have their own motion.
-    const pinnedSeg = this.pinned && this.segments.find(({ id }) => id === this.pinned!.id);
-    if (pinnedSeg) {
+    const look = this.look;
+    const pinned = this.pinned;
+    const pinnedId = pinned?.id;
+    let pinnedSeg: AnimatedSegment | undefined;
+    if (pinned) {
+      for (let i = 0; i < this.segments.length; i++) {
+        if (this.segments[i]!.id === pinned.id) {
+          pinnedSeg = this.segments[i]!;
+          break;
+        }
+      }
+    }
+    if (pinnedSeg && pinned) {
       for (let i = pinnedSeg.start; i < pinnedSeg.end && i < n; i++) {
-        dxArr[i] = this.pinned!.dx;
-        dyArr[i] = this.pinned!.dy;
+        dxArr[i] = pinned.dx;
+        dyArr[i] = pinned.dy;
         if (pinnedSeg.boxIndex !== undefined) onTop.add(i);
       }
     }
@@ -668,13 +679,16 @@ export class Animator {
 
     // Identify cross-group flying ghost rows (large flight > 40px without an own background box) so they glide
     // cleanly ABOVE intermediate rows on a subtle elevated surface card that dissolves as they land!
-    for (const seg of this.segments) {
-      const node = this.nodes.get(seg.id);
-      if (!node || seg.kind !== "element" || seg.boxIndex !== undefined) continue;
-      const dist = Math.hypot(node.dx.value, node.dy.value);
-      if ((dist > 40 || seg.id === this.pinned?.id) && this.look) {
-        elevated.push({ seg, node, dist });
-        for (let i = seg.start; i < seg.end && i < n; i++) elevatedIndices.add(i);
+    if (look) {
+      for (let sIdx = 0; sIdx < this.segments.length; sIdx++) {
+        const seg = this.segments[sIdx]!;
+        const node = this.nodes.get(seg.id);
+        if (!node || seg.kind !== "element" || seg.boxIndex !== undefined) continue;
+        const dist = Math.hypot(node.dx.value, node.dy.value);
+        if (dist > 40 || seg.id === pinnedId) {
+          elevated.push({ seg, node, dist });
+          for (let i = seg.start; i < seg.end && i < n; i++) elevatedIndices.add(i);
+        }
       }
     }
 
@@ -710,12 +724,13 @@ export class Animator {
     }
 
     // Update exitable snapshots with live animated visuals before appending ghosts
-    for (const seg of this.segments) {
+    for (let sIdx = 0; sIdx < this.segments.length; sIdx++) {
+      const seg = this.segments[sIdx]!;
       const node = this.nodes.get(seg.id);
       if (node && seg.exitable) {
-        const snap = new Array<Shape>(Math.max(0, Math.min(n, seg.end) - seg.start));
+        const snap: Shape[] = [];
         for (let i = seg.start; i < seg.end && i < n; i++) {
-          snap[i - seg.start] = applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i));
+          snap.push(applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i)));
         }
         node.lastShapes = snap;
       }
@@ -733,18 +748,22 @@ export class Animator {
     for (const i of onTop) out.push(applyShapeTransform(base[i]!, dxArr[i]!, dyArr[i]!, alphaArr[i]!, clipArr[i], boxOverrides.get(i)));
 
     // Paint elevated cross-group flying rows on top with a subtle landing-dissolve surface card
-    if (elevated.length > 0 && this.look) {
-      for (const { seg, node, dist } of elevated) {
-        const liftAlpha = (seg.id === this.pinned?.id ? 1 : clamp((dist - 40) / 50, 0, 1)) * node.alpha.value;
+    if (elevated.length > 0 && look) {
+      const surfaceColor = look.color.surface;
+      const borderStrong = look.color.borderStrong;
+      const radiusSm = look.radius.sm;
+      for (let eIdx = 0; eIdx < elevated.length; eIdx++) {
+        const { seg, node, dist } = elevated[eIdx]!;
+        const liftAlpha = (seg.id === pinnedId ? 1 : clamp((dist - 40) / 50, 0, 1)) * node.alpha.value;
         out.push({
           x: seg.area.x + node.dx.value,
           y: seg.area.y + node.dy.value,
           width: seg.area.width,
           height: seg.area.height,
-          color: this.look.color.surface,
-          border: this.look.color.borderStrong,
+          color: surfaceColor,
+          border: borderStrong,
           borderWidth: 1,
-          radius: this.look.radius.sm,
+          radius: radiusSm,
           alpha: liftAlpha,
         });
         for (let i = seg.start; i < seg.end && i < n; i++) {

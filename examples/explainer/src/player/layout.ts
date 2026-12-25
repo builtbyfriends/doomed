@@ -67,7 +67,7 @@ export function place(section: Section, width: number): Placed {
       const parts = word.parts.map((part) => {
         const size = part.text.length * LETTER + (part.code ? BOX * 2 : 0);
         length += size;
-        return { ...part, x: length - size, width: size };
+        return { text: part.text, code: part.code, strong: part.strong, x: length - size, width: size };
       });
       if (x > PAD_X && x + length > right) {
         x = PAD_X;

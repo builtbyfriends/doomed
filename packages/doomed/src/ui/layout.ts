@@ -782,15 +782,46 @@ export class Layout {
 
   /** Where an element is. `path` has everything that it's in. */
   areaOf(path: Element[], block: Block, x: number, y: number, scrollPath = ""): Area {
-    for (const element of path) {
+    for (let p = 0; p < path.length; p++) {
+      const element = path[p]!;
       const content = this.contentOf(block);
-      const next = content.inside?.find((placed) => placed.block.element === element);
+      const inside = content.inside;
+      if (!inside) break;
+      let next: Placed | undefined;
+      for (let i = 0; i < inside.length; i++) {
+        if (inside[i]!.block.element === element) {
+          next = inside[i]!;
+          break;
+        }
+      }
       if (!next) break;
       const shift = this.scrollShift(scrollPath, content, block);
       if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
-      ({ block, x, y } = { block: next.block, x: x - shift.x + next.x, y: y - shift.y + next.y });
+      block = next.block;
+      x = x - shift.x + next.x;
+      y = y - shift.y + next.y;
     }
     return { x, y, width: this.ownWidth(block), height: block.height };
+  }
+
+  /** Collects page-coordinate bounding areas for every laid-out element in a single O(N) pass. */
+  collectAreas(block: Block, x: number, y: number, out: Map<Element, Area>, scrollPath = ""): void {
+    const el = block.element;
+    if (el !== undefined) {
+      if (el.type === "Overlay") return;
+      out.set(el, { x, y, width: this.ownWidth(block), height: block.height });
+    }
+    const content = this.contentOf(block);
+    const inside = content.inside;
+    if (!inside || inside.length === 0) return;
+    const shift = this.scrollShift(scrollPath, content, block);
+    const nextPath = el?.props?.label ? `${scrollPath}/${el.props.label}` : scrollPath;
+    const baseX = x - shift.x;
+    const baseY = y - shift.y;
+    for (let i = 0; i < inside.length; i++) {
+      const placed = inside[i]!;
+      this.collectAreas(placed.block, baseX + placed.x, baseY + placed.y, out, nextPath);
+    }
   }
 
   /** The elements of a block that are at least partly between `top` and `bottom`. */
@@ -841,30 +872,42 @@ export class Layout {
     const { element, width, height } = block;
     const content = this.contentOf(block);
     const { options, inside: blocks = [], ordered } = content;
-    const pushTarget = (t: Target) => {
+    const pushTarget = (
+      targetEl: Element,
+      tx: number,
+      ty: number,
+      tw: number,
+      th: number,
+      option: string | undefined = undefined,
+      textX: number | undefined = undefined,
+    ) => {
       if (!scrollClip) {
-        targets.push(t);
+        targets.push({ element: targetEl, option, x: tx, y: ty, width: tw, height: th, textX, scrollClipped: undefined });
         return;
       }
-      const top = Math.max(t.y, scrollClip.top);
-      const bottom = Math.min(t.y + t.height, scrollClip.bottom);
-      const left = Math.max(t.x, scrollClip.left ?? t.x);
-      const right = Math.min(t.x + t.width, scrollClip.right ?? Infinity);
+      const top = Math.max(ty, scrollClip.top);
+      const bottom = Math.min(ty + th, scrollClip.bottom);
+      const left = Math.max(tx, scrollClip.left ?? tx);
+      const right = Math.min(tx + tw, scrollClip.right ?? Infinity);
       if (bottom <= top || right <= left) return;
-      const clipped = top > t.y || bottom < t.y + t.height || left > t.x || right < t.x + t.width;
-      targets.push(clipped ? { ...t, x: left, y: top, width: right - left, height: bottom - top, scrollClipped: true } : t);
+      const clipped = top > ty || bottom < ty + th || left > tx || right < tx + tw;
+      targets.push(
+        clipped
+          ? { element: targetEl, option, x: left, y: top, width: right - left, height: bottom - top, textX, scrollClipped: true }
+          : { element: targetEl, option, x: tx, y: ty, width: tw, height: th, textX, scrollClipped: undefined },
+      );
     };
     if (options) {
       const own = this.controlHeight();
-      for (const option of options) pushTarget({ element: element!, option: option.value, x: x + option.x, y: y + option.y, width: option.width, height: own });
+      for (const option of options) pushTarget(element!, x + option.x, y + option.y, option.width, own, option.value);
     } else if (element?.type === "Press" || element?.type === "Link") {
-      pushTarget({ element, x, y, width: this.ownWidth(block), height });
+      pushTarget(element, x, y, this.ownWidth(block), height);
     } else if (element?.type === "Canvas") {
       if (!element.props?.plain || element.props?.onStart || element.props?.onMove) {
-        pushTarget({ element, x, y, width: this.ownWidth(block), height });
+        pushTarget(element, x, y, this.ownWidth(block), height);
       }
     } else if (element?.type === "Input" || element?.type === "TextArea") {
-      pushTarget({ element, x, y, width, height, textX: x + this.textX(element, width) });
+      pushTarget(element, x, y, width, height, undefined, x + this.textX(element, width));
     } else if (isStrip(element)) {
       const shift = this.scrollShift(scrollPath, content, block);
       const clip = { top: Math.max(scrollClip?.top ?? y, y), bottom: Math.min(scrollClip?.bottom ?? Infinity, y + height), left: Math.max(scrollClip?.left ?? x, x), right: Math.min(scrollClip?.right ?? Infinity, x + width) };
@@ -898,7 +941,7 @@ export class Layout {
         this.targets(inside.block, x + inside.x, y + inside.y, fits, targets, nextPath, range, clip);
       }
       if (isInteractiveContainer(element)) {
-        pushTarget({ element: element!, x, y, width, height });
+        pushTarget(element!, x, y, width, height);
       }
     }
     return targets;
@@ -1629,11 +1672,28 @@ export class Layout {
     const { x, y } = this.tokenPadding(padding);
     const least = others.minHeight !== undefined && { minHeight: Math.max(0, others.minHeight - 2 * y) };
     const content = this.contents({ type, props: { ...others, ...least } }, Math.max(0, width - 2 * x), ink, Math.max(0, minHeight - 2 * y), fullBleedPane);
+    let inside: Placed[] | undefined;
+    if (content.inside) {
+      const src = content.inside;
+      inside = [];
+      for (let i = 0; i < src.length; i++) {
+        const placed = src[i]!;
+        inside.push({ block: placed.block, x: placed.x + x, y: placed.y + y, line: placed.line === undefined ? undefined : placed.line + y });
+      }
+    }
+    let shapes: Shape[] | undefined;
+    if (content.shapes) {
+      const src = content.shapes;
+      shapes = [];
+      for (let i = 0; i < src.length; i++) {
+        shapes.push(movedShape(src[i]!, x, y));
+      }
+    }
     return {
       ...content,
       height: content.height + 2 * y,
-      inside: content.inside?.map((placed) => ({ ...moved(placed, x, y), line: placed.line === undefined ? undefined : placed.line + y })),
-      ...(content.shapes && { shapes: content.shapes.map((shape) => movedShape(shape, x, y)) }),
+      inside,
+      ...(shapes && { shapes }),
     };
   }
 
@@ -1790,7 +1850,7 @@ export class Layout {
         }
         const isEdgePane = hasSidebar && child.type === "Surface" && (child.props?.width === "sidebar" || child.props?.width === "fill");
         const block = this.place(child, w, ink, minHeight, isEdgePane);
-        line.push({ block, x: cursor, y: 0 });
+        line.push({ block, x: cursor, y: 0, line: undefined });
         cursor += w + gap;
       }
       const { height: naturalH, tops } = this.sideBySide(
@@ -1800,18 +1860,22 @@ export class Layout {
       );
       const height = Math.max(naturalH, minHeight, leastHeight);
       const moved = down(height - Math.max(naturalH, minHeight), align ?? "start");
-      for (const index of tops.keys()) tops[index]! += moved;
+      for (let index = 0; index < tops.length; index++) tops[index]! += moved;
       // A pane that takes the full height is as high as the highest one next to it, as on the web.
-      for (const [index, placed] of line.entries()) {
+      for (let index = 0; index < line.length; index++) {
+        const placed = line[index]!;
         const child = children[index]!;
         if (child.props?.height !== "fill" || placed.block.height >= height) continue;
         placed.block = this.place(child, placed.block.width, ink, height, hasSidebar && child.type === "Surface" && child.props.width !== undefined);
         tops[index] = 0;
       }
+      for (let index = 0; index < line.length; index++) {
+        line[index]!.y = tops[index]!;
+      }
       const shapes: Shape[] | undefined =
         dividerXs.length > 0 ? dividerXs.map((dx) => ({ x: dx, y: 0, width: LINE, height, color: this.look.color.border })) : undefined;
       return {
-        inside: line.map((placed, index) => ({ ...placed, y: tops[index]! })),
+        inside: line,
         height,
         ...(shapes && { shapes }),
       };
@@ -1824,14 +1888,17 @@ export class Layout {
       if (over > 0.5 && widths[0]! - over >= width / 3) widths[0]! -= over;
     }
     const lines: Placed[][] = [];
+    let currentLine: Placed[] | undefined;
     let x = Infinity;
-    for (const [index, child] of children.entries()) {
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!;
       const own = widths[index]!;
-      if (x + own > width + 0.5) {
-        lines.push([]);
+      if (x + own > width + 0.5 || !currentLine) {
+        currentLine = [];
+        lines.push(currentLine);
         x = 0;
       }
-      lines.at(-1)!.push({ block: this.place(child, own, ink), x, y: 0 });
+      currentLine.push({ block: this.place(child, own, ink), x, y: 0, line: undefined });
       x += own + gap;
     }
     if (lines.length === 1) {

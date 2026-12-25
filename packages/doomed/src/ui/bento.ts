@@ -58,7 +58,7 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
       }
     }
   };
-  const isFree = ({ row, column, columns: width, rows }: Cell) => {
+  const isFree = (row: number, column: number, width: number, rows: number): boolean => {
     if (column < 0 || column + width > columns) return false;
     for (let r = row; r < row + rows; r++) for (let c = column; c < column + width; c++) if (at(r, c)) return false;
     return true;
@@ -69,7 +69,7 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
     const [wanted, high] = SPANS[size ?? "small"];
     const width = Math.min(wanted, columns);
     const cell: Cell = { column: 0, row: firstOpen, columns: width, rows: width === columns ? 1 : high };
-    while (!isFree(cell)) {
+    while (!isFree(cell.row, cell.column, width, cell.rows)) {
       if (++cell.column + width > columns) {
         cell.column = 0;
         cell.row++;
@@ -79,7 +79,14 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
     while (grid[firstOpen]?.every(Boolean)) firstOpen++;
     return cell;
   };
-  const cells = sizes.map((size, index) => (last.has(index) ? undefined : put(size))).map((cell, index) => cell ?? put(sizes[index]));
+  const staged: (Cell | undefined)[] = [];
+  for (let index = 0; index < sizes.length; index++) {
+    staged.push(last.has(index) ? undefined : put(sizes[index]));
+  }
+  const cells: Cell[] = [];
+  for (let index = 0; index < sizes.length; index++) {
+    cells.push(staged[index] ?? put(sizes[index]));
+  }
 
   const height = cells.reduce((most, { row, rows }) => Math.max(most, row + rows), 0);
   const area = ({ columns: width, rows }: Cell) => width * rows;
@@ -96,10 +103,18 @@ function pack(sizes: readonly (TileSize | undefined)[], columns: number, last: R
   // What is still free is next to a card that is more than one row high.
   for (let changed = true; changed; ) {
     changed = false;
-    for (const cell of cells) {
-      for (const column of [cell.column + cell.columns, cell.column - 1]) {
-        if (!isFree({ ...cell, column, columns: 1 }) || cell.row + cell.rows > height) continue;
-        cell.column = Math.min(cell.column, column);
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i]!;
+      if (cell.row + cell.rows > height) continue;
+      const rightCol = cell.column + cell.columns;
+      if (isFree(cell.row, rightCol, 1, cell.rows)) {
+        cell.columns++;
+        occupy(cell, cell);
+        changed = true;
+      }
+      const leftCol = cell.column - 1;
+      if (isFree(cell.row, leftCol, 1, cell.rows)) {
+        cell.column = leftCol;
         cell.columns++;
         occupy(cell, cell);
         changed = true;

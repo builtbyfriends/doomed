@@ -176,6 +176,43 @@ export function contrast(a: number, b: number): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+/** APCA-W3 (0.0.98G-4g) perceptual luminance for a packed `0xRRGGBB` color. */
+function apcaLuminance(rgb: number): number {
+  const r = (((rgb >> 16) & 0xff) / 255) ** 2.4;
+  const g = (((rgb >> 8) & 0xff) / 255) ** 2.4;
+  const b = ((rgb & 0xff) / 255) ** 2.4;
+  const y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
+  return y < 0.022 ? y + (0.022 - y) ** 1.414 : y;
+}
+
+/**
+ * APCA-W3 (0.0.98G-4g) polarity-aware perceptual lightness contrast (`Lc`), in `[-108, +106]`.
+ * Positive values indicate dark text on a lighter background; negative values indicate light text on a darker background.
+ */
+export function apcaContrast(textRgb: number, bgRgb: number): number {
+  const yTxt = apcaLuminance(textRgb);
+  const yBg = apcaLuminance(bgRgb);
+  if (Math.abs(yBg - yTxt) < 0.0005) return 0;
+  if (yBg > yTxt) {
+    const sapc = (yBg ** 0.56 - yTxt ** 0.57) * 1.14;
+    return sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+  }
+  const sapc = (yBg ** 0.65 - yTxt ** 0.62) * 1.14;
+  return sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
+}
+
+/**
+ * APCA-W3 `|Lc|` thresholds calibrated by font size, weight, and reading role (Bronze/Silver tiers).
+ * Fluent prose (`isBodyProse = true`, multi-line or >= 40 chars) requires Silver `|Lc| >= 60` for comfortable reading;
+ * short spot/UI labels and controls use the Bronze `|Lc| >= 45` floor (or `35` for large `>= 20px` display text).
+ */
+export function apcaMinLc(size: number, bold: boolean, isBodyProse = true): { error: number; warning: number } {
+  if (size >= 20) return { error: 35, warning: 45 };
+  if (!isBodyProse) return { error: 45, warning: 45 };
+  if (bold) return { error: 45, warning: 55 };
+  return { error: 45, warning: 60 };
+}
+
 /** Text on a solid fill: white or almost black, whichever has higher contrast. White as soon as it's readable, in a design with its own `minContrast`. */
 export const inkOn = (fill: number, readable = READABLE): number =>
   (readable < READABLE ? contrast(0xffffff, fill) >= readable : contrast(0xffffff, fill) >= contrast(0x1d1d1b, fill)) ? 0xffffff : 0x1d1d1b;
