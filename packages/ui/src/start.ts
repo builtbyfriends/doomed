@@ -169,14 +169,22 @@ function run(
     const eff = outcome.syncEffect;
     if (!store) return;
 
-    // 1. Synchronous WAL durability for newly enqueued or coalesced mutations.
+    // 1. Sign-out, before anything of whoever signs in next.
+    if (eff.signedOut) {
+      storage.clearSyncData(store.clientGroupId);
+      record?.wipe();
+      if (syncUrl) syncIpc.send({ type: "auth", credentials: null, clientGroupId: store.clientGroupId });
+    }
+    if (eff.authChanged && syncUrl) syncIpc.send({ type: "auth", credentials: eff.authChanged });
+
+    // 2. Synchronous WAL durability for newly enqueued or coalesced mutations.
     for (const delta of eff.enqueued) {
       if (delta.kind === "enqueued") storage.enqueueMutation(delta.mutation, store.nextMutationId);
       else storage.replaceMutation(delta.mutation);
     }
     if (eff.enqueued.length > 0) pushPendingOutbox();
 
-    // 2. Atomic SQLite commit on pull.
+    // 3. Atomic SQLite commit on pull.
     if (eff.pullCommit) {
       storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
       if (eff.pullCommit.nextReconcile && syncUrl) {
@@ -188,17 +196,8 @@ function run(
       storage.recordRejections(recentRejections, rejectedIds);
     }
 
-    // 3. Dismissed rejections.
+    // 4. Dismissed rejections.
     for (const mid of eff.dismissedRejections) storage.dismissRejection(mid);
-
-    // 4. Auth / sign-out.
-    if (eff.authChanged !== undefined) {
-      if (eff.authChanged === null) {
-        storage.clearSyncData();
-        record?.wipe();
-      }
-      if (syncUrl) syncIpc.send({ type: "auth", credentials: eff.authChanged });
-    }
 
     // 5. Scope changes, manual pull/retry, and ephemeral presence.
     if (eff.scopesChanged && syncUrl) {
@@ -299,9 +298,11 @@ function run(
   }
 
   function handleSyncEvent(event: SyncEvent): void {
+    // An answer that was already on its way from the window's process when someone signed out.
+    if ("clientGroupId" in event && event.clientGroupId !== undefined && event.clientGroupId !== engine.syncStore?.clientGroupId) return;
     switch (event.type) {
       case "pushed":
-        apply({ type: "sync:pushed", response: event.response });
+        apply({ type: "sync:pushed", response: event.response, clientId: event.clientId });
         return;
       case "pulled":
         apply({ type: "sync:pulled", response: event.response });

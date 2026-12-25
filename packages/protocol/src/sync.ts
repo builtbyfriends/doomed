@@ -35,6 +35,12 @@ export interface WireMutation {
   timestamp: number;
 }
 
+/** A mutation on its way to the server, with the client that made it. The tabs of a browser are separate clients. */
+export interface PendingMutation extends WireMutation {
+  /** Left out for the client that sends it. */
+  clientId?: string;
+}
+
 export type MutationResult =
   | { id: number; status: "ok" }
   | { id: number; status: "rejected"; code: string; error: string };
@@ -58,6 +64,8 @@ export interface PushRequest {
   /** Optional scopes so the server can inline a post-push `pull` response in 1 RTT. */
   scopes?: Record<string, unknown> | null;
   cookie?: SyncCookie;
+  /** For the inline `pull`. See `PullRequest`. */
+  clientIds?: string[];
 }
 
 export interface PushResponse {
@@ -108,6 +116,8 @@ export interface PullRequest {
   clientId: string;
   cookie: SyncCookie;
   scopes: Record<string, unknown> | null;
+  /** The clients whose `lastMutationIds` to answer with. Without it, all clients of the group. */
+  clientIds?: string[];
   /** Optional Range-Based Set Reconciliation payload for zero-clear recovery after CVR eviction or restart. */
   reconcile?: RbsrClientMessage;
 }

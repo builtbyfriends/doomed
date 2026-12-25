@@ -28,6 +28,27 @@ import {
   type SyncTx,
 } from "./schema";
 
+/** Mutations of one client in the order of their numbers, and those of different clients by time. */
+function inOrder(outbox: OutboxMutation[]): OutboxMutation[] {
+  const latest = new Map<string, number>();
+  return outbox
+    .toSorted((a, b) => a.id - b.id)
+    .map((mutation) => {
+      // The clock can go back, but the numbers of a client can't.
+      const at = Math.max(mutation.timestamp, latest.get(mutation.clientId) ?? -Infinity);
+      latest.set(mutation.clientId, at);
+      return { mutation, at };
+    })
+    .sort((a, b) => a.at - b.at || (a.mutation.clientId < b.mutation.clientId ? -1 : a.mutation.clientId > b.mutation.clientId ? 1 : a.mutation.id - b.mutation.id))
+    .map(({ mutation }) => mutation);
+}
+
+/** The group after a sign-out. Tabs that sign out at the same time all get the same one. */
+const nextGroupId = (id: string): string => {
+  const [base, count = "0"] = id.split(".") as [string, string?];
+  return `${base}.${Number(count) + 1}`;
+};
+
 const TOMBSTONE = Symbol("TOMBSTONE");
 const MAX_HISTORY = 100;
 type OverlayValue = Record<string, any> | typeof TOMBSTONE;
@@ -88,6 +109,7 @@ interface TransactionBackup {
 
 /** What `clearAll()` removes besides the outbox, history and rejections. */
 interface ClearedData {
+  clientGroupId: string;
   confirmed: Map<string, Record<string, any>[]>;
   inFlightIds: number[];
   status: Pick<SyncStore, "cookie" | "lastSyncedAt" | "bootstrapped" | "error" | "authRequired">;
@@ -101,7 +123,8 @@ interface ClearedData {
  * - Preserves object reference identity (`===`) on unchanged records so view/row memoization stays 120 FPS.
  */
 export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any, any>> {
-  readonly clientGroupId: string;
+  /** A new one after each `signOut()`, so that nothing that was asked for the last person fits. */
+  clientGroupId: string;
   readonly clientId: string;
   nextMutationId = 1;
   cookie: SyncCookie = null;
@@ -209,11 +232,8 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
 
     // Hydrate durable outbox & rejections.
     if (initial?.outbox) {
-      this.outbox = initial.outbox
-        .filter((m) => Boolean(schema.mutators[m.name]))
-        .map((m) => structuredClone(m))
-        .sort((a, b) => a.id - b.id);
-      const maxId = this.outbox.at(-1)?.id ?? 0;
+      this.outbox = inOrder(initial.outbox.filter((m) => Boolean(schema.mutators[m.name])).map((m) => structuredClone(m)));
+      const maxId = this.outbox.reduce((max, m) => (m.clientId === this.clientId ? Math.max(max, m.id) : max), 0);
       if (this.nextMutationId <= maxId) this.nextMutationId = maxId + 1;
     }
     if (initial?.rejections) {
@@ -320,10 +340,9 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     if (idx >= 0) {
       this.outbox[idx] = structuredClone(mutation);
     } else {
-      this.outbox.push(structuredClone(mutation));
-      this.outbox.sort((a, b) => a.id - b.id);
+      this.outbox = inOrder([...this.outbox, structuredClone(mutation)]);
     }
-    this.nextMutationId = Math.max(this.nextMutationId, mutation.id + 1);
+    if (mutation.clientId === this.clientId) this.nextMutationId = Math.max(this.nextMutationId, mutation.id + 1);
     const affected = this.rebase(new Set());
     for (const key of affected) this.bumpCollection(key);
     this.bumpStatus();
@@ -391,6 +410,7 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
         for (const row of rows) this.setConfirmed(key, this.schema.collections[key]!, row);
       }
       for (const id of backup.cleared.inFlightIds) this.inFlightIds.add(id);
+      this.clientGroupId = backup.cleared.clientGroupId;
       Object.assign(this, backup.cleared.status);
     }
     for (const key of this.versions.keys()) this.bumpCollection(key);
@@ -468,7 +488,8 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     if (inputErr) throw new Error(inputErr);
 
     // Check if the tail unsent mutation can be coalesced.
-    const tail = this.outbox.at(-1);
+    const last = this.outbox.at(-1);
+    const tail = last?.clientId === this.clientId ? last : undefined;
     let canCoalesce = false;
     let mergedInput = input;
     if (allowCoalesce && tail && tail.status === "pending" && tail.name === name && !this.inFlightIds.has(tail.id) && mutator.coalesceKey) {
@@ -589,12 +610,13 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
   applyPushResponse(
     response: PushResponse,
     at: number,
+    clientId = this.clientId,
   ): { rejected: MutationRejection[]; pullCommit?: PullCommitInfo } {
     const newRejections: MutationRejection[] = [];
     const resultsById = new Map(response.results.map((r) => [r.id, r]));
 
     for (const m of this.outbox) {
-      if (m.clientId !== this.clientId) continue;
+      if (m.clientId !== clientId) continue;
       if (m.id <= response.lastMutationId) this.inFlightIds.delete(m.id);
       const res = resultsById.get(m.id);
       if (res && res.status === "rejected" && m.status !== "rejected") {
@@ -817,11 +839,12 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
     return true;
   }
 
-  /** Clears all synced data, cookie, outbox, and rejections (used on `signOut()`). */
-  clearAll(): void {
+  /** Clears all synced data, cookie, outbox, and rejections, and starts a new client group (used on `signOut()`). */
+  clearAll(clientGroupId = nextGroupId(this.clientGroupId)): void {
     this.ensureTxBackup();
     if (this.txBackup) {
       this.txBackup.cleared ??= {
+        clientGroupId: this.clientGroupId,
         confirmed: new Map([...this.confirmed].map(([key, map]) => [key, [...map.values()]])),
         inFlightIds: [...this.inFlightIds],
         status: {
@@ -840,6 +863,9 @@ export class SyncStore<S extends SyncSchema<any, any, any> = SyncSchema<any, any
       for (const idx of this.confirmedIndexes.get(key)!.values()) idx.clear();
       this.bumpCollection(key);
     }
+    this.clientGroupId = clientGroupId;
+    this.txDeltas.length = 0;
+    this.txPendingHistory = null;
     this.outbox = [];
     this.inFlightIds.clear();
     this.rejections = [];

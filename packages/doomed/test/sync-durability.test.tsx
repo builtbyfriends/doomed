@@ -464,6 +464,7 @@ for (let i = 1; i <= 5000; i++) {
           lastError: null,
           errorCode: null,
         },
+        clientGroupId: "cg_tab",
       });
       expect(receivedByLeader.length).toBe(1);
       expect(receivedByLeader[0].mutation.id).toBe(1);

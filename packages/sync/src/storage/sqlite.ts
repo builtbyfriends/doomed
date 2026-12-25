@@ -320,7 +320,7 @@ export class SqliteSyncStorage implements SyncStorage {
     }
   }
 
-  clearSyncData(): void {
+  clearSyncData(clientGroupId?: string): void {
     if (this.closed) return;
     this.db.run("BEGIN IMMEDIATE");
     try {
@@ -330,6 +330,7 @@ export class SqliteSyncStorage implements SyncStorage {
       this.setMeta("cookie", null);
       this.setMeta("scopesHash", null);
       this.setMeta("lastSyncedAt", null);
+      if (clientGroupId) this.setMeta("clientGroupId", clientGroupId);
       this.db.run("COMMIT");
     } catch (err) {
       this.db.run("ROLLBACK");

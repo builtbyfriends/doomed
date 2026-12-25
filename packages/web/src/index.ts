@@ -3,11 +3,9 @@
 // with IndexedDB durable sync, BroadcastChannel multi-tab leadership, WS/SSE SyncTransport,
 // and GPU-composited 120 FPS live multiplayer cursors.
 import type { SyncConfig } from "@doomed/protocol/config";
-import type { SyncEvent } from "@doomed/window/messages";
 import type { CursorPoint } from "@doomed/protocol/sync";
 import type { SyncStorage } from "@doomed/sync/storage";
-import { IdbSyncStorage, WebAuthStorage, WebTabCoordinator, type TabMessage } from "@doomed/sync/storage/idb";
-import { SyncTransport } from "@doomed/sync/transport";
+import { IdbSyncStorage } from "@doomed/sync/storage/idb";
 import { createAgent, registerWebMcpTools, type AgentStep, type DoomedAgent } from "@doomed/ui/inspect/agent-bridge";
 import { BENTO_COLUMNS, BENTO_MIN_COLUMN, columnsThatFit, packBento } from "@doomed/ui/bento";
 import { CursorOverlay } from "@doomed/ui/motion/cursors";
@@ -28,10 +26,9 @@ import { zoomOf } from "@doomed/window/scroll";
 import { alongAxis, createVelocityTracker, type VelocityTracker } from "@doomed/ui/motion/gesture";
 import { isSafeUrl } from "@doomed/ui/surface";
 import { createGlide, type Glide } from "./glide";
+import { asNewClient, createWebSync, type EntryInput } from "./sync";
 import { type AudioNode, followSound, pauseWhenHidden, type SoundProps } from "./sound";
 import { codeColorNames, colorOf, isColorToken, isOwnColor, isPaletteToken, lookOf, ownColorNames, ownColorOf, paletteNameOf, scopedLook, type Colors, type ColorToken, type Design, type GlassTone, type Look, type PaletteToken, unmix } from "@doomed/protocol/tokens";
-
-type EntryInput = Entry extends infer T ? (T extends Entry ? Omit<T, "at" | "seed"> : never) : never;
 
 // Minimal structural DOM interfaces so this module typechecks cleanly under `"lib": ["esnext"]`
 // without polluting global `Element` or `Node` types across the native runtime.
@@ -2655,17 +2652,23 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   engine.setUi(uiControls);
 
   const storage = options.storage ?? new IdbSyncStorage(appKey);
-  const authStorage = new WebAuthStorage(appKey);
   const cursorOverlay = new CursorOverlay();
   const peerNodes = new Map<string, { root: DomElement; dot: DomElement; pill: DomElement }>();
   let cursorLayer: DomElement | undefined;
-  let transport: SyncTransport | undefined;
-  let coordinator: WebTabCoordinator | undefined;
   let lastPointerSent = -Infinity;
   let lastPointerX = NaN;
   let lastPointerY = NaN;
 
-  let hasSync = Boolean(engine.syncSchema);
+  const sync = createWebSync({
+    appKey,
+    url: syncUrl,
+    config: options.sync,
+    storage,
+    engine: () => engine,
+    apply: (entry) => void apply(entry),
+    onChange: scheduleRender,
+  });
+  const hasSync = Boolean(engine.syncSchema);
   let hasCursors = Boolean(engine.syncSchema?.presence.cursors);
   let cursorsBound = false;
   let hydrated = !(hasSync || options.storageKey);
@@ -2913,72 +2916,16 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     }
   }
 
-  function pushPendingOutbox(): void {
-    if (!engine.syncStore || !transport || !syncUrl) return;
-    const pending = engine.syncStore.pendingMutations();
-    if (pending.length === 0) return;
-    engine.syncStore.markInFlight(pending.map((m) => m.id));
-    transport.handle({
-      type: "push",
-      mutations: pending.map(({ id, name, input, timestamp }) => ({ id, name, input, timestamp })),
-      cookie: engine.syncStore.cookie,
-      scopes: engine.syncStore.scopes,
-    });
-  }
-
-  function handleSyncEffects(outcome: Outcome): void {
-    const store = engine.syncStore;
-    const eff = outcome.syncEffect;
-    if (!store) return;
-
-    for (const delta of eff.enqueued) {
-      if (delta.kind === "enqueued") storage.enqueueMutation(delta.mutation, store.nextMutationId);
-      else storage.replaceMutation(delta.mutation);
-      coordinator?.broadcast({ type: "enqueued", mutation: delta.mutation });
-    }
-    if (eff.enqueued.length > 0) pushPendingOutbox();
-
-    if (eff.pullCommit) {
-      storage.commitPull({ ...eff.pullCommit, schemaHash: store.schema.schemaHash });
-      if (eff.pullCommit.nextReconcile) {
-        transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: eff.pullCommit.nextReconcile });
-      }
-    } else if (outcome.entry.type === "sync:pushed" && outcome.entry.response.results.some((r) => r.status === "rejected")) {
-      const rejectedIds = outcome.entry.response.results.filter((r) => r.status === "rejected").map((r) => r.id);
-      const recentRejections = store.rejections.filter((r) => rejectedIds.includes(r.mutationId));
-      storage.recordRejections(recentRejections, rejectedIds);
-    }
-    for (const mid of eff.dismissedRejections) storage.dismissRejection(mid);
-
-    if (eff.authChanged !== undefined) {
-      if (eff.authChanged === null) {
-        storage.clearSyncData();
-        coordinator?.broadcast({ type: "signOut" });
-      }
-      transport?.handle({ type: "auth", credentials: eff.authChanged });
-    }
-    if (eff.scopesChanged) transport?.handle({ type: "scopes", scopes: eff.scopesChanged.scopes, cookie: store.cookie, reconcile: store.buildRbsrMessage() });
-    if (eff.pullRequested) transport?.handle({ type: "pull", cookie: store.cookie, scopes: store.scopes, reconcile: store.buildRbsrMessage() });
-    if (eff.retryRequested) transport?.handle({ type: "retry" });
-    if (eff.presenceChanged) {
-      transport?.handle({
-        type: "presence",
-        seq: eff.presenceChanged.seq,
-        cursor: eff.presenceChanged.cursor,
-        state: eff.presenceChanged.state,
-      });
-    }
-  }
-
   function apply(entry: EntryInput): Outcome {
     const complete: Entry = { ...entry, at: Date.now(), seed: Math.floor(Math.random() * 2 ** 31) } as Entry;
-    if (!hydrated && (entry.type === "action" || entry.type === "timer" || entry.type === "set")) {
+    if (!hydrated && (entry.type === "action" || entry.type === "widget" || entry.type === "timer" || entry.type === "set")) {
       earlyEntries.push(complete);
     }
     const outcome = engine.apply(complete);
     for (const check of outcome.failedChecks) console.error(`Check failed after ${outcome.label}: ${check}`);
     if (outcome.error) console.error(`${outcome.label}: ${outcome.error}`);
-    handleSyncEffects(outcome);
+    // What came before the saved data runs again on top of it.
+    if (hydrated) sync.handleOutcome(outcome);
 
     if (engine.presenceStore && hasCursors && (entry.type === "presence:snapshot" || entry.type === "presence:update" || entry.type === "presence:leave")) {
       cursorOverlay.syncPeers(engine.presenceStore.rawPeers(), elements, () => ({ x: 0, y: 0, width: 0, height: 0 }));
@@ -2995,67 +2942,6 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     return outcome;
   }
 
-  function handleTransportEvent(event: SyncEvent): void {
-    if (disposed) return;
-    switch (event.type) {
-      case "pushed":
-        apply({ type: "sync:pushed", response: event.response });
-        return;
-      case "pulled":
-        apply({ type: "sync:pulled", response: event.response });
-        coordinator?.broadcast({ type: "pulled", response: event.response });
-        return;
-      case "status":
-        apply({ type: "sync:status", online: event.online, syncing: event.syncing, authRequired: event.authRequired, error: event.error });
-        return;
-      case "presence:snapshot":
-        apply({ type: "presence:snapshot", peers: event.peers });
-        return;
-      case "presence:update":
-        apply({ type: "presence:update", clientId: event.clientId, seq: event.seq, cursor: event.cursor, state: event.state, updatedAt: event.updatedAt });
-        coordinator?.broadcast({ type: "presence", clientId: event.clientId, seq: event.seq, cursor: event.cursor, state: event.state, updatedAt: event.updatedAt });
-        return;
-      case "presence:leave":
-        apply({ type: "presence:leave", clientId: event.clientId });
-        return;
-    }
-  }
-
-  function configureTransport(): void {
-    if (!engine.syncStore || !syncUrl || !coordinator?.isLeader) return;
-    transport ??= new SyncTransport(handleTransportEvent, authStorage);
-    const localPresence = engine.presenceStore?.localPayload();
-    transport.handle({
-      type: "configure",
-      url: syncUrl,
-      schemaHash: engine.syncStore.schema.schemaHash,
-      clientGroupId: engine.syncStore.clientGroupId,
-      clientId: engine.syncStore.clientId,
-      cookie: engine.syncStore.cookie,
-      scopes: engine.syncStore.scopes,
-      presence: localPresence ? { cursor: localPresence.cursor, state: localPresence.state } : undefined,
-      authRefreshPath: options.sync?.auth?.refreshPath,
-      hasPresence: hasCursors || Object.keys(engine.syncSchema!.presence.state).length > 0,
-      reconcile: engine.syncStore.buildRbsrMessage(),
-    });
-    pushPendingOutbox();
-  }
-
-  function handleTabMessage(msg: TabMessage): void {
-    if (disposed) return;
-    if (msg.type === "pulled") apply({ type: "sync:pulled", response: msg.response });
-    else if (msg.type === "presence") {
-      apply({ type: "presence:update", clientId: msg.clientId, seq: msg.seq, cursor: msg.cursor, state: msg.state, updatedAt: msg.updatedAt });
-    } else if (msg.type === "signOut") {
-      engine.syncStore?.clearAll();
-      scheduleRender();
-    } else if (msg.type === "enqueued") {
-      engine.syncStore?.adoptExternalMutation(msg.mutation);
-      scheduleRender();
-      if (coordinator?.isLeader) pushPendingOutbox();
-    }
-  }
-
   // Browser pointer capture for live multiplayer cursors.
   const onPointerMove = (e: DomEvent) => {
     if (!hasCursors || !engine.presenceStore) return;
@@ -3069,13 +2955,13 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     lastPointerY = y;
     const cursor: CursorPoint = { x, y, ...(((e.buttons ?? 0) & 1) !== 0 && { pressed: true }) };
     const delta = engine.presenceStore.setLocalCursor(cursor, Date.now());
-    if (delta) transport?.handle({ type: "presence", seq: delta.seq, cursor: delta.cursor });
+    if (delta) sync.send({ type: "presence", seq: delta.seq, cursor: delta.cursor });
   };
 
   const onPointerLeave = () => {
     if (!hasCursors || !engine.presenceStore) return;
     const delta = engine.presenceStore.setLocalCursor(null, Date.now());
-    if (delta) transport?.handle({ type: "presence", seq: delta.seq, cursor: null });
+    if (delta) sync.send({ type: "presence", seq: delta.seq, cursor: null });
   };
 
   function syncCursorListeners(): void {
@@ -3205,7 +3091,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   const onOnline = () => {
     if (!engine.syncStore) return;
     apply({ type: "sync:status", online: true });
-    transport?.handle({ type: "retry" });
+    sync.send({ type: "retry" });
   };
   const onOffline = () => {
     if (!engine.syncStore) return;
@@ -3242,24 +3128,6 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
   win.addEventListener?.("pagehide", onPageHide);
   win.addEventListener?.("resize", onResize);
 
-  function ensureCoordinator(): void {
-    if (!hasSync || !syncUrl || coordinator || disposed) return;
-    coordinator = new WebTabCoordinator(
-      appKey,
-      (isLeader) => {
-        if (disposed) return;
-        if (isLeader) {
-          configureTransport();
-        } else if (transport) {
-          transport.close();
-          transport = undefined;
-        }
-      },
-      handleTabMessage,
-    );
-    if (coordinator.isLeader) configureTransport();
-  }
-
   function update(nextDefinition: App<any>, nextDesign?: Design): void {
     if (disposed) return;
     const prevSchemaHash = engine.syncStore?.schema.schemaHash;
@@ -3276,16 +3144,11 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       if (!userToggledTheme) themeOverride = nextDesign.theme ?? "system";
       look = lookOf(resolvedDesign(), resolvedDark(), Boolean(media?.matches));
     }
-    hasSync = Boolean(engine.syncSchema);
     hasCursors = Boolean(engine.syncSchema?.presence.cursors);
     syncCursorListeners();
 
-    if (hasSync && syncUrl) {
-      if (!coordinator) ensureCoordinator();
-      else if (coordinator.isLeader && (prevSchemaHash !== engine.syncStore?.schema.schemaHash || prevScopesHash !== engine.syncStore?.scopesHash)) {
-        configureTransport();
-      }
-    }
+    if (hydrated) sync.start();
+    if (prevSchemaHash !== engine.syncStore?.schema.schemaHash || prevScopesHash !== engine.syncStore?.scopesHash) sync.reconfigure();
     exposeDebug();
     updateTimers();
     engine.showLook();
@@ -3301,7 +3164,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
       }
       for (const check of outcome.failedChecks) console.error(`Check failed after ${outcome.label}: ${check}`);
       if (outcome.error) console.error(`${outcome.label}: ${outcome.error}`);
-      handleSyncEffects(outcome);
+      if (hydrated) sync.handleOutcome(outcome);
     },
     onChange: () => {
       updateTimers();
@@ -3343,13 +3206,13 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
         hydrated = true;
         if (persistedSync || savedState) {
           const from: Snapshot | undefined = savedState ? { state: savedState } : undefined;
-          engine = new Engine(currentDefinition, from, false, false, persistedSync);
+          engine = new Engine(currentDefinition, from, false, false, persistedSync && asNewClient(persistedSync));
           engine.setUi(uiControls);
           openLocation();
           // Replay any user interactions performed before async IndexedDB hydration resolved.
           for (const entry of earlyEntries) {
             const outcome = engine.apply(entry);
-            handleSyncEffects(outcome);
+            sync.handleOutcome(outcome);
           }
           earlyEntries.length = 0;
           exposeDebug();
@@ -3359,8 +3222,9 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
         } else {
           earlyEntries.length = 0;
         }
-        ensureCoordinator();
+        sync.start();
       } catch (err) {
+        hydrated = true;
         console.error("Doomed web storage hydration failed:", err);
       }
     })();
@@ -3400,9 +3264,7 @@ export function mountWebApp(definition: App<any>, options: WebMountOptions): Web
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     for (const { timer } of intervals.values()) clearInterval(timer);
     intervals.clear();
-    transport?.close();
-    coordinator?.close();
-    storage.close();
+    sync.close();
   };
 
   return Object.assign(unmount, {

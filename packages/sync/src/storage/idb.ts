@@ -3,7 +3,7 @@
 // - `OpfsSqliteSyncStorage`: Optional SQLite-WASM (`opfs-sahpool` / sync SQL executor) adapter with identical schema
 // - `WebTabCoordinator`: Multi-tab leader election using `navigator.locks` + Safari stale-lock lease/heartbeat fallback
 // Zero `bun:*` or `node:*` imports so `doomed web` bundles cleanly for browsers.
-import type { AuthCredentials, CursorPoint, MutationRejection, OutboxMutation, PersistedSyncData, PullResponse } from "@doomed/protocol/sync";
+import type { AuthCredentials, CursorPoint, MutationRejection, OutboxMutation, PersistedSyncData, PullResponse, PushResponse } from "@doomed/protocol/sync";
 import { randomDeviceId } from "../schema";
 import type { AuthStorage, PullPersistBatch, SyncStorage } from "../storage";
 
@@ -73,6 +73,8 @@ export class IdbSyncStorage implements SyncStorage {
   private db: any | null = null;
   private queue: Promise<void> = Promise.resolve();
   private closed = false;
+  /** The client group that this tab works with. Another tab can sign out, and what this tab still writes for the last person is then dropped. */
+  private clientGroupId: string | undefined;
   private fallbackData: PersistedSyncData | undefined;
   private fallbackFeatureState: Record<string, any> | undefined;
 
@@ -105,14 +107,30 @@ export class IdbSyncStorage implements SyncStorage {
     }
   }
 
-  private enqueueWrite(fn: (db: any) => Promise<void> | void): void {
+  /** Runs a write in a transaction. With the `meta` store, only if the data still belongs to this tab's client group. */
+  private enqueueWrite(stores: string[], write: (tx: any) => Promise<void> | void): void {
     if (this.closed) return;
+    const { clientGroupId } = this;
     this.queue = this.queue
       .then(async () => {
         if (this.closed) return;
         const db = await this.openDb();
         if (!db) return;
-        await fn(db);
+        const tx = db.transaction(stores, "readwrite");
+        let isOutdated = false;
+        if (clientGroupId && stores.includes("meta")) {
+          // Doesn't wait for the answer before it writes, because the page can close at any time.
+          const check = tx.objectStore("meta").get("clientGroupId");
+          check.onsuccess = () => {
+            isOutdated = check.result !== undefined && check.result.value !== clientGroupId;
+            if (isOutdated) tx.abort();
+          };
+        }
+        try {
+          await Promise.all([txDone(tx), write(tx)]);
+        } catch (error) {
+          if (!isOutdated) throw error;
+        }
       })
       .catch((error) => console.error("Doomed IndexedDB write failed:", error));
   }
@@ -155,6 +173,7 @@ export class IdbSyncStorage implements SyncStorage {
       await txDone(wtx);
     }
 
+    this.clientGroupId = clientGroupId;
     const records: Record<string, Record<string, any>[]> = {};
     for (const row of recRows) {
       const { _col, ...clean } = row;
@@ -184,11 +203,9 @@ export class IdbSyncStorage implements SyncStorage {
       this.fallbackData.outbox.push(structuredClone(mutation));
       this.fallbackData.nextMutationId = nextMutationId;
     }
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["outbox", "meta"], "readwrite");
+    this.enqueueWrite(["outbox", "meta"], async (tx) => {
       tx.objectStore("outbox").put(structuredClone(mutation));
       tx.objectStore("meta").put({ key: "nextMutationId", value: nextMutationId });
-      await txDone(tx);
     });
   }
 
@@ -197,16 +214,13 @@ export class IdbSyncStorage implements SyncStorage {
       const idx = this.fallbackData.outbox.findIndex((m) => m.id === mutation.id);
       if (idx !== -1) this.fallbackData.outbox[idx] = structuredClone(mutation);
     }
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["outbox"], "readwrite");
+    this.enqueueWrite(["meta", "outbox"], async (tx) => {
       tx.objectStore("outbox").put(structuredClone(mutation));
-      await txDone(tx);
     });
   }
 
   commitPull(batch: PullPersistBatch): void {
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["meta", "records", "outbox", "rejections"], "readwrite");
+    this.enqueueWrite(["meta", "records", "outbox", "rejections"], async (tx) => {
       const recs = tx.objectStore("records");
       for (const op of batch.confirmedOps) {
         if (op.op === "clear") {
@@ -229,14 +243,12 @@ export class IdbSyncStorage implements SyncStorage {
       meta.put({ key: "scopesHash", value: batch.scopesHash });
       meta.put({ key: "schemaHash", value: batch.schemaHash });
       meta.put({ key: "lastSyncedAt", value: batch.lastSyncedAt });
-      await txDone(tx);
     });
   }
 
   recordRejections(rejections: readonly MutationRejection[], rejectedIds: readonly number[]): void {
     if (rejections.length === 0) return;
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["outbox", "rejections"], "readwrite");
+    this.enqueueWrite(["meta", "outbox", "rejections"], async (tx) => {
       const ob = tx.objectStore("outbox");
       const rejs = tx.objectStore("rejections");
       const byId = new Map(rejections.map((r) => [r.mutationId, r]));
@@ -248,24 +260,19 @@ export class IdbSyncStorage implements SyncStorage {
         }
       }
       for (const r of rejections) rejs.put(structuredClone(r));
-      await txDone(tx);
     });
   }
 
   dismissRejection(mutationId: number): void {
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["rejections"], "readwrite");
+    this.enqueueWrite(["meta", "rejections"], async (tx) => {
       tx.objectStore("rejections").delete(mutationId);
-      await txDone(tx);
     });
   }
 
   saveFeatureState(_version: number, state: Record<string, any>): void {
     this.fallbackFeatureState = structuredClone(state);
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["featureState"], "readwrite");
+    this.enqueueWrite(["featureState"], async (tx) => {
       tx.objectStore("featureState").put({ key: "current", value: structuredClone(state) });
-      await txDone(tx);
     });
   }
 
@@ -281,18 +288,20 @@ export class IdbSyncStorage implements SyncStorage {
     }
   }
 
-  clearSyncData(): void {
+  clearSyncData(clientGroupId?: string): void {
     this.fallbackData = undefined;
-    this.enqueueWrite(async (db) => {
-      const tx = db.transaction(["meta", "records", "outbox", "rejections"], "readwrite");
+    // Every tab does this. After the first one, the data belongs to the next group, so the others change nothing.
+    this.enqueueWrite(["meta", "records", "outbox", "rejections"], async (tx) => {
+      const meta = tx.objectStore("meta");
       tx.objectStore("records").clear();
       tx.objectStore("outbox").clear();
       tx.objectStore("rejections").clear();
-      tx.objectStore("meta").put({ key: "cookie", value: null });
-      tx.objectStore("meta").put({ key: "scopesHash", value: null });
-      tx.objectStore("meta").put({ key: "lastSyncedAt", value: null });
-      await txDone(tx);
+      meta.put({ key: "cookie", value: null });
+      meta.put({ key: "scopesHash", value: null });
+      meta.put({ key: "lastSyncedAt", value: null });
+      if (clientGroupId) meta.put({ key: "clientGroupId", value: clientGroupId });
     });
+    if (clientGroupId) this.clientGroupId = clientGroupId;
   }
 
   async flush(): Promise<void> {
@@ -327,6 +336,8 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
   private initialized = false;
   private queue: Promise<void> = Promise.resolve();
   private closed = false;
+  /** See `IdbSyncStorage`. */
+  private clientGroupId: string | undefined;
 
   constructor(private readonly sql: WebSqlExecutor) {
     void requestPersistentStorage();
@@ -344,15 +355,30 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
     this.initialized = true;
   }
 
-  private enqueueWrite(fn: () => Promise<void>): void {
+  /** Runs a write in a transaction, unless the data belongs to another client group by now. */
+  private enqueueWrite(write: () => Promise<void>): void {
     if (this.closed) return;
+    const { clientGroupId } = this;
     this.queue = this.queue
       .then(async () => {
         if (this.closed) return;
         await this.ensureSchema();
-        await fn();
+        await this.sql.exec("BEGIN IMMEDIATE");
+        try {
+          const stored = await this.storedGroup();
+          if (!clientGroupId || !stored || stored === clientGroupId) await write();
+          await this.sql.exec("COMMIT");
+        } catch (error) {
+          await this.sql.exec("ROLLBACK");
+          throw error;
+        }
       })
       .catch((err) => console.error("Doomed OPFS SQLite write failed:", err));
+  }
+
+  private async storedGroup(): Promise<string | undefined> {
+    const [row] = await this.sql.query<{ value: string }>("SELECT value FROM _meta WHERE key = ?", ["clientGroupId"]);
+    return row && JSON.parse(row.value);
   }
 
   async load(): Promise<PersistedSyncData> {
@@ -374,6 +400,7 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
       await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["clientId", JSON.stringify(clientId)]);
     }
 
+    this.clientGroupId = clientGroupId;
     const recRows = await this.sql.query<{ collection: string; data: string }>("SELECT collection, data FROM _records");
     const records: Record<string, Record<string, any>[]> = {};
     for (const r of recRows) {
@@ -426,18 +453,11 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
 
   enqueueMutation(mutation: OutboxMutation, nextMutationId: number): void {
     this.enqueueWrite(async () => {
-      await this.sql.exec("BEGIN");
-      try {
-        await this.sql.exec(
-          "INSERT OR REPLACE INTO _outbox (id, client_id, name, input, timestamp, status, attempts, last_error, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          [mutation.id, mutation.clientId, mutation.name, JSON.stringify(mutation.input), mutation.timestamp, mutation.status, mutation.attempts, mutation.lastError, mutation.errorCode],
-        );
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["nextMutationId", JSON.stringify(nextMutationId)]);
-        await this.sql.exec("COMMIT");
-      } catch (err) {
-        await this.sql.exec("ROLLBACK");
-        throw err;
-      }
+      await this.sql.exec(
+        "INSERT OR REPLACE INTO _outbox (id, client_id, name, input, timestamp, status, attempts, last_error, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [mutation.id, mutation.clientId, mutation.name, JSON.stringify(mutation.input), mutation.timestamp, mutation.status, mutation.attempts, mutation.lastError, mutation.errorCode],
+      );
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["nextMutationId", JSON.stringify(nextMutationId)]);
     });
   }
 
@@ -452,34 +472,27 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
 
   commitPull(batch: PullPersistBatch): void {
     this.enqueueWrite(async () => {
-      await this.sql.exec("BEGIN");
-      try {
-        for (const op of batch.confirmedOps) {
-          if (op.op === "clear") await this.sql.exec("DELETE FROM _records");
-          else if (op.op === "clearCollection") await this.sql.exec("DELETE FROM _records WHERE collection = ?", [op.collection]);
-          else if (op.op === "put") await this.sql.exec("INSERT OR REPLACE INTO _records (collection, id, data) VALUES (?, ?, ?)", [op.collection, op.value.id, JSON.stringify(op.value)]);
-          else if (op.op === "del") await this.sql.exec("DELETE FROM _records WHERE collection = ? AND id = ?", [op.collection, op.id]);
-        }
-        for (const id of batch.prunedMutationIds) await this.sql.exec("DELETE FROM _outbox WHERE id = ?", [id]);
-        for (const r of batch.newRejections) {
-          await this.sql.exec("INSERT OR REPLACE INTO _rejections (mutation_id, name, input, code, error, at) VALUES (?, ?, ?, ?, ?, ?)", [
-            r.mutationId,
-            r.name,
-            JSON.stringify(r.input),
-            r.code,
-            r.error,
-            r.at,
-          ]);
-        }
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["cookie", JSON.stringify(batch.cookie)]);
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["scopesHash", JSON.stringify(batch.scopesHash)]);
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["schemaHash", JSON.stringify(batch.schemaHash)]);
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["lastSyncedAt", JSON.stringify(batch.lastSyncedAt)]);
-        await this.sql.exec("COMMIT");
-      } catch (err) {
-        await this.sql.exec("ROLLBACK");
-        throw err;
+      for (const op of batch.confirmedOps) {
+        if (op.op === "clear") await this.sql.exec("DELETE FROM _records");
+        else if (op.op === "clearCollection") await this.sql.exec("DELETE FROM _records WHERE collection = ?", [op.collection]);
+        else if (op.op === "put") await this.sql.exec("INSERT OR REPLACE INTO _records (collection, id, data) VALUES (?, ?, ?)", [op.collection, op.value.id, JSON.stringify(op.value)]);
+        else if (op.op === "del") await this.sql.exec("DELETE FROM _records WHERE collection = ? AND id = ?", [op.collection, op.id]);
       }
+      for (const id of batch.prunedMutationIds) await this.sql.exec("DELETE FROM _outbox WHERE id = ?", [id]);
+      for (const r of batch.newRejections) {
+        await this.sql.exec("INSERT OR REPLACE INTO _rejections (mutation_id, name, input, code, error, at) VALUES (?, ?, ?, ?, ?, ?)", [
+          r.mutationId,
+          r.name,
+          JSON.stringify(r.input),
+          r.code,
+          r.error,
+          r.at,
+        ]);
+      }
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["cookie", JSON.stringify(batch.cookie)]);
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["scopesHash", JSON.stringify(batch.scopesHash)]);
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["schemaHash", JSON.stringify(batch.schemaHash)]);
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["lastSyncedAt", JSON.stringify(batch.lastSyncedAt)]);
     });
   }
 
@@ -487,26 +500,19 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
     if (rejections.length === 0) return;
     this.enqueueWrite(async () => {
       const byId = new Map(rejections.map((r) => [r.mutationId, r]));
-      await this.sql.exec("BEGIN");
-      try {
-        for (const id of rejectedIds) {
-          const r = byId.get(id);
-          await this.sql.exec("UPDATE _outbox SET status = 'rejected', error_code = ?, last_error = ? WHERE id = ?", [r?.code ?? null, r?.error ?? null, id]);
-        }
-        for (const r of rejections) {
-          await this.sql.exec("INSERT OR REPLACE INTO _rejections (mutation_id, name, input, code, error, at) VALUES (?, ?, ?, ?, ?, ?)", [
-            r.mutationId,
-            r.name,
-            JSON.stringify(r.input),
-            r.code,
-            r.error,
-            r.at,
-          ]);
-        }
-        await this.sql.exec("COMMIT");
-      } catch (err) {
-        await this.sql.exec("ROLLBACK");
-        throw err;
+      for (const id of rejectedIds) {
+        const r = byId.get(id);
+        await this.sql.exec("UPDATE _outbox SET status = 'rejected', error_code = ?, last_error = ? WHERE id = ?", [r?.code ?? null, r?.error ?? null, id]);
+      }
+      for (const r of rejections) {
+        await this.sql.exec("INSERT OR REPLACE INTO _rejections (mutation_id, name, input, code, error, at) VALUES (?, ?, ?, ?, ?, ?)", [
+          r.mutationId,
+          r.name,
+          JSON.stringify(r.input),
+          r.code,
+          r.error,
+          r.at,
+        ]);
       }
     });
   }
@@ -539,22 +545,17 @@ export class OpfsSqliteSyncStorage implements SyncStorage {
     }
   }
 
-  clearSyncData(): void {
+  clearSyncData(clientGroupId?: string): void {
     this.enqueueWrite(async () => {
-      await this.sql.exec("BEGIN");
-      try {
-        await this.sql.exec("DELETE FROM _records");
-        await this.sql.exec("DELETE FROM _outbox");
-        await this.sql.exec("DELETE FROM _rejections");
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["cookie", "null"]);
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["scopesHash", "null"]);
-        await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["lastSyncedAt", "null"]);
-        await this.sql.exec("COMMIT");
-      } catch (err) {
-        await this.sql.exec("ROLLBACK");
-        throw err;
-      }
+      await this.sql.exec("DELETE FROM _records");
+      await this.sql.exec("DELETE FROM _outbox");
+      await this.sql.exec("DELETE FROM _rejections");
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["cookie", "null"]);
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["scopesHash", "null"]);
+      await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["lastSyncedAt", "null"]);
+      if (clientGroupId) await this.sql.exec("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", ["clientGroupId", JSON.stringify(clientGroupId)]);
     });
+    if (clientGroupId) this.clientGroupId = clientGroupId;
   }
 
   async flush(): Promise<void> {
@@ -598,11 +599,14 @@ export class WebAuthStorage implements AuthStorage {
   }
 }
 
+/** `clientGroupId` says whose data it is. A tab ignores what was sent before it heard of a sign-out. */
 export type TabMessage =
-  | { type: "pulled"; response: PullResponse }
-  | { type: "enqueued"; mutation: OutboxMutation }
+  | { type: "pushed"; response: PushResponse; clientGroupId: string; clientId: string }
+  | { type: "pulled"; response: PullResponse; clientGroupId: string }
+  | { type: "enqueued"; mutation: OutboxMutation; clientGroupId: string }
   | { type: "presence"; clientId: string; seq: number; cursor?: CursorPoint | null; state?: Record<string, any>; updatedAt: number }
-  | { type: "signOut" };
+  | { type: "signOut"; clientGroupId: string }
+  | { type: "signIn"; credentials: AuthCredentials };
 
 type InternalTabMessage =
   | TabMessage

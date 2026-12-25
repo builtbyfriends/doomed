@@ -5,6 +5,7 @@ import type { CursorPoint, LiveClientFrame, LiveServerFrame, PatchOp, PeerPresen
 import type { SyncSchema } from "../schema";
 import {
   createSyncServer,
+  isPresence,
   syncJsonResponse,
   syncScopeKeyOf,
   type SyncBackend,
@@ -132,7 +133,7 @@ export function durableObjectSyncBackend(
     },
     getLastMutationId(clientId) {
       const rows = sql
-        .exec<{ last_mutation_id: number }>(`SELECT last_mutation_id FROM ${tClients} WHERE client_id = ?`, clientId)
+        .exec<{ last_mutation_id: number }>(`SELECT MAX(last_mutation_id) AS last_mutation_id FROM ${tClients} WHERE client_id = ?`, clientId)
         .toArray();
       return Number(rows[0]?.last_mutation_id ?? 0);
     },
@@ -249,11 +250,16 @@ export function durableObjectSyncBackend(
   };
 }
 
+/** `WebSocket.OPEN` */
+const OPEN = 1;
+
 interface DoWsAttachment {
   authenticated: boolean;
   actor: string | null;
   scopeKey?: string;
   clientId?: string;
+  /** Whether `canJoin` allowed the scope. */
+  canJoin?: boolean;
   seq?: number;
   state?: Record<string, any>;
 }
@@ -297,6 +303,7 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
       actor: raw?.actor ?? null,
       scopeKey: raw?.scopeKey,
       clientId: raw?.clientId,
+      canJoin: raw?.canJoin,
       seq: raw?.seq,
       state: raw?.state,
     };
@@ -318,6 +325,7 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
       if (!att.authenticated || !att.scopeKey) continue;
       if (scopeKey !== null && att.scopeKey !== scopeKey) continue;
       if (excludeClientId && att.clientId === excludeClientId) continue;
+      if (isPresence(frame) && !att.canJoin) continue;
       safeSend(ws, frame);
     }
   }
@@ -330,7 +338,7 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
     // Reconstruct peers whose WebSockets survived DO hibernation even if in-memory presenceRooms was wiped.
     for (const ws of ctx.getWebSockets()) {
       const att = readAttachment(ws);
-      if (!att.authenticated || att.scopeKey !== scopeKey || !att.clientId || att.clientId === excludeClientId) continue;
+      if (!att.authenticated || !att.canJoin || att.scopeKey !== scopeKey || !att.clientId || att.clientId === excludeClientId) continue;
       if (!byId.has(att.clientId)) {
         byId.set(att.clientId, {
           clientId: att.clientId,
@@ -387,6 +395,16 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
   }
 
   async function webSocketMessage(ws: DurableObjectWebSocketLike, raw: string | ArrayBuffer | Uint8Array): Promise<void> {
+    try {
+      await handleMessage(ws, raw);
+    } catch (error) {
+      // The client connects again and starts over.
+      console.error("Doomed sync connection failed:", error);
+      ws.close(1011, "Internal error");
+    }
+  }
+
+  async function handleMessage(ws: DurableObjectWebSocketLike, raw: string | ArrayBuffer | Uint8Array): Promise<void> {
     let text: string;
     if (typeof raw === "string") text = raw;
     else if (raw instanceof Uint8Array) text = new TextDecoder().decode(raw);
@@ -435,8 +453,9 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
 
     if (frame.type === "join") {
       const scopeKey = syncScopeKeyOf(frame.scopes);
+      const isAllowed = options.canJoin ? await options.canJoin(frame.scopes ?? null, att.actor) : true;
       // Enforce presence ownership across hibernated sockets when auth is active.
-      if (att.actor && frame.clientId) {
+      if (isAllowed && att.actor && frame.clientId) {
         for (const other of ctx.getWebSockets()) {
           if (other === ws) continue;
           const oAtt = readAttachment(other);
@@ -447,8 +466,7 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
         }
       }
       if (att.scopeKey && att.clientId && (att.scopeKey !== scopeKey || att.clientId !== frame.clientId)) {
-        server.removePresence(att.scopeKey, att.clientId);
-        broadcastHibernatable(att.scopeKey, { type: "presence:leave", clientId: att.clientId }, att.clientId);
+        leave(ws, att);
       }
 
       const mergedState = frame.presence?.state
@@ -456,12 +474,13 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
         : firstValues(schema.presence.state);
       att.scopeKey = scopeKey;
       att.clientId = frame.clientId;
+      att.canJoin = isAllowed;
       att.seq = 1;
       att.state = mergedState;
       ws.serializeAttachment(att);
 
-      safeSend(ws, { type: "presence:snapshot", peers: snapshotPeersFromSockets(scopeKey, frame.clientId) });
-      if (frame.presence) {
+      safeSend(ws, { type: "presence:snapshot", peers: isAllowed ? snapshotPeersFromSockets(scopeKey, frame.clientId) : [] });
+      if (isAllowed && frame.presence) {
         const now = nowFn();
         server.updatePresence(scopeKey, frame.clientId, 1, frame.presence.cursor, mergedState, now);
         broadcastHibernatable(
@@ -480,7 +499,7 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
       return;
     }
 
-    if (frame.type === "presence" && att.scopeKey && att.clientId) {
+    if (frame.type === "presence" && att.canJoin && att.scopeKey && att.clientId) {
       if (frame.seq <= (att.seq ?? 0)) return;
       const now = nowFn();
       const nextState =
@@ -508,19 +527,24 @@ export function createDurableObjectSyncAdapter<S extends SyncSchema<any, any, an
     }
   }
 
-  function handleClose(ws: DurableObjectWebSocketLike): void {
-    const att = readAttachment(ws);
-    if (att.scopeKey && att.clientId) {
-      server.removePresence(att.scopeKey, att.clientId);
-      broadcastHibernatable(att.scopeKey, { type: "presence:leave", clientId: att.clientId }, att.clientId);
-    }
+  function leave(ws: DurableObjectWebSocketLike, { scopeKey, clientId, canJoin }: DoWsAttachment): void {
+    if (!scopeKey || !clientId || !canJoin) return;
+    // Someone who connected again before this socket closed is still there.
+    const isStillThere = ctx.getWebSockets().some((other) => {
+      if (other === ws || (other.readyState ?? OPEN) !== OPEN) return false;
+      const att = readAttachment(other);
+      return att.canJoin && att.scopeKey === scopeKey && att.clientId === clientId;
+    });
+    if (isStillThere) return;
+    server.removePresence(scopeKey, clientId);
+    broadcastHibernatable(scopeKey, { type: "presence:leave", clientId }, clientId);
   }
 
   return {
     server,
     fetch,
     webSocketMessage,
-    webSocketClose: (ws) => handleClose(ws),
-    webSocketError: (ws) => handleClose(ws),
+    webSocketClose: (ws) => leave(ws, readAttachment(ws)),
+    webSocketError: (ws) => leave(ws, readAttachment(ws)),
   };
 }

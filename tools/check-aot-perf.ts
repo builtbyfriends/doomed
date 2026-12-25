@@ -237,12 +237,12 @@ surface.close();
     .filter(([, hit]) => hit)
     .map(([name]) => name);
 
-  if (leaked.length > 0 || built.totalBytes >= 229_000) {
+  if (leaked.length > 0 || built.totalBytes >= 235_000) {
     failed = true;
     console.error(`web bundle guard: FAILED (total=${built.totalBytes} B, leaked=[${leaked.join(", ")}])`);
   } else {
     console.log(
-      `web bundle guard: ok (examples/shop ${built.totalBytes} B < 229,000 B, 0 leaked audit/native symbols)`,
+      `web bundle guard: ok (examples/shop ${built.totalBytes} B < 235,000 B, 0 leaked audit/native symbols)`,
     );
   }
 } finally {

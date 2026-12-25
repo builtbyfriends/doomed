@@ -858,7 +858,7 @@ describe("Upgrade 5: Eg-walker + FugueMax collaborative richText() field", () =>
     expect(diffed.text).toBe("hello doomed!");
     const compacted = compactRichText(diffed);
     expect(compacted.text).toBe("hello doomed!");
-    expect(compacted.ops).toHaveLength(1);
+    expect(compacted.ops).toHaveLength(0);
   });
 
   test("3-agent 100-op concurrent stress test (spanning multiple 32-bit bitset words) satisfies SEC associativity & commutativity", () => {

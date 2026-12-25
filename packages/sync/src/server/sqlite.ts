@@ -51,7 +51,7 @@ export function sqliteSyncBackend(path: string, options: { seed?: Record<string,
   const qRecDel = db.query<void, [string, string, number]>(
     "INSERT OR REPLACE INTO _server_records (collection, id, data, version, deleted) VALUES (?, ?, NULL, ?, 1)",
   );
-  const qClientGet = db.query<{ last_mutation_id: number }, [string]>("SELECT last_mutation_id FROM _server_clients WHERE client_id = ?");
+  const qClientGet = db.query<{ last_mutation_id: number }, [string]>("SELECT MAX(last_mutation_id) AS last_mutation_id FROM _server_clients WHERE client_id = ?");
   const qGroupGet = db.query<{ client_id: string; last_mutation_id: number }, [string]>(
     "SELECT client_id, last_mutation_id FROM _server_clients WHERE client_group_id = ?",
   );

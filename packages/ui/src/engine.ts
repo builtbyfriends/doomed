@@ -27,7 +27,8 @@ export type Entry = (
   | { type: "widget"; id: string; transition: string; input?: any }
   | { type: "timer"; name: string }
   | { type: "set"; name: string; value: any }
-  | { type: "sync:pushed"; response: PushResponse }
+  /** `clientId` made the mutations. `quiet` is for a tab that shows a rejection that another tab handles. */
+  | { type: "sync:pushed"; response: PushResponse; clientId?: string; quiet?: boolean }
   | { type: "sync:pulled"; response: PullResponse }
   | { type: "sync:status"; online?: boolean; syncing?: boolean; authRequired?: boolean; error?: string | null }
   | { type: "presence:snapshot"; peers: PeerPresence[] }
@@ -42,6 +43,8 @@ export interface SyncEffect {
   pullRequested?: boolean;
   retryRequested?: boolean;
   dismissedRejections: number[];
+  /** Someone signed out. `authChanged` can still have credentials, if someone else signed in right after. */
+  signedOut?: boolean;
   /** `undefined` = unchanged, `null` = signOut(), object = setAuth(). */
   authChanged?: AuthCredentials | null;
   scopesChanged?: { scopes: Record<string, unknown> | null; hash: string | null };
@@ -813,6 +816,7 @@ export class Engine {
         this.presenceStore?.clearPeers();
         this.pendingReverts = [];
         syncEffect.authChanged = null;
+        syncEffect.signedOut = true;
       },
     };
 
@@ -970,7 +974,7 @@ export class Engine {
       const before = changes.mark();
       let prevPresence: PresenceSnapshot | undefined;
       let prevReverts: PendingRevert[] | undefined;
-      const prevAuth = syncEffect.authChanged;
+      const { authChanged: prevAuth, signedOut: prevSignedOut } = syncEffect;
       const prevPresenceHook = beforePresenceMutate;
       const prevRevertsHook = beforeRevertsMutate;
       beforePresenceMutate = () => {
@@ -1009,6 +1013,11 @@ export class Engine {
             }
           }
         }
+        if (syncEffect.signedOut && !prevSignedOut) {
+          // These were for the person who signed out.
+          syncEffect.enqueued = [];
+          syncEffect.pullCommit = undefined;
+        }
         const deltas = this.syncStore?.commitTransaction() ?? [];
         if (deltas.length > 0) {
           syncEffect.enqueued.push(...deltas);
@@ -1024,7 +1033,10 @@ export class Engine {
         this.syncStore?.rollbackTransaction();
         if (prevReverts) this.pendingReverts = prevReverts;
         // A sign-out that didn't happen must not wipe the storage either.
-        if (syncEffect.authChanged === null) syncEffect.authChanged = prevAuth;
+        if (syncEffect.signedOut && !prevSignedOut) {
+          syncEffect.authChanged = prevAuth;
+          syncEffect.signedOut = undefined;
+        }
         if (prevPresence && this.presenceStore) {
           this.presenceStore.applySnapshot(prevPresence.peers);
           // Restore local presence state if mutated before throwing
@@ -1126,7 +1138,7 @@ export class Engine {
           break;
         }
         try {
-          const { rejected, pullCommit } = this.syncStore.applyPushResponse(entry.response, entry.at);
+          const { rejected, pullCommit } = this.syncStore.applyPushResponse(entry.response, entry.at, entry.clientId);
           if (pullCommit) {
             syncEffect.pullCommit = pullCommit;
             if (this.describes && pullCommit.changedCollections.length > 0) {
@@ -1135,6 +1147,7 @@ export class Engine {
           }
           for (const rejection of rejected) {
             if (this.describes) outcome.changes.push(`rejected ${rejection.name}#${rejection.mutationId}: ${rejection.error}`);
+            if (entry.quiet) continue;
             // Automatically unwind any mutation-bound local UI state registered via `sync.revertOnReject`.
             if (this.pendingReverts.length > 0) {
               const matching = this.pendingReverts.filter((r) => r.mutationId === rejection.mutationId);
