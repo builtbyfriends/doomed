@@ -199,21 +199,14 @@ function horizontalOverlapCoords(ax: number, aw: number, bx: number, bw: number)
  * Divider areas, and matched TextLine shapes. Reused across APCA prose classification, Band-1 typography,
  * and Band-2 stylistics so a frame is never walked twice.
  */
-export function collectTextLayout(
-  elements: Element[],
-  shapes: Shape[],
-  areas: ReadonlyMap<Element, Area>,
-  look: Look,
-  includeNeighbors = true,
-): CollectedTextLayout {
-  const textLines: TextLine[] = [];
+function indexTextLines(shapes: readonly Shape[], skip?: ReadonlySet<Shape>): IndexedLine[] {
   const indexed: IndexedLine[] = [];
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i]!;
+    if (skip !== undefined && skip.has(s)) continue;
     if (!("text" in s)) continue;
     const line = s as TextLine;
     if (line.text.trim().length === 0) continue;
-    textLines.push(line);
     const w = line.width ?? 0;
     const h = line.height ?? line.size;
     indexed.push({
@@ -225,6 +218,37 @@ export function collectTextLayout(
     });
   }
   indexed.sort((a, b) => a.cy - b.cy);
+  return indexed;
+}
+
+export function collectTextLayout(
+  elements: Element[],
+  shapes: Shape[],
+  areas: ReadonlyMap<Element, Area>,
+  look: Look,
+  includeNeighbors = true,
+  overlayShapes?: ReadonlyMap<Element, readonly Shape[]>,
+): CollectedTextLayout {
+  const textLines: TextLine[] = [];
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i]!;
+    if (!("text" in s)) continue;
+    const line = s as TextLine;
+    if (line.text.trim().length === 0) continue;
+    textLines.push(line);
+  }
+
+  let overlayShapeSet: Set<Shape> | undefined;
+  let overlayIndexed: Map<Element, IndexedLine[]> | undefined;
+  if (overlayShapes !== undefined && overlayShapes.size > 0) {
+    overlayShapeSet = new Set<Shape>();
+    overlayIndexed = new Map<Element, IndexedLine[]>();
+    for (const [ov, ovShapes] of overlayShapes) {
+      for (let i = 0; i < ovShapes.length; i++) overlayShapeSet.add(ovShapes[i]!);
+      overlayIndexed.set(ov, indexTextLines(ovShapes));
+    }
+  }
+  const baseIndexed = indexTextLines(shapes, overlayShapeSet);
 
   const blocks: TextBlock[] = [];
   const neighbors: VisualNeighbor[] = [];
@@ -237,6 +261,7 @@ export function collectTextLayout(
     surfaceScope: Element | undefined,
     inControl: boolean,
     inGrid: boolean,
+    activeOverlay: Element | undefined,
   ) => {
     for (let i = 0; i < list.length; i++) {
       const el = list[i]!;
@@ -281,12 +306,13 @@ export function collectTextLayout(
 
       if (el.type === "Text") {
         const rect = areas.get(el);
-        if (rect !== undefined && rect.width > 0 && rect.height > 0) {
+        const layerLines = activeOverlay !== undefined ? overlayIndexed?.get(activeOverlay) : baseIndexed;
+        if (rect !== undefined && rect.width > 0 && rect.height > 0 && layerLines !== undefined && layerLines.length > 0) {
           const rx = rect.x;
           const ry = rect.y;
           const rw = rect.width;
           const rh = rect.height;
-          const matched = matchLinesInBox(indexed, rx, ry, rw, rh);
+          const matched = matchLinesInBox(layerLines, rx, ry, rw, rh);
           if (matched.length > 0) {
             const rows = groupRows(matched);
             const first = matched[0]!;
@@ -339,13 +365,14 @@ export function collectTextLayout(
 
       const kids = props?.children;
       if (Array.isArray(kids) && kids.length > 0) {
-        const nextSurface = el.type === "Surface" ? el : surfaceScope;
-        walk(kids, el, nextSurface, nextControl, nextGrid);
+        const nextOverlay = el.type === "Overlay" ? el : activeOverlay;
+        const nextSurface = el.type === "Surface" || el.type === "Overlay" ? el : surfaceScope;
+        walk(kids, el, nextSurface, nextControl, nextGrid, nextOverlay);
       }
     }
   };
 
-  if (textLines.length > 0) walk(elements, undefined, undefined, false, false);
+  if (textLines.length > 0) walk(elements, undefined, undefined, false, false, undefined);
   return { textLines, blocks, neighbors, dividers };
 }
 

@@ -1428,6 +1428,16 @@ export class Surface {
     }));
   }
 
+  /** Rendered shapes grouped by owning open `Overlay` element (for layer-isolated inspection). */
+  overlayShapeMap(): Map<Element, Shape[]> {
+    const map = new Map<Element, Shape[]>();
+    for (let i = 0; i < this.overlayLayers.length; i++) {
+      const layer = this.overlayLayers[i]!;
+      map.set(layer.overlay, layer.shapes);
+    }
+    return map;
+  }
+
   /** Measures interactive targets on a scratch Layout with simulated hover/focus without mutating or flickering the live window. */
   inspectAttentionShift(control: Element | undefined, mode: "hover" | "focus"): Target[] {
     const scratchAttention: Attention =

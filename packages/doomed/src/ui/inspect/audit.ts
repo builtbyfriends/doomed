@@ -332,9 +332,10 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
   const checkStylistics = (options.checkStylistics ?? false) && typographyFlag;
   const designMinContrast = surface.look.design.minContrast ?? READABLE;
   const areas = surface.elementAreas();
+  const overlayShapes = surface.overlayShapeMap();
   const textLayout =
     checkTypography || checkStylistics
-      ? collectTextLayout(surface.elements, shapes, areas, surface.look, checkTypography)
+      ? collectTextLayout(surface.elements, shapes, areas, surface.look, checkTypography, overlayShapes)
       : undefined;
   const proseLines = checkContrast && textLayout !== undefined ? fluentProseLines(textLayout) : undefined;
 
@@ -856,7 +857,7 @@ export function auditStylistics(surface: Surface, options: StylisticOptions = {}
     if (t.element.type === "Input") inputRects.push(t);
   }
   const areas = surface.elementAreas();
-  const layout = collectTextLayout(surface.elements, shapes, areas, surface.look, false);
+  const layout = collectTextLayout(surface.elements, shapes, areas, surface.look, false, surface.overlayShapeMap());
   return analyzeStylistics(layout, surface.size, inputRects, options);
 }
 

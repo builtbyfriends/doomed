@@ -530,6 +530,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
   const accent = pick("accent");
   const contrastColor = pick("contrast");
   const control = pick("control");
+  const or = (k: ColorName, fb: number): number => (given(k) ? pick(k) : fb);
   const color: Record<ColorName, number> & {
     onAccent: number;
     onContrast: number;
@@ -538,12 +539,12 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
     agent: number;
   } = {
     background,
-    surfaceLow: given("surfaceLow") ? pick("surfaceLow") : mix(background, surface, 0.35),
+    surfaceLow: or("surfaceLow", mix(background, surface, 0.35)),
     surface,
-    surfaceHigh: given("surfaceHigh") ? pick("surfaceHigh") : isDark ? mix(surface, text, 0.036) : mix(surface, background, 0.45),
+    surfaceHigh: or("surfaceHigh", isDark ? mix(surface, text, 0.036) : mix(surface, background, 0.45)),
     control,
     border,
-    borderStrong: given("borderStrong") ? pick("borderStrong") : mix(border, text, 0.18),
+    borderStrong: or("borderStrong", mix(border, text, 0.18)),
     text,
     muted: pick("muted"),
     accent,
@@ -552,7 +553,7 @@ export function lookOf(design: Design = {}, isDarkNow = false, systemIsDark = is
     danger: pick("danger"),
     success: pick("success"),
     contrast: contrastColor,
-    focusRing: given("focusRing") ? pick("focusRing") : given("accent") ? accent : pick("focusRing"),
+    focusRing: or("focusRing", given("accent") ? accent : pick("focusRing")),
     keyword: pick("keyword"),
     string: pick("string"),
     number: pick("number"),
