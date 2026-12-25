@@ -154,9 +154,9 @@ describe("FlagFastTable zero-allocation bitset and dev hit counters", () => {
     expect(touched[1]).toMatchObject({ hits: 1, trueHits: 0, falseHits: 1, enabled: false, source: "default" });
     expect(touched[1]!.lastSeq).toBeGreaterThan(touched[0]!.lastSeq);
 
-    // Switching to stable flips every non-opt-in flag via XOR diff
+    // Switching to stable flips all non-opt-in flags via XOR diff
     const flipped = fast.apply(resolveFlags({ channel: "stable" }), { countDevUses: false });
-    expect(flipped).toEqual(FLAG_KEYS.filter((k) => !OPT_IN_ONLY.has(k)));
+    expect(flipped).toEqual(FLAG_KEYS.filter((key) => !OPT_IN_ONLY.has(key)));
 
     // In release mode (countDevUses=false), checks stay O(1) and do not increment counters
     expect(fast.check("dev_usage_counters")).toBe(false);

@@ -1,4 +1,5 @@
 // Turns the elements of a screen into shapes with positions.
+import { flagEnabled } from "../flags";
 import { boldKey, type Bold, type TextMetrics } from "../text";
 import type { A11yNode, A11yRole, Area, Box, Clip, ImageShape, Line, Shape, Size, TextLine } from "../window";
 import { intersectClip, movedClip } from "../window/clip";
@@ -128,6 +129,8 @@ export interface Target {
   textX?: number;
   /** True when this target is partially clipped by an enclosing `<Scroll>` viewport edge. */
   scrollClipped?: boolean;
+  /** Z-layer index (`0` = base page, `1+` = open overlay layers in paint order). */
+  layer?: number;
 }
 
 /** A row of a multi-line input, and which part of its text is in it. */
@@ -692,7 +695,103 @@ export class Layout {
     const wrapper: Element = innerChildren.length === 1 ? innerChildren[0]! : { type: "Stack", props: { gap: "sm", children: innerChildren } };
     const cardW = kind === "modal" ? maxW : Math.min(maxW, Math.max(160, this.naturalWidth(wrapper)));
     const drawerMinH = side === "left" || side === "right" ? viewportHeight : 0;
-    const block = this.place(wrapper, cardW, this.look.color.text, drawerMinH);
+
+    // Resolve anchor upfront so anchored popovers can cap height to available side space and avoid overflowing or covering their anchor.
+    const anchorArea: Area | undefined =
+      kind === "popover" || (kind === "toast" && (overlay.props.anchor || overlay.props.anchorPoint))
+        ? overlay.props.anchorPoint
+          ? { x: overlay.props.anchorPoint.x, y: overlay.props.anchorPoint.y + scroll, width: 0, height: 0 }
+          : overlay.props.anchor && rootBlock
+            ? (this.areaInLayers(String(overlay.props.anchor), below) ?? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding))
+            : undefined
+        : undefined;
+
+    const placement = overlay.props.placement ?? "bottom-start";
+    const offset = overlay.props.offset ?? 6;
+    const isSidePlacement = placement.startsWith("left") || placement.startsWith("right");
+    let maxH: number;
+    if (side === "left" || side === "right") {
+      maxH = Math.max(80, viewportHeight);
+    } else if (side === "bottom") {
+      maxH = Math.max(120, Math.round(viewportHeight * 0.85));
+    } else if (kind === "modal") {
+      maxH = Math.max(120, viewportHeight - 2 * margin);
+    } else if (kind === "toast") {
+      maxH = Math.max(80, viewportHeight - 2 * margin);
+    } else if (anchorArea && !isSidePlacement) {
+      const spaceBelow = scroll + viewportHeight - (anchorArea.y + anchorArea.height) - offset - 8;
+      const spaceAbove = anchorArea.y - scroll - offset - 8;
+      const bestSide = Math.max(spaceBelow, spaceAbove);
+      maxH = bestSide >= 120 ? Math.min(viewportHeight - 16, Math.floor(bestSide)) : Math.max(80, viewportHeight - 16);
+    } else {
+      maxH = Math.max(80, viewportHeight - 16);
+    }
+
+    let block = this.place(wrapper, cardW, this.look.color.text, drawerMinH);
+    if (flagEnabled("viewport_bounded_overlays") && Number.isFinite(viewportHeight) && viewportHeight > 0 && block.height > maxH + 0.5) {
+      // First try shrinking an existing internal vertical <Scroll maxHeight> (e.g. CommandPalette) to avoid double-nested scrollbars
+      // and keep headers/search bars pinned; fall back to wrapping the overlay body in an automatic <Scroll>.
+      const excess = Math.ceil(block.height - maxH);
+      let shrunk = false;
+      const shrinkInnerScroll = (el: Element): Element => {
+        if (shrunk) return el;
+        if (el.type === "Scroll" && !isStrip(el) && typeof el.props.maxHeight === "number" && el.props.maxHeight > 80) {
+          shrunk = true;
+          return { ...el, props: { ...el.props, __overlayOrig: el, maxHeight: Math.max(80, el.props.maxHeight - excess) } };
+        }
+        const kids: Element[] | undefined = el.props?.children;
+        if (!Array.isArray(kids) || kids.length === 0) return el;
+        let changed = false;
+        const nextKids = kids.map((child) => {
+          const next = shrinkInnerScroll(child);
+          if (next !== child) changed = true;
+          return next;
+        });
+        return changed ? { ...el, props: { ...el.props, __overlayOrig: el, children: nextKids } } : el;
+      };
+      const candidate = shrinkInnerScroll(wrapper);
+      if (shrunk) {
+        block = this.place(candidate, cardW, this.look.color.text, Math.min(drawerMinH, maxH));
+      }
+      if (block.height > maxH + 0.5) {
+        const scrollId = `${String(overlay.props.id ?? overlay.props.label ?? kind)}-auto-scroll`;
+        const boundedWrapper: Element =
+          candidate.type === "Surface"
+            ? {
+                ...candidate,
+                props: {
+                  ...candidate.props,
+                  __overlayOrig: candidate.props.__overlayOrig ?? candidate,
+                  children: [
+                    {
+                      type: "Scroll",
+                      props: {
+                        id: scrollId,
+                        label: overlay.props.label,
+                        gap: "sm",
+                        maxHeight: Math.max(40, maxH - 2 * this.surfacePadding(candidate.props.padding).y),
+                        __overlayAutoScroll: true,
+                        children: candidate.props.children ?? [],
+                      },
+                    },
+                  ],
+                },
+              }
+            : {
+                type: "Scroll",
+                props: {
+                  id: scrollId,
+                  label: overlay.props.label,
+                  gap: "none",
+                  maxHeight: maxH,
+                  __overlayAutoScroll: true,
+                  children: [candidate],
+                },
+              };
+        block = this.place(boundedWrapper, cardW, this.look.color.text, Math.min(drawerMinH, maxH));
+      }
+    }
+
     let cardX =
       side === "left" || side === "bottom"
         ? 0
@@ -714,22 +813,15 @@ export class Layout {
               ? scroll + Math.max(margin, viewportHeight - block.height - margin)
               : scroll + margin;
 
-    if (kind === "popover" || (kind === "toast" && (overlay.props.anchor || overlay.props.anchorPoint))) {
-      const anchorArea: Area | undefined = overlay.props.anchorPoint
-        ? { x: overlay.props.anchorPoint.x, y: overlay.props.anchorPoint.y + scroll, width: 0, height: 0 }
-        : overlay.props.anchor && rootBlock
-          ? (this.areaInLayers(String(overlay.props.anchor), below) ?? this.findAreaById(String(overlay.props.anchor), rootBlock, pagePadding, pagePadding))
-          : undefined;
-      if (anchorArea) {
-        const placed = computeAnchoredPosition(
-          anchorArea,
-          { width: cardW, height: block.height },
-          { x: 0, y: scroll, width: viewportWidth, height: viewportHeight },
-          { placement: overlay.props.placement ?? "bottom-start", offset: overlay.props.offset ?? 6, padding: 8 },
-        );
-        cardX = placed.x;
-        cardY = placed.y;
-      }
+    if (anchorArea) {
+      const placed = computeAnchoredPosition(
+        anchorArea,
+        { width: cardW, height: block.height },
+        { x: 0, y: scroll, width: viewportWidth, height: viewportHeight },
+        { placement, offset, padding: 8 },
+      );
+      cardX = placed.x;
+      cardY = placed.y;
     }
 
     const cardArea: Area = { x: cardX, y: cardY, width: cardW, height: block.height };
@@ -793,17 +885,27 @@ export class Layout {
 
   /** Where an element is. `path` has everything that it's in. */
   areaOf(path: Element[], block: Block, x: number, y: number, scrollPath = ""): Area {
+    const findChild = (inside: Placed[] | undefined, element: Element): Placed | undefined => {
+      if (!inside) return undefined;
+      for (let i = 0; i < inside.length; i++) {
+        const el = inside[i]!.block.element;
+        if (el === element || el?.props?.__overlayOrig === element) return inside[i]!;
+      }
+      return undefined;
+    };
     for (let p = 0; p < path.length; p++) {
       const element = path[p]!;
-      const content = this.contentOf(block);
-      const inside = content.inside;
-      if (!inside) break;
-      let next: Placed | undefined;
-      for (let i = 0; i < inside.length; i++) {
-        if (inside[i]!.block.element === element) {
-          next = inside[i]!;
-          break;
-        }
+      let content = this.contentOf(block);
+      let next = findChild(content.inside, element);
+      if (!next && content.inside?.length === 1 && content.inside[0]!.block.element?.props?.__overlayAutoScroll) {
+        const wrap = content.inside[0]!;
+        const wrapShift = this.scrollShift(scrollPath, content, block);
+        if (block.element?.props?.label) scrollPath = `${scrollPath}/${block.element.props.label}`;
+        block = wrap.block;
+        x = x - wrapShift.x + wrap.x;
+        y = y - wrapShift.y + wrap.y;
+        content = this.contentOf(block);
+        next = findChild(content.inside, element);
       }
       if (!next) break;
       const shift = this.scrollShift(scrollPath, content, block);
@@ -820,7 +922,10 @@ export class Layout {
     const el = block.element;
     if (el !== undefined) {
       if (el.type === "Overlay") return;
-      out.set(el, { x, y, width: this.ownWidth(block), height: block.height });
+      const area: Area = { x, y, width: this.ownWidth(block), height: block.height };
+      out.set(el, area);
+      const orig = el.props?.__overlayOrig as Element | undefined;
+      if (orig !== undefined) out.set(orig, area);
     }
     const content = this.contentOf(block);
     const inside = content.inside;

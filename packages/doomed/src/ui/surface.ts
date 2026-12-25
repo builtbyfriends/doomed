@@ -1284,8 +1284,10 @@ export class Surface {
         for (let i = 0; i < this.overlayLayers.length; i++) {
           const layer = this.overlayLayers[i]!;
           if (overlayKey(layer.overlay) === want) {
-            // An overlay with one child is laid out as that child.
-            const inside = path.slice(layer.block.element === path[at + 1] ? at + 2 : at + 1);
+            // An overlay with one child is laid out as that child (or a viewport-bounded auto-scroll wrapper around it).
+            const rootEl = layer.block.element;
+            const matchesFirst = rootEl === path[at + 1] || rootEl?.props?.__overlayOrig === path[at + 1];
+            const inside = path.slice(matchesFirst ? at + 2 : at + 1);
             return this.layout.areaOf(inside, layer.block, layer.x, layer.y, labelPath([layer.overlay]));
           }
         }
@@ -1407,11 +1409,23 @@ export class Surface {
     if (!this.block) return [];
     const page = this.pagePadding();
     const list = this.layout.targets(this.block, page, page, () => true);
-    for (const layer of this.overlayLayers) {
+    for (let i = 0; i < this.overlayLayers.length; i++) {
+      const layer = this.overlayLayers[i]!;
       const overlayPath = layer.overlay.props.label ? `/${layer.overlay.props.label}` : "";
+      const start = list.length;
       this.layout.targets(layer.block, layer.x, layer.y, () => true, list, overlayPath);
+      for (let k = start; k < list.length; k++) list[k]!.layer = i + 1;
     }
     return list;
+  }
+
+  /** Open overlay cards in viewport coordinates (`0..width`, `0..height`). */
+  overlays(): { overlay: Element; kind: "modal" | "popover" | "toast"; area: Area }[] {
+    return this.overlayLayers.map(({ overlay, kind, cardArea }) => ({
+      overlay,
+      kind,
+      area: { x: cardArea.x, y: cardArea.y - this.scroll, width: cardArea.width, height: cardArea.height },
+    }));
   }
 
   /** Measures interactive targets on a scratch Layout with simulated hover/focus without mutating or flickering the live window. */

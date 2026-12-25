@@ -53,6 +53,7 @@ export type AuditRule =
   | "tiny-target"
   | "target-overlap"
   | "clip-overflow"
+  | "overlay-viewport-overflow"
   | "missing-label"
   | "ambiguous-label"
   | "low-contrast"
@@ -281,8 +282,9 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     for (let j = i + 1; j < targets.length; j++) {
       const other = targets[j]!;
       // Interactive wrapper containers (e.g. Tooltip hover Stack / ContextMenu Stack) intentionally enclose their child controls.
+      // Targets on different overlay z-layers legitimately float above base-page controls.
       const isContainer = (el: Element) => el.type === "Stack" || el.type === "Surface" || el.type === "Scroll" || el.type === "Grid";
-      if (isContainer(t.element) || isContainer(other.element) || isPart(other.element)) continue;
+      if ((t.layer ?? 0) !== (other.layer ?? 0) || isContainer(t.element) || isContainer(other.element) || isPart(other.element)) continue;
       const area = overlapArea(rect, other);
       if (area > overlapTol) {
         const otherRect: Area = { x: other.x, y: other.y, width: other.width, height: other.height };
@@ -298,7 +300,24 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     }
   }
 
-  // 4. Text overflow & rendered contrast against enclosing opaque boxes
+  // 3b. Open overlay viewport overflow (overlays are viewport-anchored and cannot scroll with the root page)
+  const { height: viewH } = surface.size;
+  for (const { overlay, kind, area } of surface.overlays()) {
+    const name = String(overlay.props?.label ?? overlay.props?.id ?? kind);
+    const overRight = Number.isFinite(viewW) && area.x + area.width > viewW + 1.5;
+    const overBottom = Number.isFinite(viewH) && area.y + area.height > viewH + 1.5;
+    if (area.x < -1 || area.y < -1 || overRight || overBottom) {
+      push({
+        rule: "overlay-viewport-overflow",
+        severity: "error",
+        label: name,
+        detail: `${kind} overlay "${name}" ${rectStr(area)} overflows viewport ${Math.round(viewW)}×${Math.round(viewH)}`,
+        rect: area,
+      });
+    }
+  }
+
+  // 4. Text overflow & rendered contrast against enclosing opaque boxes painted BEFORE the text
   const inputRects: Area[] = [];
   const disabledRects: Area[] = [];
   for (let i = 0; i < targets.length; i++) {
@@ -306,11 +325,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
     if (t.element.type === "Input") inputRects.push(t);
     if (t.element.props?.disabled) disabledRects.push(t);
   }
-  const boxes: Box[] = [];
-  for (let i = 0; i < shapes.length; i++) {
-    const s = shapes[i]!;
-    if (isBox(s) && (s.alpha ?? 1) >= 0.95) boxes.push(s);
-  }
+  const seenBoxes: Box[] = [];
   const checkContrast = options.checkContrast ?? true;
   const typographyFlag = flagEnabled("typography_hierarchy_audit");
   const checkTypography = options.checkTypography ?? typographyFlag;
@@ -325,6 +340,7 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
 
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i]!;
+    if (isBox(s) && (s.alpha ?? 1) >= 0.95) seenBoxes.push(s);
     if (!("text" in s) || !s.text.trim()) continue;
     const t = s as TextLine;
     const tw = t.width ?? 0;
@@ -353,8 +369,8 @@ export function auditFrame(surface: Surface, options: AuditOptions = {}): AuditF
 
     if (checkContrast && (disabledRects.length === 0 || !anyContainsPoint(disabledRects, cx, cy))) {
       let effectiveBg = bg;
-      for (let b = 0; b < boxes.length; b++) {
-        const box = boxes[b]!;
+      for (let b = 0; b < seenBoxes.length; b++) {
+        const box = seenBoxes[b]!;
         if (cx < box.x || cx > box.x + box.width || cy < box.y || cy > box.y + box.height) continue;
         if (!box.gradient || box.gradient.toAlpha !== undefined) {
           effectiveBg = box.color;

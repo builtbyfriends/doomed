@@ -19,6 +19,8 @@ export const FLAG_REGISTRY = {
     "Allow local and dev runtimes to expose live flag bitset and usage telemetry for debugging.",
   typography_hierarchy_audit:
     "Enable mechanical typography, APCA contrast, and Band-2 stylistic craft checks in auditFrame and doomed/experimental.",
+  viewport_bounded_overlays:
+    "Auto-bound and scroll overflowing overlays in Layout, enable opt-out AppTest autoAudit, and audit exploreBfs screens.",
 } as const satisfies Record<string, string>;
 
 export type FlagKey = keyof typeof FLAG_REGISTRY;
