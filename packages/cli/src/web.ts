@@ -203,7 +203,7 @@ export function serveWeb(outDir: string, port = 3000, hostname = "127.0.0.1"): {
       return new Response(file.slice(start, end + 1), { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end}/${file.size}` } });
     },
   });
-  return { url: server.url.toString(), stop: () => server.stop(true) };
+  return { url: server.url.toString(), stop: () => { void server.stop(true); } };
 }
 
 /** CLI handler for `doomed web [--out dir] [--serve] [--port 3000]`. */
