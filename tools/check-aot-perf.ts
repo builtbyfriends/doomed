@@ -3,9 +3,9 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { checkSourceRules, type RuleId, type RuleViolation } from "../packages/doomed/cli/agent/rules";
-import { loadProject } from "../packages/doomed/cli/project";
-import { buildWeb } from "../packages/doomed/cli/web";
+import { checkSourceRules, type RuleId, type RuleViolation } from "../packages/cli/src/agent/rules";
+import { loadProject } from "../packages/cli/src/project";
+import { buildWeb } from "../packages/cli/src/web";
 
 const ROOT = resolve(import.meta.dir, "..");
 const HARD_AOT_RULES = new Set<RuleId>([
@@ -50,8 +50,19 @@ if (typeCheck.exitCode !== 0) {
   console.log(`bun check: ${typeCheck.stdout.toString().trim() || "ok"}`);
 }
 
+const FRAMEWORK_SRC_DIRS = [
+  "packages/protocol/src",
+  "packages/window/src",
+  "packages/ui/src",
+  "packages/sync/src",
+  "packages/web/src",
+  "packages/updater/src",
+  "packages/doomed/src",
+  "packages/cli/src",
+].map((rel) => join(ROOT, rel));
+
 const nativeLint = Bun.spawnSync(
-  ["bun", "lint", "--quiet", join(ROOT, "packages/doomed/src"), join(ROOT, "tools/check-aot-perf.ts")],
+  ["bun", "lint", "--quiet", ...FRAMEWORK_SRC_DIRS.filter((d) => existsSync(d)), join(ROOT, "tools/check-aot-perf.ts")],
   { stdout: "pipe", stderr: "pipe" },
 );
 if (nativeLint.exitCode !== 0) {
@@ -59,7 +70,7 @@ if (nativeLint.exitCode !== 0) {
   console.error("bun lint (errors): FAILED");
   console.error(nativeLint.stdout.toString() || nativeLint.stderr.toString());
 } else {
-  console.log("bun lint (AOT/compile error rules): ok (0 errors across packages/doomed/src)");
+  console.log("bun lint (AOT/compile error rules): ok (0 errors across framework packages)");
 }
 
 // 1. Static AOT & Perf lint over all example apps (hard gate: 0 hard violations allowed)
@@ -93,8 +104,8 @@ if (hardExampleViolations.length > 0 || (strict && loopExampleViolations.length 
   }
 }
 
-// 2. Static AOT & Perf advisory inventory over framework `packages/doomed/src`
-const srcFiles = collectTsFiles(join(ROOT, "packages/doomed/src"));
+// 2. Static AOT & Perf advisory inventory over framework packages
+const srcFiles = FRAMEWORK_SRC_DIRS.flatMap((dir) => collectTsFiles(dir));
 const srcByRule = new Map<RuleId, RuleViolation[]>();
 for (const file of srcFiles) {
   const rel = relative(ROOT, file);
@@ -132,9 +143,9 @@ try {
     `import { jsx } from ${JSON.stringify(join(ROOT, "packages/doomed/src/jsx-runtime.ts"))};
 import { auditEngine, auditFrame, formatAudit, app, feature, Stack, Text, Press } from ${JSON.stringify(join(ROOT, "packages/doomed/src/index.ts"))};
 import { apcaContrast, auditStylistics, auditTextScale, formatStylistics } from ${JSON.stringify(join(ROOT, "packages/doomed/src/experimental.ts"))};
-import { Engine } from ${JSON.stringify(join(ROOT, "packages/doomed/src/ui/engine.ts"))};
-import { Surface } from ${JSON.stringify(join(ROOT, "packages/doomed/src/ui/surface.ts"))};
-import { estimatedMetrics } from ${JSON.stringify(join(ROOT, "packages/doomed/src/text.ts"))};
+import { Engine } from ${JSON.stringify(join(ROOT, "packages/ui/src/engine.ts"))};
+import { Surface } from ${JSON.stringify(join(ROOT, "packages/ui/src/surface.ts"))};
+import { estimatedMetrics } from ${JSON.stringify(join(ROOT, "packages/window/src/text.ts"))};
 const Probe = feature("probe", {
   state: {},
   actions: {},

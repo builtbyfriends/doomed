@@ -1,15 +1,15 @@
 // A change must cost as little as what it changes: views, layout and pixels.
 import { expect, test } from "bun:test";
 import { app, Canvas, Choice, choice, circles, feature, flag, Input, lines, list, number, Press, record, rects, Stack, Surface as Box, Text, text } from "../src";
-import { Simulation } from "../src/ui/inspect/simulation";
-import { estimatedMetrics, remembered } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { controls, toText } from "../src/ui/screen";
-import { Surface, type SurfaceState } from "../src/ui/surface";
-import type { InputEvent, Page, Shape } from "../src/window";
-import { changedAreas, repaint } from "../src/window/changes";
-import { setShmWriter, ShmHost, ShmWriter } from "../src/window/shm";
-import { Viewport } from "../src/window/viewport";
+import { Simulation } from "@doomed/ui/inspect/simulation";
+import { estimatedMetrics, remembered } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { controls, toText } from "@doomed/ui/screen";
+import { Surface, type SurfaceState } from "@doomed/ui/surface";
+import type { InputEvent, Page, Shape } from "@doomed/window";
+import { changedAreas, repaint } from "@doomed/window/changes";
+import { setShmWriter, ShmHost, ShmWriter } from "@doomed/window/shm";
+import { Viewport } from "@doomed/window/viewport";
 
 const WIDTH = 500;
 const HEIGHT = 400;

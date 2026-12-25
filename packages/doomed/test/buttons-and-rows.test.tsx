@@ -1,11 +1,11 @@
 /** @jsxImportSource doomed */
 import { expect, test } from "bun:test";
 import { app, auditFrame, Avatar, Button, feature, IconButton, ListRow, number, Stack } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import type { Shape, TextLine } from "../src/window";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import type { Shape, TextLine } from "@doomed/window";
 
 const LONG = "A title that is much too long for a sidebar that is this narrow";
 const Demo = feature("demo", {

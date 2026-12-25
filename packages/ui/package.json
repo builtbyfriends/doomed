@@ -1,0 +1,24 @@
+{
+  "name": "@doomed/ui",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["src"],
+  "exports": {
+    ".": "./src/feature.ts",
+    "./jsx-runtime": "./src/jsx-runtime.ts",
+    "./jsx-dev-runtime": "./src/jsx-runtime.ts",
+    "./*": "./src/*.ts"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "dependencies": {
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/sync": "file:../sync",
+    "@doomed/window": "file:../window"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

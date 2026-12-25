@@ -22,14 +22,14 @@ import {
   text,
   type WebSqlExecutor,
 } from "../src";
-import { lostState, savedShape } from "../cli/saved-shape";
-import { createSyncServer, memorySyncBackend, reject, sqliteSyncBackend } from "../src/sync/server";
-import { WebTabCoordinator } from "../src/sync/storage/idb";
-import { SyncStore } from "../src/sync/store";
-import { parseRetryAfterMs, SyncTransport } from "../src/sync/transport";
-import { AppTest } from "../src/test";
-import { Engine } from "../src/ui/engine";
-import { carryShape } from "../src/ui/fields";
+import { lostState, savedShape } from "@doomed/cli/saved-shape";
+import { createSyncServer, memorySyncBackend, reject, sqliteSyncBackend } from "@doomed/sync/server";
+import { WebTabCoordinator } from "@doomed/sync/storage/idb";
+import { SyncStore } from "@doomed/sync/store";
+import { parseRetryAfterMs, SyncTransport } from "@doomed/sync/transport";
+import { AppTest } from "@doomed/ui/test";
+import { Engine } from "@doomed/ui/engine";
+import { carryShape } from "@doomed/protocol/fields";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

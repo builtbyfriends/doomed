@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { handleMcpRequest } from "../cli/mcp";
-import { loadProject } from "../cli/project";
+import { handleMcpRequest } from "@doomed/cli/mcp";
+import { loadProject } from "@doomed/cli/project";
 
 const SHOP_DIR = resolve(import.meta.dir, "../../../examples/shop");
 

@@ -5,7 +5,7 @@
 // 3. Typed synchronous events (`defineEvents`, `context.emit`, `on`, atomic rollback, loop protection)
 // 4. Mutation-bound optimistic local UI rollback (`mutate` returning mutationId + `sync.revertOnReject`)
 import { describe, expect, test } from "bun:test";
-import { analyzeApp } from "../cli/agent/analyze";
+import { analyzeApp } from "@doomed/cli/agent/analyze";
 import {
   app,
   choice,
@@ -25,11 +25,11 @@ import {
   Text,
   text,
 } from "../src";
-import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
-import { AppTest } from "../src/test";
-import { PROTOCOL_VERSION } from "../src/sync/protocol";
-import { Engine, redactEntry } from "../src/ui/engine";
-import { outline, stateText, toMarkdown } from "../src/ui/inspect";
+import { createSyncServer, memorySyncBackend, reject } from "@doomed/sync/server";
+import { AppTest } from "@doomed/ui/test";
+import { PROTOCOL_VERSION } from "@doomed/protocol/sync";
+import { Engine, redactEntry } from "@doomed/ui/engine";
+import { outline, stateText, toMarkdown } from "@doomed/ui/inspect";
 
 const noop = () => {};
 

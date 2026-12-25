@@ -1,14 +1,14 @@
 // An agent in the running app: what it does, what the person sees of it, and that both can use the app at once.
 import { expect, test } from "bun:test";
 import { app, Canvas, Choice, choice, feature, flag, Input, list, number, Press, record, Stack, Surface as Box, Text, text } from "../src";
-import { linesOf } from "../src/ui/kit/path";
-import { parseLine } from "../cli/agent/drive";
-import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/inspect/drive";
-import { Engine } from "../src/ui/engine";
-import { Surface, type SurfaceState } from "../src/ui/surface";
-import { lookOf } from "../src/ui/tokens";
-import type { Line, Page, Shape, TextLine } from "../src/window";
+import { linesOf } from "@doomed/ui/kit/path";
+import { parseLine } from "@doomed/cli/agent/drive";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Drive } from "@doomed/ui/inspect/drive";
+import { Engine } from "@doomed/ui/engine";
+import { Surface, type SurfaceState } from "@doomed/ui/surface";
+import { lookOf } from "@doomed/protocol/tokens";
+import type { Line, Page, Shape, TextLine } from "@doomed/window";
 
 const HEIGHT = 400;
 const look = lookOf();

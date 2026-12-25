@@ -1,0 +1,20 @@
+{
+  "name": "@doomed/sync",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["src"],
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "dependencies": {
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/window": "file:../window"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

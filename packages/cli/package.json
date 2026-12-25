@@ -1,0 +1,26 @@
+{
+  "name": "@doomed/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["src"],
+  "bin": {
+    "doomed": "./src/index.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "dependencies": {
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/sync": "file:../sync",
+    "@doomed/ui": "file:../ui",
+    "@doomed/updater": "file:../updater",
+    "@doomed/web": "file:../web",
+    "@doomed/window": "file:../window",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

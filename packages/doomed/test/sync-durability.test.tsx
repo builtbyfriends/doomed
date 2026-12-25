@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app, collection, defineSync, feature, number, Press, Stack, Text, text, was } from "../src";
-import { PROTOCOL_VERSION } from "../src/sync/protocol";
+import { PROTOCOL_VERSION } from "@doomed/protocol/sync";
 import {
   createSyncServer,
   HdrLatencyHistogram,
@@ -14,10 +14,10 @@ import {
   runChaos,
   runOpenLoopHerdBenchmark,
   sqliteSyncBackend,
-} from "../src/sync/server";
-import { IdbSyncStorage, WebTabCoordinator } from "../src/sync/storage/idb";
-import { SqliteSyncStorage } from "../src/sync/storage/sqlite";
-import { SyncStore } from "../src/sync/store";
+} from "../src/server";
+import { IdbSyncStorage, WebTabCoordinator } from "@doomed/sync/storage/idb";
+import { SqliteSyncStorage } from "@doomed/sync/storage/sqlite";
+import { SyncStore } from "@doomed/sync/store";
 
 const counterSchema = defineSync({
   collections: {
@@ -232,10 +232,10 @@ describe("Real OS SIGKILL SQLite WAL Durability & Multi-Tab Storage Recovery", (
     const serverDbPath = join(dir, "server.db");
     const clientDbPath = join(dir, "client.db");
     const workerScript = join(dir, "crash-writer.ts");
-    const serverMod = join(import.meta.dir, "..", "src", "sync", "server.ts");
-    const storageMod = join(import.meta.dir, "..", "src", "sync", "storage", "sqlite.ts");
-    const schemaMod = join(import.meta.dir, "..", "src", "sync", "schema.ts");
-    const fieldsMod = join(import.meta.dir, "..", "src", "ui", "fields.ts");
+    const serverMod = Bun.resolveSync("@doomed/sync/server", import.meta.dir);
+    const storageMod = Bun.resolveSync("@doomed/sync/storage/sqlite", import.meta.dir);
+    const schemaMod = Bun.resolveSync("@doomed/sync/schema", import.meta.dir);
+    const fieldsMod = Bun.resolveSync("@doomed/protocol/fields", import.meta.dir);
 
     await Bun.write(
       workerScript,

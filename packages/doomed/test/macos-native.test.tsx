@@ -3,12 +3,12 @@
 // Pure cross-platform headless assertions live in a11y.test.tsx, visual-foundations.test.tsx, and wave2-ui-desktop.test.tsx.
 import { describe, expect, test } from "bun:test";
 import { CString, type Pointer } from "bun:ffi";
-import { loadTextMetrics } from "../src/text";
-import { Layout } from "../src/ui/layout";
-import { lookOf } from "../src/ui/tokens";
-import type { A11yNode, TextLine } from "../src/window";
-import { AccessibilityTree, attachAccessibility, doomedViewClass } from "../src/window/macos/a11y";
-import { message, nsString, selector, withAutoreleasePool, type ObjectPointer } from "../src/window/objc";
+import { loadTextMetrics } from "@doomed/window/text";
+import { Layout } from "@doomed/ui/layout";
+import { lookOf } from "@doomed/protocol/tokens";
+import type { A11yNode, TextLine } from "@doomed/window";
+import { AccessibilityTree, attachAccessibility, doomedViewClass } from "@doomed/window/macos/a11y";
+import { message, nsString, selector, withAutoreleasePool, type ObjectPointer } from "@doomed/window/objc";
 
 describe("macOS native FFI (AppKit, CoreText, CoreGraphics)", () => {
   test.if(process.platform === "darwin")(
@@ -92,7 +92,7 @@ describe("macOS native FFI (AppKit, CoreText, CoreGraphics)", () => {
   });
 
   test.if(process.platform === "darwin")("CoreGraphics draws downward shadow pixels below elevated Surface", async () => {
-    const { bitmapContext, drawArea, releaseContext } = await import("../src/window/macos/draw");
+    const { bitmapContext, drawArea, releaseContext } = await import("@doomed/window/macos/draw");
     const w = 160;
     const hPx = 160;
     const pixels = new Uint8Array(w * hPx * 4);
@@ -117,7 +117,7 @@ describe("macOS native FFI (AppKit, CoreText, CoreGraphics)", () => {
   });
 
   test.if(process.platform === "darwin")("CoreGraphics shapesToPng rasterizes ImageShape, broken-image fallback, and mono text", async () => {
-    const { shapesToPng } = await import("../src/window/macos/draw");
+    const { shapesToPng } = await import("@doomed/window/macos/draw");
     const png1x1 =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
     const bytes = shapesToPng(

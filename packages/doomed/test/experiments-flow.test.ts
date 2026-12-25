@@ -12,8 +12,8 @@ import {
   parseStableSurfaceManifest,
   syncExperimentsManifest,
 } from "../../../tools/check-experiments";
-import { buildFlagsReport } from "../cli/flags";
-import { loadProject } from "../cli/project";
+import { buildFlagsReport } from "@doomed/cli/flags";
+import { loadProject } from "@doomed/cli/project";
 import {
   defineExperimentalApi,
   EXPERIMENTAL_NAMESPACE,
@@ -43,11 +43,11 @@ import {
   UI_FLAGS,
   uiFlags,
   withFlags,
-} from "../src/flags";
+} from "@doomed/protocol/flags";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const PKG_DIR = resolve(import.meta.dir, "..");
-const CLI_PATH = resolve(PKG_DIR, "cli/index.ts");
+const CLI_PATH = resolve(PKG_DIR, "bin/doomed.ts");
 const SHOP_DIR = resolve(REPO_ROOT, "examples/shop");
 
 describe("Flag registry and resolution", () => {
@@ -366,18 +366,18 @@ describe("Repo-resident metadata ledger (tools/experiments.tsv) and mechanical g
     try {
       mkdirSync(join(dir, "tools"), { recursive: true });
       mkdirSync(join(dir, "packages/doomed/src"), { recursive: true });
-      mkdirSync(join(dir, "packages/doomed/cli/agent"), { recursive: true });
+      mkdirSync(join(dir, "packages/cli/src/agent"), { recursive: true });
 
       writeFileSync(
         join(dir, "packages/doomed/src/index.ts"),
         `export const ExistingApi = 1;\nexport const SneakyNewFeature = () => "skipped";\n`,
       );
       writeFileSync(
-        join(dir, "packages/doomed/cli/index.ts"),
+        join(dir, "packages/cli/src/index.ts"),
         `const commands: Record<string, any> = {\n  dev: () => {},\n  secretcmd: () => {},\n};\n`,
       );
       writeFileSync(
-        join(dir, "packages/doomed/cli/agent/guide.ts"),
+        join(dir, "packages/cli/src/agent/guide.ts"),
         `export const CLI_COMMAND_SCHEMA = [{ name: "dev" }, { name: "secretcmd" }];\nexport const KNOWN_DOOMED_COMMANDS = new Set();\n`,
       );
       writeFileSync(
@@ -499,7 +499,7 @@ describe("Repo-resident metadata ledger (tools/experiments.tsv) and mechanical g
     try {
       mkdirSync(join(dir, "tools"), { recursive: true });
       mkdirSync(join(dir, "packages/doomed/src"), { recursive: true });
-      mkdirSync(join(dir, "packages/doomed/cli/agent"), { recursive: true });
+      mkdirSync(join(dir, "packages/cli/src/agent"), { recursive: true });
 
       const baseExperimentsTsv = [
         "keep_flag\tdev-on\tno\t@team\t2026-12-24\t2027-03-01\t1\t3\tKeep",
@@ -518,11 +518,11 @@ describe("Repo-resident metadata ledger (tools/experiments.tsv) and mechanical g
         "export const ExistingApi = 1;\nexport const ShinyWidget = 2;\n",
       );
       writeFileSync(
-        join(dir, "packages/doomed/cli/index.ts"),
+        join(dir, "packages/cli/src/index.ts"),
         "const commands: Record<string, any> = {\n  dev: () => {},\n  shiny: () => {},\n};\n",
       );
       writeFileSync(
-        join(dir, "packages/doomed/cli/agent/guide.ts"),
+        join(dir, "packages/cli/src/agent/guide.ts"),
         'export const CLI_COMMAND_SCHEMA = [{ name: "dev" }, { name: "shiny" }];\nexport const KNOWN_DOOMED_COMMANDS = new Set();\n',
       );
 

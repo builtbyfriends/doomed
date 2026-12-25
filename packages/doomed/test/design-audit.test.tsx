@@ -27,10 +27,10 @@ import {
   oklabDeltaE,
   simulateCvd,
 } from "../src/experimental";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { isBox, type Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { isBox, type Shape } from "@doomed/window";
 import {
   fitDavidsonBradleyTerry,
   fractionalFactorialMainEffects,
@@ -40,7 +40,7 @@ import {
   type PairwiseVote,
 } from "../../../tools/eval-ui/stats";
 import { analyzePerceptualPng } from "../../../tools/eval-ui/perceptual";
-import { renderScreenshotBytes } from "../cli/agent/screenshot";
+import { renderScreenshotBytes } from "@doomed/cli/agent/screenshot";
 
 function makeSurface(view: () => Node, { width = 1000, height = 700, design = { page: 0 } as Design, isDark = false } = {}) {
   const Page = feature("page", { state: {}, actions: {}, view });

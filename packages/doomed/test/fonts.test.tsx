@@ -2,17 +2,17 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { app, Canvas, feature, Stack, Text, type DoomedConfig, type Drawing } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics, fontFile, loadTextMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { contrast, lookOf, unreadable } from "../src/ui/tokens";
-import { designCss, withoutFonts } from "../src/web";
-import type { Shape } from "../src/window";
-import { changedAreas } from "../src/window/changes";
-import { loadProject } from "../cli/project";
-import { openPictures } from "../cli/agent/picture";
-import { withFontData } from "../cli/fonts";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics, fontFile, loadTextMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { contrast, lookOf, unreadable } from "@doomed/protocol/tokens";
+import { designCss, withoutFonts } from "@doomed/web";
+import type { Shape } from "@doomed/window";
+import { changedAreas } from "@doomed/window/changes";
+import { loadProject } from "@doomed/cli/project";
+import { openPictures } from "@doomed/cli/agent/picture";
+import { withFontData } from "@doomed/cli/fonts";
 
 const SINK = resolve(import.meta.dir, "../../../examples/sink");
 const config = (fonts: any): DoomedConfig => ({ id: "dev.doomed.fonts", name: "Fonts", version: "1.0.0", entry: "app.tsx", window: { width: 400, height: 300 }, design: { fonts } });
@@ -75,8 +75,8 @@ test("a web page has the fonts once, in its stylesheet", () => {
 });
 
 test.if(process.platform === "darwin")("the window draws and measures with the app's own fonts", async () => {
-  const { textWidth, useFonts, widthBefore } = await import("../src/window/macos/text");
-  const { shapesToImage } = await import("../src/window/macos/draw");
+  const { textWidth, useFonts, widthBefore } = await import("@doomed/window/macos/text");
+  const { shapesToImage } = await import("@doomed/window/macos/draw");
   const { config } = await loadProject(SINK);
   const image = () => Buffer.from(shapesToImage([{ x: 10, y: 10, text: "Hamburg 123", size: 30, bold: false, color: 0 }], { width: 200, height: 60 }, 0xffffff)).toString("base64");
   const before = [textWidth("Hamburg", 30, false), textWidth("Hamburg", 30, false, false, true)];

@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { app, feature, FileInput, flag, list, Modal, number, Press, record, Stack, Surface, Text, text, type Node } from "../src";
-import { AppTest } from "../src/test";
-import { mountWebApp } from "../src/web";
-import { describeFiles, dialogTypes } from "../src/window/macos/files";
+import { AppTest } from "@doomed/ui/test";
+import { mountWebApp } from "@doomed/web";
+import { describeFiles, dialogTypes } from "@doomed/window/macos/files";
 
 const PDF = { name: "passport.pdf", size: 2_000, type: "application/pdf" };
 const PNG = { name: "photo.png", size: 3_000, type: "image/png" };

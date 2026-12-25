@@ -1,11 +1,11 @@
 // A menu with its own button, and with checks that keep it open.
 import { expect, test } from "bun:test";
 import { app, choice, feature, list, Menu, Surface as Card, Text } from "../src";
-import { AppTest } from "../src/test";
-import { controls, toText } from "../src/ui/screen";
-import { Surface } from "../src/ui/surface";
-import { estimatedMetrics } from "../src/text";
-import { isBox, type Shape } from "../src/window";
+import { AppTest } from "@doomed/ui/test";
+import { controls, toText } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
+import { estimatedMetrics } from "@doomed/window/text";
+import { isBox, type Shape } from "@doomed/window";
 
 const STATES = ["open", "done"] as const;
 

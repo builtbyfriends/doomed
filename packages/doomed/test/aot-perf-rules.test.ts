@@ -1,6 +1,6 @@
 // Tests for strict Bun 1.5 AOT compile-safety, trim-bloat, shape-mutation, and hot-loop performance lint rules.
 import { describe, expect, test } from "bun:test";
-import { checkSourceRules } from "../cli/agent/rules";
+import { checkSourceRules } from "@doomed/cli/agent/rules";
 
 const rulesIn = (source: string, file = "src/app.tsx") => new Set(checkSourceRules(file, source).map((v) => v.rule));
 

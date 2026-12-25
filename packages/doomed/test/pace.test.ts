@@ -1,6 +1,6 @@
 // Each refresh of the display must get one new picture, also when changes don't come evenly.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Pace } from "../src/window/pace";
+import { Pace } from "@doomed/window/pace";
 
 const EVERY = 8;
 

@@ -32,10 +32,10 @@ import {
   VirtualList,
   type Node,
 } from "../src";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface as Window } from "../src/ui/surface";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface as Window } from "@doomed/ui/surface";
 
 const items = ["Bass", "Drums", "Vocals"].map((label) => ({ id: label.toLowerCase(), label }));
 

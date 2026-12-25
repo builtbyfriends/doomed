@@ -1,7 +1,7 @@
 // What a screen reader gets from the page: only roles and attributes that go together.
 import { expect, test } from "bun:test";
 import { app, feature, IconButton, Pad, Press, Scroll, Stack, Text } from "../src";
-import { mountWebApp } from "../src/web";
+import { mountWebApp } from "@doomed/web";
 import { createBrowserEnv, findAll } from "./browser-env";
 
 const Demo = feature("demo", {

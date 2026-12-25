@@ -22,16 +22,16 @@ import {
   Text,
   Toggle,
 } from "../src";
-import { checkPattern } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { flag, number, text } from "../src/ui/fields";
-import { Layout } from "../src/ui/layout";
-import { Surface as UiSurface } from "../src/ui/surface";
-import { lookOf, spaceNames, unreadable } from "../src/ui/tokens";
-import { designCss, mountWebApp } from "../src/web";
-import { isBox, type Box, type Shape, type TextLine } from "../src/window";
-import { changedAreas } from "../src/window/changes";
+import { checkPattern } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { flag, number, text } from "@doomed/protocol/fields";
+import { Layout } from "@doomed/ui/layout";
+import { Surface as UiSurface } from "@doomed/ui/surface";
+import { lookOf, spaceNames, unreadable } from "@doomed/protocol/tokens";
+import { designCss, mountWebApp } from "@doomed/web";
+import { isBox, type Box, type Shape, type TextLine } from "@doomed/window";
+import { changedAreas } from "@doomed/window/changes";
 
 function createHarness(definition: ReturnType<typeof app>, opts: { width?: number; height?: number; isDark?: boolean } = {}) {
   const engine = new Engine(definition);

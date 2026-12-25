@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { replayRecordingAgainst, verifyLiveUpgrade } from "../cli/agent/explore";
-import type { LoadedApp } from "../cli/agent/load";
-import { lostState, savedShape } from "../cli/saved-shape";
+import { replayRecordingAgainst, verifyLiveUpgrade } from "@doomed/cli/agent/explore";
+import type { LoadedApp } from "@doomed/cli/agent/load";
+import { lostState, savedShape } from "@doomed/cli/saved-shape";
 import { app, choice, collection, defineSync, feature, flag, number, optional, Press, Stack, text, Text, was } from "../src/index";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { Engine, type Entry } from "../src/ui/engine";
-import { readRecording, startRecording } from "../src/ui/inspect/recording";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { Engine, type Entry } from "@doomed/ui/engine";
+import { readRecording, startRecording } from "@doomed/ui/inspect/recording";
 
 const PKG_DIR = resolve(import.meta.dir, "..");
-const CLI_PATH = resolve(PKG_DIR, "cli/index.ts");
+const CLI_PATH = resolve(PKG_DIR, "bin/doomed.ts");
 
 function loadedOf(built: ReturnType<typeof app>, createServer?: () => ReturnType<typeof createSyncServer>): LoadedApp {
   return {

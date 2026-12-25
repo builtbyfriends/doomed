@@ -2,10 +2,10 @@
 // Tests for the padding of buttons and stacks, and for strips that take the height of the window.
 import { describe, expect, test } from "bun:test";
 import { app, Divider, feature, ListRow, type Node, Press, Scroll, Stack, Surface as Card } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { designCss } from "../src/web";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { designCss } from "@doomed/web";
 
 function open(view: () => Node, height = 300) {
   const Page = feature("page", { state: {}, actions: {}, view });

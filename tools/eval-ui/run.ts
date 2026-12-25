@@ -7,15 +7,15 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadProject } from "../../packages/doomed/cli/project";
-import { loadApp } from "../../packages/doomed/cli/agent/load";
-import { renderScreenshotBytes } from "../../packages/doomed/cli/agent/screenshot";
-import { inspectRules } from "../../packages/doomed/cli/agent/rules";
-import { estimatedMetrics } from "../../packages/doomed/src/text";
-import { Engine } from "../../packages/doomed/src/ui/engine";
-import { auditFrame, type AuditFinding } from "../../packages/doomed/src/ui/inspect/audit";
-import { Surface } from "../../packages/doomed/src/ui/surface";
-import { unreadable } from "../../packages/doomed/src/ui/tokens";
+import { loadProject } from "@doomed/cli/project";
+import { loadApp } from "@doomed/cli/agent/load";
+import { renderScreenshotBytes } from "@doomed/cli/agent/screenshot";
+import { inspectRules } from "@doomed/cli/agent/rules";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { auditFrame, type AuditFinding } from "@doomed/ui/inspect/audit";
+import { Surface } from "@doomed/ui/surface";
+import { unreadable } from "@doomed/protocol/tokens";
 import { analyzePerceptualPng, type PerceptualMetrics } from "./perceptual";
 
 interface PromptSpec {
@@ -229,7 +229,7 @@ async function evaluateProjectDir(
   // Optional dynamic import of experimental auditDesign once Phase 2 lands.
   let auditDesignFn: ((surface: Surface, opts?: any) => any[]) | undefined;
   try {
-    const mod = await import("../../packages/doomed/src/ui/inspect/design");
+    const mod = await import("@doomed/ui/inspect/design");
     auditDesignFn = mod.auditDesign;
   } catch {}
 

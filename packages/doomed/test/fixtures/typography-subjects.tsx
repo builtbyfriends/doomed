@@ -2,9 +2,9 @@
 // Pre-registered experimental subjects for the typography & visual hierarchy audit study:
 // 10 Bad UI subjects (B1-B10) and 5 Clean Negative Control subjects (C1-C5).
 import { app, Choice, DataTable, feature, Press, Stack, Surface as Box, Text, type Design, type Node } from "../../src";
-import { estimatedMetrics } from "../../src/text";
-import { Engine } from "../../src/ui/engine";
-import { Surface } from "../../src/ui/surface";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
 
 export interface ExperimentSubject {
   id: string;

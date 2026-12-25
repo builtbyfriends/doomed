@@ -17,7 +17,7 @@ import {
   Text,
   text,
 } from "../src";
-import { Engine } from "../src/ui/engine";
+import { Engine } from "@doomed/ui/engine";
 import {
   benchDerivedVsInline,
   benchDirtyFieldValidation,

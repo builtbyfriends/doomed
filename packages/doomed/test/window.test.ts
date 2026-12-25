@@ -1,7 +1,7 @@
 // An app made of features, in its real window: clicks, typing, requests, and an update in the middle of them.
 import { dlopen } from "bun:ffi";
 import { expect, test } from "bun:test";
-import { lookOf } from "../src/ui/tokens";
+import { lookOf } from "@doomed/protocol/tokens";
 import { Computer } from "./app";
 import { TestProject } from "./project";
 import { waitFor } from "./wait";

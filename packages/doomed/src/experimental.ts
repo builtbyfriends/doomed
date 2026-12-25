@@ -11,7 +11,7 @@ import {
   type FlagFastTable,
   type FlagUsageEntry,
   type PersistedFlagUsage,
-} from "./flags";
+} from "@doomed/protocol/flags";
 
 export const EXPERIMENTAL_NAMESPACE = "doomed/experimental" as const;
 
@@ -60,15 +60,15 @@ export const experimentalExportFlagUsage: (now?: string) => PersistedFlagUsage =
   (now) => exportFlagUsage(now),
 );
 
-export { auditDesign, CORE_DESIGN_RULES, formatDesignAudit } from "./ui/inspect/design";
-export type { DesignAuditOptions, DesignFamily, DesignFinding, DesignRule } from "./ui/inspect/design";
+export { auditDesign, CORE_DESIGN_RULES, formatDesignAudit } from "@doomed/ui/inspect/design";
+export type { DesignAuditOptions, DesignFamily, DesignFinding, DesignRule } from "@doomed/ui/inspect/design";
 export {
   analyzeAlignment,
   analyzeConcentricRadii,
   analyzeGestaltProximity,
   analyzeTargetSpacing,
   largestEmptyRect,
-} from "./ui/inspect/geometry";
+} from "@doomed/ui/inspect/geometry";
 export type {
   AlignmentReport,
   ConcentricRadiusIssue,
@@ -76,10 +76,10 @@ export type {
   GestaltProximityIssue,
   NearMissAlignment,
   TargetSpacingIssue,
-} from "./ui/inspect/geometry";
-export { APCA_HALATION_LC, calcAPCA, isDarkHalation, minApcaLc } from "./ui/tokens/apca";
-export { apcaContrast, apcaMinLc } from "./ui/tokens/color-math";
-export { auditStylistics, auditTextScale, formatStylistics } from "./ui/inspect/audit";
-export type { StylisticOptions, StylisticReport, StylisticRule } from "./ui/inspect/audit";
-export { findCvdCollisions, oklabDeltaE, simulateCvd } from "./ui/tokens/cvd";
-export type { CvdCollision, CvdKind } from "./ui/tokens/cvd";
+} from "@doomed/ui/inspect/geometry";
+export { APCA_HALATION_LC, calcAPCA, isDarkHalation, minApcaLc } from "@doomed/protocol/tokens/apca";
+export { apcaContrast, apcaMinLc } from "@doomed/protocol/tokens/color-math";
+export { auditStylistics, auditTextScale, formatStylistics } from "@doomed/ui/inspect/audit";
+export type { StylisticOptions, StylisticReport, StylisticRule } from "@doomed/ui/inspect/audit";
+export { findCvdCollisions, oklabDeltaE, simulateCvd } from "@doomed/protocol/tokens/cvd";
+export type { CvdCollision, CvdKind } from "@doomed/protocol/tokens/cvd";

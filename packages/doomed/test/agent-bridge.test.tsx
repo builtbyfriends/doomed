@@ -1,7 +1,7 @@
 // An agent in the open page: it stops at the first step that fails, can't read private values, and gets short replies.
 import { describe, expect, test } from "bun:test";
 import { app, createAgent, Dialog, feature, flag, Input, Press, secret, Select, Stack, Surface, Text, text, registerWebMcpTools } from "../src";
-import { Engine } from "../src/ui/engine";
+import { Engine } from "@doomed/ui/engine";
 
 const ROWS = Array.from({ length: 400 }, (_, index) => `Row ${index}`);
 

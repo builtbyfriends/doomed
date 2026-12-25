@@ -5,7 +5,9 @@
     "": {
       "name": "doomed-workspace",
       "devDependencies": {
+        "@types/bun": "catalog:",
         "doomed": "workspace:*",
+        "typescript": "catalog:",
       },
     },
     "examples/board": {
@@ -84,6 +86,23 @@
         "doomed": "workspace:*",
       },
     },
+    "packages/cli": {
+      "name": "@doomed/cli",
+      "version": "0.1.0",
+      "bin": {
+        "doomed": "./src/index.ts",
+      },
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/sync": "file:../sync",
+        "@doomed/ui": "file:../ui",
+        "@doomed/updater": "file:../updater",
+        "@doomed/web": "file:../web",
+        "@doomed/window": "file:../window",
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
     "packages/code": {
       "name": "@doomed/code",
       "version": "0.1.0",
@@ -105,16 +124,113 @@
       "name": "doomed",
       "version": "0.1.0",
       "bin": {
-        "doomed": "./cli/index.ts",
+        "doomed": "./bin/doomed.ts",
       },
       "dependencies": {
+        "@doomed/cli": "file:../cli",
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/sync": "file:../sync",
+        "@doomed/ui": "file:../ui",
+        "@doomed/updater": "file:../updater",
+        "@doomed/web": "file:../web",
+        "@doomed/window": "file:../window",
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/protocol": {
+      "name": "@doomed/protocol",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/sync": {
+      "name": "@doomed/sync",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/window": "file:../window",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/ui": {
+      "name": "@doomed/ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/sync": "file:../sync",
+        "@doomed/window": "file:../window",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/updater": {
+      "name": "@doomed/updater",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/sync": "file:../sync",
+        "@doomed/ui": "file:../ui",
+        "@doomed/window": "file:../window",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/web": {
+      "name": "@doomed/web",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+        "@doomed/sync": "file:../sync",
+        "@doomed/ui": "file:../ui",
+        "@doomed/window": "file:../window",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "^7.1.2",
+      },
+    },
+    "packages/window": {
+      "name": "@doomed/window",
+      "version": "0.1.0",
+      "dependencies": {
+        "@doomed/protocol": "file:../protocol",
+      },
+      "devDependencies": {
         "@types/bun": "^1.5.0",
         "typescript": "^7.1.2",
       },
     },
   },
+  "catalog": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2",
+  },
   "packages": {
+    "@doomed/cli": ["@doomed/cli@workspace:packages/cli"],
+
     "@doomed/code": ["@doomed/code@workspace:packages/code"],
+
+    "@doomed/protocol": ["@doomed/protocol@workspace:packages/protocol"],
+
+    "@doomed/sync": ["@doomed/sync@workspace:packages/sync"],
+
+    "@doomed/ui": ["@doomed/ui@workspace:packages/ui"],
+
+    "@doomed/updater": ["@doomed/updater@workspace:packages/updater"],
+
+    "@doomed/web": ["@doomed/web@workspace:packages/web"],
+
+    "@doomed/window": ["@doomed/window@workspace:packages/window"],
 
     "@pierre/diffs": ["@pierre/diffs@1.7.3", "", { "dependencies": { "@pierre/highlights": "0.7.0", "@pierre/patches": "0.0.1", "@pierre/theme": "2.1.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-hWrOIKrfivPdzGsimfV5aCNXvaIH6OkI9LKUbSKEf9jNCb89zL5OI2NOOEEaHnZH2CzwtlEXgjPs1QGn4Oy3fQ=="],
 
@@ -198,7 +314,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.1.2", "", { "os": "win32", "cpu": "x64" }, "sha512-SNVdGaIOq1Ju3DwgbFp6ZgO3mLjR2Glav8VZkTVcfl3yrVVnU5XXKHLHzSNuuQzh/eB72A/+ekqeJ3vr8ofvgQ=="],
 
-    "@ungap/structured-clone": ["@ungap/structured-clone@1.4.0", "", {}, "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ=="],
+    "@ungap/structured-clone": ["@ungap/structured-clone@1.4.1", "", {}, "sha512-Xbfi8Fb8nlnv2fxnjYiTB2lBaeXxMK6v7n+mQsSAZ6F1I8GA8Bv5j01/rjIPswXU2tRL34ZdWBqMYDpGxPpNcA=="],
 
     "board": ["board@workspace:examples/board"],
 

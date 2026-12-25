@@ -9,14 +9,14 @@
 //   5. Sanctioned graduation (`--graduate <flag-key>`) and dev-usage sync (`--sync`)
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import type { PersistedFlagUsage } from "../packages/doomed/src/flags/fast-check";
+import type { PersistedFlagUsage } from "../packages/protocol/src/flags/fast-check";
 import {
   FLAG_REGISTRY,
   LOCAL_ONLY,
   OPT_IN_ONLY,
   UI_FLAGS,
   type FlagKey,
-} from "../packages/doomed/src/flags/registry";
+} from "../packages/protocol/src/flags/registry";
 
 export type ExperimentMode = "dev-on" | "opt-in" | "local-only";
 export type SurfaceKind = "export" | "cli";
@@ -171,8 +171,28 @@ const SURFACE_HEADER = [
   "# Columns: kind\tsymbol\tprovenance\tsince",
 ];
 
+const DEFAULT_SOURCE_ROOTS = [
+  "packages/protocol/src",
+  "packages/window/src",
+  "packages/sync/src",
+  "packages/ui/src",
+  "packages/updater/src",
+  "packages/web/src",
+  "packages/cli/src",
+  "packages/doomed/src",
+] as const;
+
 /** Files allowed to forward `config.experimental` or read `process.env.DOOMED_FLAGS` as flag plumbing. */
 const FLAG_PLUMBING_SUFFIXES = [
+  "packages/protocol/src/flags.ts",
+  "packages/protocol/src/flags/registry.ts",
+  "packages/protocol/src/flags/resolve.ts",
+  "packages/protocol/src/flags/fast-check.ts",
+  "packages/cli/src/flags.ts",
+  "packages/cli/src/compile.ts",
+  "packages/cli/src/web.ts",
+  "packages/cli/src/dev.ts",
+  "packages/ui/src/start.ts",
   "packages/doomed/src/flags.ts",
   "packages/doomed/src/flags/registry.ts",
   "packages/doomed/src/flags/resolve.ts",
@@ -190,10 +210,10 @@ function isFlagPlumbingFile(relPath: string): boolean {
 
 function isExperimentLayerFile(relPath: string): boolean {
   return (
-    relPath === "packages/doomed/src/flags.ts" ||
-    relPath.startsWith("packages/doomed/src/flags/") ||
+    relPath === "packages/protocol/src/flags.ts" ||
+    relPath.startsWith("packages/protocol/src/flags/") ||
     relPath === "packages/doomed/src/experimental.ts" ||
-    relPath === "packages/doomed/cli/flags.ts" ||
+    relPath === "packages/cli/src/flags.ts" ||
     relPath.endsWith("/flags.ts") ||
     relPath.includes("/flags/") ||
     relPath.endsWith("/experimental.ts")
@@ -203,7 +223,7 @@ function isExperimentLayerFile(relPath: string): boolean {
 function isRuntimeSourcePath(relPath: string): boolean {
   if (!/\.(ts|tsx)$/.test(relPath)) return false;
   if (/\.test\.tsx?$/.test(relPath) || /\.d\.ts$/.test(relPath)) return false;
-  return relPath.startsWith("packages/doomed/src/") || relPath.startsWith("packages/doomed/cli/");
+  return DEFAULT_SOURCE_ROOTS.some((root) => relPath.startsWith(`${root}/`)) || relPath.startsWith("packages/doomed/cli/");
 }
 
 function expectedModeOf(key: string, optInOnly: ReadonlySet<string>, localOnly: ReadonlySet<string>): ExperimentMode {
@@ -454,7 +474,7 @@ function collectSourceFiles(absDir: string, out: string[]): void {
 export function scanFlagCallSites(
   rootDir: string,
   keys: readonly string[],
-  sourceRoots: readonly string[] = ["packages/doomed/src", "packages/doomed/cli"],
+  sourceRoots: readonly string[] = DEFAULT_SOURCE_ROOTS,
 ): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const key of keys) counts[key] = 0;
@@ -551,9 +571,9 @@ export function checkExperiments(options: CheckExperimentsOptions): ExperimentCh
   const manifestRel = options.manifestPath ?? "tools/experiments.tsv";
   const surfaceRel = options.surfaceManifestPath ?? "tools/stable-surface.tsv";
   const indexBarrelRel = options.indexBarrelPath ?? "packages/doomed/src/index.ts";
-  const cliIndexRel = options.cliIndexPath ?? "packages/doomed/cli/index.ts";
-  const cliGuideRel = options.cliGuidePath ?? "packages/doomed/cli/agent/guide.ts";
-  const sourceRoots = options.sourceRoots ?? ["packages/doomed/src", "packages/doomed/cli"];
+  const cliIndexRel = options.cliIndexPath ?? "packages/cli/src/index.ts";
+  const cliGuideRel = options.cliGuidePath ?? "packages/cli/src/agent/guide.ts";
+  const sourceRoots = options.sourceRoots ?? DEFAULT_SOURCE_ROOTS;
   const registry: Readonly<Record<string, string>> = options.registry ?? FLAG_REGISTRY;
   const optInOnly: ReadonlySet<string> = options.optInOnly ?? OPT_IN_ONLY;
   const localOnly: ReadonlySet<string> = options.localOnly ?? LOCAL_ONLY;
@@ -1019,8 +1039,8 @@ export function graduateExperiment(options: GraduateExperimentOptions): {
   const manifestRel = options.manifestPath ?? "tools/experiments.tsv";
   const surfaceRel = options.surfaceManifestPath ?? "tools/stable-surface.tsv";
   const indexBarrelRel = options.indexBarrelPath ?? "packages/doomed/src/index.ts";
-  const cliIndexRel = options.cliIndexPath ?? "packages/doomed/cli/index.ts";
-  const cliGuideRel = options.cliGuidePath ?? "packages/doomed/cli/agent/guide.ts";
+  const cliIndexRel = options.cliIndexPath ?? "packages/cli/src/index.ts";
+  const cliGuideRel = options.cliGuidePath ?? "packages/cli/src/agent/guide.ts";
   const registry: Readonly<Record<string, string>> = options.registry ?? FLAG_REGISTRY;
   const date = options.date ?? new Date().toISOString().slice(0, 10);
 
@@ -1120,8 +1140,8 @@ if (import.meta.main) {
   if (hasFlag("--init-surface")) {
     const exports = extractStableExports(readFileSync(resolve(rootDir, "packages/doomed/src/index.ts"), "utf8"));
     const cli = extractCliCommands(
-      readFileSync(resolve(rootDir, "packages/doomed/cli/index.ts"), "utf8"),
-      readFileSync(resolve(rootDir, "packages/doomed/cli/agent/guide.ts"), "utf8"),
+      readFileSync(resolve(rootDir, "packages/cli/src/index.ts"), "utf8"),
+      readFileSync(resolve(rootDir, "packages/cli/src/agent/guide.ts"), "utf8"),
     );
     const today = new Date().toISOString().slice(0, 10);
     const rows: StableSurfaceRow[] = [

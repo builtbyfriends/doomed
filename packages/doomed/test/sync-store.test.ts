@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { choice, flag, number, optional, text } from "../src/ui/fields";
-import { PresenceStore } from "../src/sync/presence";
-import { collection, defineSync, deterministicUid } from "../src/sync/schema";
-import { SyncStore } from "../src/sync/store";
+import { choice, flag, number, optional, text } from "@doomed/protocol/fields";
+import { PresenceStore } from "@doomed/sync/presence";
+import { collection, defineSync, deterministicUid } from "@doomed/sync/schema";
+import { SyncStore } from "@doomed/sync/store";
 
 const Issue = collection(
   "issues",

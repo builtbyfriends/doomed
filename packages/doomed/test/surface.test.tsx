@@ -1,12 +1,12 @@
 // Clicks and keys, from their positions to what the app does. Text has estimated widths, so this runs everywhere.
 import { expect, test } from "bun:test";
 import { app, Choice, choice, feature, Input, number, Press, Stack, Surface as Box, Text, text, type Element } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface, type SurfaceState } from "../src/ui/surface";
-import { contrast, lookOf, unreadable, type Design } from "../src/ui/tokens";
-import type { Box as BoxShape, Shape, TextLine } from "../src/window";
-import { Viewport } from "../src/window/viewport";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface, type SurfaceState } from "@doomed/ui/surface";
+import { contrast, lookOf, unreadable, type Design } from "@doomed/protocol/tokens";
+import type { Box as BoxShape, Shape, TextLine } from "@doomed/window";
+import { Viewport } from "@doomed/window/viewport";
 
 const Form = feature("form", {
   state: { name: text(), size: choice(["small", "large"]), sent: text(), presses: number() },

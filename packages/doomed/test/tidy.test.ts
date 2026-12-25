@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Tidy } from "../src/ui/tidy";
+import { Tidy } from "@doomed/ui/tidy";
 
 test("garbage is collected in the pause after several pictures, not between them", async () => {
   const collected: number[] = [];

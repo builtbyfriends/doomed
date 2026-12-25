@@ -2,12 +2,12 @@
 // Tests for the bento layout: how cards are placed, and that the window and the web page agree on it.
 import { describe, expect, test } from "bun:test";
 import { app, Bento, BentoCard, feature, Text } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { packBento, type TileSize } from "../src/ui/bento";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { mountWebApp } from "../src/web";
-import type { Box, Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { packBento, type TileSize } from "@doomed/ui/bento";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { mountWebApp } from "@doomed/web";
+import type { Box, Shape } from "@doomed/window";
 
 const SIZES: readonly TileSize[] = ["small", "wide", "tall", "large", "full"];
 

@@ -3,14 +3,14 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadProject } from "../cli/project";
-import { buildWeb, serveWeb } from "../cli/web";
+import { loadProject } from "@doomed/cli/project";
+import { buildWeb, serveWeb } from "@doomed/cli/web";
 import { app, Canvas, Choice, circles, collection, defineSync, Divider, feature, flag, Input, lines, list, number, Overlay, Press, rects, Stack, Surface, text, Text } from "../src";
-import { createSyncServer, memorySyncBackend, reject } from "../src/sync/server";
-import type { SyncStorage } from "../src/sync/storage";
-import { Engine, deepEquals } from "../src/ui/engine";
-import { lookOf } from "../src/ui/tokens";
-import { designCss, mountWebApp } from "../src/web";
+import { createSyncServer, memorySyncBackend, reject } from "@doomed/sync/server";
+import type { SyncStorage } from "@doomed/sync/storage";
+import { Engine, deepEquals } from "@doomed/ui/engine";
+import { lookOf } from "@doomed/protocol/tokens";
+import { designCss, mountWebApp } from "@doomed/web";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 

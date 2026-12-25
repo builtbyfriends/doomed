@@ -1,7 +1,7 @@
 // A component can take the state and the actions of a feature that its view uses, with their types.
 import { test } from "bun:test";
 import { app, feature, number, Press, type Used } from "../src";
-import { AppTest } from "../src/test";
+import { AppTest } from "@doomed/ui/test";
 
 const Counter = feature("counter", {
   state: { count: number(0) },

@@ -5,12 +5,12 @@
 // Usage: bun examples/motion/record.ts [output.mp4]
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { clamp, ease, lerp, spring } from "../../packages/doomed/src/ui/motion";
-import { evalCubicBezier, minimumJerk, planPointerPath, retargetPointerPath } from "../../packages/doomed/src/ui/motion/pointer";
-import { MOTION_PERSONALITIES, type MotionPersonality } from "../../packages/doomed/src/ui/tokens";
-import type { Area, Shape } from "../../packages/doomed/src/window";
-import { bitmapContext, drawArea, releaseContext } from "../../packages/doomed/src/window/macos/draw";
-import { withAutoreleasePool } from "../../packages/doomed/src/window/objc";
+import { clamp, ease, lerp, spring } from "@doomed/ui/motion";
+import { evalCubicBezier, minimumJerk, planPointerPath, retargetPointerPath } from "@doomed/ui/motion/pointer";
+import { MOTION_PERSONALITIES, type MotionPersonality } from "@doomed/protocol/tokens";
+import type { Area, Shape } from "@doomed/window";
+import { bitmapContext, drawArea, releaseContext } from "@doomed/window/macos/draw";
+import { withAutoreleasePool } from "@doomed/window/objc";
 import {
   box,
   centeredText,

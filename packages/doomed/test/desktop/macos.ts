@@ -1,5 +1,5 @@
 import { CString, dlopen, type Pointer } from "bun:ffi";
-import { cstring, getClass, loadFramework, message, selector, withAutoreleasePool } from "../../src/window/objc";
+import { cstring, getClass, loadFramework, message, selector, withAutoreleasePool } from "@doomed/window/objc";
 import type { Capture, DesktopWindow } from ".";
 
 loadFramework("AppKit", "NSBeep");

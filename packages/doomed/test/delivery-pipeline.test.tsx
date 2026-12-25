@@ -7,20 +7,20 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "../cli/keys";
-import { loadProject } from "../cli/project";
-import { formatRecordingJsonl, type CrashIncident } from "../src/updater/incidents";
-import { launch } from "../src/updater/launch";
-import { verifyCheckReceipt, type DoomedCheckReceipt } from "../src/updater/receipt";
-import { createRelease, TARGET } from "../src/updater/release";
-import { startUpdateServer } from "../src/updater/server";
-import { readRecording, recordingPath, startRecording } from "../src/ui/inspect/recording";
-import { listenForReleases } from "../src/updater/stream";
-import { Updater, type UpdateStep } from "../src/updater";
+import { exportPublicKeySsh, readOrCreatePrivateKey, readPublicKey } from "@doomed/cli/keys";
+import { loadProject } from "@doomed/cli/project";
+import { formatRecordingJsonl, type CrashIncident } from "@doomed/updater/incidents";
+import { launch } from "@doomed/updater/launch";
+import { verifyCheckReceipt, type DoomedCheckReceipt } from "@doomed/updater/receipt";
+import { createRelease, TARGET } from "@doomed/updater/release";
+import { startUpdateServer } from "@doomed/updater/server";
+import { readRecording, recordingPath, startRecording } from "@doomed/ui/inspect/recording";
+import { listenForReleases } from "@doomed/updater/stream";
+import { Updater, type UpdateStep } from "@doomed/updater";
 import { TestProject } from "./project";
 import { waitFor } from "./wait";
 
-const CLI = resolve(import.meta.dir, "../cli/index.ts");
+const CLI = resolve(import.meta.dir, "../bin/doomed.ts");
 const FRAMEWORK = resolve(import.meta.dir, "..");
 
 function createMiniFeatureProject(): string {
@@ -356,8 +356,8 @@ describe("Update server channels (canary -> lkgr), receipt gating, and crash inc
       const project = await loadProject(dir);
       await readOrCreatePrivateKey(project);
       // Sign directly with the test key so we control valid vs rogue keys cleanly.
-      const { signEd25519, signSshSig, publicKeySha256 } = await import("../cli/keys");
-      const { receiptSigningPayload } = await import("../src/updater/receipt");
+      const { signEd25519, signSshSig, publicKeySha256 } = await import("@doomed/cli/keys");
+      const { receiptSigningPayload } = await import("@doomed/updater/receipt");
       const veinReceipt = {
         id: "rcp_doomed_test",
         bundle_id: "bnd_1",
@@ -614,8 +614,8 @@ describe("Live Updater rollback automatically reports crash incident with determ
     // Compile a second executable that crashes 120ms into trial startup.
     const goodBytes = await Bun.file(project.executable).bytes();
     await project.publish(square(BLUE, `setTimeout(() => { throw new Error("boom in trial"); }, 120);`));
-    const { latestVersions, readLatest } = await import("../cli/releases");
-    const { windowContract } = await import("../cli/compile");
+    const { latestVersions, readLatest } = await import("@doomed/cli/releases");
+    const { windowContract } = await import("@doomed/cli/compile");
     const projObj = await loadProject(project.directory);
     const [brokenVersion] = await latestVersions(projObj);
     const brokenExec = (await readLatest(projObj, brokenVersion!)).executable;

@@ -3,13 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { DevHost, startWebDevServer } from "../cli/dev";
-import { loadProject } from "../cli/project";
-import { shouldWatchPath, watchProject, type WatchChange } from "../cli/watch";
+import { DevHost, startWebDevServer } from "@doomed/cli/dev";
+import { loadProject } from "@doomed/cli/project";
+import { shouldWatchPath, watchProject, type WatchChange } from "@doomed/cli/watch";
 import { app, Canvas, feature, Input, number, Press, rects, Stack, Text, text } from "../src";
-import { dataDirectory } from "../src/data-directory";
-import { mountWebApp } from "../src/web";
-import type { Shape, TextLine } from "../src/window";
+import { dataDirectory } from "@doomed/protocol/data-directory";
+import { mountWebApp } from "@doomed/web";
+import type { Shape, TextLine } from "@doomed/window";
 
 const DOOMED_PKG = resolve(import.meta.dir, "..");
 

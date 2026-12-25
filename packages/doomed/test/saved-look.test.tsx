@@ -1,8 +1,8 @@
 // The theme and a palette come from the state, so they are there again after a restart.
 import { expect, test } from "bun:test";
 import { app, choice, feature, number, oklch, Press } from "../src";
-import { AppTest } from "../src/test";
-import { Engine } from "../src/ui/engine";
+import { AppTest } from "@doomed/ui/test";
+import { Engine } from "@doomed/ui/engine";
 
 const Appearance = feature("appearance", {
   state: { theme: choice(["system", "light", "dark"], "system"), hue: number(300) },

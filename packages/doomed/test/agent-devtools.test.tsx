@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { analyzeApp, formatAnalysis } from "../cli/agent/analyze";
-import { decodeReplayToken, encodeReplayToken, explore, replayExplore, stepsToTestSnippet } from "../cli/agent/explore";
-import type { LoadedApp } from "../cli/agent/load";
-import { checkSourceRules } from "../cli/agent/rules";
-import { handleMcpRequest } from "../cli/mcp";
-import { loadProject } from "../cli/project";
+import { analyzeApp, formatAnalysis } from "@doomed/cli/agent/analyze";
+import { decodeReplayToken, encodeReplayToken, explore, replayExplore, stepsToTestSnippet } from "@doomed/cli/agent/explore";
+import type { LoadedApp } from "@doomed/cli/agent/load";
+import { checkSourceRules } from "@doomed/cli/agent/rules";
+import { handleMcpRequest } from "@doomed/cli/mcp";
+import { loadProject } from "@doomed/cli/project";
 import {
   app,
   auditEngine,
@@ -29,14 +29,14 @@ import {
   Text,
   text,
 } from "../src";
-import { createSyncServer } from "../src/sync/server";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Drive } from "../src/ui/inspect/drive";
-import { Engine, redactEntry } from "../src/ui/engine";
-import { stateText, toMarkdown } from "../src/ui/inspect";
-import { toText } from "../src/ui/screen";
-import { Surface } from "../src/ui/surface";
+import { createSyncServer } from "@doomed/sync/server";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Drive } from "@doomed/ui/inspect/drive";
+import { Engine, redactEntry } from "@doomed/ui/engine";
+import { stateText, toMarkdown } from "@doomed/ui/inspect";
+import { toText } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
 
 const SHOP_DIR = resolve(import.meta.dir, "../../../examples/shop");
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { circles, lines, rects } from "../src";
-import { decodeBatch, rgbFloat, WIN32_KEYS, win32Point, win32WheelDelta, X11_KEYSYMS } from "../src/window/batch";
-import type { BatchShape } from "../src/window";
+import { decodeBatch, rgbFloat, WIN32_KEYS, win32Point, win32WheelDelta, X11_KEYSYMS } from "@doomed/window/batch";
+import type { BatchShape } from "@doomed/window";
 
 describe("cross-platform window helpers", () => {
   test("decodeBatch unpacks rects, circles, and lines accurately", () => {

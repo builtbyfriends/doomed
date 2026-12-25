@@ -1,14 +1,14 @@
 // What a window on Windows and Linux draws and copies, read back from the screen and the clipboard.
 import { dlopen } from "bun:ffi";
 import { expect, test } from "bun:test";
-import type { AppWindow, InputEvent, Shape } from "../src/window";
+import type { AppWindow, InputEvent, Shape } from "@doomed/window";
 import { waitFor } from "./wait";
 
 const WHITE = { light: 0xffffff, dark: 0xffffff };
 const size = { width: 400, height: 300 };
 
 test.if(process.platform === "win32")("Windows shows fills, see-through colors, gradients, shadows and clips", async () => {
-  const { openWindow } = await import("../src/window/windows");
+  const { openWindow } = await import("@doomed/window/windows");
   const window = openWindow({ title: "Doomed drawing test", ...size, background: WHITE }, () => {});
   const { symbols: user32 } = dlopen("user32.dll", {
     FindWindowW: { args: ["ptr", "ptr"], returns: "ptr" },
@@ -40,7 +40,7 @@ test.if(process.platform === "win32")("Windows shows fills, see-through colors, 
 });
 
 test.if(process.platform === "linux" && Boolean(process.env.DISPLAY))("text goes from one Linux window to another, and a long one too", async () => {
-  const { openWindow } = await import("../src/window/linux");
+  const { openWindow } = await import("@doomed/window/linux");
   const { symbols: x11 } = dlopen("libX11.so.6", { XOpenDisplay: { args: ["ptr"], returns: "ptr" } });
   expect(x11.XOpenDisplay(null)).not.toBeNull();
   const events: InputEvent[] = [];

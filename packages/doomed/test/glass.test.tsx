@@ -2,13 +2,13 @@
 // Tests for surfaces that show what is behind them, and for what is docked over a list.
 import { describe, expect, test } from "bun:test";
 import { app, type Design, feature, flag, type Node, Press, Scroll, Stack, Surface as Card, Text } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { lookOf, mix, unmix } from "../src/ui/tokens";
-import { designCss } from "../src/web";
-import { type Box, isBox, type Shape } from "../src/window";
-import { throughGlass } from "../src/window/glass";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { lookOf, mix, unmix } from "@doomed/protocol/tokens";
+import { designCss } from "@doomed/web";
+import { type Box, isBox, type Shape } from "@doomed/window";
+import { throughGlass } from "@doomed/window/glass";
 
 const design: Design = {
   page: 0,

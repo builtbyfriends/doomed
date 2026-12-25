@@ -18,9 +18,9 @@ import {
   Text,
   text,
 } from "../src";
-import { createSyncServer, memorySyncBackend, reject, sqliteSyncBackend } from "../src/sync/server";
-import { AppTest } from "../src/test";
-import { Engine } from "../src/ui/engine";
+import { createSyncServer, memorySyncBackend, reject, sqliteSyncBackend } from "@doomed/sync/server";
+import { AppTest } from "@doomed/ui/test";
+import { Engine } from "@doomed/ui/engine";
 
 const Issue = collection(
   "issues",

@@ -1,24 +1,37 @@
 {
   "name": "doomed",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "files": [
+    "src",
+    "bin",
+    "docs",
+    "skills",
+    "AGENTS.md"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./experimental": "./src/experimental.ts",
-    "./server": "./src/sync/server.ts",
-    "./server/edge": "./src/sync/server/edge.ts",
+    "./server": "./src/server.ts",
+    "./server/edge": "./src/server-edge.ts",
     "./test": "./src/test.ts",
     "./jsx-runtime": "./src/jsx-runtime.ts",
     "./jsx-dev-runtime": "./src/jsx-runtime.ts"
   },
   "bin": {
-    "doomed": "./cli/index.ts"
+    "doomed": "./bin/doomed.ts"
   },
   "engines": {
     "bun": ">=1.5.0"
   },
   "dependencies": {
+    "@doomed/cli": "file:../cli",
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/sync": "file:../sync",
+    "@doomed/ui": "file:../ui",
+    "@doomed/updater": "file:../updater",
+    "@doomed/web": "file:../web",
+    "@doomed/window": "file:../window",
     "@types/bun": "^1.5.0",
     "typescript": "^7.1.2"
   }

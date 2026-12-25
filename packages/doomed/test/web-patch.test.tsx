@@ -1,7 +1,7 @@
 // What the page does for a change that only one part of it shows.
 import { expect, test } from "bun:test";
 import { app, feature, Input, Press, Scroll, Stack, Text, text } from "../src";
-import { mountWebApp } from "../src/web";
+import { mountWebApp } from "@doomed/web";
 import { createBrowserEnv, findAll } from "./browser-env";
 
 const Draft = feature("draft", {

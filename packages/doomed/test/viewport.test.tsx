@@ -1,11 +1,11 @@
 // Scrolling in the window's process, while the app's code is somewhere else and can be busy.
 import { expect, test } from "bun:test";
 import { app, Pad, Press, Scroll, Stack, Text } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface, type SurfaceState } from "../src/ui/surface";
-import type { InputEvent, Shape } from "../src/window";
-import { Viewport } from "../src/window/viewport";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface, type SurfaceState } from "@doomed/ui/surface";
+import type { InputEvent, Shape } from "@doomed/window";
+import { Viewport } from "@doomed/window/viewport";
 
 const WIDTH = 400;
 const HEIGHT = 300;

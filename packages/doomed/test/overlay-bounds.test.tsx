@@ -22,11 +22,11 @@ import {
   Text,
   type Node,
 } from "../src";
-import { exploreBfs } from "../cli/agent/explore/bfs";
-import { withFlags } from "../src/flags";
-import { AppTest } from "../src/test";
-import { estimatedMetrics } from "../src/text";
-import { Surface } from "../src/ui/surface";
+import { exploreBfs } from "@doomed/cli/agent/explore/bfs";
+import { withFlags } from "@doomed/protocol/flags";
+import { AppTest } from "@doomed/ui/test";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Surface } from "@doomed/ui/surface";
 
 const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ value: `v${i}`, label: `Option ${i}` }));
 const menuItems = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `Action ${i}`, onSelect: () => {} }));

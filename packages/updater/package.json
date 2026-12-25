@@ -1,0 +1,23 @@
+{
+  "name": "@doomed/updater",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["src"],
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "dependencies": {
+    "@doomed/protocol": "file:../protocol",
+    "@doomed/sync": "file:../sync",
+    "@doomed/ui": "file:../ui",
+    "@doomed/window": "file:../window"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

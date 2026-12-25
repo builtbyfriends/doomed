@@ -23,12 +23,12 @@ import {
   Toggle,
   tween,
 } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { toText } from "../src/ui/screen";
-import { Surface } from "../src/ui/surface";
-import { lookOf } from "../src/ui/tokens";
-import type { Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { toText } from "@doomed/ui/screen";
+import { Surface } from "@doomed/ui/surface";
+import { lookOf } from "@doomed/protocol/tokens";
+import type { Shape } from "@doomed/window";
 
 function renderShapes(definition: ReturnType<typeof app>, width = 500, height = 400): { shapes: Shape[]; engine: Engine } {
   const engine = new Engine(definition);

@@ -1,6 +1,6 @@
 // Each refresh must move the content about as far as the person did, whenever the events come.
 import { expect, test } from "bun:test";
-import { Scrolling, Swipe } from "../src/window/scroll";
+import { Scrolling, Swipe } from "@doomed/window/scroll";
 
 const EVERY = 1000 / 120;
 const STEP = 20;

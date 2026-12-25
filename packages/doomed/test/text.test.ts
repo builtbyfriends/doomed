@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lookOf } from "../src/ui/tokens";
+import { lookOf } from "@doomed/protocol/tokens";
 
 const TEXTS = [
   ...["", " ", "a ", "Hello", "AVATAR Type Wave To. LTA", "office ffi fjord", "“1,234.56” — it's 100%", "a\tb"],
@@ -10,8 +10,8 @@ const TEXTS = [
 ];
 
 test.if(process.platform === "darwin")("text gets the sizes that AppKit gives it", async () => {
-  const { textHeight, textWidth } = await import("../src/window/macos/text");
-  const { getClass, loadFramework, message, nsString, selector, withAutoreleasePool } = await import("../src/window/objc");
+  const { textHeight, textWidth } = await import("@doomed/window/macos/text");
+  const { getClass, loadFramework, message, nsString, selector, withAutoreleasePool } = await import("@doomed/window/objc");
   loadFramework("AppKit", "NSBeep");
   const getFont = message({ args: ["ptr", "ptr", "f64", "f64"], returns: "ptr" });
   const getPair = message({ args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" });
@@ -37,7 +37,7 @@ test.if(process.platform === "darwin")("text gets the sizes that AppKit gives it
 });
 
 test.if(process.platform === "darwin")("a position in a text is where its letter is drawn", async () => {
-  const { textWidth, widthBefore } = await import("../src/window/macos/text");
+  const { textWidth, widthBefore } = await import("@doomed/window/macos/text");
   const text = "AVATAR To. Wave";
   const places = Array.from({ length: text.length + 1 }, (_, index) => widthBefore(text, index, lookOf().textSize.md, false));
   expect(places[0]).toBe(0);
@@ -49,9 +49,9 @@ test.if(process.platform === "darwin")("a position in a text is where its letter
 });
 
 test.if(process.platform === "darwin")("mono uses genuine fixed-pitch font and Layout measures TextLine width with mono metrics", async () => {
-  const { textWidth } = await import("../src/window/macos/text");
-  const { loadTextMetrics } = await import("../src/text");
-  const { Layout } = await import("../src/ui/layout");
+  const { textWidth } = await import("@doomed/window/macos/text");
+  const { loadTextMetrics } = await import("@doomed/window/text");
+  const { Layout } = await import("@doomed/ui/layout");
   const narrow = textWidth("iiiiii", 12, false, true);
   const wide = textWidth("MMMMMM", 12, false, true);
   // True fixed-pitch monospace gives identical advance width for 'i' and 'M'

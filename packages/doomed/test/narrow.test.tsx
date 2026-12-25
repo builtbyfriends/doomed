@@ -2,12 +2,12 @@
 // Tests for elements with less room than they ask for: a drawing gets smaller, and the parts of a row share the row.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { loadProject } from "../cli/project";
+import { loadProject } from "@doomed/cli/project";
 import { app, Canvas, feature, Pad, rects, Stack, Surface as Card, Text, type Element, type Point } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import type { Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import type { Shape } from "@doomed/window";
 
 function open(width: number, view: () => Element) {
   const Screen = feature("screen", { state: {}, actions: {}, view });

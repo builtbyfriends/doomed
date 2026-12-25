@@ -1,11 +1,11 @@
 /** @jsxImportSource doomed */
 import { describe, expect, test } from "bun:test";
 import { app, Canvas, Choice, Divider, Input, Press, Stack, Surface, Text, rects } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface as UiSurface } from "../src/ui/surface";
-import type { Page, Shape } from "../src/window";
-import { Viewport } from "../src/window/viewport";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface as UiSurface } from "@doomed/ui/surface";
+import type { Page, Shape } from "@doomed/window";
+import { Viewport } from "@doomed/window/viewport";
 
 const noopCall = () => {};
 

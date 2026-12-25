@@ -63,7 +63,7 @@ import {
   WheelPicker,
   type Node,
 } from "../src";
-import { AppTest } from "../src/test";
+import { AppTest } from "@doomed/ui/test";
 
 const Demo = feature("demo", {
   state: { log: list(text()), n: number(3), at: number(0), open: flag(true), word: text("one"), words: list(text()), lists: { ...map(list(text())), first: { todo: ["a", "b"], done: ["c"] } as Record<string, string[]> } },

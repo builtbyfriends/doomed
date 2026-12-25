@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { circles, INKS, lines, rects } from "../src/ui/feature";
+import { circles, INKS, lines, rects } from "@doomed/ui/feature";
 import { registerIcon } from "../src/index";
-import { iconShapes } from "../src/ui/kit/icons";
-import { lookOf } from "../src/ui/tokens";
-import type { Line, Shape } from "../src/window";
+import { iconShapes } from "@doomed/ui/kit/icons";
+import { lookOf } from "@doomed/protocol/tokens";
+import type { Line, Shape } from "@doomed/window";
 
 const SIZE = { width: 200, height: 120 };
 const SCALE = 2;
@@ -83,8 +83,8 @@ function batchShapes(step: number): Shape[] {
 
 async function readPixels(frames: Shape[][], manyLines: number, manyRects = manyLines, isClear = false): Promise<number[]> {
   const { dlopen, toArrayBuffer } = await import("bun:ffi");
-  const { getClass, message, selector } = await import("../src/window/objc");
-  const { Pictures } = await import("../src/window/macos/picture");
+  const { getClass, message, selector } = await import("@doomed/window/objc");
+  const { Pictures } = await import("@doomed/window/macos/picture");
   const get = message({ args: ["ptr", "ptr"], returns: "ptr" });
   const { symbols } = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", {
     IOSurfaceGetBaseAddress: { args: ["ptr"], returns: "ptr" },
@@ -113,7 +113,7 @@ test.if(process.platform === "darwin")("the GPU draws lines like the CPU", async
 });
 
 test.if(process.platform === "darwin")("the GPU can draw a filled icon with holes", async () => {
-  const { Gpu } = await import("../src/window/macos/gpu");
+  const { Gpu } = await import("@doomed/window/macos/gpu");
   const icons = iconsOf(48) as Line[];
   expect(icons.some(({ points }) => points.length > 64)).toBe(true);
   expect(icons.every(Gpu.canDraw)).toBe(true);
@@ -279,7 +279,7 @@ function imageShapes(image: string, step: number): Shape[] {
 }
 
 test.if(process.platform === "darwin")("the GPU draws images like the CPU", async () => {
-  const { shapesToImage } = await import("../src/window/macos/draw");
+  const { shapesToImage } = await import("@doomed/window/macos/draw");
   const corners = [0xff0000, 0x00ff00, 0x0000ff, 0xffff00].map((color, index) => ({ x: (index % 2) * 32, y: Math.floor(index / 2) * 24, width: 32, height: 24, color }));
   const image = `data:image/png;base64,${Buffer.from(shapesToImage(corners, { width: 64, height: 48 }, 0)).toString("base64")}`;
   const frames = [imageShapes(image, 0), imageShapes(image, 6)];
@@ -290,11 +290,11 @@ test.if(process.platform === "darwin")("the GPU draws images like the CPU", asyn
 });
 
 test.if(process.platform === "darwin")("the GPU keeps an image for each size, and leaves very large ones to the CPU", async () => {
-  const { prepareGpu } = await import("../src/window/macos/gpu");
+  const { prepareGpu } = await import("@doomed/window/macos/gpu");
   const prepared = prepareGpu();
   if (!prepared) return;
   expect(prepared.imageState).toBeDefined();
-  const { ImageTextures } = await import("../src/window/macos/gpu/images");
+  const { ImageTextures } = await import("@doomed/window/macos/gpu/images");
   const textures = new ImageTextures(prepared.device);
   const small = { x: 0, y: 0, width: 16, height: 16, image: "no-such-file.png", fit: "cover" as const };
   expect(textures.textureOf(small, 2)).toBe(textures.textureOf({ ...small, x: 8 }, 2)!);

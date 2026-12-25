@@ -2,11 +2,11 @@
 // What an agent has to see if an app looks right: a picture on each platform, and an audit that finds a broken table.
 import { expect, test } from "bun:test";
 import { app, auditFrame, DataTable, feature, Stack, Surface as Box, Text, type Node } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { loadCairo } from "../src/window/cairo";
-import { renderScreenshotBytes } from "../cli/agent/screenshot";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { loadCairo } from "@doomed/window/cairo";
+import { renderScreenshotBytes } from "@doomed/cli/agent/screenshot";
 
 const ROWS = [["Ship the arena", "urgent", 5], ["Sync", "high", 13], ["Write the guide", "medium", 200]] as const;
 

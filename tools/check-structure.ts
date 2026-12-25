@@ -178,7 +178,17 @@ function checkMarkdownLinks(rootDir: string, relFile: string, raw: string, issue
 
 export function checkRepoStructure(options: StructureOptions): StructureReport {
   const rootDir = resolve(options.rootDir);
-  const sourceRoots = options.sourceRoots ?? ["packages/doomed/src", "packages/doomed/cli"];
+  const sourceRoots = options.sourceRoots ?? [
+    "packages/protocol/src",
+    "packages/window/src",
+    "packages/sync/src",
+    "packages/ui/src",
+    "packages/updater/src",
+    "packages/web/src",
+    "packages/cli/src",
+    "packages/doomed/src",
+    "packages/code/src",
+  ];
   const budgetRel = options.budgetFile ?? "tools/docs-budget.tsv";
   const breadthWarn = options.breadthWarn ?? 25;
   const breadthFail = options.breadthFail ?? 40;

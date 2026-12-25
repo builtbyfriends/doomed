@@ -3,12 +3,12 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadApp, loadEntry, type LoadedApp } from "../cli/agent/load";
-import { Session } from "../cli/agent/session";
-import { fileNameOf, loadProject, type Project } from "../cli/project";
+import { loadApp, loadEntry, type LoadedApp } from "@doomed/cli/agent/load";
+import { Session } from "@doomed/cli/agent/session";
+import { fileNameOf, loadProject, type Project } from "@doomed/cli/project";
 import { app, collection, defineSync, feature, Press, Stack, text, Text } from "../src/index";
-import { createSyncServer, memorySyncBackend } from "../src/sync/server";
-import { AppTest } from "../src/test";
+import { createSyncServer, memorySyncBackend } from "@doomed/sync/server";
+import { AppTest } from "@doomed/ui/test";
 
 const directory = await mkdtemp(join(tmpdir(), "doomed-session-"));
 const quiet = spyOn(console, "log").mockImplementation(() => {});

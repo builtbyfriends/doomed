@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { choice, collection, defineSync, number, text } from "../src";
-import { PROTOCOL_VERSION, type PullResponse } from "../src/sync/protocol";
+import { PROTOCOL_VERSION, type PullResponse } from "@doomed/protocol/sync";
 import {
   createDurableObjectSyncAdapter,
   createSyncServer,
@@ -11,9 +11,9 @@ import {
   type DurableObjectStateLike,
   type DurableObjectStorageLike,
   type DurableObjectWebSocketLike,
-} from "../src/sync/server";
-import { SyncStore } from "../src/sync/store";
-import { SyncTransport } from "../src/sync/transport";
+} from "@doomed/sync/server";
+import { SyncStore } from "@doomed/sync/store";
+import { SyncTransport } from "@doomed/sync/transport";
 
 const itemSchema = defineSync({
   collections: {
@@ -591,7 +591,7 @@ describe("Range-Based Set Reconciliation (RBSR) Cold Recovery", () => {
 
 describe("Edge entrypoint (`doomed/server/edge`) portability", () => {
   test("bundles cleanly for browser/workerd targets with zero `bun:*` or `node:*` imports", async () => {
-    const entry = join(import.meta.dir, "..", "src", "sync", "server", "edge.ts");
+    const entry = Bun.resolveSync("@doomed/sync/server/edge", import.meta.dir);
     const result = await Bun.build({
       entrypoints: [entry],
       target: "browser",

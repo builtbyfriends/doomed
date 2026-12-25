@@ -22,12 +22,12 @@ import {
   Surface as Card,
   Text,
 } from "../src";
-import { estimatedMetrics } from "../src/text";
-import { Engine } from "../src/ui/engine";
-import { Surface } from "../src/ui/surface";
-import { contrast, unreadable } from "../src/ui/tokens";
-import { designCss } from "../src/web";
-import { isBox, type Shape } from "../src/window";
+import { estimatedMetrics } from "@doomed/window/text";
+import { Engine } from "@doomed/ui/engine";
+import { Surface } from "@doomed/ui/surface";
+import { contrast, unreadable } from "@doomed/protocol/tokens";
+import { designCss } from "@doomed/web";
+import { isBox, type Shape } from "@doomed/window";
 
 const same = (value: number) => ({ light: value, dark: value });
 
