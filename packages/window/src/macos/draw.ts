@@ -354,7 +354,9 @@ export function drawImage(context: ObjectPointer, shape: ImageShape): void {
   }
   const cgImg = loadCGImage(image);
   if (!cgImg) {
-    fill(context, x, y, width, height, radius, 0xe5e7eb);
+    // Between black and white, so that it fits light and dark windows.
+    graphics.CGContextSetAlpha(context, alpha * 0.2);
+    fill(context, x, y, width, height, radius, 0x808080);
     graphics.CGContextRestoreGState(context);
     return;
   }

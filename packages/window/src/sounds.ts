@@ -171,6 +171,11 @@ export class SoundPlayers {
     const { at, rate = 1, volume = 1 } = sound;
     player.set(rate, volume);
     if (playing.phase === "playing" && !player.isPlaying) playing.phase = "ended";
+    // Before the time changes, or a short piece from the new time can be heard.
+    if (!sound.playing && playing.phase === "playing") {
+      player.pause();
+      playing.phase = "paused";
+    }
     const time = at === undefined ? undefined : at + (sound.playing ? ((this.now() - playing.since) / 1000) * rate : 0);
     if (time !== undefined && isNewTime) {
       const allowed = sound.playing ? DRIFT * rate : 0.01;
@@ -183,9 +188,6 @@ export class SoundPlayers {
     if (sound.playing && (playing.phase === "waiting" || playing.phase === "paused")) {
       player.play();
       playing.phase = "playing";
-    } else if (!sound.playing && playing.phase === "playing") {
-      player.pause();
-      playing.phase = "paused";
     }
   }
 

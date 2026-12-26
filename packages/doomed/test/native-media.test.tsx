@@ -66,6 +66,12 @@ describe("a sound in a window", () => {
     expect(say(null)).toEqual(["close"]);
   });
 
+  test("it's silent before it goes to the time where the app paused", () => {
+    const { say } = speaker();
+    say({ at: 0 });
+    expect(say({ at: 1.1, playing: false }, 1_000)).toEqual(["pause", "to 1.1"]);
+  });
+
   test("without a time it plays once", () => {
     const { say } = speaker();
     expect(say({})).toEqual(["play"]);
