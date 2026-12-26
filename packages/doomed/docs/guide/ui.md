@@ -6,12 +6,12 @@
 - `Grid` (`columns`, `gap`; `layout="bento"` with `tile` on each `Surface` or `Stack`)
 - `Divider`
 - `Icon` (`name`, `size`, `color`, `label`). From an SVG: `registerIcon("heart", { viewBox: 24, path: "M12 21C...", stroke: 2 })`. No `stroke`: filled
-- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }` for the sides and the top and bottom; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` blurs what is behind; `palette`: a name from `design.palettes`; `theme`: `light|dark|system`)
+- `Surface` (`color`: `surface|surfaceLow|surfaceHigh|accent|info|warning|danger|success`; `padding`: `none|xs|sm|md|lg`, or `{ x: "md", y: "xs" }`; `radius`: `sm|md|lg|full`; `label`, `backdrop`; `glass` blurs behind it; `palette`: from `design.palettes`; `theme`: `light|dark|system`)
 - `Press` (`label`, `onPress`, `disabled`, `selected`, `color`, `padding`; `flush` has no padding; `variant`: `solid|outline|ghost|line`)
 - `Input` (`label`, `value`, `secure`, `hideFromAgents`, `onChange(value)`, `onSubmit`, `onBlur`, `disabled`)
 - `Choice` (`label`, `value`, `options`, `onChange(value)`, `disabled`)
 - `Canvas` (`label`, `width`, `height`, `shapes`, `onStart({ x, y })`, `onMove({ x, y })`, `onEnd()`, `id`, `disabled`)
-- `Sound` (`src`: `import url from "./a.mp3"`; `playing`, `at` seconds, `rate`, `volume`) for browsers
+- `Sound` (`src`: `import url from "./a.mp3"`; `playing`, `at` seconds, `rate`, `volume`), browsers and macOS (release: `experimental: { native_sound: true }`)
 
 Built-in components: `Avatar`, `Badge`, `Banner`, `Bento`, `BentoCard`, `Button` (with an `icon`), `Card`, `Carousel`, `EmptyState`, `FieldRow`, `IconButton`, `ListRow`, `Meter`, `Progress`, `Section`, and interactive ones (`Field`, `Autocomplete`, `Select` single/multiple, `Combobox`, `OtpInput`/`PinInput`, `DateInput`, `TimeInput`, `TagsInput`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Toggle`, `ToggleGroup`, `Slider`, `RangeSlider`, `NumberInput`, `Rating`, `ColorPicker`, `FileInput`, `ImageCropper`, `Calendar` single/range/multiple, `DatePicker`, `Tabs`, `Menubar`, `NavigationMenu`, `Toolbar`, `Breadcrumb`, `Pagination`, `Stepper`/`Steps`, `Menu`, `ContextMenu`, `CommandPalette`, `Accordion`, `Collapsible`, `Dialog`, `AlertDialog`, `Modal`, `Drawer`, `Popover`, `Tooltip`, `HoverCard`, `Toast`, `Toaster`, `TreeView`, `SplitPane`, `ReorderList`, `VirtualList`, `Listbox`, `DataTable`, `Pad`, `SegmentedControl`, `RepeatPress`, `HoldPress`, `WheelPicker`, `Board`, `SuggestList`). `@doomed/code` has `Diff`, `FileTree` and code colors. See `doomed guide interactions` for custom `defineInteraction` primitives and `screen()`/`createRouter()`.
 

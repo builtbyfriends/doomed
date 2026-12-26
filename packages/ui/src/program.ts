@@ -56,6 +56,7 @@ export function runProgram(entry: AppVersion | { default: App<any> }, options: A
               trackPointer: (active) => send({ type: "trackPointer", active }),
               setTitle: (title) => send({ type: "title", title }),
               setFonts: (fonts) => send({ type: "fonts", fonts }),
+              setSounds: (sounds) => send({ type: "sounds", sounds }),
               copy: (text) => send({ type: "copy", text }),
               setCursor: (cursor) => send({ type: "cursor", cursor }),
               openUrl: (url) => send({ type: "openUrl", url }),

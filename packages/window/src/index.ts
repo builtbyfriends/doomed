@@ -280,6 +280,21 @@ export type InputEvent =
   | { type: "reducedMotion"; enabled: boolean }
   | ({ type: "resize" } & Size);
 
+/** What a `Sound` element says. */
+export interface SoundState {
+  /** Stays the same while the element does. */
+  id: string;
+  /** A web address, a `data:` URL, or a file of the app. */
+  src: string;
+  playing: boolean;
+  /** In seconds. */
+  at?: number;
+  rate?: number;
+  volume?: number;
+  /** What is in the file of the app. It only comes with the first message about it. */
+  data?: Uint8Array;
+}
+
 export interface AppWindow {
   /** Replaces everything in the window with these shapes. Later ones cover earlier ones. With a page, the window scrolls it. */
   draw(shapes: Shape[], page?: Page): void;
@@ -298,6 +313,8 @@ export interface AppWindow {
   setTitle(title: string): void;
   /** Draws text with the app's own fonts, as `data:` URLs, from the next picture on. */
   setFonts?(fonts: Fonts): void;
+  /** Plays these sounds, and no others. */
+  setSounds?(sounds: SoundState[]): void;
   size(): Size;
   /** Puts text on the clipboard. */
   copy(text: string): void;

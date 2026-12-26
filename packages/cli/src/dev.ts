@@ -25,7 +25,7 @@ import { backgroundOf } from "@doomed/protocol/tokens";
 import type { Fonts } from "@doomed/protocol/tokens";
 import { designCss, withoutFonts } from "@doomed/web";
 import { withFontData } from "./fonts";
-import { openWindow, type AppWindow, type Shape, type Size } from "@doomed/window";
+import { openWindow, type AppWindow, type Shape, type Size, type SoundState } from "@doomed/window";
 import { ShmHost, type ShmInfo } from "@doomed/window/shm";
 import { outputPath, type Project } from "./project";
 import { watchProject, type WatchChange } from "./watch";
@@ -273,6 +273,9 @@ export class DevHost {
         onFonts: (fonts) => {
           if (this.process === proc) this.events.onFonts?.(fonts);
         },
+        onSounds: (sounds) => {
+          if (this.process === proc) this.events.onSounds?.(sounds);
+        },
         onOpenUrl: (url) => {
           if (this.process === proc) this.events.onOpenUrl?.(url);
         },
@@ -459,6 +462,7 @@ export async function devDesktop(project: Project): Promise<void> {
   let showing = false;
   let title = config.name;
   let fonts: Fonts | undefined;
+  let sounds: SoundState[] | undefined;
   const shm = ShmHost.create();
   const syncTransport = new SyncTransport(
     (event) => host.input({ type: "sync", event }),
@@ -487,6 +491,10 @@ export async function devDesktop(project: Project): Promise<void> {
         fonts = own;
         window?.setFonts?.(own);
       },
+      onSounds: (playing) => {
+        sounds = playing;
+        window?.setSounds?.(playing);
+      },
       onSync: (command) => syncTransport.handle(command),
       onTitle: (nextTitle) => {
         title = nextTitle;
@@ -512,6 +520,7 @@ export async function devDesktop(project: Project): Promise<void> {
   window = await openWindow(windowOptions, (event) => host.input({ type: "event", event }), () => host.frame(), shm);
   window.setTitle(title);
   if (fonts) window.setFonts?.(fonts);
+  if (sounds) window.setSounds?.(sounds);
   if (animating) window.animate(true);
   if (trackingPointer) window.trackPointer?.(true);
   const actual = window.size();

@@ -7,6 +7,7 @@ import type { AppContext, SyncEvent } from "@doomed/window/messages";
 import type { CursorPoint, PersistedSyncData } from "@doomed/protocol/sync";
 import { SqliteSyncStorage } from "@doomed/sync/storage/sqlite";
 import { macosReduceMotion } from "@doomed/window/appearance";
+import { SoundSender } from "@doomed/window/sounds";
 import { loadTextMetrics } from "@doomed/window/text";
 import { systemIsDark } from "@doomed/window";
 import { Drive } from "./inspect/drive";
@@ -339,6 +340,7 @@ function run(
   const act = (name: string, input: any) => void apply({ type: "action", name, input, by: drive.isActing ? "agent" : "person" });
   const widgetAct = (widgetId: string, transition: string, input: any) => void apply({ type: "widget", id: widgetId, transition, input });
   const tidy = new Tidy();
+  const sounds = window.setSounds && new SoundSender(window.setSounds);
   const surface = new Surface({
     metrics,
     width: window.width,
@@ -360,6 +362,7 @@ function run(
       if (isSafeUrl(url)) window.openUrl?.(url);
     },
     onCursor: (cursor) => window.setCursor?.(cursor),
+    onSounds: (all) => sounds?.update(all),
     onChooseFiles: (choice) => window.chooseFiles?.(choice),
     onTakeFiles: (active) => window.takeFiles?.(active),
     onShortcut: (combo) => engine.handleShortcut(combo, act),

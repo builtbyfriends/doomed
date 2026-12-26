@@ -2,6 +2,7 @@
 import { createConnection, type Socket } from "node:net";
 import { drivePath } from "@doomed/ui/drive-socket";
 import type { DriveCommand, DriveReply } from "@doomed/ui/inspect/drive";
+import { withRemoteImages } from "@doomed/window/remote";
 import { Viewport } from "@doomed/window/viewport";
 import type { Project } from "../project";
 import { linesOf } from "@doomed/ui/kit/path";
@@ -149,7 +150,7 @@ export async function renderPictureBytes(
   });
   const viewport = new Viewport(() => {});
   viewport.draw(hydrated, page, size.height);
-  return shapesToImage(viewport.shapes(size.height), size, page.background!, format);
+  return shapesToImage(await withRemoteImages(viewport.shapes(size.height)), size, page.background!, format);
 }
 
 export async function drive(project: Project, args: string[], options: DriveOptions): Promise<boolean> {

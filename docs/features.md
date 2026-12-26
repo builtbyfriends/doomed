@@ -132,7 +132,7 @@
 | `Input` | One line text field |
 | `Choice` | Pick one of several options |
 | `Canvas` | Lines, polylines, text, and packed GPU batches (`rects`, `circles`, `lines`) |
-| `Sound` | Sound files in browsers |
+| `Sound` | Sound files, macOS and browsers |
 | `backdrop` | Moving shapes behind content |
 | `glass` | Surfaces that show what is behind them, blurred |
 | `Scroll` | Lists, strips, and boards that scroll |

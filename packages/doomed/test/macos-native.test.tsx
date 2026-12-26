@@ -133,4 +133,51 @@ describe("macOS native FFI (AppKit, CoreText, CoreGraphics)", () => {
     expect(bytes[0]).toBe(0x89);
     expect(bytes[1]).toBe(0x50);
   });
+
+  test.if(process.platform === "darwin")("AVAudioPlayer plays a file, goes to another time and says when it ends", async () => {
+    const { openSound } = await import("@doomed/window/macos/sound");
+    // Half a second of silence, as a WAV file.
+    const samples = 4_000;
+    const wav = Buffer.alloc(44 + samples * 2);
+    wav.write("RIFF", 0);
+    wav.writeUInt32LE(36 + samples * 2, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8_000, 24);
+    wav.writeUInt32LE(16_000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(samples * 2, 40);
+    const player = openSound(wav);
+    expect(player.duration).toBeCloseTo(0.5);
+    player.set(1.5, 0.5);
+    player.time = 0.2;
+    expect(player.time).toBeCloseTo(0.2);
+    player.play();
+    expect(player.isPlaying).toBe(true);
+    await Bun.sleep(800);
+    expect(player.isPlaying).toBe(false);
+    player.close();
+    expect(() => openSound(Buffer.from("no sound"))).toThrow("macOS doesn't know this kind of sound file");
+  });
+
+  test.if(process.platform === "darwin")("an image from the web is drawn after it arrives", async () => {
+    const { shapesToImage } = await import("@doomed/window/macos/draw");
+    const { RemoteImages } = await import("@doomed/window/remote");
+    const size = { width: 20, height: 20 };
+    const red = shapesToImage([{ x: 0, y: 0, ...size, color: 0xff0000 }], size, 0xffffff);
+    const arrived = Promise.withResolvers<void>();
+    const images = new RemoteImages(arrived.resolve, undefined, async () => red);
+    const shapes = [{ x: 0, y: 0, ...size, image: "https://example.com/red.png", fit: "cover" as const }];
+    const draw = () => Buffer.from(shapesToImage(images.place(shapes), size, 0xffffff));
+    const waiting = draw();
+    await arrived.promise;
+    const shown = draw();
+    expect(shown.equals(waiting)).toBe(false);
+    const inside = shapesToImage([{ ...shapes[0]!, image: `data:image/png;base64,${Buffer.from(red).toString("base64")}` }], size, 0xffffff);
+    expect(shown.equals(Buffer.from(inside))).toBe(true);
+  });
 });

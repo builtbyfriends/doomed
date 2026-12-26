@@ -17,6 +17,7 @@ export const FLAG_REGISTRY = {
     "Log a one-time warning in local and dev builds when an app invokes an API from doomed/experimental.",
   local_flag_inspector:
     "Allow local and dev runtimes to expose live flag bitset and usage telemetry for debugging.",
+  native_sound: "Play Sound elements in macOS windows.",
   typography_hierarchy_audit: "Enable mechanical typography, APCA, and stylistic audit checks.",
   viewport_bounded_overlays:
     "Auto-bound and scroll overflowing overlays in Layout, enable opt-out AppTest autoAudit, and audit exploreBfs screens.",

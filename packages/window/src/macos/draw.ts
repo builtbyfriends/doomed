@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dlopen, toArrayBuffer, type Pointer } from "bun:ffi";
 import { reaches } from "../changes";
 import { isSameRound } from "../clip";
+import { arrivedImage } from "../remote";
 import { drawLines } from "./text";
 import { getClass, kept, loadFramework, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "../objc";
 import type { ShmHost } from "../shm";
@@ -306,6 +307,8 @@ function loadCGImage(src: string): Pointer | null {
         bytes = undefined;
       }
     }
+  } else if (src.startsWith("remote:")) {
+    bytes = arrivedImage(src);
   } else if (!src.includes("://") && existsSync(src)) {
     try {
       bytes = readFileSync(src);

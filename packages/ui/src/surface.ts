@@ -1,7 +1,7 @@
 // The part of an app that a person sees and uses: draws the screen, and turns clicks and keys into what elements do.
 import type { CursorPoint, PeerPresence } from "@doomed/protocol/sync";
 import type { TextMetrics } from "@doomed/window/text";
-import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, TextLine, WheelArea } from "@doomed/window";
+import type { A11yNode, Area, Box, CursorKind, FileChoice, InputEvent, Line, Page, Shape, Size, SoundState, TextLine, WheelArea } from "@doomed/window";
 import { GESTURE_MS } from "@doomed/window/scroll";
 import { getShmWriter } from "@doomed/window/shm";
 import { Animator, pinShapes, type AnimatedSegment, type AnimatorSegmentState } from "./motion/animator";
@@ -42,6 +42,31 @@ function collectOverlays(elements: Element[], out: Element[] = []): Element[] {
     if (Array.isArray(children)) collectOverlays(children, out);
   }
   return out;
+}
+
+/** The sounds of a screen. The keys around a sound and its file name it, so that it goes on when something else comes or goes. */
+function collectSounds(elements: Element[], out: SoundState[] = []): SoundState[] {
+  for (const { type, props } of elements) {
+    const { length } = out;
+    if (type === "Sound") {
+      const { src, playing, at, rate, volume } = props;
+      out.push({ id: src.slice(-200), src, playing, at, rate, volume });
+    } else if (Array.isArray(props?.children) && !(type === "Overlay" && props.open === false)) collectSounds(props.children, out);
+    if (props?.key !== undefined) for (const sound of out.slice(length)) sound.id = `${props.key}/${sound.id}`;
+  }
+  return out;
+}
+
+/** Sounds with the same name get a number. */
+function soundsOf(elements: Element[]): SoundState[] {
+  const sounds = collectSounds(elements);
+  const counts = new Map<string, number>();
+  for (const sound of sounds) {
+    const count = (counts.get(sound.id) ?? 0) + 1;
+    counts.set(sound.id, count);
+    if (count > 1) sound.id += `#${count}`;
+  }
+  return sounds;
 }
 
 /** The palette and the theme of the surfaces around an overlay. The overlay shows on top of everything, but keeps those colors. */
@@ -153,6 +178,8 @@ export interface SurfaceOptions {
   onOpenUrl?(url: string): void;
   /** Updates the OS pointer cursor shape on hover. */
   onCursor?(cursor: CursorKind): void;
+  /** Gets the sounds of each screen that is drawn. */
+  onSounds?(sounds: SoundState[]): void;
   /** A press asks for files. They come back as a `files` event. */
   onChooseFiles?(choice: FileChoice): void;
   /** Whether files can be dropped where they are now. */
@@ -548,6 +575,7 @@ export class Surface {
       this.focusNamed(label);
     }
     const { elements } = this;
+    this.options.onSounds?.(soundsOf(elements));
     const { color: { background } } = this.look;
     const page = this.pagePadding();
     const width = this.width - 2 * page;

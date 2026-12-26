@@ -1036,7 +1036,7 @@ export const Image = foundation<{
   fit?: "cover" | "contain";
   radius?: "none" | RadiusName;
 }>("Image");
-/** Plays a sound file in browsers. It has no size. */
+/** Plays a sound file in browsers and macOS windows. It has no size. */
 export const Sound = foundation<{
   key?: string | number;
   /** A URL, such as the one from `import url from "./hello.mp3"`. */

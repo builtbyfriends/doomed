@@ -4,12 +4,15 @@ import { AccessibilityTree, attachAccessibility, doomedViewClass } from "./macos
 import { nsColor } from "./macos/draw";
 import { droppedFiles, showFileDialog, takeDrops } from "./macos/files";
 import { Pictures } from "./macos/picture";
+import { openSound } from "./macos/sound";
 import { useFonts } from "./macos/text";
 import { findSleep, runBriefly, wake, WOKEN, type Sleep } from "./macos/wait";
 import { defineClass, getClass, message, nsString, selector, type ObjectPointer, withAutoreleasePool } from "./objc";
 import { Pace, refreshOf, type Refreshes } from "./pace";
+import { RemoteImages } from "./remote";
 import { GESTURE_MS, Scrolling, Swipe, zoomOf } from "./scroll";
 import type { ShmHost } from "./shm";
+import { SoundPlayers } from "./sounds";
 import { throughGlass } from "./glass";
 import { Viewport } from "./viewport";
 import type { AppWindow, CursorKind, InputEvent, Size, WindowOptions } from ".";
@@ -345,6 +348,11 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
   });
 
   const pictures = new Pictures(layer, background, undefined, undefined, shm, isGlass);
+  const images = new RemoteImages(() => {
+    used();
+    pace.request();
+  });
+  const sounds = new SoundPlayers(openSound);
   const a11yTree = new AccessibilityTree(contentView);
   const detachA11y = attachAccessibility(contentView, () =>
     a11yTree.children(viewport.a11y(size().height), size().height, (node) => {
@@ -390,7 +398,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
       step();
       // The window can be on another display now.
       viewport.scale = scaleOf();
-      const shown = pictures.show(viewport.shapes(size().height), size(), viewport.scale);
+      const shown = pictures.show(images.place(viewport.shapes(size().height)), size(), viewport.scale);
       if (shown) {
         retrying = false;
         drawnRefresh = refreshId;
@@ -682,6 +690,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
     takeFiles: (active) => void (takesFiles = active),
 
     setFonts: (fonts) => void useFonts(fonts),
+    setSounds: (playing) => sounds.set(playing),
     openUrl(url) {
       if (!isSafeExternalUrl(url)) return;
       withAutoreleasePool(() => {
@@ -728,6 +737,7 @@ export function openWindow(options: WindowOptions, onEvent: (event: InputEvent) 
         const time = now();
         await Bun.sleep(inUse ? Math.min(animating ? 2 : CHECK_MS.inUse, Math.ceil(refreshOf(refreshes, time).next - time)) : CHECK_MS.atRest);
       }
+      sounds.close();
       detachA11y();
       stopDrops();
       a11yTree.destroy();

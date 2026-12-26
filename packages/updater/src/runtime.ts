@@ -6,7 +6,7 @@ import { createDesktopAuthStorage } from "@doomed/sync/storage/sqlite";
 import { SyncTransport } from "@doomed/sync/transport";
 import type { Fonts } from "@doomed/protocol/tokens";
 import { Updater, type UpdateOptions, type UpdateStep } from ".";
-import { openWindow, type AppWindow, type InputEvent, type WindowOptions } from "@doomed/window";
+import { openWindow, type AppWindow, type InputEvent, type SoundState, type WindowOptions } from "@doomed/window";
 import { ShmHost } from "@doomed/window/shm";
 
 export interface RuntimeOptions {
@@ -61,6 +61,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   );
   const hasTestInput = process.env.DOOMED_TEST_INPUT === "1";
   let fonts: Fonts | undefined;
+  let sounds: SoundState[] | undefined;
   let title = options.window.title;
   let resetTitle: Timer | undefined;
   const shm = ShmHost.create();
@@ -97,6 +98,10 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
         fonts = own;
         window?.setFonts?.(own);
       },
+      onSounds: (playing) => {
+        sounds = playing;
+        window?.setSounds?.(playing);
+      },
       // The app's code decided to end the app, or crashed.
       onExit: (code) => {
         syncTransport.close();
@@ -118,6 +123,7 @@ async function openApp(options: RuntimeOptions, launched: Launch): Promise<never
   window = await openWindow(options.window, (event) => updater.input({ type: "event", event }), () => updater.frame(), shm);
   window.setTitle(title);
   if (fonts) window.setFonts?.(fonts);
+  if (sounds) window.setSounds?.(sounds);
   if (animating) window.animate(true);
   if (trackingPointer) window.trackPointer?.(true);
   const { width, height } = window.size();

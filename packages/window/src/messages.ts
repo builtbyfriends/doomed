@@ -10,7 +10,7 @@ import type {
   SyncCookie,
 } from "@doomed/protocol/sync";
 import type { Fonts } from "@doomed/protocol/tokens";
-import type { AppWindow, CursorKind, FileChoice, InputEvent, Page, Shape, Size } from ".";
+import type { AppWindow, CursorKind, FileChoice, InputEvent, Page, Shape, Size, SoundState } from ".";
 import type { ShmInfo } from "./shm";
 
 /** What an entry module without features works with. */
@@ -35,6 +35,8 @@ export interface AppContext {
     takeFiles?(active: boolean): void;
     /** Gives the window the app's own fonts, as `data:` URLs. */
     setFonts?(fonts: Fonts): void;
+    /** Plays these sounds, and no others. */
+    setSounds?(sounds: SoundState[]): void;
   };
   sync: {
     /** Sends a sync/presence command to the long-lived window-process transport. */
@@ -113,6 +115,7 @@ export type FromProgram =
   | { type: "trackPointer"; active: boolean }
   | { type: "title"; title: string }
   | { type: "fonts"; fonts: Fonts }
+  | { type: "sounds"; sounds: SoundState[] }
   | { type: "copy"; text: string }
   | { type: "cursor"; cursor: CursorKind }
   | { type: "openUrl"; url: string }
